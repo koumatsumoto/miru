@@ -100,6 +100,159 @@ it("handles unborn HEAD, binary and Git-free folders", async () => {
   dirs.push(other);
   expect(await detectRepository(other)).toBeNull();
 });
+it("uses metadata for PDF renames and only reports changes in the selected stage", async () => {
+  const root = await repo();
+  const pdf = "%PDF-1.4\n% ASCII-only PDF fixture\n%%EOF\n";
+  await writeFile(path.join(root, "original.pdf"), pdf);
+  git(root, "add", "original.pdf");
+  git(root, "commit", "-qm", "PDF");
+  git(root, "mv", "original.pdf", "renamed.txt");
+  await writeFile(path.join(root, "untracked.pdf"), pdf);
+  const changes = await getStatus(root, root);
+  const diff = (file: string, stage: "staged" | "unstaged") =>
+    readDiff(root, path.join(root, file), stage, changes, root);
+  expect(await diff("renamed.txt", "staged")).toMatchObject({
+    binary: true,
+    before: "",
+    after: "",
+  });
+  expect(await diff("renamed.txt", "unstaged")).toEqual({ binary: false, before: "", after: "" });
+  expect(await diff("untracked.pdf", "unstaged")).toMatchObject({
+    binary: true,
+    before: "",
+    after: "",
+  });
+  expect(await diff("untracked.pdf", "staged")).toEqual({ binary: false, before: "", after: "" });
+  const edited = pdf + "Review complete.\n";
+  await writeFile(path.join(root, "renamed.txt"), edited);
+  const updated = await getStatus(root, root);
+  expect(await readDiff(root, path.join(root, "renamed.txt"), "unstaged", updated, root)).toEqual({
+    binary: false,
+    before: pdf,
+    after: edited,
+  });
+});
+it.each(["R", "C"] as const)("uses PDF metadata for unstaged %s", async (status) => {
+  const root = await repo();
+  git(root, "config", "status.renames", status === "R" ? "true" : "copies");
+  const original = path.join(root, "original.pdf");
+  const destination = path.join(root, "destination.txt");
+  const pdf = "%PDF-1.4\n% ASCII-only PDF fixture\n%%EOF\n";
+  await writeFile(original, pdf);
+  git(root, "add", "original.pdf");
+  git(root, "commit", "-qm", "PDF");
+  if (status === "R") await rename(original, destination);
+  else {
+    await writeFile(destination, pdf);
+    await writeFile(original, pdf + "Edited original.\n");
+  }
+  git(root, "add", "-N", "destination.txt");
+  const changes = await getStatus(root, root);
+  expect(changes.find((change) => change.path === destination)).toMatchObject({
+    indexStatus: " ",
+    worktreeStatus: status,
+    originalPath: original,
+  });
+  expect(await readDiff(root, destination, "staged", changes, root)).toEqual({
+    binary: false,
+    before: "",
+    after: "",
+  });
+  expect(await readDiff(root, destination, "unstaged", changes, root)).toEqual({
+    binary: true,
+    before: "",
+    after: "",
+    message: "バイナリの差分はテキスト表示できません。",
+  });
+});
+it("reports both sides of a staged PDF removal with an untracked recreation", async () => {
+  const root = await repo();
+  const file = path.join(root, "document.pdf");
+  await writeFile(file, "%PDF-1.4\n% Original version\n%%EOF\n");
+  git(root, "add", "document.pdf");
+  git(root, "commit", "-qm", "PDF");
+  git(root, "rm", "document.pdf");
+  await writeFile(file, "%PDF-1.4\n% Recreated version\n%%EOF\n");
+  const changes = await getStatus(root, root);
+  for (const stage of ["staged", "unstaged"] as const)
+    expect(await readDiff(root, file, stage, changes, root)).toEqual({
+      binary: true,
+      before: "",
+      after: "",
+      message: "バイナリの差分はテキスト表示できません。",
+    });
+});
+it.each(["pdf", "txt"] as const)(
+  "shows a staged deletion when the .%s rename source is recreated as untracked",
+  async (extension) => {
+    const root = await repo();
+    git(root, "config", "status.renames", "true");
+    const source = path.join(root, `original.${extension}`);
+    const destination = path.join(root, "destination.txt");
+    const original =
+      extension === "pdf" ? "%PDF-1.4\n% Original file\n%%EOF\n" : "Original text.\n";
+    const recreated = original + "Recreated on disk.\n";
+    await writeFile(source, original);
+    git(root, "add", path.basename(source));
+    git(root, "commit", "-qm", "Original");
+    git(root, "mv", path.basename(source), "destination.txt");
+    await writeFile(source, recreated);
+    const changes = await getStatus(root, root);
+    expect(changes.find((change) => change.path === destination)).toMatchObject({
+      indexStatus: "R",
+      worktreeStatus: " ",
+      originalPath: source,
+    });
+    expect(changes.find((change) => change.path === source)).toMatchObject({
+      indexStatus: "?",
+      worktreeStatus: "?",
+    });
+    const binary = {
+      before: "",
+      after: "",
+      binary: true,
+      message: "バイナリの差分はテキスト表示できません。",
+    };
+    expect(await readDiff(root, source, "staged", changes, root)).toEqual(
+      extension === "pdf" ? binary : { before: original, after: "", binary: false },
+    );
+    expect(await readDiff(root, source, "unstaged", changes, root)).toEqual(
+      extension === "pdf" ? binary : { before: "", after: recreated, binary: false },
+    );
+  },
+);
+
+it("detects the worktree removal of a PDF that still has a staged modification", async () => {
+  const root = await repo();
+  git(root, "config", "status.renames", "true");
+  const source = path.join(root, "original.pdf");
+  const destination = path.join(root, "destination.txt");
+  await writeFile(source, "%PDF-1.4\n% Committed file\n%%EOF\n");
+  git(root, "add", "original.pdf");
+  git(root, "commit", "-qm", "Original");
+  await writeFile(source, "%PDF-1.4\n% Revised in the index\n%%EOF\n");
+  git(root, "add", "original.pdf");
+  await rename(source, destination);
+  git(root, "add", "-N", "destination.txt");
+  const changes = await getStatus(root, root);
+  expect(changes.find((change) => change.path === source)).toMatchObject({
+    indexStatus: "M",
+    worktreeStatus: " ",
+  });
+  expect(changes.find((change) => change.path === destination)).toMatchObject({
+    indexStatus: " ",
+    worktreeStatus: "R",
+    originalPath: source,
+  });
+  for (const stage of ["staged", "unstaged"] as const)
+    expect(await readDiff(root, source, stage, changes, root)).toEqual({
+      before: "",
+      after: "",
+      binary: true,
+      message: "バイナリの差分はテキスト表示できません。",
+    });
+});
+
 it("honors Git's nested, negated, repository and global exclusions without hiding tracked descendants", async () => {
   const root = await repo();
   const nested = path.join(root, "日本 語");

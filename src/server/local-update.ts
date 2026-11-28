@@ -132,26 +132,78 @@ async function stateDirectory(root: string, create: boolean): Promise<string> {
   return builds;
 }
 
-async function validateBuild(directory: string): Promise<string> {
+type Build = { entry: string; format: 1 | 2 };
+
+async function validateBuild(directory: string): Promise<Build> {
   await requiredDirectory(directory);
   const cli = path.join(directory, CLI_NAME);
   const web = path.join(directory, "web");
   const assets = path.join(web, "assets");
   const pdf = path.join(assets, "pdfjs");
-  await Promise.all([requiredDirectory(web), requiredDirectory(assets), requiredDirectory(pdf)]);
+  const index = "web/index.html";
+  const licenses = "THIRD_PARTY_LICENSES.txt";
+  const mermaid = "web/assets/mermaid.tiny.js";
+  await Promise.all([requiredDirectory(web), requiredDirectory(assets)]);
   await Promise.all([
     ordinaryFile(cli),
-    ordinaryFile(path.join(directory, "THIRD_PARTY_LICENSES.txt")),
-    ordinaryFile(path.join(assets, "mermaid.tiny.js")),
+    ordinaryFile(path.join(directory, licenses)),
+    ordinaryFile(path.join(directory, mermaid)),
   ]);
-  const html = await readSmallFile(path.join(web, "index.html"), 512 * 1024);
+  const html = await readSmallFile(path.join(directory, index), 512 * 1024);
   if (html.split("__EV_SESSION__").length !== 2)
     throw new Error("The staged viewer is missing its session marker.");
-  for (const [, reference] of html.matchAll(/(?:src|href)="\/assets\/([\w./-]+)"/gu)) {
-    if (reference.split("/").some((part) => !part || part === "." || part === ".."))
+  const referenced = [];
+  for (const [, reference] of html.matchAll(/(?:src|href)="\/assets\/([^"]+)"/gu)) {
+    if (!validAsset("web/assets/" + reference))
       throw new Error("The staged viewer has an invalid asset path.");
-    await ordinaryFile(path.join(assets, reference));
+    referenced.push("web/assets/" + reference);
   }
+  const metadata = await readSmallFile(
+    path.join(directory, "build-manifest.json"),
+    1024 * 1024,
+  ).catch((error: unknown) => {
+    if (errorCode(error) === "ENOENT") return undefined;
+    throw error;
+  });
+  if (metadata !== undefined) {
+    const { format, entries, webAssets } = JSON.parse(metadata);
+    if (
+      format !== 2 ||
+      entries?.cli !== CLI_NAME ||
+      entries.index !== index ||
+      entries.licenses !== licenses ||
+      entries.mermaid !== mermaid ||
+      typeof entries.worker !== "string" ||
+      !/^web\/assets\/reading-worker-[\w-]+\.js$/u.test(entries.worker) ||
+      !Array.isArray(webAssets) ||
+      !webAssets.every(validAsset) ||
+      webAssets.some((file: string, i: number) => i > 0 && file <= webAssets[i - 1])
+    ) {
+      throw new Error("The staged viewer has an invalid build manifest.");
+    }
+    const listed = new Set<string>(webAssets);
+    if (
+      ![mermaid, entries.worker, ...referenced].every((file) => listed.has(file)) ||
+      !referenced.some((file) => file.endsWith(".js"))
+    )
+      throw new Error("The staged viewer is missing required manifest entries.");
+    // Check lazy chunks as well as entries. Match the actual directory to catch
+    // a manifest that accidentally omits a write or was left by another build.
+    const actual = await readdir(assets, { recursive: true, withFileTypes: true });
+    for (const item of actual) {
+      const name = path.join(item.parentPath, item.name);
+      if (item.isDirectory()) await requiredDirectory(name);
+      else {
+        const relative = path.relative(directory, name).split(path.sep).join("/");
+        if (!listed.delete(relative)) throw new Error("The staged viewer has an unlisted asset.");
+        await ordinaryFile(name);
+      }
+    }
+    if (listed.size) throw new Error("The staged viewer is missing a listed asset.");
+    return { entry: cli, format: 2 };
+  }
+  await requiredDirectory(pdf);
+  await Promise.all(referenced.map((file) => ordinaryFile(path.join(directory, file))));
   const worker = (await readdir(assets, { withFileTypes: true })).find(
     (file) => file.isFile() && /^pdf\.worker[\w.-]*\.mjs$/u.test(file.name),
   );
@@ -166,28 +218,45 @@ async function validateBuild(directory: string): Promise<string> {
       await ordinaryFile(path.join(folder, sample.name));
     }),
   );
-  return cli;
+  return { entry: cli, format: 1 };
 }
 
-async function activeBuild(
-  builds: string,
-): Promise<{ entry: string; revision?: string } | undefined> {
+function validAsset(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^web\/assets\/(?:[\w.-]+\/)*[\w.-]+$/u.test(value) &&
+    !value.split("/").some((part) => part === "." || part === "..")
+  );
+}
+
+async function activeBuild(builds: string): Promise<(Build & { revision?: string }) | undefined> {
   try {
     const marker = JSON.parse(await readSmallFile(path.join(builds, POINTER), 2048, true));
     if (typeof marker?.build !== "string" || !BUILD_ID.test(marker.build)) return;
-    const entry = await validateBuild(path.join(builds, marker.build));
-    return { entry, revision: typeof marker.revision === "string" ? marker.revision : undefined };
+    const build = await validateBuild(path.join(builds, marker.build));
+    return {
+      ...build,
+      revision: typeof marker.revision === "string" ? marker.revision : undefined,
+    };
   } catch {
     // Missing, unsafe, or incomplete generations never redirect the launcher.
     return;
   }
 }
 
-export async function preferredEntry(originalEntry: string): Promise<string> {
+export async function preferredEntry(originalEntry: string, localUpdate = false): Promise<string> {
   const root = await sourceRoot(originalEntry);
   if (!root) return originalEntry;
   try {
-    return (await activeBuild(await stateDirectory(root, false)))?.entry ?? originalEntry;
+    const active = await activeBuild(await stateDirectory(root, false));
+    if (
+      localUpdate &&
+      active?.format === 1 &&
+      path.dirname(originalEntry) === path.join(root, "dist") &&
+      (await validateBuild(path.join(root, "dist"))).format === 2
+    )
+      return originalEntry;
+    return active?.entry ?? originalEntry;
   } catch {
     return originalEntry;
   }
@@ -330,11 +399,11 @@ export async function updateLocalBuild(
     let activated = false;
     let marker: string | undefined;
     try {
-      let entry: string;
+      let build: Build;
       try {
         if (upstream) await upstream.buildFrom((source) => buildInCheckout(source, directory));
         else await buildInCheckout(root!, directory);
-        entry = await validateBuild(directory);
+        build = await validateBuild(directory);
       } catch (error) {
         throw new Error(
           upstream
@@ -343,9 +412,16 @@ export async function updateLocalBuild(
           { cause: error },
         );
       }
+      if (
+        build.format === 2 &&
+        (await validateBuild(path.join(root!, "dist")).catch(() => undefined))?.format !== 2
+      )
+        throw new Error(
+          "Rebuild the linked launcher before activating this version. In your clean main checkout, run git pull --ff-only origin main, npm ci, npm run build, then node ./dist/cli.mjs update --local.",
+        );
       const staged = await stageActiveBuild(builds, path.basename(directory), revision);
       marker = staged;
-      const result = await activate(entry, (publishServer) =>
+      const result = await activate(build.entry, (publishServer) =>
         advanceAndPublish(upstream, () => publishBuild(builds, staged, publishServer)),
       );
       activated = true;

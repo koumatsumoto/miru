@@ -1,0 +1,50 @@
+[
+  {
+    "example": 140,
+    "section": "HTML blocks",
+    "extension": "tagFilter",
+    "combinedHtml": "&lt;script type=\"text/javascript\">\n// JavaScript example\n\ndocument.getElementById(\"demo\").innerHTML = \"Hello JavaScript!\";\n&lt;/script>\n<p>okay</p>\n"
+  },
+  {
+    "example": 141,
+    "section": "HTML blocks",
+    "extension": "tagFilter",
+    "combinedHtml": "&lt;style\n  type=\"text/css\">\nh1 {color:red;}\n\np {color:blue;}\n&lt;/style>\n<p>okay</p>\n"
+  },
+  {
+    "example": 142,
+    "section": "HTML blocks",
+    "extension": "tagFilter",
+    "combinedHtml": "&lt;style\n  type=\"text/css\">\n\nfoo\n"
+  },
+  {
+    "example": 145,
+    "section": "HTML blocks",
+    "extension": "tagFilter",
+    "combinedHtml": "&lt;style>p{color:red;}&lt;/style>\n<p><em>foo</em></p>\n"
+  },
+  {
+    "example": 147,
+    "section": "HTML blocks",
+    "extension": "tagFilter",
+    "combinedHtml": "&lt;script>\nfoo\n&lt;/script>1. *bar*\n"
+  },
+  {
+    "example": 617,
+    "section": "Autolinks",
+    "extension": "extendedAutolinks",
+    "combinedHtml": "<p>&lt; <a href=\"http://foo.bar\">http://foo.bar</a> &gt;</p>\n"
+  },
+  {
+    "example": 620,
+    "section": "Autolinks",
+    "extension": "extendedAutolinks",
+    "combinedHtml": "<p><a href=\"http://example.com\">http://example.com</a></p>\n"
+  },
+  {
+    "example": 621,
+    "section": "Autolinks",
+    "extension": "extendedAutolinks",
+    "combinedHtml": "<p><a href=\"mailto:foo@bar.example.com\">foo@bar.example.com</a></p>\n"
+  }
+]

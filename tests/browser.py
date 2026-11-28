@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -40,13 +41,17 @@ threading.Thread(target=receiver.serve_forever, daemon=True).start()
 external = f"http://127.0.0.1:{receiver.server_port}"
 
 with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
-    home = Path(temp)
+    home = Path(temp) / "home"
+    home.mkdir(mode=0o700)
     fixture = build_workspace(home, external)
     folder = fixture.folder
     env = {**os.environ, "HOME": str(home), "EV_NO_OPEN": "1", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
     # The separate daemon smoke covers default detachment and update. Keep these
     # long-running Playwright checks scoped to the child this test owns.
-    process = subprocess.Popen(["node", str(ROOT / "dist" / "cli.mjs"), "--foreground"], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    # Use the build under test even if this checkout has an activated local generation.
+    build = Path(temp) / "viewer-build"
+    shutil.copytree(ROOT / "dist", build)
+    process = subprocess.Popen(["node", str(build / "cli.mjs"), "--foreground"], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
         first = process.stdout.readline()
         url = re.search(r"http://localhost:\d+", first).group(0)
@@ -453,31 +458,58 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             def choose(name):
                 page.locator("#tree .tree-entry").filter(has=page.locator("span", has_text=re.compile(f"^{re.escape(name)}$"))).click()
             choose("page.html")
-            frame = page.frame_locator("iframe.document-preview")
-            expect(frame.locator("h1")).to_have_text("Isolated HTML")
-            expect(frame.locator("img").first).to_have_attribute("src", re.compile("^data:image/png;base64,"))
-            assert frame.locator("body").evaluate("node => getComputedStyle(node).color") == "rgb(10, 20, 30)", f"Local CSS missing: {frame.locator('body').inner_html()} / {page.locator('iframe.document-preview').get_attribute('srcdoc')}"
-            expect(frame.locator("script,iframe,form")).to_have_count(0)
-            assert frame.locator("a").get_attribute("href") is None
-            assert page.evaluate("window.pwned") is None
-            assert frame.locator("body").evaluate("node => { try { return parent.document.body ? 'read' : 'empty'; } catch { return 'blocked'; } }") == "blocked", "Opaque preview could access parent DOM"
-            assert frame.locator("body").evaluate("(node, origin) => fetch(origin + '/api', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({op:'state'})}).then(response => response.status).catch(() => 'blocked')", url) == "blocked", "Preview could call the app API"
-            parent_url_before = page.url
+            expect(page.locator("#content pre.code")).to_contain_text("<h1>Isolated HTML</h1>")
+            expect(page.locator("#content iframe, #content img, #content script")).to_have_count(0)
+            expect(page.locator("#external")).to_be_visible()
+            expect(page.locator("[data-mode=preview]")).to_be_disabled()
+            assert not any("/assets/reading-worker-" in path for path in requested_paths)
+            html_reads = []
+            html_opens = []
+            def keep_html_loading(route):
+                payload = route.request.post_data_json
+                if payload.get("op") == "read":
+                    html_reads.append(route)
+                elif payload.get("op") == "external":
+                    html_opens.append(payload)
+                    route.fulfill(status=200, content_type="application/json", body='{"ok":true}')
+                else:
+                    route.continue_()
+            page.route(url + "/api", keep_html_loading)
+            page.reload()
+            expect(page.locator("#content .loading-skeleton")).to_be_visible()
+            expect(page.locator("#external")).to_be_enabled()
+            page.locator("#external").press("Enter")
+            expect(page.locator("#status")).to_have_text("既定のアプリに開くよう依頼しました。")
+            assert [item["expectedKind"] for item in html_opens] == ["html"]
+            html_reads.pop().continue_()
+            page.unroute(url + "/api", keep_html_loading)
+            expect(page.locator("#content pre.code")).to_contain_text("<h1>Isolated HTML</h1>")
             choose("hostile.html")
-            hostile = page.frame_locator("iframe.document-preview")
-            expect(hostile.locator("h1")).to_have_text("Hostile fixture")
+            expect(page.locator("#content pre.code")).to_contain_text("Hostile fixture")
+            expect(page.locator("#content iframe, #content script, #content a")).to_have_count(0)
+            choose("large.html")
+            expect(page.locator("#content .message")).to_contain_text("大きすぎる")
+            expect(page.locator("#external")).to_be_visible()
+            choose("allowed.md")
+            frame = page.frame_locator("iframe.document-preview")
             expect(page.locator("iframe.document-preview")).to_have_attribute("sandbox", "")
-            expect(hostile.locator("script,iframe,form,input,button,textarea,select,base,svg,math,object,embed,video,audio,source,meta[http-equiv=refresh]")).to_have_count(0)
-            expect(hostile.locator("#local-survivor")).to_have_attribute("src", re.compile("^data:image/png;base64,"))
-            for selector in ("#escape-resource", "#encoded-escape"):
-                assert hostile.locator(selector).get_attribute("src") is None
-                expect(hostile.locator(selector)).to_have_attribute("alt", re.compile("読み込み拒否"))
-            assert hostile.locator("body").evaluate("body => [...body.querySelectorAll('*')].every(node => [...node.attributes].every(attribute => !/^on/i.test(attribute.name) && !['href','srcset','ping','target','download','contenteditable','action','formaction','poster'].includes(attribute.name)))"), "Active markup attributes survived"
-            assert page.locator("meta[name=ev-session]").get_attribute("content") not in page.locator("iframe.document-preview").get_attribute("srcdoc"), "Preview received API credentials"
-            hostile.locator("#active-link").click()
-            assert page.url == parent_url_before, "Preview navigated the parent"
+            expect(frame.locator("details > summary")).to_have_text("Summary")
+            expect(frame.locator("details[open] strong")).to_have_text("Inside the details")
+            frame.locator("summary").press("Enter")
+            expect(frame.locator("details[open]")).to_have_count(0)
+            frame.locator("summary").press("Space")
+            expect(frame.locator("details[open] kbd")).to_have_text("Esc")
+            expect(frame.locator("img")).to_have_attribute("width", "64")
+            expect(frame.locator("img")).to_have_attribute("src", re.compile("^data:image/png;base64,"))
+            expect(frame.locator("img")).not_to_have_attribute("srcset", re.compile(".+"))
+            expect(frame.locator("body")).to_contain_text("<span>Readable as source</span>")
+            expect(frame.locator("body")).to_contain_text("Outside（読み込めません）")
+            expect(frame.locator("a[href], script, iframe")).to_have_count(0)
+            assert frame.locator("code").evaluate("node => node.textContent") == 'const kitty = "🐈";\r\n'
+            assert frame.locator("body").evaluate("node => { try { return parent.document.body ? 'read' : 'empty'; } catch { return 'blocked'; } }") == "blocked"
+            assert frame.locator("body").evaluate("(node, origin) => fetch(origin + '/api', {method:'POST'}).then(response => response.status).catch(() => 'blocked')", url) == "blocked"
+            assert page.locator("meta[name=ev-session]").get_attribute("content") not in page.locator("iframe.document-preview").get_attribute("srcdoc")
             assert page.evaluate("window.pwned") is None
-            assert not any("/assets/syntax-worker-" in path for path in requested_paths)
             choose("readme.md")
             expect(page.frame_locator("iframe.document-preview").locator("h1")).to_have_text("Safe Markdown")
             held_reads = []
@@ -502,13 +534,25 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             expect(skeleton).to_have_count(0)
             expect(preview).not_to_have_attribute("aria-busy", "true")
             expect(md.locator("table")).to_contain_text("GFM")
+            expect(md.locator("td details[open]")).to_contain_text("Ready")
+            md.locator("td summary").press("Enter")
+            expect(md.locator("td details")).not_to_have_attribute("open", "")
+            md.locator("td summary").press("Space")
+            expect(md.locator("td details[open]")).to_contain_text("Ready")
             expect(md.locator(".task-check")).to_have_count(2)
+            expect(md.get_by_role("list")).to_have_count(1)
+            expect(md.get_by_role("listitem")).to_have_count(3)
+            expect(md.get_by_role("img", name="完了", exact=True)).to_have_count(1)
+            expect(md.get_by_role("img", name="未完了", exact=True)).to_have_count(1)
+            assert md.locator("ul > li").evaluate_all(
+                "items => items.map(item => getComputedStyle(item).listStyleType)"
+            ) == ["none", "none", "disc"]
             expect(md.locator("input")).to_have_count(0)
             expect(md.locator("pre code")).to_contain_text("const readOnly")
             light_code = md.locator("pre.syntax-highlighted")
             expect(light_code.locator("span").first).to_have_css("color", "rgb(215, 58, 73)")
-            assert any("/assets/syntax-worker-" in path for path in requested_paths)
-            assert any("/assets/typescript-" in path for path in requested_paths)
+            assert any("/assets/reading-worker-" in path for path in requested_paths)
+            assert not any("/assets/typescript-" in path for path in requested_paths)
             assert not any("/assets/json-" in path for path in requested_paths)
             settings_action("#theme")
             expect(page.locator("html")).to_have_attribute("data-theme", "dark")
@@ -524,16 +568,25 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             expect(page.frame_locator("iframe.document-preview").locator("body")).to_have_css("color", "rgb(31, 35, 40)")
             for filename, source in fixture.source_files.items():
                 choose(filename)
+                page.locator("[data-mode=code]").click()
                 highlighted = page.locator("#content pre.syntax-highlighted")
                 expect(highlighted).to_be_visible()
                 assert highlighted.evaluate("element => element.textContent") == source + "\r\n"
                 assert highlighted.locator("span").count() > 1
                 assert highlighted.locator("script, img").count() == 0
-            choose("page.html")
-            page.locator("[data-mode=code]").click()
-            expect(page.locator("#content pre.syntax-highlighted span").first).to_be_visible()
-            expect(page.locator("#content pre.syntax-highlighted")).to_contain_text("<script>")
-            expect(page.locator("#content pre.syntax-highlighted script")).to_have_count(0)
+                if filename == "sample.tsx":
+                    expect(highlighted.locator(".token-type")).to_have_text(["T", "Option"])
+                    expect(highlighted.locator(".token-attribute")).to_have_text("value")
+                    expect(highlighted.locator(".token-number")).to_have_text("42")
+                if filename == "sample.jsx":
+                    expect(highlighted.locator(".token-tag")).to_have_text("Button")
+            choose("sample.py")
+            expect(page.locator("#content pre.code")).to_contain_text("def greet")
+            expect(page.locator("#content .syntax-highlighted")).to_have_count(0)
+            choose("reference-index.md")
+            reference_index = page.frame_locator("iframe.document-preview")
+            expect(reference_index.locator("h1")).to_have_text("Reference index")
+            expect(reference_index.locator("p span")).to_have_text("doc-16999")
             choose("oversized.json")
             expect(page.locator("#content pre.code")).to_be_visible()
             expect(page.locator("#content .syntax-highlighted")).to_have_count(0)
@@ -542,6 +595,14 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             expect(fallback.locator("pre")).to_have_count(2)
             expect(fallback.locator("pre.syntax-highlighted, pre span, script")).to_have_count(0)
             expect(fallback.locator("pre").first).to_contain_text("<script>parent.pwned = true</script>")
+            choose("decorated-depth.md")
+            expect(page.locator("#content .message")).to_contain_text("原文を表示")
+            expect(page.locator("#content pre")).to_contain_text("const x = 1;")
+            choose("cr-diagrams.md")
+            cr_diagrams = page.frame_locator("iframe.document-preview")
+            expect(cr_diagrams.locator(".mermaid-figure")).to_have_count(1)
+            expect(cr_diagrams.locator(".mermaid-error")).to_contain_text("200行")
+            assert cr_diagrams.locator(".mermaid-figure pre").text_content() == "flowchart LR\r  A --> B\r"
             choose("diagrams.md")
             diagrams = page.frame_locator("iframe.document-preview")
             expect(diagrams.locator(".mermaid-figure")).to_have_count(2, timeout=15000)
@@ -583,9 +644,61 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             page.unroute(url + "/renderer/mermaid")
             choose("pixel.png")
             expect(page.locator(".image-preview img")).to_be_visible()
+            pdf_ops = []
+            def intercept_pdf(route):
+                payload = route.request.post_data_json
+                pdf_ops.append(payload)
+                if payload.get("op") == "external":
+                    route.fulfill(status=200, content_type="application/json", body='{"ok":true}')
+                else:
+                    route.continue_()
+            page.route(url + "/api", intercept_pdf)
             choose("doc.pdf")
-            expect(page.locator(".pdf-preview canvas")).to_be_visible(timeout=15000)
-            expect(page.locator(".pdf-preview")).to_contain_text("1 / 1 ページ")
+            expect(page.locator("#file-name")).to_have_text("doc.pdf")
+            expect(page.locator("#external")).to_be_visible()
+            expect(page.locator("[data-mode=preview]")).to_be_disabled()
+            expect(page.locator("[data-mode=code]")).to_be_disabled()
+            expect(page.locator("#content")).to_be_empty()
+            assert not any(op.get("op") in ("read", "external") for op in pdf_ops)
+            page.locator("#external").press("Enter")
+            expect(page.locator("#status")).to_contain_text("既定のアプリ")
+            assert [op.get("expectedKind") for op in pdf_ops if op.get("op") == "external"] == ["pdf"]
+            page.unroute(url + "/api", intercept_pdf)
+            # A slow HTML opener must not disable another file's opener or
+            # announce its failure when the PDF is selected.
+            pending_opens = {}
+            def delay_external(route):
+                payload = route.request.post_data_json
+                if payload.get("op") == "external":
+                    kind = payload["expectedKind"]
+                    assert kind not in pending_opens
+                    pending_opens[kind] = route
+                else:
+                    route.continue_()
+            page.route(url + "/api", delay_external)
+            opener = page.locator("#external")
+            choose("page.html")
+            with page.expect_request(lambda request: (request.post_data_json or {}).get("expectedKind") == "html"):
+                opener.press("Enter")
+            expect(opener).to_be_disabled()
+            choose("doc.pdf")
+            expect(opener).to_be_enabled()
+            choose("page.html")
+            expect(opener).to_be_disabled()
+            choose("doc.pdf")
+            with page.expect_request(lambda request: (request.post_data_json or {}).get("expectedKind") == "pdf"):
+                opener.press("Enter")
+            expect(opener).to_be_disabled()
+            old_error = "The previous file's default application is unavailable."
+            with page.expect_response(lambda response: (response.request.post_data_json or {}).get("expectedKind") == "html"):
+                pending_opens["html"].fulfill(status=503, json={"error": old_error})
+            expect(opener).to_be_disabled()
+            expect(page.locator("#status")).not_to_contain_text(old_error)
+            pending_opens["pdf"].fulfill(status=200, json={"ok": True})
+            expect(opener).to_be_enabled()
+            expect(page.locator("#status")).to_have_text("既定のアプリに開くよう依頼しました。")
+            assert set(pending_opens) == {"html", "pdf"}
+            page.unroute(url + "/api", delay_external)
             choose("test.txt")
             selected_row = page.locator("#tree .tree-entry.selected")
             expect(selected_row).to_have_attribute("aria-current", "true")
@@ -885,7 +998,7 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             expect(page.locator("#content")).to_contain_text("child file")
 
             diff_process = subprocess.Popen(
-                ["node", str(ROOT / "dist" / "cli.mjs"), "--foreground", "diff"],
+                ["node", str(build / "cli.mjs"), "--foreground", "diff"],
                 cwd=folder, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             )
             try:
@@ -913,7 +1026,7 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
                     fixed_port = port_probe.getsockname()[1]
                 resident_env = {**env, "MIRU_RUNTIME_DIR": str(home / "fixed-run"), "MIRU_PORT": str(fixed_port), "MIRU_NO_OPEN": "1"}
                 def resident_command(arg):
-                    return subprocess.check_output(["node", str(ROOT / "dist" / "cli.mjs"), str(arg)], env=resident_env, timeout=12, text=True)
+                    return subprocess.check_output(["node", str(build / "cli.mjs"), str(arg)], env=resident_env, timeout=12, text=True)
                 def tab_link(arg):
                     output = resident_command(arg)
                     return re.search(r"http://(?:localhost|127\.0\.0\.1):\d+/#[^\s]+", output).group(0)
@@ -965,7 +1078,7 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
                 finally:
                     resident_command("stop")
             browser.close()
-        print("PASS: real Chromium previews, no external traffic, PDF worker, diffs, tree, refresh, search, context menus, unchanged index")
+        print("PASS: real Chromium previews, no external traffic, explicit PDF opening, diffs, tree, refresh, search, context menus, unchanged index")
     finally:
         process.send_signal(signal.SIGINT)
         process.wait(timeout=10)

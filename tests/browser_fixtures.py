@@ -49,28 +49,56 @@ def build_workspace(home: Path, external: str) -> BrowserFixture:
     (folder / "local.css").write_text(f'body{{color:rgb(10,20,30)}} @import "{external}/css-import"; .x{{background:url({external}/css-image)}}')
     (folder / "pixel.png").write_bytes(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="))
     (home / "outside-secret.png").write_bytes((folder / "pixel.png").read_bytes())
-    (folder / "readme.md").write_text(f'# Safe Markdown\n\n![Local](pixel.png)\n\n![Outside]({external}/markdown)\n\n<script>parent.pwned=true</script>\n\n| Name | Value |\n| --- | --- |\n| GFM | Ready |\n\n- [x] Done\n- [ ] Next\n\n```ts\nconst readOnly = true;\n```\n')
+    (folder / "readme.md").write_text(f'# Safe Markdown\n\n![Local](pixel.png)\n\n![Outside]({external}/markdown)\n\n<script>parent.pwned=true</script>\n\n| Name | Value |\n| --- | --- |\n| GFM | <details open><summary>Log</summary>Ready</details> |\n\n- [x] Done\n- [ ] Next\n- Reference\n\n```ts\nconst readOnly = true;\n```\n')
+    (folder / "reference-index.md").write_text(
+        "# Reference index\n\nSee [doc-16999].\n\n"
+        + "\n".join(f"[doc-{i}]: references/{i}.md" for i in range(17_000)),
+    )
     source_fixtures = {
         "sample.json": '{"value": true, "text": "<script>not markup</script>"}',
         "sample.js": 'export const message = "hello";',
         "sample.ts": "type Key = string;",
-        "sample.tsx": "const component = <div>Hello</div>;",
-        "sample.jsx": "const component = <div>Hello</div>;",
-        "sample.py": "def greet(name):\n    return name",
-        "sample.css": "div { color: blue; }",
-        "sample.sh": 'echo "$HOME"',
-        "sample.yml": "enabled: true",
-        "sample.toml": 'name = "miru"',
-        "sample.sql": "SELECT name FROM files;",
+        "sample.tsx": "const identity = <const T,>(x: T) => x;\nconst component = <Select<Option> value={item} />;\nexport const next = 42;",
+        "sample.jsx": "export default <Button disabled={true} />;",
+        "sample.jsonc": '{"value": /* comment */ true,}',
+        "sample.md": "# Header **strong**",
     }
     for filename, source in source_fixtures.items():
         (folder / filename).write_bytes((source + "\r\n").encode())
+    (folder / "sample.py").write_text("def greet(name): return name")
     (folder / "oversized.json").write_text('"' + ("a" * 1024) + '"')
     (folder / "code-fallback.md").write_text(
         'Unknown: `inline`\n\n```not-a-language\n<script>parent.pwned = true</script>\n```\n'
         + "```json\n" + ("a" * 1024) + "\n```\n"
     )
     (folder / "page.html").write_text(f'''<link rel="stylesheet" href="local.css"><h1>Isolated HTML</h1><img src="pixel.png"><img src="{external}/image"><iframe src="{external}/frame"></iframe><script>fetch('{external}/script');parent.pwned=true</script><form action="{external}/form"><input><button>Submit</button></form><style>.y{{background:u\\72l({external}/escaped)}} @font-face{{font-family:x;src:url({external}/font)}}</style><a href="{external}/navigate">Disabled link</a>''')
+    (folder / "allowed.md").write_text(f"""
+<details open><summary>Summary</summary>
+
+**Inside the details** with <kbd>Esc</kbd><br>Next.
+
+<img width="64" height="2" src="pixel.png" alt="Local raster" srcset="{external}/blocked">
+
+</details>
+
+![Outside](../outside-secret.png)
+
+[Disabled link]({external}/disabled)
+
+<style>body {{color:red}}</style>
+
+<span>Readable as source</span>
+
+>\t~~~js
+>\tconst kitty = "🐈";
+>\t~~~
+""".replace("\n","\r\n").rstrip("\r\n"), newline="")
+    # The uncolored preview has 128 levels. Coloring the code adds level 129.
+    (folder / "decorated-depth.md").write_text("<details open>\n" * 126 + "\n~~~js\nconst x = 1;\n~~~\n")
+    (folder / "cr-diagrams.md").write_bytes(
+        b"~~~mermaid\rflowchart LR\r  A --> B\r~~~\r\r"
+        + b"~~~mermaid\rflowchart LR\r" + b"  %% padding\r" * 200 + b"~~~\r"
+    )
     (folder / "hostile.html").write_text(f'''
         <meta http-equiv="refresh" content="0; url={external}/refresh">
         <base href="{external}/base/"><h1>Hostile fixture</h1>
@@ -113,7 +141,8 @@ flowchart LR
   click B href "{external}/diagram-link"
 ```
 ''')
-    (folder / "doc.pdf").write_bytes(_pdf_bytes())
+    (folder / "doc.pdf").write_bytes(_pdf_bytes() + b"\0" * (2 * 1024 * 1024))
+    (folder / "large.html").write_text("x" * (2 * 1024 * 1024 + 1))
     (folder / "node_modules").mkdir()
     (folder / "node_modules" / "hidden-search.txt").write_text("excluded")
     (folder / "test.txt").write_text("before\n")

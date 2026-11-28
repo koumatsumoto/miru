@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { release } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -23,6 +23,30 @@ function run(command: string, args: string[], input?: string): Promise<string> {
     }
   });
 }
+
+export function launchDetached(command: string, args: string[]): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { detached: true, stdio: "ignore" });
+    // Some xdg-open handlers stay attached until the app closes. Observe
+    // immediate failures, then allow the launcher and app to continue.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    child.once("spawn", () => {
+      timer = setTimeout(() => {
+        child.unref();
+        resolve();
+      }, 750);
+    });
+    child.once("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.once("exit", (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolve();
+      else reject(new Error("The desktop opener exited unsuccessfully."));
+    });
+  });
+}
 // Injectable only for deterministic command-construction tests. No launcher is run
 // by those tests, and the HTTP API cannot supply or change this environment.
 interface BrowserEnvironment {
@@ -30,6 +54,7 @@ interface BrowserEnvironment {
   release: string;
   distro?: string;
   run: (command: string, args: string[], input?: string) => Promise<string>;
+  launch?: typeof launchDetached;
 }
 const systemEnvironment = (): BrowserEnvironment => ({
   platform: process.platform,
@@ -46,28 +71,47 @@ async function windowsPathForWsl(target: string, env: BrowserEnvironment): Promi
     throw new Error("WSLのファイルパスをWindows形式に変換できませんでした。");
   return result;
 }
+async function launchDefault(target: string, environment: BrowserEnvironment) {
+  if (environment.platform === "win32" || isWsl(environment)) {
+    const program =
+      "$ErrorActionPreference = 'Stop'\n" +
+      "$name = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))\n" +
+      "Start-Process -FilePath $name";
+    await environment.run(
+      "powershell.exe",
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-EncodedCommand",
+        Buffer.from(program, "utf16le").toString("base64"),
+      ],
+      Buffer.from(target, "utf8").toString("base64"),
+    );
+  } else if (environment.platform === "darwin") await environment.run("open", [target]);
+  else await (environment.launch ?? launchDetached)("xdg-open", [target]);
+}
+
 export async function openBrowser(
-  target: string,
-  isFile = false,
+  url: string,
   environment: BrowserEnvironment = systemEnvironment(),
-): Promise<void> {
-  const wsl = isWsl(environment);
-  let url = target;
-  if (isFile) {
-    if (wsl) {
-      url = pathToFileURL(await windowsPathForWsl(target, environment), { windows: true }).href;
-    } else url = pathToFileURL(target, { windows: environment.platform === "win32" }).href;
-  }
-  if (environment.platform === "win32" || wsl) {
-    const command = `Start-Process -FilePath '${url.replaceAll("'", "''")}'`;
+) {
+  if (environment.platform === "win32" || isWsl(environment)) {
+    const program = "Start-Process -FilePath '" + url.replaceAll("'", "''") + "'";
     await environment.run("powershell.exe", [
       "-NoProfile",
       "-NonInteractive",
       "-EncodedCommand",
-      Buffer.from(command, "utf16le").toString("base64"),
+      Buffer.from(program, "utf16le").toString("base64"),
     ]);
-  } else if (environment.platform === "darwin") await environment.run("open", [url]);
-  else await environment.run("xdg-open", [url]);
+  } else await environment.run(environment.platform === "darwin" ? "open" : "xdg-open", [url]);
+}
+
+export async function openDefaultFile(
+  target: string,
+  environment: BrowserEnvironment = systemEnvironment(),
+) {
+  const filename = isWsl(environment) ? await windowsPathForWsl(target, environment) : target;
+  return launchDefault(filename, environment);
 }
 
 // Explorer's /select,<path> has its own comma/quote parser and unreliable

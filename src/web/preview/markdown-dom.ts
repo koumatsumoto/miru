@@ -1,0 +1,209 @@
+import {
+  MarkdownLimitError,
+  type Block,
+  type Inline,
+  type DocumentNode,
+} from "@koumatsumoto/miru-markdown";
+import type { Fence, HighlightBlock } from "../reading/worker";
+import { displayCode, fenceInfo } from "../reading/code-text";
+import { RawHtml } from "./raw-html";
+import type { ImageJob } from "./images";
+
+const maxNodes = 100_000;
+const maxDepth = 128;
+
+export function checkDocumentLimits(root: HTMLElement) {
+  const stack = [{ parent: root as Element, depth: 0 }];
+  let count = 0;
+  while (stack.length) {
+    const { parent, depth } = stack.pop()!;
+    count += parent.childNodes.length;
+    if (count > maxNodes) throw new MarkdownLimitError("Document node limit");
+    if (depth > maxDepth) throw new MarkdownLimitError("Document nesting limit");
+    for (const child of parent.children) stack.push({ parent: child, depth: depth + 1 });
+  }
+}
+
+export function markdownDom(doc: Document, ast: DocumentNode, source: string, fences: Fence[]) {
+  const root = doc.body;
+  const images: ImageJob[] = [];
+  const diagrams: HTMLPreElement[] = [];
+  const highlights: Array<{ node: HTMLElement; block: HighlightBlock }> = [];
+  const selected = new Map(fences.map((fence) => [fence.from, fence.languageId]));
+  const depths = new WeakMap<HTMLElement, number>([[root, 0]]);
+  let count = 0;
+  function append(node: Node, parent: HTMLElement) {
+    if (++count > maxNodes) throw new MarkdownLimitError("Document node limit");
+    parent.append(node);
+  }
+  function element<K extends keyof HTMLElementTagNameMap>(parent: HTMLElement, name: K) {
+    const depth = depths.get(parent)! + 1;
+    if (depth > maxDepth) throw new MarkdownLimitError("Document nesting limit");
+    const node = doc.createElement(name);
+    append(node, parent);
+    depths.set(node, depth);
+    return node;
+  }
+  function text(parent: HTMLElement, value: string) {
+    if (value) append(doc.createTextNode(value), parent);
+  }
+  function image(parent: HTMLElement, attrs: Map<string, string>) {
+    const node = element(parent, "img");
+    const alt = attrs.get("alt") ?? "";
+    node.alt = alt;
+    const title = attrs.get("title");
+    if (title !== undefined) node.title = title;
+    for (const dimension of ["width", "height"] as const) {
+      const value = attrs.get(dimension);
+      if (value && /^\d+$/u.test(value) && Number.isSafeInteger(Number(value)))
+        node.setAttribute(dimension, String(Number(value)));
+    }
+    images.push({ node, reference: attrs.get("src") ?? "", alt });
+  }
+  const render = { text, element, image };
+  function plain(nodes: Inline[]): string {
+    return nodes
+      .map((n) =>
+        n.kind === "text" || n.kind === "codeSpan"
+          ? n.value
+          : "children" in n
+            ? plain(n.children)
+            : n.kind === "softBreak" || n.kind === "hardBreak"
+              ? " "
+              : "",
+      )
+      .join("");
+  }
+  function inline(parent: HTMLElement, nodes: Inline[]) {
+    // Table cells and tight list items can contain flow content directly.
+    const raw = new RawHtml(parent, render, !["th", "td", "li"].includes(parent.localName));
+    for (const node of nodes) {
+      const next = raw.parent;
+      switch (node.kind) {
+        case "text":
+          text(next, node.value);
+          break;
+        case "softBreak":
+          text(next, "\n");
+          break;
+        case "hardBreak":
+          element(next, "br");
+          break;
+        case "codeSpan":
+          text(element(next, "code"), node.value);
+          break;
+        case "link":
+          inline(element(next, "span"), node.children);
+          break;
+        case "emphasis":
+          inline(element(next, "em"), node.children);
+          break;
+        case "strong":
+          inline(element(next, "strong"), node.children);
+          break;
+        case "delete":
+          inline(element(next, "del"), node.children);
+          break;
+        case "rawHtml":
+          raw.append(node.value);
+          break;
+        case "image": {
+          const attrs = new Map([
+            ["src", node.destination],
+            ["alt", plain(node.children)],
+          ]);
+          if (node.title !== null) attrs.set("title", node.title);
+          image(next, attrs);
+          break;
+        }
+      }
+    }
+  }
+  function task(parent: HTMLElement, state: "checked" | "unchecked" | null) {
+    if (!state) return;
+    const check = element(parent, "span");
+    check.className = "task-check";
+    check.setAttribute("role", "img");
+    check.setAttribute("aria-label", state === "checked" ? "完了" : "未完了");
+    text(check, state === "checked" ? "☑" : "☐");
+    text(parent, " ");
+  }
+  function blocks(
+    parent: HTMLElement,
+    nodes: Block[],
+    tight = false,
+    taskState: "checked" | "unchecked" | null = null,
+  ) {
+    const raw = new RawHtml(parent, render);
+    for (const node of nodes) {
+      const next = raw.parent;
+      switch (node.kind) {
+        case "paragraph": {
+          const p = tight ? next : element(next, "p");
+          task(p, taskState);
+          taskState = null;
+          inline(p, node.children);
+          break;
+        }
+        case "heading":
+          inline(element(next, `h${node.level as 1 | 2 | 3 | 4 | 5 | 6}`), node.children);
+          break;
+        case "blockQuote":
+          blocks(element(next, "blockquote"), node.children);
+          break;
+        case "thematicBreak":
+          element(next, "hr");
+          break;
+        case "list": {
+          const list = element(next, node.ordered ? "ol" : "ul");
+          if (node.ordered && node.start !== 1) list.setAttribute("start", String(node.start));
+          // Keep list semantics when an entire list uses custom task markers.
+          if (node.children.some((item) => item.task)) list.setAttribute("role", "list");
+          for (const item of node.children) {
+            const li = element(list, "li");
+            if (item.task) li.className = "task-list-item";
+            blocks(li, item.children, node.tight, item.task);
+          }
+          break;
+        }
+        case "table": {
+          const table = element(next, "table");
+          const head = element(table, "thead");
+          const cells = (where: HTMLElement, row: typeof node.header, name: "th" | "td") => {
+            const tr = element(where, "tr");
+            for (const [i, cell] of row.entries()) {
+              const td = element(tr, name);
+              const align = node.align[i];
+              if (align) td.className = "align-" + align;
+              inline(td, cell.children);
+            }
+          };
+          cells(head, node.header, "th");
+          if (node.rows.length) {
+            const body = element(table, "tbody");
+            for (const row of node.rows) cells(body, row, "td");
+          }
+          break;
+        }
+        case "codeBlock": {
+          const pre = element(next, "pre");
+          const code = element(pre, "code");
+          const value = displayCode(node, source);
+          text(code, value);
+          const languageId = selected.get(node.range.from);
+          if (node.form === "fenced" && fenceInfo(node.info) === "mermaid") diagrams.push(pre);
+          else if (languageId)
+            highlights.push({ node: code, block: { source: value, hint: { languageId } } });
+          break;
+        }
+        case "rawHtml":
+          raw.append(node.value);
+          break;
+        case "definition":
+          break;
+      }
+    }
+  }
+  blocks(root, ast.children);
+  return { root, images, diagrams, highlights };
+}

@@ -1,6 +1,8 @@
 import { lstat, opendir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { detectRepository, ignoredNames, type GitChange } from "./git.js";
+import { externalKind } from "./files.js";
+import type { ExternalKind } from "../shared/viewer-api.js";
 import { inside, UserError, type Workspace } from "./workspace.js";
 
 interface SearchOptions {
@@ -20,6 +22,7 @@ interface SearchEntry {
   deleted: boolean;
   symlink: false;
   changed: boolean;
+  externalKind: ExternalKind | null;
 }
 
 interface Folder {
@@ -95,6 +98,7 @@ export async function searchTree(workspace: Workspace, query: string, options: S
       deleted,
       symlink: false,
       changed: changes.has(pathKey(target)),
+      externalKind: deleted ? null : externalKind(target),
     });
   }
 

@@ -1,0 +1,284 @@
+import type { Language, ScanContext, TokenKind } from "../index.ts";
+import { jsxOpening, scanJsx } from "./jsx.ts";
+
+const words = (text: string) => new Set(text.split(" "));
+const keywords = words(
+  "as async await break case catch class const continue debugger default delete do else export extends finally for from function get if import in instanceof let new return set static super switch throw try typeof using var void while with yield",
+);
+const types = words(
+  "abstract accessor asserts declare enum implements infer interface is keyof namespace out override private protected public readonly satisfies type unique",
+);
+const builtinTypes = words(
+  "any bigint boolean never number object string symbol undefined unknown",
+);
+const literals = words("false null this true");
+const beforeExpression = words(
+  "await case delete do else in instanceof new return throw typeof void yield",
+);
+const control = words("if while for with catch switch");
+const blockLead = words("catch do else finally try");
+const lineTerminator = /[\r\n\u2028\u2029]/u;
+const operator =
+  />>>=|===|!==|\*\*=|>>>|>>=|<<=|\?\?=|&&=|\|\|=|=>|\.\.\.|\?\.|==|!=|<=|>=|\+\+|--|\*\*|&&|\|\||\?\?|<<|>>|[-+*/%&|^]=|[=+*/%!~<>?:&|^-]/y;
+
+export function ecmascript(id: string, extensions: string[], aliases: string[]): Language {
+  return {
+    id,
+    extensions,
+    aliases,
+    scan(ctx) {
+      scan(ctx, id === "typescript" || id === "tsx", id === "jsx" || id === "tsx");
+    },
+  };
+}
+function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = false) {
+  const { source, emit } = ctx;
+  const identifier =
+    /#?(?:[$_\p{ID_Start}]|\\u(?:[\da-fA-F]{4}|\{[\da-fA-F]+\}))(?:[$\u200c\u200d\p{ID_Continue}]|\\u(?:[\da-fA-F]{4}|\{[\da-fA-F]+\}))*/uy;
+  const number =
+    /(?:0[xX][\da-fA-F](?:_?[\da-fA-F])*n?|0[bB][01](?:_?[01])*n?|0[oO][0-7](?:_?[0-7])*n?|(?:\d(?:_?\d)*(?:\.(?:\d(?:_?\d)*)?)?|\.\d(?:_?\d)*)(?:[eE][+-]?\d(?:_?\d)*)?n?)/y;
+  const operators = new RegExp(operator);
+  function lineEnd(at: number) {
+    while (at < source.length && !lineTerminator.test(source[at])) at++;
+    return at;
+  }
+  function quoted(at: number, quote: string) {
+    let i = at + 1;
+    // LS and PS can occur literally in a quoted string, unlike bare CR and LF.
+    while (i < source.length && source[i] !== "\r" && source[i] !== "\n") {
+      if (source[i++] === "\\")
+        i = Math.min(source.length, i + (source.startsWith("\r\n", i) ? 2 : 1));
+      else if (source[i - 1] === quote) break;
+    }
+    return i;
+  }
+  function template(at: number, depth: number): number {
+    let start = at;
+    let i = at + 1;
+    while (i < source.length) {
+      const c = source[i++];
+      if (c === "\x60") break;
+      if (c === "\\") i = Math.min(source.length, i + 1);
+      else if (c === "$" && source[i] === "{" && depth < 128) {
+        if (i - 1 > start) emit(start, i - 1, "string");
+        emit(i - 1, ++i, "punctuation");
+        i = code(i, true, depth + 1);
+        start = i;
+      }
+    }
+    if (i > start) emit(start, i, "string");
+    return i;
+  }
+  function regexp(at: number) {
+    const end = lineEnd(at);
+    let set = false;
+    for (let i = at + 1; i < end; i++) {
+      if (source[i] === "\\") i++;
+      else if (source[i] === "[") set = true;
+      else if (source[i] === "]") set = false;
+      else if (source[i] === "/" && !set) {
+        i++;
+        while (/[a-z]/iu.test(source[i] ?? "")) i++;
+        return i;
+      }
+    }
+  }
+  function code(start: number, expression: boolean, depth: number): number {
+    let i = start;
+    let expectsValue = true;
+    let statement = !expression && !inTypeArguments;
+    let afterDot = false;
+    let previous = "";
+    let typeHint = false;
+    let declarationLead = false;
+    let lineBreak = false;
+    const parens: string[] = [];
+    const braces: boolean[] = [];
+    const declarations: { parenDepth: number; braceDepth: number; needsParameters: boolean }[] = [];
+    function currentDeclaration() {
+      const body = declarations.at(-1);
+      if (body?.parenDepth === parens.length && body.braceDepth === braces.length) return body;
+    }
+    while (i < source.length) {
+      const at = i;
+      const char = source[i++];
+      const next = source[i];
+      if (/\s/u.test(char)) {
+        lineBreak ||= lineTerminator.test(char);
+        continue;
+      }
+      if ((at === 0 && char === "#" && next === "!") || (char === "/" && next === "/")) {
+        i = lineEnd(i + 1);
+        emit(at, i, "comment");
+        continue;
+      }
+      if (char === "/" && next === "*") {
+        const end = source.indexOf("*/", i + 1);
+        i = end < 0 ? source.length : end + 2;
+        lineBreak ||= lineTerminator.test(source.slice(at, i));
+        emit(at, i, "comment");
+        continue;
+      }
+      const startsStatement = statement;
+      const startsDeclaration = startsStatement || declarationLead;
+      const afterValue: boolean = !expectsValue;
+      const lineBreakBefore = lineBreak;
+      statement = false;
+      declarationLead = false;
+      lineBreak = false;
+      if (char === "'" || char === '"') {
+        i = quoted(at, char);
+        emit(at, i, "string");
+        expectsValue = false;
+        typeHint = false;
+        continue;
+      }
+      if (char === "\x60") {
+        i = template(at, depth);
+        expectsValue = false;
+        typeHint = false;
+        continue;
+      }
+      if (char === "/" && expectsValue) {
+        const end = regexp(at);
+        if (end) {
+          i = end;
+          emit(at, i, "regexp");
+          expectsValue = false;
+          continue;
+        }
+      }
+      if (jsx && char === "<" && expectsValue && depth < 128 && jsxOpening(source, at, typed)) {
+        i = scanJsx(
+          ctx,
+          at,
+          (next) => code(next, true, depth + 1),
+          typed
+            ? (start, end) =>
+                scan(
+                  {
+                    ...ctx,
+                    source: source.slice(start, end),
+                    emit: (from, to, kind) => emit(start + from, start + to, kind),
+                  },
+                  true,
+                  false,
+                  true,
+                )
+            : undefined,
+        );
+        expectsValue = false;
+        continue;
+      }
+      number.lastIndex = at;
+      identifier.lastIndex = at;
+      if (number.exec(source)) {
+        i = number.lastIndex;
+        emit(at, i, "number");
+        expectsValue = false;
+        typeHint = false;
+        continue;
+      }
+      const id = identifier.exec(source);
+      if (id) {
+        const word = id[0];
+        i = identifier.lastIndex;
+        const following = /^[ \t]*([:(])/u.exec(source.slice(i, i + 512))?.[1];
+        const forOf: boolean =
+          word === "of" &&
+          parens.at(-1) === "for" &&
+          afterValue &&
+          !afterDot &&
+          !["const", "let", "var", "using"].includes(previous);
+        let kind: TokenKind | undefined;
+        if (afterDot || (following === ":" && !keywords.has(word) && !typeHint)) kind = "property";
+        else if (literals.has(word)) kind = "literal";
+        else if (forOf || keywords.has(word) || (typed && types.has(word))) kind = "keyword";
+        else if (
+          typed &&
+          (inTypeArguments ||
+            typeHint ||
+            builtinTypes.has(word) ||
+            previous === "interface" ||
+            previous === "type" ||
+            previous === "class")
+        )
+          kind = "type";
+        else if (previous === "function" || following === "(") kind = "function";
+        if (kind) emit(at, i, kind);
+        afterDot = false;
+        expectsValue =
+          kind === "keyword" &&
+          (forOf || beforeExpression.has(word) || (word === "default" && previous === "export"));
+        statement = kind === "keyword" && blockLead.has(word);
+        if (startsDeclaration && kind === "keyword") {
+          declarationLead = ["export", "default", "async"].includes(word);
+          if (word === "function" || word === "class")
+            declarations.push({
+              parenDepth: parens.length,
+              braceDepth: braces.length,
+              needsParameters: word === "function",
+            });
+        }
+        typeHint =
+          typed &&
+          kind === "keyword" &&
+          ["as", "satisfies", "extends", "keyof", "infer", "implements"].includes(word);
+        if (kind === "property") previous = "";
+        else if (word !== "await" || previous !== "for") previous = word;
+        continue;
+      }
+      // A declaration body ends a statement, unlike a class/function expression.
+      // Do not guess where a typed declaration's generic or return type ends.
+      if (typed && (char === "<" || char === ":") && currentDeclaration()) declarations.pop();
+      if (char === "(") {
+        parens.push(control.has(previous) ? previous : "");
+        expectsValue = true;
+      } else if (char === ")") {
+        expectsValue = statement = Boolean(parens.pop());
+        const body = currentDeclaration();
+        if (body) body.needsParameters = false;
+      } else if (char === "{") {
+        const declaration = currentDeclaration()?.needsParameters === false;
+        if (declaration) declarations.pop();
+        const block = startsStatement || declaration;
+        braces.push(block);
+        statement = block || previous === "=>";
+        expectsValue = true;
+      } else if (char === "}") {
+        emit(at, i, "punctuation");
+        if (expression && braces.length === 0) return i;
+        expectsValue = statement = braces.pop() ?? false;
+        previous = char;
+        continue;
+      } else if (char === "]" || char === ".") expectsValue = false;
+      else expectsValue = true;
+      operators.lastIndex = at;
+      const op = operators.exec(source);
+      if (op) {
+        i = operators.lastIndex;
+        emit(at, i, "operator");
+        afterDot = op[0] === "?.";
+        // TypeScript's postfix non-null assertion cannot cross a line terminator.
+        if (
+          op[0] === "++" ||
+          op[0] === "--" ||
+          (typed && op[0] === "!" && afterValue && !lineBreakBefore)
+        )
+          expectsValue = false;
+        typeHint = typed && char === ":";
+      } else {
+        if (/[()[\]{},;.]/u.test(char)) emit(at, i, "punctuation");
+        afterDot = char === ".";
+        typeHint = false;
+      }
+      if (char === ";") {
+        if (!parens.length) statement = true;
+        if (currentDeclaration()) declarations.pop();
+      }
+      previous = op?.[0] ?? char;
+    }
+    return i;
+  }
+  code(0, false, 0);
+}

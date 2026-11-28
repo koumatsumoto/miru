@@ -40,9 +40,50 @@ try {
       throw new Error("Packaged CLI help unavailable.");
     const licenses = await readFile(path.join(root, "dist", "THIRD_PARTY_LICENSES.txt"), "utf8");
     if (!licenses.includes("@mermaid-js/tiny")) throw new Error("Bundled Mermaid license missing.");
-    for (const notice of ["@shikijs/engine-javascript", "tm-grammars", "tm-themes"]) {
-      if (!licenses.includes(notice)) throw new Error(`Bundled attribution missing: ${notice}`);
+    for (const notice of ["WHATWG", "Unicode", "diff", "Mermaid"]) {
+      if (!licenses.includes(notice)) throw new Error("Bundled attribution missing: " + notice);
     }
+    for (const filename of [
+      "marked-16.3.0.txt",
+      "dompurify-3.4.17-apache-2.0.txt",
+      "dompurify-3.4.17-mpl-2.0.txt",
+      "lodash-4.18.1.txt",
+      "babel-helpers-7.29.10.txt",
+    ]) {
+      const license = await readFile(
+        new URL("../licenses/mermaid-tiny/" + filename, import.meta.url),
+        "utf8",
+      );
+      if (!licenses.includes(license))
+        throw new Error("Embedded Mermaid license missing: " + filename);
+    }
+    const removed = new Set([
+      "@shikijs/engine-javascript",
+      "@shikijs/langs",
+      "@shikijs/primitive",
+      "@shikijs/themes",
+      "dompurify",
+      "marked",
+      "pdfjs-dist",
+      "tm-grammars",
+      "tm-themes",
+    ]);
+    if (
+      Object.keys(manifest.dependencies ?? {}).length ||
+      Object.keys(manifest.devDependencies ?? {}).some((name) => removed.has(name))
+    )
+      throw new Error("Packed manifest has unexpected dependencies.");
+    if (
+      info.files.some((file) =>
+        /(?:^|\/)(?:packages|node_modules)\/|\/(?:pdf\.worker[^/]*|pdfjs\/|typescript-[^/]*\.js|json-[^/]*\.js)/u.test(
+          file.path,
+        ),
+      )
+    )
+      throw new Error("Obsolete assets or workspace sources in tarball.");
+    const layout = JSON.parse(await readFile(path.join(root, "dist/build-manifest.json"), "utf8"));
+    if (layout.format !== 2 || !layout.webAssets.includes(layout.entries.worker))
+      throw new Error("Invalid packed layout.");
     const viewRoot = path.join(directory, "view");
     await mkdir(viewRoot);
     child = spawn(
@@ -77,12 +118,9 @@ try {
     for (const match of html.matchAll(/(?:src|href)="(\/assets\/[^" ]+)"/gu)) {
       if (!(await fetch(url + match[1])).ok) throw new Error("Packaged asset missing.");
     }
-    if (!info.files.some((file) => /pdf\.worker.*\.mjs$/u.test(file.path)))
-      throw new Error("PDF worker missing.");
-    for (const asset of [/syntax-worker-.*\.js$/u, /typescript-.*\.js$/u, /json-.*\.js$/u]) {
-      const bundled = info.files.find((file) => asset.test(file.path));
-      if (!bundled || !(await fetch(url + bundled.path.replace("dist/web", ""))).ok)
-        throw new Error("Packaged syntax asset missing.");
+    for (const asset of layout.webAssets) {
+      if (!(await fetch(url + "/" + asset.replace(/^web\//u, ""))).ok)
+        throw new Error("Packaged asset missing: " + asset);
     }
     console.log(
       "PASS: packed CLI installed without runtime dependencies; HTML, assets, worker and licenses present.",

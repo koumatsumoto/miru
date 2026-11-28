@@ -138,24 +138,6 @@
   max-width: 100%;
   max-height: 75vh;
 }
-.pdf-preview {
-  padding: 20px;
-  background: var(--canvas);
-  min-height: 100%;
-  text-align: center;
-}
-.pdf-preview canvas {
-  max-width: 100%;
-  height: auto;
-  box-shadow: 0 2px 12px #0002;
-}
-.pdf-preview > div {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 15px;
-  margin-bottom: 20px;
-}
 #diff-options {
   background: var(--canvas);
   padding: 12px var(--space-panel-inline);
@@ -221,8 +203,7 @@ select {
   background: var(--canvas);
 }
 #external {
-  align-self: flex-start;
-  margin: 10px var(--space-panel-inline);
+  flex-shrink: 0;
   font-size: var(--text-caption);
 }
 @media (max-width: 700px) {

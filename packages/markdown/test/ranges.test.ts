@@ -1,0 +1,416 @@
+import { expect, it } from "vite-plus/test";
+import { MarkdownLimitError, originalRanges, parseMarkdown, type CodeBlock } from "../src/index.ts";
+import { renderSpecHtml } from "./spec/render.ts";
+
+it("maps fence marks and code body past a partially expanded quote tab", () => {
+  const source = ">\t~~~js\r\n>\tconst id = 42;\r\n>\t~~~";
+  const quote = parseMarkdown(source, { dialect: "gfm" }).children[0];
+  if (quote.kind !== "blockQuote" || quote.children[0]?.kind !== "codeBlock")
+    throw new Error("quoted fence missing");
+  const block = quote.children[0];
+  expect(block.marks.map(({ range }) => source.slice(range.from, range.to))).toEqual([
+    "~~~",
+    "js",
+    "~~~",
+  ]);
+  expect(
+    originalRanges(block.sourceMap, 0, block.value.length)
+      .map(({ from, to }) => source.slice(from, to))
+      .join(""),
+  ).toBe("const id = 42;\r\n");
+});
+
+it("recognizes block markers at a short logical tab indent inside quotes", () => {
+  const match = (source: string, dialect: "commonmark" | "gfm") => {
+    const quoted = parseMarkdown(source, { dialect }).children[0];
+    if (quoted.kind !== "blockQuote") throw new Error("quote missing");
+    return quoted.children;
+  };
+  for (const dialect of ["commonmark", "gfm"] as const) {
+    const cases = [
+      ["> \t# Title\r\n", "heading", ["#"]],
+      ["> Title\r\n> \t===\r\n", "heading", ["==="]],
+      ["> \t2. Item\r\n", "list", ["2."]],
+      ["> \t~~~text\r\n> \tvalue\r\n> \t~~~\r\n", "codeBlock", ["~~~", "text", "~~~"]],
+      ["> \t> Nested\r\n", "blockQuote", [">"]],
+    ] as const;
+    for (const [source, kind, markers] of cases) {
+      const [block] = match(source, dialect);
+      expect(block.kind).toBe(kind);
+      const marks = block.kind === "list" ? block.children[0].marks : block.marks;
+      expect(marks.map(({ range }) => source.slice(range.from, range.to))).toEqual(markers);
+      if (block.kind === "blockQuote") expect(marks[0].range.from).toBe(source.lastIndexOf(">"));
+      if (block.kind === "codeBlock") {
+        expect(block.value).toBe("value\n");
+        expect(
+          originalRanges(block.sourceMap, 0, block.value.length)
+            .map(({ from, to }) => source.slice(from, to))
+            .join(""),
+        ).toBe("value\r\n");
+      }
+    }
+    expect(match("> \t2. Item\r\n>\r\n>     outside item\r\n", dialect)).toMatchObject([
+      { kind: "list", start: 2, children: [{ children: [{ kind: "paragraph" }] }] },
+      { kind: "codeBlock", form: "indented", value: "outside item\n" },
+    ]);
+    expect(match("> \t~~~\n> \tvalue\n> \t~~~\n> after\ncontinues\n", dialect)).toMatchObject([
+      { kind: "codeBlock", value: "value\n" },
+      {
+        kind: "paragraph",
+        children: [{ value: "after" }, { kind: "softBreak" }, { value: "continues" }],
+      },
+    ]);
+  }
+});
+
+it("keeps a root-level tab before a block marker or a potential closing fence as code", () => {
+  const options = { dialect: "gfm" } as const;
+  const source = "\t# Title\r\n\t2. Item\r\n\t~~~text\r\n\t> Nested\r\n";
+  expect(parseMarkdown(source, options).children).toMatchObject([
+    { kind: "codeBlock", form: "indented", value: "# Title\n2. Item\n~~~text\n> Nested\n" },
+  ]);
+  expect(parseMarkdown("~~~\n\t~~~\n~~~\n", options).children).toMatchObject([
+    { kind: "codeBlock", form: "fenced", value: "\t~~~\n" },
+  ]);
+});
+
+it("keeps a code line containing only an ideographic space and continues parsing", () => {
+  const source = "    \u3000\n\n# next\n\n\u3000本文\u3000";
+  for (const dialect of ["commonmark", "gfm"] as const) {
+    const doc = parseMarkdown(source, { dialect, limits: { maxNodes: 20, maxDepth: 4 } });
+    expect(doc.children).toMatchObject([
+      { kind: "codeBlock", value: "\u3000\n" },
+      { kind: "heading", level: 1 },
+      { kind: "paragraph", children: [{ kind: "text", value: "\u3000本文\u3000" }] },
+    ]);
+  }
+});
+
+it("records real table pipes and only the reference label across physical lines", () => {
+  const source =
+    '>\t| a \\| a | b |\r\n>\t| --- | --- |\r\n>\t| c | d |\r\n\r\n[参照\r\n 続き]: url "title"';
+  const [quote, definition] = parseMarkdown(source, { dialect: "gfm" }).children;
+  if (quote.kind !== "blockQuote" || quote.children[0]?.kind !== "table")
+    throw new Error("quoted table missing");
+  const table = quote.children[0];
+  const pipes = table.marks.filter((mark) => mark.role === "tablePipe");
+  expect(pipes).toHaveLength(9);
+  expect(pipes.every(({ range }) => source.slice(range.from, range.to) === "|")).toBe(true);
+  expect(pipes.some(({ range }) => range.from === source.indexOf("\\|") + 1)).toBe(false);
+  expect(definition).toMatchObject({ kind: "definition", label: "参照 続き" });
+  expect(definition.marks.map(({ range }) => source.slice(range.from, range.to)).join("")).toBe(
+    "参照\r\n 続き",
+  );
+});
+
+it("ends a GFM table before a list or indented code, without losing ordinary rows", () => {
+  const prefix = "| A | B |\r\n| --- | --- |\r\n| known | row |\r\nshort\r\n";
+  for (const [opener, kind] of [
+    ["2. Next item", "list"],
+    ["-", "list"],
+    ["    a = b", "codeBlock"],
+    ["\ta = b", "codeBlock"],
+  ]) {
+    const source = prefix + opener + "\r\n";
+    const [table, next] = parseMarkdown(source, { dialect: "gfm" }).children;
+    if (table.kind !== "table") throw new Error("table missing");
+    expect(table.range).toEqual({ from: 0, to: prefix.length });
+    expect(table.rows).toMatchObject([
+      [{ children: [{ value: "known" }] }, { children: [{ value: "row" }] }],
+      [{ children: [{ value: "short" }] }, { children: [] }],
+    ]);
+    expect(next).toMatchObject({ kind, range: { from: prefix.length, to: source.length } });
+    if (opener.startsWith("2.")) expect(next).toMatchObject({ start: 2 });
+    if (kind === "codeBlock") expect(next).toMatchObject({ form: "indented", value: "a = b\n" });
+  }
+});
+
+it("only allows lazy container continuation in an open paragraph, not a GFM table", () => {
+  const options = { dialect: "gfm" } as const;
+  for (const [container, tableLines] of [
+    ["blockQuote", "> | A | B |\n> | --- | --- |\n> | valid | row |\n"],
+    ["list", "- | A | B |\n  | --- | --- |\n  | valid | row |\n"],
+    ["blockQuote", "> > | A | B |\n> > | --- | --- |\n> > | valid | row |\n"],
+  ]) {
+    const [inside, outside] = parseMarkdown(tableLines + "outside\n", options).children;
+    expect(inside).toMatchObject({ kind: container, range: { from: 0, to: tableLines.length } });
+    expect(outside).toMatchObject({ kind: "paragraph", children: [{ value: "outside" }] });
+  }
+  expect(parseMarkdown("> | header |\n| --- |", options).children).toMatchObject([
+    { kind: "blockQuote", children: [{ kind: "paragraph" }] },
+  ]);
+  expect(
+    parseMarkdown("> | header |\n> | --- |\n> | row |\noutside\n> new quote", options).children.map(
+      ({ kind, marks }) => [kind, marks.filter(({ role }) => role === "quoteMarker").length],
+    ),
+  ).toEqual([
+    ["blockQuote", 3],
+    ["paragraph", 0],
+    ["blockQuote", 1],
+  ]);
+  expect(renderSpecHtml(parseMarkdown("> first\ncontinues", options))).toBe(
+    "<blockquote>\n<p>first\ncontinues</p>\n</blockquote>\n",
+  );
+  expect(renderSpecHtml(parseMarkdown("- first\ncontinues", options))).toBe(
+    "<ul>\n<li>first\ncontinues</li>\n</ul>\n",
+  );
+});
+
+it("decodes the table's pipe escapes before inline parsing and preserves source marks", () => {
+  const escapeTwice = "\\".repeat(2) + "|";
+  const code = "`a" + escapeTwice + "b`";
+  const raw = '<span title="a\\|b">';
+  const source = [
+    ">\t| Code | Plain | HTML | Final |",
+    ">\t| --- | --- | --- | --- |",
+    `>\t| ${code} | text${escapeTwice}value | ${raw}x</span> | after |`,
+  ].join("\r\n");
+  const quote = parseMarkdown(source, { dialect: "gfm" }).children[0];
+  if (quote.kind !== "blockQuote" || quote.children[0]?.kind !== "table")
+    throw new Error("quoted table missing");
+  const table = quote.children[0];
+  const [codeCell, textCell, htmlCell, lastCell] = table.rows[0];
+  const codeNode = codeCell.children[0];
+  expect(codeNode).toMatchObject({ kind: "codeSpan", value: "a\\|b" });
+  expect(source.slice(codeNode.range.from, codeNode.range.to)).toBe(code);
+  expect(codeNode.marks.map(({ range }) => source.slice(range.from, range.to))).toEqual(["`", "`"]);
+  expect(textCell.children).toMatchObject([{ kind: "text", value: "text|value" }]);
+  expect(lastCell.children).toMatchObject([{ kind: "text", value: "after" }]);
+  const rawNode = htmlCell.children[0];
+  if (rawNode.kind !== "rawHtml") throw new Error("inline HTML missing");
+  expect(rawNode.value).toBe('<span title="a|b">');
+  const pipe = rawNode.value.indexOf("|");
+  expect(
+    originalRanges(rawNode.sourceMap, pipe, pipe + 1)
+      .map(({ from, to }) => source.slice(from, to))
+      .join(""),
+  ).toBe("\\|");
+  expect(table.marks.filter(({ role }) => role === "tablePipe")).toHaveLength(15);
+});
+
+it("limits the original reference label to 999 Unicode code points before case folding", () => {
+  for (const dialect of ["commonmark", "gfm"] as const) {
+    for (const label of ["🐈".repeat(999), "ß".repeat(999)]) {
+      const definition = `[${label}]: /details`;
+      const source = `${definition}\n\n[${label}] [${label}][] [details][${label}]`;
+      const [def, paragraph] = parseMarkdown(source, { dialect }).children;
+      expect(def.kind).toBe("definition");
+      expect(def.marks.map(({ range }) => source.slice(range.from, range.to)).join("")).toBe(label);
+      if (paragraph.kind !== "paragraph") throw new Error("reference paragraph missing");
+      expect(paragraph.children.filter(({ kind }) => kind === "link")).toMatchObject([
+        { destination: "/details" },
+        { destination: "/details" },
+        { destination: "/details" },
+      ]);
+    }
+    for (const label of ["🐈".repeat(1000), "a".repeat(998) + "\\]"]) {
+      const source = `[${label}]: /details\n\n[${label}]`;
+      const doc = parseMarkdown(source, { dialect });
+      expect(doc.children.map(({ kind }) => kind)).toEqual(["paragraph", "paragraph"]);
+    }
+  }
+});
+
+it("maps dedented and CRLF code to its original offsets", () => {
+  const source = "> \x60\x60\x60ts\r\n> const x = '🐈'\r\n> \x60\x60\x60";
+  const quote = parseMarkdown(source, { dialect: "gfm" }).children[0];
+  expect(quote.kind).toBe("blockQuote");
+  if (quote.kind !== "blockQuote") throw new Error("quote missing");
+  const block = quote.children[0] as CodeBlock;
+  expect(block.value).toBe("const x = '🐈'\n");
+  expect(
+    originalRanges(block.sourceMap, 0, block.value.length)
+      .map((r) => source.slice(r.from, r.to))
+      .join(""),
+  ).toBe("const x = '🐈'\r\n");
+  expect(block.marks.map((x) => source.slice(x.range.from, x.range.to))).toEqual([
+    "\x60\x60\x60",
+    "ts",
+    "\x60\x60\x60",
+  ]);
+});
+it("preserves source positions beyond EOF normalization", () => {
+  const code = parseMarkdown("\x60\x60\x60js\nx", { dialect: "gfm" }).children[0] as CodeBlock;
+  expect(code.value).toBe("x\n");
+  expect(originalRanges(code.sourceMap, 0, 2)).toEqual([{ from: 6, to: 7 }]);
+});
+it("bounds excessive nesting and node counts", () => {
+  for (const source of ["> ".repeat(30) + "hi", "text\n\n".repeat(30)])
+    expect(() =>
+      parseMarkdown(source, { dialect: "gfm", limits: { maxNodes: 20, maxDepth: 4 } }),
+    ).toThrow(MarkdownLimitError);
+});
+
+it("counts actual nodes including the document and merged text", () => {
+  const text = "word ".repeat(52_000).trimEnd();
+  const options = { dialect: "gfm", limits: { maxNodes: 3, maxDepth: 2 } } as const;
+  expect(parseMarkdown(text, options).children).toMatchObject([
+    { kind: "paragraph", children: [{ kind: "text", value: text }] },
+  ]);
+  expect(() => parseMarkdown(text, { ...options, limits: { maxNodes: 2, maxDepth: 2 } })).toThrow(
+    MarkdownLimitError,
+  );
+});
+
+it("keeps hanging indents inside an ongoing paragraph in quotes and list items", () => {
+  const options = { dialect: "commonmark" } as const;
+  expect(renderSpecHtml(parseMarkdown("> first\n>     second\nlast", options))).toBe(
+    "<blockquote>\n<p>first\nsecond\nlast</p>\n</blockquote>\n",
+  );
+  expect(renderSpecHtml(parseMarkdown("- first\n      second\nlast", options))).toBe(
+    "<ul>\n<li>first\nsecond\nlast</li>\n</ul>\n",
+  );
+});
+
+it("uses the remaining backticks after an escape as a code span opener", () => {
+  const source = "\\\x60\x60cmd\x60";
+  const tree = parseMarkdown(source, { dialect: "commonmark" });
+  expect(renderSpecHtml(tree)).toBe("<p>\x60<code>cmd</code></p>\n");
+  expect(tree.children).toMatchObject([
+    {
+      kind: "paragraph",
+      children: [
+        { kind: "text", range: { from: 0, to: 2 } },
+        { kind: "codeSpan", range: { from: 2, to: 7 } },
+      ],
+    },
+  ]);
+});
+
+it("keeps GFM autolinks inside literal brackets and avoids nesting within links", () => {
+  const options = { dialect: "gfm" } as const;
+  expect(
+    renderSpecHtml(
+      parseMarkdown("The [ character is documented at https://docs.example.org", options),
+    ),
+  ).toBe(
+    '<p>The [ character is documented at <a href="https://docs.example.org">https://docs.example.org</a></p>\n',
+  );
+  expect(renderSpecHtml(parseMarkdown("[visit https://docs.example.org](/docs)", options))).toBe(
+    '<p><a href="/docs">visit https://docs.example.org</a></p>\n',
+  );
+  expect(
+    renderSpecHtml(parseMarkdown("[https://docs.example.org/**bold** label](/docs)", options)),
+  ).toBe('<p><a href="/docs">https://docs.example.org/<strong>bold</strong> label</a></p>\n');
+});
+
+it("ends block quotes and list items before unprefixed fenced code continuation", () => {
+  for (const source of ["> ~~~js\n> const x = 1\noutside", "- ~~~js\n  const x = 1\noutside"]) {
+    const doc = parseMarkdown(source, { dialect: "gfm" });
+    expect(doc.children.map((node) => node.kind)).toEqual([
+      source[0] === ">" ? "blockQuote" : "list",
+      "paragraph",
+    ]);
+  }
+});
+
+it("keeps an equals-only opening line as a lazily continued paragraph", () => {
+  for (const dialect of ["commonmark", "gfm"] as const) {
+    const source = "> \t===\r\n🌱 beyond";
+    const doc = parseMarkdown(source, { dialect });
+    const [quote] = doc.children;
+    if (quote.kind !== "blockQuote" || quote.children[0]?.kind !== "paragraph")
+      throw new Error("quoted paragraph missing");
+    expect(renderSpecHtml(doc)).toBe("<blockquote>\n<p>===\n🌱 beyond</p>\n</blockquote>\n");
+    expect(quote.marks.map(({ range }) => source.slice(range.from, range.to))).toEqual([">"]);
+    expect(
+      quote.children[0].children.map(({ range }) => source.slice(range.from, range.to)),
+    ).toEqual(["===", "\r\n", "🌱 beyond"]);
+    expect(renderSpecHtml(parseMarkdown("- =\noutside\n", { dialect }))).toBe(
+      "<ul>\n<li>=\noutside</li>\n</ul>\n",
+    );
+    expect(renderSpecHtml(parseMarkdown("> real\r\n> \t===\r\noutside", { dialect }))).toBe(
+      "<blockquote>\n<h1>real</h1>\n</blockquote>\n<p>outside</p>\n",
+    );
+  }
+});
+
+it("normalizes GFM's additional ASCII whitespace without changing CommonMark labels or ranges", () => {
+  const source =
+    "[\vStraße\fCloud]: /gfm-first\r\n[STRASSE Cloud]: /commonmark\r\n\r\n" +
+    "[案内][strasse cloud]\r\n\r\n[Straße\vCloud][]";
+  const [first, second, full, collapsed] = parseMarkdown(source, { dialect: "gfm" }).children;
+  expect(first).toMatchObject({ kind: "definition", label: "strasse cloud" });
+  expect(first.marks.map(({ range }) => source.slice(range.from, range.to))).toEqual([
+    "\vStraße\fCloud",
+  ]);
+  expect(second).toMatchObject({ kind: "definition", label: "strasse cloud" });
+  expect(full).toMatchObject({ children: [{ kind: "link", destination: "/gfm-first" }] });
+  expect(collapsed).toMatchObject({ children: [{ kind: "link", destination: "/gfm-first" }] });
+  const commonmark = parseMarkdown(source, { dialect: "commonmark" }).children;
+  expect(commonmark[0]).toMatchObject({ kind: "definition", label: "\vstrasse\fcloud" });
+  expect(commonmark[2]).toMatchObject({ children: [{ kind: "link", destination: "/commonmark" }] });
+  expect(commonmark[3]).toMatchObject({ children: [{ kind: "text", value: "[Straße\vCloud][]" }] });
+});
+
+it("preserves the source range of a task marker with a GFM whitespace character", () => {
+  const source = "> \t- [\t]\f🌱 later\r\n";
+  const [quote] = parseMarkdown(source, { dialect: "gfm" }).children;
+  if (quote.kind !== "blockQuote" || quote.children[0]?.kind !== "list")
+    throw new Error("quoted task list missing");
+  const [item] = quote.children[0].children;
+  expect(item.task).toBe("unchecked");
+  expect(item.marks.map(({ range }) => source.slice(range.from, range.to))).toEqual(["-", "[\t]"]);
+  expect(item.children[0]).toMatchObject({ children: [{ value: "🌱 later" }] });
+});
+
+it("ends a GFM table at a lone structural pipe without consuming the next paragraph", () => {
+  const header = "| A | B |\r\n| --- | --- |\r\n";
+  const rows = "| |\r\n\\|\r\n";
+  const source = header + rows + "  |  \r\nNotes.";
+  const doc = parseMarkdown(source, { dialect: "gfm" });
+  const [table, paragraph] = doc.children;
+  if (table.kind !== "table" || paragraph?.kind !== "paragraph")
+    throw new Error("expected a table followed by a paragraph");
+  expect(table.rows).toHaveLength(2);
+  expect(table.rows[0].map((cell) => cell.children)).toEqual([[], []]);
+  expect(table.rows[1][0].children).toMatchObject([{ kind: "text", value: "|" }]);
+  expect(table.range.to).toBe(header.length + rows.length);
+  expect(paragraph.children.map(({ range }) => source.slice(range.from, range.to))).toEqual([
+    "|",
+    "  \r\n",
+    "Notes.",
+  ]);
+  expect(renderSpecHtml(parseMarkdown(header + "|\r\nNext", { dialect: "gfm" }))).toBe(
+    "<table>\n<thead>\n<tr>\n<th>A</th>\n<th>B</th>\n</tr>\n</thead>\n</table>\n<p>|\nNext</p>\n",
+  );
+});
+
+it("only closes tracked code at the owning quote depth before resuming laziness", () => {
+  for (const dialect of ["commonmark", "gfm"] as const) {
+    const source =
+      "> > ~~~js\r\n> > const x = 1;\r\n> > > ~~~\r\n> > ~~~\r\n> > First\r\nSecond\r\n";
+    const doc = parseMarkdown(source, { dialect });
+    expect(renderSpecHtml(doc)).toBe(
+      '<blockquote>\n<blockquote>\n<pre><code class="language-js">const x = 1;\n&gt; ~~~\n' +
+        "</code></pre>\n<p>First\nSecond</p>\n</blockquote>\n</blockquote>\n",
+    );
+    const [outer] = doc.children;
+    if (outer.kind !== "blockQuote" || outer.children[0]?.kind !== "blockQuote")
+      throw new Error("expected two quote levels");
+    const [code, paragraph] = outer.children[0].children;
+    expect(code.marks.map(({ range }) => source.slice(range.from, range.to))).toEqual([
+      "~~~",
+      "js",
+      "~~~",
+    ]);
+    expect(paragraph.range.to).toBe(source.length);
+    expect(
+      renderSpecHtml(parseMarkdown("> > ~~~\n> > Inside\n> Outside\nLater\n", { dialect })),
+    ).toBe(
+      "<blockquote>\n<blockquote>\n<pre><code>Inside\n</code></pre>\n</blockquote>\n" +
+        "<p>Outside\nLater</p>\n</blockquote>\n",
+    );
+    expect(
+      renderSpecHtml(parseMarkdown("> > ~~~\n> > Inside\n> ~~~\n> Code\nOutside\n", { dialect })),
+    ).toBe(
+      "<blockquote>\n<blockquote>\n<pre><code>Inside\n</code></pre>\n</blockquote>\n" +
+        "<pre><code>Code\n</code></pre>\n</blockquote>\n<p>Outside</p>\n",
+    );
+    expect(
+      renderSpecHtml(parseMarkdown("> - ~~~\n>   Code\n>   ~~~\n>   First\nSecond\n", { dialect })),
+    ).toBe(
+      "<blockquote>\n<ul>\n<li>\n<pre><code>Code\n</code></pre>\nFirst\nSecond</li>\n</ul>\n</blockquote>\n",
+    );
+  }
+});

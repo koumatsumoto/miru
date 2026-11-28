@@ -29,3 +29,4 @@ await run(vp, ["build"]);
 await run(vp, ["pack"]);
 await run(path.join(root, "scripts", "assets.mjs"));
 await run(path.join(root, "scripts", "licenses.mjs"));
+await run(path.join(root, "scripts", "build-manifest.mjs"));

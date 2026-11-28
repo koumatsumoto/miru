@@ -3,6 +3,7 @@ import type { Entry, FileAction, State, TreeFilters } from "../shared/viewer-api
 import { openBrowserTab } from "./tab-session";
 import { element, notify } from "./dom";
 import { createTree, type NavigateArgs } from "./tree";
+import { availableModes, externalKind } from "./file-modes";
 import { createFilePane } from "./file-pane";
 import { createTabView, diffStage, type Mode } from "./tab-view";
 import { bindTreeFilterControls } from "./tree-filter-controls";
@@ -37,9 +38,18 @@ folderClickInterval.onchange = () => {
 const stage = element<HTMLSelectElement>("stage");
 stage.value = tab.current()?.stage ?? "unstaged";
 const refreshButton = element<HTMLButtonElement>("refresh");
+const workspaceControls = [
+  "explorer",
+  "explorer-resize",
+  "diff-options",
+  "content",
+  "settings-panel",
+];
+let selecting = false;
 
 function updateFileControls() {
   filePane.updateControls(selected, tab.current()?.mode, busy);
+  setExternalBusy();
 }
 function show(keepContent = false) {
   const view = tab.current();
@@ -85,20 +95,21 @@ async function apply(state: State, keepMode = false) {
   const { sameFolder, keepContent } = tab.apply(state, keepMode);
   currentState = state;
   selected = state.selected;
+  selecting = false;
   updateFileControls();
   filters.reset(sameFolder);
   notify("");
   // A Git/list error must not prevent an already selected file from being opened.
   await Promise.all([renderTree(), show(keepContent)]);
 }
-function setBusy(value: boolean) {
+function setBusy(value: boolean, selectingFile = false) {
   busy = value;
+  selecting = selectingFile;
   if (value) tree.cancelExpansion();
   document.body.setAttribute("aria-busy", String(value));
-  element<HTMLButtonElement>("external").disabled = value;
   refreshButton.disabled = value;
   headerSearch.setBusy(value);
-  document.querySelector("main")!.inert = value;
+  for (const id of workspaceControls) element(id).inert = value;
   updateFileControls();
   filters.update(tab.current()?.filters);
 }
@@ -125,7 +136,7 @@ async function changeFilter(key: keyof TreeFilters, input: HTMLInputElement) {
 async function navigate(...[op, id]: NavigateArgs) {
   if (busy) return;
   setSettings(false);
-  setBusy(true);
+  setBusy(true, true);
   headerSearch.clear();
   notify("");
   let applied = false;
@@ -232,7 +243,7 @@ element("parent").onclick = () => {
 async function reloadWorkspace() {
   if (busy) return;
   const trigger = document.activeElement;
-  setBusy(true);
+  setBusy(true, true);
   headerSearch.clear();
   try {
     const state = currentState
@@ -255,7 +266,9 @@ refreshButton.onclick = () => void reloadWorkspace();
 for (const button of document.querySelectorAll<HTMLButtonElement>("[data-mode]"))
   button.onclick = () => {
     if (busy || !selected || !currentState) return;
-    tab.update({ mode: button.dataset.mode as Mode });
+    const mode = button.dataset.mode as Mode;
+    if (!availableModes(selected).includes(mode)) return;
+    tab.update({ mode });
     updateFileControls();
     void show();
   };
@@ -264,16 +277,41 @@ stage.onchange = () => {
   tab.update({ stage: diffStage(stage.value) });
   void show();
 };
-element("external").onclick = async () => {
-  if (!selected || busy) return;
-  setBusy(true);
+const openingExternals = new Set<string>();
+const externalButton = element<HTMLButtonElement>("external");
+function externalSelection() {
+  const entry = selected;
+  const context = tab.current()?.context;
+  const expectedKind = externalKind(entry);
+  if (entry && context && expectedKind)
+    return {
+      entry,
+      context,
+      expectedKind,
+      key: JSON.stringify([context.root, entry.id, expectedKind]),
+    };
+}
+function setExternalBusy() {
+  const selection = externalSelection();
+  externalButton.disabled = selecting || (!!selection && openingExternals.has(selection.key));
+}
+externalButton.onclick = async () => {
+  const selection = externalSelection();
+  if (!selection || selecting || openingExternals.has(selection.key)) return;
+  const { entry, context, expectedKind, key } = selection;
+  const isCurrent = () => !selecting && selected === entry && externalSelection()?.key === key;
+  openingExternals.add(key);
+  setExternalBusy();
   try {
-    await api("external", { id: selected.id }, tab.current()?.context);
-    notify("外部ブラウザで開きました。ファイル内のスクリプトが実行される場合があります。");
+    await api("external", { id: entry.id, expectedKind }, context);
+    if (isCurrent()) notify("既定のアプリに開くよう依頼しました。");
   } catch (error) {
-    notify((error as Error).message);
+    if (isCurrent()) notify((error as Error).message);
   } finally {
-    setBusy(false);
+    openingExternals.delete(key);
+    setExternalBusy();
+    if (isCurrent() && document.activeElement === document.body && !externalButton.disabled)
+      externalButton.focus();
   }
 };
 const headerSearch = bindHeaderSearch({
@@ -290,7 +328,7 @@ element("tree").addEventListener("tree-error", (event) =>
   notify(((event as CustomEvent).detail as Error).message),
 );
 async function initialize() {
-  setBusy(true);
+  setBusy(true, true);
   try {
     const [state] = await Promise.all([initialState(), loadTheme()]);
     await apply(state, true);

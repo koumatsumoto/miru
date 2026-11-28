@@ -1,0 +1,132 @@
+import { caseFold, unescape } from "./characters.ts";
+
+const angleDestination = /<((?:\\[<>\\]|[^<>\n\\]|\\(?![<>\\]))*)>/y;
+const blankLine = /\n[ \t]*\n/y;
+
+export interface Destination {
+  destination: string;
+  title: string | null;
+  end: number;
+}
+export function labelKey(value: string, gfm: boolean) {
+  // GFM 0.29 uses ASCII whitespace; CommonMark 0.31.2 names only spaces, tabs and line endings.
+  const whitespace = gfm ? /[ \t\r\n\v\f]+/gu : /[ \t\r\n]+/gu;
+  return caseFold(value).replace(whitespace, " ").replace(/^ | $/gu, "");
+}
+
+export function labelAt(text: string, at: number) {
+  if (text[at] !== "[") return;
+  for (let i = at + 1, count = 0; i < text.length && count <= 999; count++) {
+    if (text[i] === "\\" && /[[\]\\]/u.test(text[i + 1] ?? "")) {
+      i += 2;
+      count++;
+      continue;
+    }
+    if (text[i] === "[") return;
+    if (text[i] === "]") return { value: text.slice(at + 1, i), end: i + 1 };
+    i += text.codePointAt(i)! > 0xffff ? 2 : 1;
+  }
+}
+export function destinationAt(text: string, at: number, empty: boolean) {
+  if (text[at] === "<") {
+    angleDestination.lastIndex = at;
+    const match = angleDestination.exec(text);
+    if (match) return { value: unescape(match[1]), end: at + match[0].length };
+    return;
+  }
+  let depth = 0;
+  let i = at;
+  for (; i < text.length; i++) {
+    const char = text[i];
+    if (char.charCodeAt(0) <= 32 || char.charCodeAt(0) === 127) break;
+    if (char === "\\" && /[()\\]/u.test(text[i + 1] ?? "")) {
+      i++;
+      continue;
+    }
+    if (char === "(") depth++;
+    if (char === ")" && depth-- === 0) break;
+  }
+  if (depth > 0 || (i === at && !empty)) return;
+  return { value: unescape(text.slice(at, i)), end: i };
+}
+function space(text: string, at: number) {
+  while (/[ \t\n]/u.test(text[at] ?? "")) at++;
+  return at;
+}
+function titleAt(text: string, at: number) {
+  const open = text[at];
+  if (open !== '"' && open !== "'" && open !== "(") return;
+  const close = open === "(" ? ")" : open;
+  for (let i = at + 1; i < text.length; i++) {
+    const char = text[i];
+    if (char === "\\" && [open, close, "\\"].includes(text[i + 1])) {
+      i++;
+      continue;
+    }
+    if (char === close) return { value: unescape(text.slice(at + 1, i)), end: i + 1 };
+    if (char === "(" && open === "(") return;
+    if (char === "\n") {
+      blankLine.lastIndex = i;
+      if (blankLine.test(text)) return;
+    }
+  }
+}
+export function inlineDestination(text: string, at: number): Destination | undefined {
+  if (text[at] !== "(") return;
+  if (space(text, at + 1) < text.length && text[space(text, at + 1)] === ")")
+    return { destination: "", title: null, end: space(text, at + 1) + 1 };
+  const destination = destinationAt(text, space(text, at + 1), true);
+  if (!destination) return;
+  let end = space(text, destination.end);
+  let title: string | null = null;
+  if (end > destination.end) {
+    const found = titleAt(text, end);
+    if (found) {
+      title = found.value;
+      end = space(text, found.end);
+    }
+  }
+  if (text[end] === ")") return { destination: destination.value, title, end: end + 1 };
+}
+export function definitionAt(text: string, from: number, gfm: boolean) {
+  let start = from;
+  while (text[start] === " " || text[start] === "\t") start++;
+  const label = labelAt(text, start);
+  if (!label || text[label.end] !== ":") return;
+  const key = labelKey(label.value, gfm);
+  if (!key) return;
+  const at = space(text, label.end + 1);
+  if (text.slice(label.end + 1, at).split("\n").length > 2) return;
+  const target = destinationAt(text, at, false);
+  if (!target) return;
+  const labelFrom = start + 1;
+  const labelTo = label.end - 1;
+  function endOfLine(index: number) {
+    while (text[index] === " " || text[index] === "\t") index++;
+    return text[index] === "\n" ? index + 1 : index === text.length ? index : undefined;
+  }
+  const targetEnd = endOfLine(target.end);
+  const firstTitle = space(text, target.end);
+  if (firstTitle > target.end && text.slice(target.end, firstTitle).split("\n").length <= 2) {
+    const title = titleAt(text, firstTitle);
+    const end = title && endOfLine(title.end);
+    if (end !== undefined)
+      return {
+        label: key,
+        labelFrom,
+        labelTo,
+        destination: target.value,
+        title: title!.value,
+        end,
+      };
+  }
+  if (targetEnd !== undefined)
+    return {
+      label: key,
+      labelFrom,
+      labelTo,
+      destination: target.value,
+      title: null,
+      end: targetEnd,
+    };
+}

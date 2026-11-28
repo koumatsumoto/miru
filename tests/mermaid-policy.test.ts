@@ -24,6 +24,18 @@ it("accepts diagram text while rejecting author configuration and bounded-input 
     expect(mermaidInputError(source)).not.toBeNull();
 });
 
+it("counts LF, CRLF and standalone CR as line endings", () => {
+  for (const separator of ["\n", "\r\n", "\r"]) {
+    const lines = Array<string>(mermaidLimits.sourceLines).fill("A --> B");
+    const source = lines.join(separator);
+    expect(mermaidInputError(source)).toBeNull();
+    expect(mermaidInputError(source + separator)).toContain("200行");
+    expect(
+      mermaidInputError(["---", "title: Demo", "---", "flowchart LR"].join(separator)),
+    ).toContain("frontmatter");
+  }
+});
+
 it("keeps both theme configurations strict and free from author-controlled renderer options", () => {
   for (const theme of ["light", "dark"] as const) {
     const config = mermaidConfiguration(theme);

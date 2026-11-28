@@ -1,4 +1,4 @@
-import type { Content, Entry, HeaderSearch } from "../shared/viewer-api.js";
+import type { Content, Entry, ExternalKind, HeaderSearch } from "../shared/viewer-api.js";
 import { lstat, opendir, open, realpath } from "node:fs/promises";
 import path from "node:path";
 import { constants } from "node:fs";
@@ -24,6 +24,10 @@ export const mediaType = (target: string): string =>
     ".md": "text/markdown",
     ".markdown": "text/markdown",
   })[path.extname(target).toLowerCase()] ?? "text/plain";
+export function externalKind(target: string): ExternalKind | null {
+  const mime = mediaType(target);
+  return mime === "application/pdf" ? "pdf" : mime === "text/html" ? "html" : null;
+}
 export async function readRegular(
   target: string,
   limit = MAX_BYTES,
@@ -63,20 +67,20 @@ export async function readRegular(
   }
 }
 export async function readContent(target: string, root?: string): Promise<Content> {
-  const bytes = await readRegular(target, MAX_BYTES, root);
   const mime = mediaType(target);
-  const binary =
-    (bytes.includes(0) || !isUtf8(bytes)) &&
-    !mime.startsWith("image/") &&
-    mime !== "application/pdf";
+  if (mime === "application/pdf") {
+    const [info, actual] = await Promise.all([lstat(target), realpath(target)]);
+    if (!info.isFile() || path.relative(target, actual) !== "" || (root && !inside(root, actual)))
+      throw new UserError("通常のファイルを選んでください。");
+    return { mime, binary: true, text: "", data: "" };
+  }
+  const bytes = await readRegular(target, MAX_BYTES, root);
+  const binary = (bytes.includes(0) || !isUtf8(bytes)) && !mime.startsWith("image/");
   return {
     mime,
     binary,
-    text:
-      binary || mime.startsWith("image/") || mime === "application/pdf"
-        ? ""
-        : bytes.toString("utf8"),
-    data: mime.startsWith("image/") || mime === "application/pdf" ? bytes.toString("base64") : "",
+    text: binary || mime.startsWith("image/") ? "" : bytes.toString("utf8"),
+    data: mime.startsWith("image/") ? bytes.toString("base64") : "",
   };
 }
 export async function listDirectory(
@@ -86,7 +90,14 @@ export async function listDirectory(
 ): Promise<Entry[]> {
   const entries = new Map<
     string,
-    { name: string; directory: boolean; deleted: boolean; symlink: boolean; changed: boolean }
+    {
+      name: string;
+      directory: boolean;
+      deleted: boolean;
+      symlink: boolean;
+      changed: boolean;
+      externalKind: ExternalKind | null;
+    }
   >();
   const key = (name: string) => (process.platform === "win32" ? name.toLowerCase() : name);
   try {
@@ -96,6 +107,7 @@ export async function listDirectory(
         directory: entry.isDirectory(),
         deleted: false,
         symlink: entry.isSymbolicLink(),
+        externalKind: entry.isFile() ? externalKind(entry.name) : null,
         changed: false,
       };
       entries.set(key(entry.name), item);
@@ -105,6 +117,7 @@ export async function listDirectory(
           if (inside(workspace.root, actual)) {
             const info = await lstat(actual);
             item.directory = info.isDirectory();
+            item.externalKind = info.isFile() ? externalKind(actual) : null;
           }
         } catch {
           /* Broken links remain visible but cannot be followed. */
@@ -131,6 +144,7 @@ export async function listDirectory(
         directory: rest.length > 0,
         deleted: true,
         symlink: false,
+        externalKind: null,
         changed: true,
       });
   }

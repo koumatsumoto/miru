@@ -17,7 +17,10 @@ try {
 export default defineConfig({
   root: "src/web",
   define: { __MIRU_VERSION__: JSON.stringify(`v${version}${revision ? ` · ${revision}` : ""}`) },
-  worker: { format: "es" },
+  worker: {
+    format: "es",
+    rolldownOptions: { output: { entryFileNames: "assets/reading-worker-[hash].js" } },
+  },
   build: { outDir: path.join(outDir, "web"), emptyOutDir: true, assetsInlineLimit: 0 },
   pack: {
     entry: ["src/cli.ts"],
@@ -29,7 +32,11 @@ export default defineConfig({
     dts: false,
     sourcemap: false,
   },
-  test: { root: ".", include: ["tests/**/*.test.ts"], testTimeout: 15000 },
+  test: {
+    root: ".",
+    include: ["tests/**/*.test.ts", "packages/*/test/**/*.test.ts"],
+    testTimeout: 15000,
+  },
   lint: { ignorePatterns: ["dist/**", "node_modules/**"] },
   fmt: { ignorePatterns: ["dist/**", "node_modules/**", "package-lock.json"] },
 });

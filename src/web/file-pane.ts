@@ -1,10 +1,11 @@
 import type { State } from "../shared/viewer-api";
 import type { ViewerClient } from "./api";
+import { availableModes, displayMode, externalKind } from "./file-modes";
 import { renderDiff } from "./diff";
 import { element } from "./dom";
 import { createLoadingSkeleton, skeletonDelay } from "./loading-skeleton";
-import { disposePreview, renderPreview } from "./preview";
-import { renderCode } from "./syntax";
+import { disposePreview, renderPreview } from "./preview/document";
+import { renderCode } from "./reading/token-dom";
 import type { Mode, TabView } from "./tab-view";
 import { currentTheme } from "./theme";
 
@@ -19,18 +20,20 @@ export function createFilePane(api: ViewerClient) {
   }
   function updateControls(entry: State["selected"], mode: Mode | undefined, busy: boolean) {
     element("file-bar").hidden = !entry;
+    element("external").hidden = !externalKind(entry);
+    mode = displayMode(entry, mode);
     for (const button of document.querySelectorAll<HTMLButtonElement>("[data-mode]")) {
       button.classList.toggle("active", button.dataset.mode === mode);
       button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
-      button.disabled = busy || !entry;
+      button.disabled = busy || !availableModes(entry).includes(button.dataset.mode as Mode);
     }
     element("diff-options").hidden = mode !== "diff" || !entry;
   }
   async function show(entry: State["selected"], view: TabView, keepContent = false) {
     const current = ++generation;
-    const { context, mode, stage } = view;
+    const { context, stage } = view;
+    const mode = displayMode(entry, view.mode);
     disposePreview();
-    element("external").hidden = true;
     if (!entry) {
       element("file-name").textContent = "";
       content.replaceChildren();
@@ -38,6 +41,11 @@ export function createFilePane(api: ViewerClient) {
       return;
     }
     element("file-name").textContent = entry.name;
+    if (!mode) {
+      content.replaceChildren();
+      content.removeAttribute("aria-busy");
+      return;
+    }
     if (!keepContent) content.replaceChildren();
     content.setAttribute("aria-busy", "true");
     const loadingTimer = setTimeout(() => {
@@ -65,14 +73,12 @@ export function createFilePane(api: ViewerClient) {
       } else {
         const file = await api("read", { id: entry.id }, context);
         if (current !== generation) return;
-        element("external").hidden = file.mime !== "text/html";
-        if (mode === "code") {
+        if (mode === "code" || file.mime === "text/html") {
           const source =
             file.binary || file.data ? "この画像・バイナリのソースは表示できません。" : file.text;
           view = await renderCode(
             source,
-            file.binary || file.data ? "" : entry.name,
-            currentTheme(),
+            file.binary || file.data || file.mime === "text/html" ? "" : entry.name,
           );
         } else
           view = await renderPreview(file, currentTheme(), entry.name, (reference) =>
