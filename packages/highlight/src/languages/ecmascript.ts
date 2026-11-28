@@ -44,7 +44,8 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
   }
   function quoted(at: number, quote: string) {
     let i = at + 1;
-    while (i < source.length && !lineTerminator.test(source[i])) {
+    // LS and PS can occur literally in a quoted string, unlike bare CR and LF.
+    while (i < source.length && source[i] !== "\r" && source[i] !== "\n") {
       if (source[i++] === "\\")
         i = Math.min(source.length, i + (source.startsWith("\r\n", i) ? 2 : 1));
       else if (source[i - 1] === quote) break;

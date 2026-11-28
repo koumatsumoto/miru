@@ -31,6 +31,37 @@ it("distinguishes a regexp after a statement block from division after an object
     "regexp",
   );
 });
+
+it("preserves literal Unicode separators inside quoted ECMAScript strings", () => {
+  for (const language of ["js", "ts", "jsx", "tsx"]) {
+    for (const separator of ["\u2028", "\u2029"]) {
+      for (const quote of ["'", '"']) {
+        const literal = quote + "🐈" + separator + "春" + quote;
+        const source = "const caption = " + literal + "; const following = 42;\r\nconst tail = 7;";
+        const result = tokenize(registry, registry.forFence(language), source, {
+          maxTokens: 200,
+          maxEmbeddedDepth: 1,
+        });
+        if (result.status !== "ok") throw new Error(result.reason);
+        const start = source.indexOf(literal);
+        expect(result.tokens.filter(({ kind }) => kind === "string")).toEqual([
+          { from: start, to: start + literal.length, kind: "string" },
+        ]);
+        const after = source.indexOf("42");
+        expect(result.tokens).toContainEqual({ from: after, to: after + 2, kind: "number" });
+      }
+    }
+  }
+  expect(colored('const value = "a\\\r\nb"; 42;', "js")).toMatchObject({
+    '"a\\\r\nb"': "string",
+    "42": "number",
+  });
+  expect(colored("// a\u2028const after = 42;", "js")).toMatchObject({
+    "// a": "comment",
+    "42": "number",
+  });
+});
+
 it("recognizes TSX generics, JSX tags, and nested expressions", () => {
   expect(
     colored("const render = <T,>(value: T) => <Tag count={42}><b>{value}</b></Tag>", "tsx"),
