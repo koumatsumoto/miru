@@ -147,3 +147,27 @@ it("keeps unterminated heredocs opaque, respects the shared limit, and preserves
   expect(scan("cat " + "<<'D' ".repeat(36) + "\n" + body).status).toBe("ok");
   expect(scan('printf "%s" "$(' + "(".repeat(128) + "🐈").status).toBe("ok");
 });
+
+it("keeps command position after a bare negation or an opening group, not in arguments", () => {
+  const source = [
+    "if ! { if ready; then ACT=ok run; fi; }; then",
+    "  printf %s ! { } !ready {not,a,group} \\! '{'",
+    "fi",
+  ].join("\r\n");
+  const marks = ranges(source);
+  expect(marks.filter(([kind]) => kind === "keyword").map(([, text]) => text)).toEqual([
+    "if",
+    "!",
+    "{",
+    "if",
+    "then",
+    "fi",
+    "}",
+    "then",
+    "fi",
+  ]);
+  expect(marks.filter(([kind]) => kind === "property")).toEqual([["property", "ACT"]]);
+  expect(
+    ranges("!ready; !(ignored); {literal}; \\!; '{}'").some(([kind]) => kind === "keyword"),
+  ).toBe(false);
+});

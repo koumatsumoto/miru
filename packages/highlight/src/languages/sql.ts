@@ -2,14 +2,14 @@ import type { Language } from "../index.ts";
 
 const keywords = new Set(
   (
-    "ADD AFTER ALL ALTER ALWAYS ANALYZE AND AS ASC ATTACH AUTOINCREMENT BEFORE BEGIN BETWEEN BY CASE CAST CHECK COLLATE COLUMN CONSTRAINT " +
-    "COMMIT CONFLICT CREATE CROSS CURRENT CURRENT_DATE CURRENT_TIME CURRENT_TIMESTAMP DATABASE DEFAULT " +
-    "DELETE DESC DETACH DISTINCT DO DROP EACH ELSE END ESCAPE EXCEPT EXISTS EXPLAIN FAIL FILTER FIRST FOLLOWING " +
-    "FOR FOREIGN FROM FULL GENERATED GLOB GROUP HAVING IF IGNORE IN INDEX INDEXED INNER INSERT INSTEAD KEY " +
-    "INTERSECT INTO IS JOIN LAST LEFT LIKE LIMIT MATERIALIZED NATURAL NO NOT NOTHING NULLS OFFSET ON OR " +
-    "ORDER OUTER OVER PARTITION PLAN PRAGMA PRECEDING PRIMARY QUERY RAISE RANGE RECURSIVE REFERENCES " +
+    "ABORT ACTION ADD AFTER ALL ALTER ALWAYS ANALYZE AND AS ASC ATTACH AUTOINCREMENT BEFORE BEGIN BETWEEN BY CASCADE CASE CAST CHECK COLLATE COLUMN CONSTRAINT " +
+    "COMMIT CONFLICT CREATE CROSS CURRENT CURRENT_DATE CURRENT_TIME CURRENT_TIMESTAMP DATABASE DEFAULT DEFERRABLE DEFERRED " +
+    "DELETE DESC DETACH DISTINCT DO DROP EACH ELSE END ESCAPE EXCEPT EXCLUDE EXCLUSIVE EXISTS EXPLAIN FAIL FILTER FIRST FOLLOWING " +
+    "FOR FOREIGN FROM FULL GENERATED GLOB GROUP GROUPS HAVING IF IGNORE IMMEDIATE IN INDEX INDEXED INITIALLY INNER INSERT INSTEAD KEY " +
+    "INTERSECT INTO IS ISNULL JOIN LAST LEFT LIKE LIMIT MATCH MATERIALIZED NATURAL NO NOT NOTHING NOTNULL NULLS OF OFFSET ON OR " +
+    "ORDER OTHERS OUTER OVER PARTITION PLAN PRAGMA PRECEDING PRIMARY QUERY RAISE RANGE RECURSIVE REFERENCES " +
     "REGEXP REINDEX RELEASE RENAME REPLACE RESTRICT RETURNING RIGHT ROLLBACK ROW ROWS SAVEPOINT SELECT " +
-    "SET STRICT TABLE TEMP TEMPORARY THEN TO TRANSACTION TRIGGER UNBOUNDED UNION UNIQUE UPDATE USING " +
+    "SET STRICT TABLE TEMP TEMPORARY THEN TIES TO TRANSACTION TRIGGER UNBOUNDED UNION UNIQUE UPDATE USING " +
     "VACUUM VALUES VIEW VIRTUAL WHEN WHERE WINDOW WITH WITHOUT"
   ).split(" "),
 );
@@ -17,6 +17,7 @@ const literals = new Set(["TRUE", "FALSE", "NULL"]);
 const operators = new Set(["->", "||", "==", "!=", "<=", ">=", "<>", "<<", ">>", "::"]);
 const identifier = /[A-Za-z_\u0080-\uffff][A-Za-z0-9_$\u0080-\uffff]*/y;
 const identifierTail = /[A-Za-z0-9_$\u0080-\uffff]+/y;
+const dollarName = /(?:::)*[A-Za-z0-9_$\u0080-\uffff](?:[A-Za-z0-9_$\u0080-\uffff]|::)*/y;
 const parameterIndex = /[0-9]+/y;
 const number =
   /(?:0[xX][0-9A-Fa-f](?:_?[0-9A-Fa-f])*|(?:[0-9](?:_?[0-9])*(?:\.(?:[0-9](?:_?[0-9])*)?)?|\.[0-9](?:_?[0-9])*)(?:[eE][+-]?[0-9](?:_?[0-9])*)?)/y;
@@ -67,9 +68,17 @@ export const sql: Language = {
         if (parameterIndex.test(source)) at = parameterIndex.lastIndex;
         emit(start, at, "property");
       } else if (c === ":" || c === "@" || c === "$") {
-        identifierTail.lastIndex = at;
-        if (identifierTail.test(source)) {
-          at = identifierTail.lastIndex;
+        const name = c === "$" ? dollarName : identifierTail;
+        name.lastIndex = at;
+        if (name.test(source)) {
+          at = name.lastIndex;
+          // SQLite dollar parameters may use Tcl namespace segments and one opaque index.
+          if (c === "$" && source[at] === "(") {
+            at++;
+            while (at < source.length && !") \t\n\r\v\f\0".includes(source[at])) at++;
+            if (source[at] !== ")") continue;
+            at++;
+          }
           emit(start, at, "property");
         }
       } else if ((c >= "0" && c <= "9") || (c === "." && next >= "0" && next <= "9")) {

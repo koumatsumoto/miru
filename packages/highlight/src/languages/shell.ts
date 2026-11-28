@@ -260,6 +260,17 @@ export const shell: Language = {
         if (at > start) emit(start, at, "property");
         else at++;
         wordStart = commandStart = false;
+      } else if (
+        wordStart &&
+        commandStart &&
+        "!{}".includes(c) &&
+        isBoundary(next) &&
+        !(c === "!" && next === "(")
+      ) {
+        // These reserved words are ordinary text inside an argument or a larger word.
+        emit(start, ++at, "keyword");
+        wordStart = false;
+        commandStart = c !== "}";
       } else if (wordStart && c === "(" && next === "(") {
         // Arithmetic uses << as a shift, not a here-document.
         at = groupEnd(source, at + 1, ")");
