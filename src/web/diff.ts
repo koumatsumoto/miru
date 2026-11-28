@@ -1,5 +1,11 @@
-import { diffLines } from "diff";
-export function renderDiff(before: string, after: string): HTMLElement {
+import { countDiffLines, maxDiffLines } from "./line-diff";
+import { compareLines } from "./reading/worker-client";
+
+export async function renderDiff(
+  before: string,
+  after: string,
+  compare = compareLines,
+): Promise<HTMLElement> {
   const wrapper = document.createElement("div");
   wrapper.className = "diff-grid";
   const left = document.createElement("div"),
@@ -29,22 +35,24 @@ export function renderDiff(before: string, after: string): HTMLElement {
     line.append(gutter, code);
     pane.append(line);
   }
-  if (before.split("\n").length + after.split("\n").length > 30000) {
+  if (countDiffLines(before) + countDiffLines(after) > maxDiffLines) {
     const message = document.createElement("p");
     message.className = "message";
     message.textContent =
       "行数が多すぎます（前後の合計3万行まで）。専用の差分ツールを使ってください。";
     return message;
   }
-  const parts = diffLines(before, after, { timeout: 1000, maxEditLength: 10000 });
-  if (!parts) {
+  const comparison = await compare(before, after);
+  if (comparison.status !== "ok") {
     const message = document.createElement("p");
     message.className = "message";
     message.textContent =
-      "この差分は複雑すぎるため表示できません。専用の差分ツールを使ってください。";
+      comparison.status === "limit"
+        ? "この差分は複雑すぎるため表示できません。専用の差分ツールを使ってください。"
+        : "差分を計算できませんでした。ファイルを開き直してください。";
     return message;
   }
-  for (const part of parts) {
+  for (const part of comparison.parts) {
     const lines = part.value.split(/\r?\n/u);
     if (lines.at(-1) === "") lines.pop();
     if (!lines.length) continue;

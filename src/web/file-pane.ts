@@ -60,7 +60,7 @@ export function createFilePane(api: ViewerClient) {
           message(result.message);
           return;
         }
-        view = renderDiff(result.before, result.after);
+        view = await renderDiff(result.before, result.after);
         if (result.notice) {
           const wrapper = document.createElement("div");
           wrapper.className = "diff-notice";

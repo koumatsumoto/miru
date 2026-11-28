@@ -132,7 +132,7 @@ async function stateDirectory(root: string, create: boolean): Promise<string> {
   return builds;
 }
 
-type Build = { entry: string; format: 1 | 2 };
+type Build = { entry: string; format: 1 | 2 | 3 };
 
 async function validateBuild(directory: string): Promise<Build> {
   await requiredDirectory(directory);
@@ -144,11 +144,7 @@ async function validateBuild(directory: string): Promise<Build> {
   const licenses = "THIRD_PARTY_LICENSES.txt";
   const mermaid = "web/assets/mermaid.tiny.js";
   await Promise.all([requiredDirectory(web), requiredDirectory(assets)]);
-  await Promise.all([
-    ordinaryFile(cli),
-    ordinaryFile(path.join(directory, licenses)),
-    ordinaryFile(path.join(directory, mermaid)),
-  ]);
+  await Promise.all([ordinaryFile(cli), ordinaryFile(path.join(directory, licenses))]);
   const html = await readSmallFile(path.join(directory, index), 512 * 1024);
   if (html.split("__EV_SESSION__").length !== 2)
     throw new Error("The staged viewer is missing its session marker.");
@@ -168,11 +164,11 @@ async function validateBuild(directory: string): Promise<Build> {
   if (metadata !== undefined) {
     const { format, entries, webAssets } = JSON.parse(metadata);
     if (
-      format !== 2 ||
+      (format !== 2 && format !== 3) ||
       entries?.cli !== CLI_NAME ||
       entries.index !== index ||
       entries.licenses !== licenses ||
-      entries.mermaid !== mermaid ||
+      (format === 2 ? entries.mermaid !== mermaid : Object.hasOwn(entries, "mermaid")) ||
       typeof entries.worker !== "string" ||
       !/^web\/assets\/reading-worker-[\w-]+\.js$/u.test(entries.worker) ||
       !Array.isArray(webAssets) ||
@@ -182,8 +178,11 @@ async function validateBuild(directory: string): Promise<Build> {
       throw new Error("The staged viewer has an invalid build manifest.");
     }
     const listed = new Set<string>(webAssets);
+    if (format === 3 && listed.has(mermaid))
+      throw new Error("The staged viewer contains the obsolete Mermaid Tiny bundle.");
+    const legacy = format === 2 ? [mermaid] : [];
     if (
-      ![mermaid, entries.worker, ...referenced].every((file) => listed.has(file)) ||
+      ![...legacy, entries.worker, ...referenced].every((file) => listed.has(file)) ||
       !referenced.some((file) => file.endsWith(".js"))
     )
       throw new Error("The staged viewer is missing required manifest entries.");
@@ -200,8 +199,9 @@ async function validateBuild(directory: string): Promise<Build> {
       }
     }
     if (listed.size) throw new Error("The staged viewer is missing a listed asset.");
-    return { entry: cli, format: 2 };
+    return { entry: cli, format };
   }
+  await ordinaryFile(path.join(directory, mermaid));
   await requiredDirectory(pdf);
   await Promise.all(referenced.map((file) => ordinaryFile(path.join(directory, file))));
   const worker = (await readdir(assets, { withFileTypes: true })).find(
@@ -249,13 +249,13 @@ export async function preferredEntry(originalEntry: string, localUpdate = false)
   if (!root) return originalEntry;
   try {
     const active = await activeBuild(await stateDirectory(root, false));
-    if (
-      localUpdate &&
-      active?.format === 1 &&
-      path.dirname(originalEntry) === path.join(root, "dist") &&
-      (await validateBuild(path.join(root, "dist"))).format === 2
-    )
-      return originalEntry;
+    const stableDirectory = path.join(root, "dist");
+    // On the one-time migration command, an older active CLI cannot validate a
+    // newer artifact. Only a rebuilt, valid stable launcher takes priority.
+    if (localUpdate && active && path.dirname(originalEntry) === stableDirectory) {
+      const stable = await validateBuild(stableDirectory).catch(() => undefined);
+      if (stable && stable.format > active.format) return originalEntry;
+    }
     return active?.entry ?? originalEntry;
   } catch {
     return originalEntry;
@@ -413,8 +413,9 @@ export async function updateLocalBuild(
         );
       }
       if (
-        build.format === 2 &&
-        (await validateBuild(path.join(root!, "dist")).catch(() => undefined))?.format !== 2
+        build.format > 1 &&
+        ((await validateBuild(path.join(root!, "dist")).catch(() => undefined))?.format ?? 1) <
+          build.format
       )
         throw new Error(
           "Rebuild the linked launcher before activating this version. In your clean main checkout, run git pull --ff-only origin main, npm ci, npm run build, then node ./dist/cli.mjs update --local.",

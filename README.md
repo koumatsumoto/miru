@@ -1,7 +1,19 @@
 # MIRU
 
-A read-only local file and Git viewer. Run `miru` instead of opening an editor just
-to inspect a folder. Viewed files stay on the machine, and no telemetry is used.
+A **zero-runtime-dependency, local file and Git viewer** for desktop browsers.
+Run `miru` instead of opening an editor just to inspect a folder.
+
+- **Zero external requests while viewing.** MIRU's pages contact only its local
+  loopback server. No CDN, telemetry, external images, or online service.
+  Viewed files stay on your machine.
+- **Zero runtime npm dependencies.** Markdown, syntax highlighting, line
+  diffs, and basic diagrams use MIRU's own code and standard Node/browser APIs.
+  Fewer third-party code paths reduce supply-chain exposure and avoid loading
+  unnecessary bundles.
+- **You choose when to go online.** The explicit `miru update` command fetches
+  GitHub and installs locked build dependencies. An external app that you
+  choose to open is outside MIRU's network policy. Node and Git are still
+  needed for the corresponding local operations.
 
 ## Quick start: browser viewer
 
@@ -65,10 +77,13 @@ tree with its installed dependencies, without fetching or installing anything.
 Run `npm ci` yourself when changing that local checkout's build dependencies.
 The prebuilt npm tarball has no source checkout and cannot self-update.
 
-**One-time migration from a launcher that shipped PDF.js:** in the clean linked
-official checkout on `main`, rebuild the launcher and explicitly update the
-local build. The same link and browser tabs can then use the new generation.
-Subsequent updates use `miru update`.
+**One-time migration from a launcher that shipped PDF.js or Mermaid Tiny:**
+in the clean linked official checkout on `main`, rebuild the launcher and
+explicitly update the local build. The old launcher cannot validate the new
+asset format. The same link and browser tabs can use the new generation after
+this change. Subsequent updates use `miru update`. For a packed installation,
+install the new tarball. For native Windows foreground use, restart the viewer
+from the rebuilt checkout instead of running a resident update.
 
 ```sh
 git pull --ff-only origin main
@@ -109,19 +124,12 @@ do not navigate there expecting MIRU.
   a manual choice saved in `~/.miru/settings.json`. Document, code and diff colors change together.
   GFM tables, task lists (static checkmarks), strikethrough and fenced code are
   supported. Document links stay disabled to preserve the local safety boundary.
-- Mermaid fences are rendered using bundled Mermaid Tiny into static PNG images.
-  An opaque-origin temporary renderer receives only the diagram text and fixed
-  theme settings, not the API session. Its CSP blocks network connections, external
-  images/fonts and nested frames; only its nonce-authorized bundled code can run.
-  Generated SVG is rasterized inside that isolated renderer and never parsed or
-  attached by the main UI. The final document preview remains script-free.
-  Expand **Mermaidソース** to read the original diagram text. Renderer errors leave
-  the source visible. Author initialization directives/frontmatter are not accepted.
-  Limits: 8 diagrams per document, 12,000 characters / 200 lines per diagram,
-  150 edges, at most 4 million output pixels and a 5-second responsiveness timeout.
-  The timeout is not a guarantee of CPU preemption. Navigation/theme changes cancel
-  pending renderers. Tiny omits mindmap, architecture and KaTeX; interactive links,
-  HTML labels and external icon/resource loading are not supported.
+- A `mermaid` fence can render a basic flowchart or sequence diagram as a static
+  PNG using MIRU's built-in Canvas renderer. It does not run Mermaid. No
+  renderer frame, network request, external fonts, or generated SVG is needed.
+  **Mermaidソース** reveals the exact fence content. If a diagram is unsupported
+  or too large, MIRU keeps the source visible with an explanation.
+  The supported syntax and limits are listed below.
 - The header search finds files and folders under the current top by name or partial
   relative path, using at least two characters. Use Down Arrow to reach the results
   and Escape to clear the search. Search waits briefly after input, skips `.git`,
@@ -184,8 +192,9 @@ changes remain explicit; a symlink escaping the top is not followed as a resourc
 A trusted UI can explicitly choose to browse a different accessible directory.
 
 The API requires the exact Host/port, same Origin, and a random session header.
-There is no CORS access, and the main UI rejects framing. HTML/Markdown previews
-use a script-free opaque-origin sandbox and a restrictive CSP. Local preview
+There is no CORS access, and the main UI rejects framing. Markdown previews
+use a script-free opaque-origin sandbox and a restrictive CSP. HTML is displayed
+as source. Local preview
 assets are validated and embedded as data, without the API session value. Git is
 spawned without a shell; external diff/textconv are never invoked, fsmonitor is
 disabled, and optional locks are disabled. Lazy fetching and all Git remote protocols
@@ -259,6 +268,44 @@ untracked/deleted/rename, Japanese/space names, a partial repository subtree, an
 Git-free folders. Verify Markdown local raster images, blocked remote resources,
 and explicit HTML and PDF opens with the OS file associations on each platform.
 
+## Offline diagrams
+
+Examples for the two supported forms:
+
+````markdown
+```mermaid
+flowchart LR
+  A[開始] --> B{確認}
+  B -->|はい| C(完了)
+```
+
+```mermaid
+sequenceDiagram
+  participant Web as 画面
+  participant Git as Git
+  Web->>Git: 差分を取得
+  Git-->>Web: 結果
+```
+````
+
+- Flowchart: `flowchart` or `graph`, followed by `LR`, `RL`, `TD`, `TB`, or
+  `BT`. Use plain identifiers, square/rounded/decision nodes, ordinary arrows
+  or lines, and simple edge labels. Chains and branches can reuse identifiers.
+- Sequence: explicit `participant` or `actor` (optional `as` display name),
+  implicit participants, and solid `->>` or dashed `-->>` messages. Use plain
+  text labels and normally one message per line. Semicolons can separate
+  statements; quote a label or message to keep a literal semicolon. Display
+  names can contain Japanese text. IDs use ASCII letters, digits, underscores,
+  dots, or hyphens; start with a letter, digit, or underscore.
+- Other Mermaid diagram types, subgraphs, custom styles, loops/notes, links,
+  HTML behavior, frontmatter, and initialization directives are not supported.
+  Use the source or a local raster image for such diagrams.
+- Limits: 8 diagrams per document, 12,000 characters, 200 lines and 150 edges
+  or messages per diagram. The PNG is capped at 4 million pixels, 4,096
+  pixels per side, and a 2 MiB PNG data URL. There are at most 200 nodes or
+  participants. The preview yields between diagrams and checks a five-second
+  budget between them, not during a synchronous Canvas operation.
+
 ## Layout and distribution
 
 `packages/markdown` parses CommonMark and GFM, `packages/highlight`
@@ -269,7 +316,8 @@ single root lockfile. Miru's browser code owns workers, rendering, and theme;
 the server owns filesystem and Git access and OS opening.
 
 The tarball contains `dist/cli.mjs`, a versioned asset manifest, the web
-viewer and reading worker, Mermaid Tiny, and third-party licenses.
-There are **no runtime npm dependencies** and no CDN use.
+viewer and reading worker, and the notices for retained data assets.
+Diff and diagram rendering are first-party. There are **no runtime npm
+dependencies** and no CDN use; build and test tools remain development dependencies.
 The viewer does not edit files in place or expose them for remote access. The
 local resident service is supported; automatic filename guessing is not. Requirements: [issue #1](https://github.com/koumatsumoto/miru/issues/1), [viewer workflow #3](https://github.com/koumatsumoto/miru/issues/3).

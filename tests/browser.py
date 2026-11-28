@@ -16,10 +16,178 @@ import time
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright, expect
 
-from browser_fixtures import build_workspace
+from browser_fixtures import (
+    build_workspace, FLOW_DIAGRAM, FLOW_ALTERNATE, SEQUENCE_DIAGRAM,
+    UNSUPPORTED_DIAGRAM, MALFORMED_DIAGRAM, LIMIT_DIAGRAM, DIFF_WORKTREE,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 (ROOT / ".cache").mkdir(exist_ok=True)
+
+
+def check_mermaid_previews(page, choose, settings_action, url, requested_paths):
+    def read_png(figure):
+        image = figure.locator("img")
+        expect(image).to_have_attribute("src", re.compile("^data:image/png;base64,iVBORw0KGgo"))
+        assert image.evaluate("""async image => {
+          await image.decode();
+          if (image.naturalWidth < 32 || image.naturalHeight < 32) return false;
+          const sample = image.ownerDocument.createElement('canvas');
+          sample.width = sample.height = 64;
+          const context = sample.getContext('2d', {willReadFrequently: true});
+          context.drawImage(image, 0, 0, 64, 64);
+          const pixels = context.getImageData(0, 0, 64, 64).data;
+          const colors = new Set();
+          for (let i = 0; i < pixels.length; i += 4) {
+            if (pixels[i + 3]) colors.add(pixels.slice(i, i + 3).join(','));
+            if (colors.size > 1) return true;
+          }
+          return false;
+        }"""), "A diagram must contain visible pixels, not just a blank PNG"
+        return image.get_attribute("src")
+
+    choose("cr-diagrams.md")
+    cr_diagrams = page.frame_locator("iframe.document-preview")
+    expect(cr_diagrams.locator(".mermaid-figure")).to_have_count(1)
+    expect(cr_diagrams.locator(".mermaid-error")).to_contain_text("200行")
+    assert cr_diagrams.locator(".mermaid-figure pre").text_content() == "flowchart LR\r  A --> B\r"
+    read_png(cr_diagrams.locator(".mermaid-figure"))
+
+    choose("diagrams.md")
+    diagrams = page.frame_locator("iframe.document-preview")
+    figures = diagrams.locator(".mermaid-figure")
+    expect(figures).to_have_count(3)
+    errors = diagrams.locator(".mermaid-error")
+    expect(errors).to_have_count(3)
+    for index in (0, 1):
+        expect(errors.nth(index)).to_contain_text(re.compile("対応|構文"))
+    expect(errors.last).to_contain_text("大きすぎます")
+    originals = diagrams.locator("pre").all_text_contents()
+    assert UNSUPPORTED_DIAGRAM in originals and MALFORMED_DIAGRAM in originals
+    expect(diagrams.get_by_role("heading", name="図の後に読むメモ")).to_be_visible()
+    expect(diagrams.locator("script, svg, canvas, iframe")).to_have_count(0)
+
+    for index, source in enumerate((FLOW_DIAGRAM, SEQUENCE_DIAGRAM, FLOW_ALTERNATE)):
+        assert figures.nth(index).locator("pre").text_content() == source
+    summary = figures.first.get_by_text("Mermaidソース", exact=True)
+    expect(figures.first.locator("details[open]")).to_have_count(0)
+    summary.press("Enter")
+    expect(figures.first.locator("details[open] pre")).to_be_visible()
+    summary.press("Space")
+    expect(figures.first.locator("details[open]")).to_have_count(0)
+    light = [read_png(figure) for figure in figures.all()]
+    assert light[0] != light[2], "Changing just one Japanese node label must change the drawing"
+    page.screenshot(path=str(ROOT / ".cache" / "miru-mermaid-light.png"))
+    settings_action("#theme")
+    expect(diagrams.locator("html")).to_have_attribute("data-theme", "dark")
+    expect(figures).to_have_count(3)
+    dark = [read_png(figure) for figure in figures.all()]
+    assert all(before != after for before, after in zip(light, dark))
+    page.screenshot(path=str(ROOT / ".cache" / "miru-mermaid-dark.png"))
+    settings_action("#theme")
+    expect(diagrams.locator("html")).to_have_attribute("data-theme", "light")
+    expect(figures).to_have_count(3)
+    assert [read_png(figure) for figure in figures.all()] == light
+
+    choose("diagram-limit.md")
+    limit = page.frame_locator("iframe.document-preview")
+    expect(limit.locator(".mermaid-figure")).to_have_count(8)
+    expect(limit.locator(".mermaid-error")).to_contain_text("8個まで")
+    assert limit.locator("pre").last.text_content() == LIMIT_DIAGRAM
+
+    # Keep a real local raster request pending after Markdown parsing, not the
+    # implementation's renderer. The old result cannot replace a new selection.
+    held_images = []
+    def delay_image(route):
+        body = route.request.post_data_json or {}
+        if body.get("op") == "resource" and body.get("reference") == "pixel.png":
+            held_images.append(route)
+        else:
+            route.continue_()
+    page.route(url + "/api", delay_image)
+    try:
+        choose("one-diagram.md")
+        expect(page.locator("#content .loading-skeleton")).to_be_visible()
+        assert len(held_images) == 1
+        choose("test.txt")
+        expect(page.locator("#content")).to_contain_text("unstaged")
+        with page.expect_request_finished(
+            lambda request: request.url == url + "/api"
+            and (request.post_data_json or {}).get("op") == "resource",
+        ):
+            held_images.pop().continue_()
+        page.evaluate("async () => { await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); }")
+        expect(page.locator("#file-name")).to_have_text("test.txt")
+        expect(page.locator("#content")).to_contain_text("unstaged")
+        expect(page.locator("#content iframe")).to_have_count(0)
+    finally:
+        page.unroute(url + "/api", delay_image)
+    choose("one-diagram.md")
+    recovered = page.frame_locator("iframe.document-preview")
+    read_png(recovered.locator(".mermaid-figure"))
+    expect(recovered.get_by_alt_text("確認用の画像")).to_have_attribute(
+        "src", re.compile("^data:image/png;base64,"),
+    )
+
+    # The same changed Markdown remains a source diff in both Git comparisons.
+    choose("diagram-diff.md")
+    changed = page.frame_locator("iframe.document-preview")
+    expect(changed.locator(".mermaid-figure")).to_have_count(1)
+    assert changed.locator(".mermaid-figure pre").text_content() == DIFF_WORKTREE
+    page.locator("[data-mode=diff]").click()
+    page.locator("#stage").select_option("staged")
+    sides = page.locator(".diff-side")
+    expect(sides.first.locator(".removed")).to_contain_text("未着手")
+    expect(sides.last.locator(".added")).to_contain_text("確認中")
+    page.locator("#stage").select_option("unstaged")
+    expect(sides.first.locator(".removed")).to_contain_text("確認中")
+    expect(sides.last.locator(".added")).to_contain_text("確認済")
+    expect(page.locator("iframe")).to_have_count(0)
+    assert "/renderer/mermaid" not in requested_paths
+
+
+def check_pending_diff(page, choose):
+    # Hold only this diff's dispatch. Selection cancels an active request
+    # without waiting for the Worker's normal deadline or mocking the clock.
+    choose("test.txt")
+    expect(page.locator("#content")).to_contain_text("unstaged")
+    page.evaluate("""() => {
+      const {postMessage, terminate} = Worker.prototype;
+      const held = window.heldDiffProbe = {worker: null, terminated: false, pendingAtSwitch: false};
+      Worker.prototype.postMessage = function(message, ...args) {
+        if (message?.op === 'diff' && !held.worker) {
+          held.worker = this;
+          document.documentElement.dataset.heldDiff = 'pending';
+          return;
+        }
+        return postMessage.call(this, message, ...args);
+      };
+      Worker.prototype.terminate = function() {
+        if (this === held.worker) held.terminated = true;
+        return terminate.call(this);
+      };
+      const checkSwitch = event => {
+        if (event.target.closest('.tree-entry')?.querySelector('.tree-label')?.textContent === 'sample.tsx')
+          held.pendingAtSwitch = !!held.worker && !held.terminated;
+      };
+      document.addEventListener('click', checkSwitch, true);
+      held.restore = () => {
+        document.removeEventListener('click', checkSwitch, true);
+        delete document.documentElement.dataset.heldDiff;
+        Object.assign(Worker.prototype, {postMessage, terminate});
+      };
+    }""")
+    try:
+        page.locator("[data-mode=diff]").click()
+        expect(page.locator("html")).to_have_attribute("data-held-diff", "pending")
+        choose("sample.tsx")
+        expect(page.locator("#content pre.syntax-highlighted")).to_contain_text("const identity")
+        assert page.evaluate("window.heldDiffProbe.pendingAtSwitch && window.heldDiffProbe.terminated")
+        expect(page.locator("#content .diff-grid")).to_have_count(0)
+    finally:
+        page.evaluate("window.heldDiffProbe.restore(); delete window.heldDiffProbe")
+
+
 requests = []
 class Receiver(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
@@ -598,50 +766,8 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             choose("decorated-depth.md")
             expect(page.locator("#content .message")).to_contain_text("原文を表示")
             expect(page.locator("#content pre")).to_contain_text("const x = 1;")
-            choose("cr-diagrams.md")
-            cr_diagrams = page.frame_locator("iframe.document-preview")
-            expect(cr_diagrams.locator(".mermaid-figure")).to_have_count(1)
-            expect(cr_diagrams.locator(".mermaid-error")).to_contain_text("200行")
-            assert cr_diagrams.locator(".mermaid-figure pre").text_content() == "flowchart LR\r  A --> B\r"
-            choose("diagrams.md")
-            diagrams = page.frame_locator("iframe.document-preview")
-            expect(diagrams.locator(".mermaid-figure")).to_have_count(2, timeout=15000)
-            expect(diagrams.locator(".mermaid-error")).to_have_count(3)
-            expect(diagrams.locator(".mermaid-error")).to_contain_text(["描画できません", "初期化指示", "大きすぎます"])
-            expect(diagrams.locator(".mermaid-figure img").first).to_have_attribute("src", re.compile("^data:image/png;base64,iVBORw0KGgo"))
-            assert diagrams.locator(".mermaid-figure img").first.evaluate("image => image.complete && image.naturalWidth > 0")
-            expect(diagrams.locator("script, svg, iframe")).to_have_count(0)
-            expect(page.locator("iframe[data-mermaid-renderer]")).to_have_count(0)
-            light_diagram = diagrams.locator(".mermaid-figure img").first.get_attribute("src")
-            page.screenshot(path=str(ROOT / ".cache" / "miru-mermaid-light.png"))
-            settings_action("#theme")
-            expect(diagrams.locator(".mermaid-figure")).to_have_count(2, timeout=15000)
-            assert diagrams.locator(".mermaid-figure img").first.get_attribute("src") != light_diagram
-            page.screenshot(path=str(ROOT / ".cache" / "miru-mermaid-dark.png"))
-            settings_action("#theme")
-            expect(diagrams.locator(".mermaid-figure")).to_have_count(2, timeout=15000)
-            choose("hostile-diagram.md")
-            hostile_diagram = page.frame_locator("iframe.document-preview")
-            expect(hostile_diagram.locator(".mermaid-figure, .mermaid-error")).to_have_count(1, timeout=8000)
-            expect(hostile_diagram.locator("script, svg, iframe, [onerror], a[href]")).to_have_count(0)
-            for image in hostile_diagram.locator("img").all():
-                expect(image).to_have_attribute("src", re.compile("^data:image/png;base64,"))
-            assert page.evaluate("window.pwned") is None
-            choose("diagram-limit.md")
-            expect(page.frame_locator("iframe.document-preview").locator(".mermaid-error")).to_have_count(9)
-            expect(page.frame_locator("iframe.document-preview").locator(".mermaid-error").last).to_contain_text("8個まで")
-            # Synthetic nonresponsive renderer verifies timeout and cancellation,
-            # not successful DOM rendering or CSP enforcement by itself.
-            page.route(url + "/renderer/mermaid", lambda route: route.fulfill(status=200, content_type="text/html", body="<!doctype html><p>No renderer response</p>"))
-            choose("one-diagram.md")
-            expect(page.frame_locator("iframe.document-preview").locator(".mermaid-error")).to_contain_text("時間内", timeout=8000)
-            expect(page.locator("iframe[data-mermaid-renderer]")).to_have_count(0)
-            choose("one-diagram.md")
-            expect(page.locator("iframe[data-mermaid-renderer]")).to_have_count(1)
-            choose("test.txt")
-            expect(page.locator("#content")).to_contain_text("unstaged")
-            expect(page.locator("iframe[data-mermaid-renderer]")).to_have_count(0)
-            page.unroute(url + "/renderer/mermaid")
+            check_mermaid_previews(page, choose, settings_action, url, requested_paths)
+            check_pending_diff(page, choose)
             choose("pixel.png")
             expect(page.locator(".image-preview img")).to_be_visible()
             pdf_ops = []

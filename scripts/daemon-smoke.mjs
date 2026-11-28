@@ -231,8 +231,37 @@ if (process.env.MIRU_SMOKE_BUILD === "bad") {
     );
 
     // Keep the active origin even if the terminal did not export the override
-    // that was present on the first invocation.
-    await command(["update", "--local"], { MIRU_SMOKE_BUILD: "success", MIRU_PORT: undefined });
+    // that was present on the first invocation. Install a valid old layout
+    // with a sentinel CLI to prove the migration command does not delegate.
+    const builds = path.join(checkout, ".cache/miru-builds");
+    const marker = path.join(builds, "active.json");
+    const legacyName = "build-v2fixture";
+    const legacyBuild = path.join(builds, legacyName);
+    const legacyPointer = JSON.stringify({ build: legacyName });
+    await cp(dist, legacyBuild, { recursive: true });
+    const layout = JSON.parse(await readFile(path.join(dist, "build-manifest.json"), "utf8"));
+    assert.equal(layout.format, 3);
+    const oldMermaid = "web/assets/mermaid.tiny.js";
+    await writeFile(path.join(legacyBuild, oldMermaid), "format 2 asset fixture");
+    await writeFile(path.join(legacyBuild, "cli.mjs"), "process.exit(73);\n");
+    await writeFile(
+      path.join(legacyBuild, "build-manifest.json"),
+      JSON.stringify({
+        format: 2,
+        entries: { ...layout.entries, mermaid: oldMermaid },
+        webAssets: [...layout.webAssets, oldMermaid].sort(),
+      }),
+    );
+    await writeFile(marker, legacyPointer, { flag: "wx", mode: 0o600 });
+    try {
+      await assert.rejects(command(["--help"]), { code: 73 });
+      await command(["update", "--local"], { MIRU_SMOKE_BUILD: "success", MIRU_PORT: undefined });
+      assert.notEqual(await readFile(marker, "utf8"), legacyPointer);
+    } finally {
+      // If the migration failed, allow the outer cleanup to stop the live
+      // daemon instead of leaving its stop command behind the sentinel.
+      if ((await readFile(marker, "utf8").catch(() => "")) === legacyPointer) await rm(marker);
+    }
     assert.equal(await readFile(env.MIRU_SMOKE_INVOKED, "utf8"), "success");
     const updated = await resident("status");
     assert.notEqual(updated.pid, readyA.pid);
@@ -268,7 +297,6 @@ if (process.env.MIRU_SMOKE_BUILD === "bad") {
     );
 
     // A marker that cannot be replaced must not release the original listener.
-    const marker = path.join(checkout, ".cache/miru-builds/active.json");
     await rename(marker, marker + ".saved");
     await mkdir(marker);
     try {
