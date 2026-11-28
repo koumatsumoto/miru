@@ -17,7 +17,8 @@ export function jsonLanguage(comments: boolean): Language {
         if (c === '"') {
           while (i < source.length && !/[\r\n]/u.test(source[i])) {
             if (source[i++] === '"') break;
-            if (source[i - 1] === "\\") i = Math.min(source.length, i + 1);
+            // JSON has no backslash-newline continuation, even while editing.
+            if (source[i - 1] === "\\" && i < source.length && !/[\r\n]/u.test(source[i])) i++;
           }
           emit(start, i, parent?.object && parent.key ? "property" : "string");
         } else if (c === "{" || c === "[") {

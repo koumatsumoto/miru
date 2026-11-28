@@ -129,6 +129,30 @@ it("distinguishes JSON keys, values and JSONC comments", () => {
   });
   expect(colored('{"key":/* comment */2}', "json")).not.toHaveProperty("/* comment */");
 });
+
+it("recovers JSON keys after an invalid backslash at a physical line break", () => {
+  for (const language of ["json", "jsonc"]) {
+    for (const newline of ["\n", "\r", "\r\n"]) {
+      const source = '{"caption":"unfinished\\' + newline + ', "next":42,"tail":true}';
+      expect(colored(source, language)).toMatchObject({
+        '"caption"': "property",
+        '"unfinished\\': "string",
+        '"next"': "property",
+        "42": "number",
+        '"tail"': "property",
+        true: "literal",
+      });
+    }
+    const cooked = '{"path":"a\\\\b","caption":"a\\nb\\"c","next":42}';
+    expect(colored(cooked, language)).toMatchObject({
+      '"path"': "property",
+      '"a\\\\b"': "string",
+      '"a\\nb\\"c"': "string",
+      "42": "number",
+    });
+  }
+});
+
 it("requires valid original ranges, including gaps in the budget", () => {
   const sample: Language = {
     id: "toy",
