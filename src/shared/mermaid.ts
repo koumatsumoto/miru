@@ -22,12 +22,12 @@ export function mermaidInputError(source: string): string | null {
   if (!source.trim()) return "Mermaidの内容が空です。";
   if (
     source.length > mermaidLimits.sourceCharacters ||
-    source.split("\n").length > mermaidLimits.sourceLines
+    source.split(/\r\n|[\r\n]/u).length > mermaidLimits.sourceLines
   )
     return "Mermaidが大きすぎます（12,000文字・200行まで）。";
   // Author-controlled initialization/frontmatter can weaken renderer settings.
   // Reject it rather than trying to merge selected keys from an untrusted config.
-  if (/%%\s*\{/u.test(source) || /^---(?:\r?\n|$)/u.test(source.trimStart()))
+  if (/%%\s*\{/u.test(source) || /^---(?:[\r\n]|$)/u.test(source.trimStart()))
     return "Mermaidの初期化指示・frontmatterは安全のため使用できません。";
   return null;
 }

@@ -1,12 +1,45 @@
 import { expect, it, vi } from "vite-plus/test";
 import {
   editFile,
+  launchDetached,
   openBrowser,
   openDefaultFile,
   openDirectory,
   revealFile,
 } from "../src/server/browser";
 const decode = (args: string[]) => Buffer.from(args.at(-1)!, "base64").toString("utf16le");
+it("uses the detached Linux desktop launcher for the exact local file", async () => {
+  const run = vi.fn(async () => "");
+  const launch = vi.fn(async () => {});
+  const filename = "/tmp/日本語 report's #%.pdf";
+  await openDefaultFile(filename, { platform: "linux", release: "generic", run, launch });
+  expect(launch).toHaveBeenCalledExactlyOnceWith("xdg-open", [filename]);
+  expect(run).not.toHaveBeenCalled();
+});
+
+it("leaves long-running desktop handlers alive and reports immediate failures", async () => {
+  const { mkdtemp, readFile, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = await mkdtemp(join(tmpdir(), "miru-opener-"));
+  const marker = join(dir, "handler-finished");
+  try {
+    await expect(launchDetached(process.execPath, ["-e", "process.exit(4)"])).rejects.toThrow(
+      "unsuccessfully",
+    );
+    await launchDetached(process.execPath, [
+      "-e",
+      "setTimeout(() => require('node:fs').writeFileSync(process.argv[1], 'done'), 1600)",
+      marker,
+    ]);
+    await expect(readFile(marker, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+    await expect
+      .poll(() => readFile(marker, "utf8").catch(() => ""), { timeout: 3000 })
+      .toBe("done");
+  } finally {
+    await rm(dir, { force: true, recursive: true });
+  }
+});
 it("passes a native Windows path as data to the default association", async () => {
   const run = vi.fn(async (_command: string, _args: string[], _input?: string) => "");
   const file = "C:\\Users\\共有\\report's #1%.pdf";

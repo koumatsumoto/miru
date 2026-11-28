@@ -100,6 +100,30 @@ it("handles unborn HEAD, binary and Git-free folders", async () => {
   dirs.push(other);
   expect(await detectRepository(other)).toBeNull();
 });
+it("uses metadata for PDF renames and only reports changes in the selected stage", async () => {
+  const root = await repo();
+  const pdf = "%PDF-1.4\n% ASCII-only PDF fixture\n%%EOF\n";
+  await writeFile(path.join(root, "original.pdf"), pdf);
+  git(root, "add", "original.pdf");
+  git(root, "commit", "-qm", "PDF");
+  git(root, "mv", "original.pdf", "renamed.txt");
+  await writeFile(path.join(root, "untracked.pdf"), pdf);
+  const changes = await getStatus(root, root);
+  const diff = (file: string, stage: "staged" | "unstaged") =>
+    readDiff(root, path.join(root, file), stage, changes, root);
+  expect(await diff("renamed.txt", "staged")).toMatchObject({
+    binary: true,
+    before: "",
+    after: "",
+  });
+  expect(await diff("renamed.txt", "unstaged")).toEqual({ binary: false, before: "", after: "" });
+  expect(await diff("untracked.pdf", "unstaged")).toMatchObject({
+    binary: true,
+    before: "",
+    after: "",
+  });
+  expect(await diff("untracked.pdf", "staged")).toEqual({ binary: false, before: "", after: "" });
+});
 it("honors Git's nested, negated, repository and global exclusions without hiding tracked descendants", async () => {
   const root = await repo();
   const nested = path.join(root, "日本 語");

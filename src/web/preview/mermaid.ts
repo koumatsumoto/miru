@@ -41,7 +41,10 @@ export function renderMermaid(source: string, theme: Theme): Promise<string> {
       if (event.source !== frame.contentWindow || event.data?.channel !== nonce) return;
       if (event.data.type === "ready" && !started) {
         started = true;
-        frame.contentWindow?.postMessage({ channel: nonce, type: "render", source, theme }, "*");
+        frame.contentWindow?.postMessage(
+          { channel: nonce, type: "render", source: source.replace(/\r\n?/gu, "\n"), theme },
+          "*",
+        );
       } else if (event.data.type === "rendered" && started) {
         if (!isMermaidImage(event.data.png)) finish(new Error("Mermaidの画像出力が不正です。"));
         else finish(undefined, event.data.png);

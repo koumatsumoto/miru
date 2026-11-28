@@ -54,8 +54,8 @@ def build_workspace(home: Path, external: str) -> BrowserFixture:
         "sample.json": '{"value": true, "text": "<script>not markup</script>"}',
         "sample.js": 'export const message = "hello";',
         "sample.ts": "type Key = string;",
-        "sample.tsx": "const component = <div>Hello</div>;",
-        "sample.jsx": "const component = <div>Hello</div>;",
+        "sample.tsx": "const component = <Select<Option> value={item} />;\nexport const next = 42;",
+        "sample.jsx": "export default <Button disabled={true} />;",
         "sample.jsonc": '{"value": /* comment */ true,}',
         "sample.md": "# Header **strong**",
     }
@@ -85,10 +85,16 @@ def build_workspace(home: Path, external: str) -> BrowserFixture:
 
 <span>Readable as source</span>
 
-```js
-const kitty = "🐈"
-```
+>\t~~~js
+>\tconst kitty = "🐈";
+>\t~~~
 """.replace("\n","\r\n").rstrip("\r\n"), newline="")
+    # The uncolored preview has 128 levels. Coloring the code adds level 129.
+    (folder / "decorated-depth.md").write_text("<details open>\n" * 126 + "\n~~~js\nconst x = 1;\n~~~\n")
+    (folder / "cr-diagrams.md").write_bytes(
+        b"~~~mermaid\rflowchart LR\r  A --> B\r~~~\r\r"
+        + b"~~~mermaid\rflowchart LR\r" + b"  %% padding\r" * 200 + b"~~~\r"
+    )
     (folder / "hostile.html").write_text(f'''
         <meta http-equiv="refresh" content="0; url={external}/refresh">
         <base href="{external}/base/"><h1>Hostile fixture</h1>

@@ -6,7 +6,7 @@ import { cancelReading, highlightBlocks, parseDocument } from "../reading/worker
 import { applyTokens, plainCode, renderCode } from "../reading/token-dom";
 import { disposeMermaid, renderMermaid } from "./mermaid";
 import { mermaidLimits } from "../../shared/mermaid";
-import { markdownDom } from "./markdown-dom";
+import { checkDocumentLimits, markdownDom } from "./markdown-dom";
 import { resolveImages } from "./images";
 
 let generation = 0;
@@ -130,7 +130,9 @@ async function markdown(
       resolveImages(dom.images, resource, active),
       diagrams(dom.diagrams, theme, active),
     ]);
-    return active() ? frame(dom.root, theme) : previewFallback(source);
+    if (!active()) return previewFallback(source);
+    checkDocumentLimits(dom.root);
+    return frame(dom.root, theme);
   } catch {
     return previewFallback(source);
   }

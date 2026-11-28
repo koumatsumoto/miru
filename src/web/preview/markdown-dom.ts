@@ -9,6 +9,21 @@ import { displayCode, fenceInfo } from "../reading/code-text";
 import { RawHtml } from "./raw-html";
 import type { ImageJob } from "./images";
 
+const maxNodes = 100_000;
+const maxDepth = 128;
+
+export function checkDocumentLimits(root: HTMLElement) {
+  const stack = [{ parent: root as Element, depth: 0 }];
+  let count = 0;
+  while (stack.length) {
+    const { parent, depth } = stack.pop()!;
+    count += parent.childNodes.length;
+    if (count > maxNodes) throw new MarkdownLimitError("Document node limit");
+    if (depth > maxDepth) throw new MarkdownLimitError("Document nesting limit");
+    for (const child of parent.children) stack.push({ parent: child, depth: depth + 1 });
+  }
+}
+
 export function markdownDom(doc: Document, ast: DocumentNode, source: string, fences: Fence[]) {
   const root = doc.body;
   const images: ImageJob[] = [];
@@ -17,7 +32,7 @@ export function markdownDom(doc: Document, ast: DocumentNode, source: string, fe
   const selected = new Map(fences.map((fence) => [fence.from, fence.languageId]));
   let count = 0;
   function append(node: Node, parent: HTMLElement) {
-    if (++count > 100_000) throw new MarkdownLimitError("Document node limit");
+    if (++count > maxNodes) throw new MarkdownLimitError("Document node limit");
     parent.append(node);
   }
   function element<K extends keyof HTMLElementTagNameMap>(parent: HTMLElement, name: K) {
@@ -180,13 +195,6 @@ export function markdownDom(doc: Document, ast: DocumentNode, source: string, fe
     }
   }
   blocks(root, ast.children);
-  // DOM added by raw tags shares the block/inline budgets. Check the final
-  // nesting by walking iteratively before opening the isolated frame.
-  const stack = [{ node: root as Element, depth: 0 }];
-  while (stack.length) {
-    const { node, depth } = stack.pop()!;
-    if (depth > 128) throw new MarkdownLimitError("Document nesting limit");
-    for (const child of node.children) stack.push({ node: child, depth: depth + 1 });
-  }
+  checkDocumentLimits(root);
   return { root, images, diagrams, highlights };
 }

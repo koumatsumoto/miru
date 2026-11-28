@@ -319,17 +319,20 @@ export async function readDiff(
       binary: false,
       message: "競合が未解決です。MIRUの外で解決してください。",
     };
-  if (externalKind(file) === "pdf") {
-    const status = stage === "staged" ? change?.indexStatus : change?.worktreeStatus;
-    const changed = Boolean(status && status !== " " && status !== ".");
+  const staged = stage === "staged";
+  const source = change?.originalPath ?? file;
+  if (externalKind(file) === "pdf" || externalKind(source) === "pdf") {
+    const status = staged ? change?.indexStatus : change?.worktreeStatus;
+    const changed = Boolean(
+      status && status !== " " && status !== "." && !(staged && status === "?"),
+    );
     return changed
       ? { before: "", after: "", binary: true, message: "バイナリの差分はテキスト表示できません。" }
       : { before: "", after: "", binary: false };
   }
   let before: Buffer, after: Buffer;
   let notice: string | undefined;
-  if (stage === "staged") {
-    const source = change?.originalPath ?? file;
+  if (staged) {
     if (!inside(boundary, source)) {
       before = Buffer.alloc(0);
       notice = "移動元が表示範囲外のため、変更前は読み込まず追加として表示します。";

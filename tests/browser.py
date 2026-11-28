@@ -484,7 +484,7 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             expect(frame.locator("body")).to_contain_text("<span>Readable as source</span>")
             expect(frame.locator("body")).to_contain_text("Outside（読み込めません）")
             expect(frame.locator("a[href], script, iframe")).to_have_count(0)
-            assert frame.locator("code").evaluate("node => node.textContent") == 'const kitty = "🐈"\r\n'
+            assert frame.locator("code").evaluate("node => node.textContent") == 'const kitty = "🐈";\r\n'
             assert frame.locator("body").evaluate("node => { try { return parent.document.body ? 'read' : 'empty'; } catch { return 'blocked'; } }") == "blocked"
             assert frame.locator("body").evaluate("(node, origin) => fetch(origin + '/api', {method:'POST'}).then(response => response.status).catch(() => 'blocked')", url) == "blocked"
             assert page.locator("meta[name=ev-session]").get_attribute("content") not in page.locator("iframe.document-preview").get_attribute("srcdoc")
@@ -541,6 +541,12 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
                 assert highlighted.evaluate("element => element.textContent") == source + "\r\n"
                 assert highlighted.locator("span").count() > 1
                 assert highlighted.locator("script, img").count() == 0
+                if filename == "sample.tsx":
+                    expect(highlighted.locator(".token-type")).to_have_text("Option")
+                    expect(highlighted.locator(".token-attribute")).to_have_text("value")
+                    expect(highlighted.locator(".token-number")).to_have_text("42")
+                if filename == "sample.jsx":
+                    expect(highlighted.locator(".token-tag")).to_have_text("Button")
             choose("sample.py")
             expect(page.locator("#content pre.code")).to_contain_text("def greet")
             expect(page.locator("#content .syntax-highlighted")).to_have_count(0)
@@ -552,6 +558,14 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             expect(fallback.locator("pre")).to_have_count(2)
             expect(fallback.locator("pre.syntax-highlighted, pre span, script")).to_have_count(0)
             expect(fallback.locator("pre").first).to_contain_text("<script>parent.pwned = true</script>")
+            choose("decorated-depth.md")
+            expect(page.locator("#content .message")).to_contain_text("原文を表示")
+            expect(page.locator("#content pre")).to_contain_text("const x = 1;")
+            choose("cr-diagrams.md")
+            cr_diagrams = page.frame_locator("iframe.document-preview")
+            expect(cr_diagrams.locator(".mermaid-figure")).to_have_count(1)
+            expect(cr_diagrams.locator(".mermaid-error")).to_contain_text("200行")
+            assert cr_diagrams.locator(".mermaid-figure pre").text_content() == "flowchart LR\r  A --> B\r"
             choose("diagrams.md")
             diagrams = page.frame_locator("iframe.document-preview")
             expect(diagrams.locator(".mermaid-figure")).to_have_count(2, timeout=15000)
