@@ -4,16 +4,19 @@ import { fileURLToPath } from "node:url";
 import { parseSync } from "vite";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const allowed = {
+  markdown: [],
+  highlight: [],
+  "highlight-markdown": ["@koumatsumoto/miru-highlight", "@koumatsumoto/miru-markdown"],
+};
 const modules = new Map();
-for (const dir of readdirSync(path.join(root, "packages"))) {
+for (const [dir, dependencies] of Object.entries(allowed)) {
   const base = path.join(root, "packages", dir);
   const manifest = JSON.parse(readFileSync(path.join(base, "package.json"), "utf8"));
-  modules.set(dir, {
-    base,
-    name: manifest.name,
-    exports: manifest.exports,
-    dependencies: Object.keys(manifest.dependencies ?? {}),
-  });
+  const declared = Object.keys(manifest.dependencies ?? {}).sort();
+  if (JSON.stringify(declared) !== JSON.stringify(dependencies))
+    throw new Error("Unexpected library dependencies: " + manifest.name);
+  modules.set(dir, { base, name: manifest.name, exports: manifest.exports, dependencies });
 }
 function within(parent, file) {
   const relative = path.relative(parent, file);
@@ -30,7 +33,8 @@ function verify(file, owner) {
     const node = stack.pop();
     if (!node || typeof node !== "object") continue;
     const importer = node.type === "ImportExpression" || node.type === "TSImportType";
-    const target = node.source ?? (node.type === "TSImportType" ? node.argument : undefined);
+    const target =
+      node.source ?? (node.type === "TSExternalModuleReference" ? node.expression : undefined);
     if (importer && owner && typeof target?.value !== "string") fail("requires a literal import");
     if (target && typeof target.value === "string") {
       const specifier = target.value;

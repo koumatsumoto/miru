@@ -42,7 +42,7 @@ external = f"http://127.0.0.1:{receiver.server_port}"
 
 with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
     home = Path(temp) / "home"
-    home.mkdir()
+    home.mkdir(mode=0o700)
     fixture = build_workspace(home, external)
     folder = fixture.folder
     env = {**os.environ, "HOME": str(home), "EV_NO_OPEN": "1", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
@@ -535,6 +535,7 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             expect(page.frame_locator("iframe.document-preview").locator("body")).to_have_css("color", "rgb(31, 35, 40)")
             for filename, source in fixture.source_files.items():
                 choose(filename)
+                page.locator("[data-mode=code]").click()
                 highlighted = page.locator("#content pre.syntax-highlighted")
                 expect(highlighted).to_be_visible()
                 assert highlighted.evaluate("element => element.textContent") == source + "\r\n"
