@@ -7,7 +7,7 @@ to inspect a folder. Viewed files stay on the machine, and no telemetry is used.
 
 MIRU runs locally and opens in your existing browser. On a Windows machine,
 run the commands in WSL to view WSL files and Git repositories without copying
-them to Windows. No WinUI package or .NET installation is needed.
+them to Windows.
 
 - Node.js **24.11+ (24.x)** or **26+** and npm. Git on PATH is needed for
   showing changes and diffs, and for the explicit update from GitHub.
@@ -199,12 +199,6 @@ storage so a reload after update works at the same address. The unauthenticated
 resident HTML has no credential. This protects against websites and unauthenticated
 local requests; it is not a boundary against software with the user's OS access.
 Do not expose or reverse-proxy the service.
-
-## Experimental Windows preview
-
-The [C# / WinUI preview](native/README.md) is preserved as an experiment.
-[The native migration](https://github.com/koumatsumoto/miru/issues/7) is not
-planned; the browser viewer above is the primary MIRU.
 
 ## Development and verification
 
