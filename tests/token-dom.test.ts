@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { parseSync } from "vite";
-import type { TokenResult } from "@koumatsumoto/miru-highlight";
+import { createRegistry, tokenize, type TokenResult } from "@koumatsumoto/miru-highlight";
+import { markdownLanguage } from "@koumatsumoto/miru-highlight-markdown";
 import { expect, it, vi } from "vite-plus/test";
 import { applyTokens } from "../src/web/reading/token-dom";
 
@@ -99,4 +100,23 @@ it("keeps the original plain text node for missing, plain, empty, or invalid tok
     expect(fixture.addPreClass).not.toHaveBeenCalled();
     expect(fixture.addCodeClass).not.toHaveBeenCalled();
   }
+});
+
+it("keeps the initial signature and exact CRLF when rendering highlights in code mode", () => {
+  const source = "\uFEFF**芽** と\uFEFF記録\r\n";
+  const fixture = codeFixture(source);
+  const registry = createRegistry([markdownLanguage]);
+  const result = tokenize(registry, markdownLanguage, source, {
+    maxTokens: 100,
+    maxEmbeddedDepth: 1,
+  });
+  applyTokens(fixture.node, source, result);
+  expect(fixture.children()[0]).toEqual({ textContent: "\uFEFF" });
+  expect(fixture.children()).toContainEqual({ className: "token-strong", textContent: "芽" });
+  expect(
+    fixture
+      .children()
+      .map((part) => part.textContent)
+      .join(""),
+  ).toBe(source);
 });

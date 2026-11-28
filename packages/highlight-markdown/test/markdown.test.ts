@@ -1,6 +1,6 @@
 import { expect, it } from "vite-plus/test";
 import { createRegistry, tokenize } from "@koumatsumoto/miru-highlight";
-import { sql, typescript, yaml } from "@koumatsumoto/miru-highlight/languages";
+import { css, sql, typescript, yaml } from "@koumatsumoto/miru-highlight/languages";
 import { markdownLanguage } from "../src/index.ts";
 it("maps tokens in a quoted code fence back across CRLF to the original source", () => {
   const source = "# Hello **world**\r\n\r\n> \x60\x60\x60ts\r\n> const g = '🐈'\r\n> \x60\x60\x60";
@@ -58,4 +58,24 @@ it("uses SQLite's original newline semantics when mapping fenced SQL onto Markdo
   expect(spans("keyword")).toEqual(["SELECT"]);
   expect(spans("number")).toEqual(["7"]);
   expect(spans("marker").filter((text) => text === ">")).toHaveLength(5);
+});
+
+it("colors a fence after a UTF-8 signature at its original source positions", () => {
+  const source = "\uFEFF~~~CSS\r\n.x { color: #acf }\r\n~~~";
+  const registry = createRegistry([css, markdownLanguage]);
+  const result = tokenize(registry, markdownLanguage, source, {
+    maxTokens: 200,
+    maxEmbeddedDepth: 1,
+  });
+  if (result.status !== "ok") throw new Error(result.reason);
+  expect(result.tokens[0].from).toBe(1);
+  const property = result.tokens.find((t) => t.kind === "property");
+  expect(property).toEqual({
+    kind: "property",
+    from: source.indexOf("color"),
+    to: source.indexOf(":"),
+  });
+  expect(
+    result.tokens.filter((t) => t.kind === "literal").map((t) => source.slice(t.from, t.to)),
+  ).toEqual(["#acf"]);
 });

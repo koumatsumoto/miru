@@ -15,7 +15,8 @@ export interface Line {
 
 export function linesOf(source: string): Line[] {
   const result: Line[] = [];
-  let start = 0;
+  // The signature is not Markdown syntax, but offsets still refer to the full source.
+  let start = Number(source.charCodeAt(0) === 0xfeff);
   for (const match of source.matchAll(/\r\n|[\r\n]/gu)) {
     const end = match.index;
     result.push({
