@@ -5,7 +5,8 @@ to inspect a folder. Viewed files stay on the machine, and no telemetry is used.
 
 ## Quick start: browser viewer
 
-MIRU runs locally and opens in your existing browser. On a Windows machine,
+MIRU runs locally and opens in a desktop browser on the same computer.
+Smartphone browsers (iOS and Android) are not supported. On a Windows machine,
 run the commands in WSL to view WSL files and Git repositories without copying
 them to Windows.
 
