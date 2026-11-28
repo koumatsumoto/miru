@@ -1,0 +1,235 @@
+import { expect, it } from "vite-plus/test";
+import { createRegistry, tokenize, validTokens, type Language } from "@koumatsumoto/miru-highlight";
+import { dotenv } from "../src/languages/dotenv.ts";
+import { gitattributes, gitignore } from "../src/languages/git-patterns.ts";
+import { toml } from "../src/languages/toml.ts";
+
+const registry = createRegistry([dotenv, gitattributes, gitignore, toml]);
+const options = { maxTokens: 12_000, maxEmbeddedDepth: 1 };
+
+function ranges(language: Language, source: string) {
+  const definition = registry.forFence(language.id + " linenums");
+  expect(definition).toBe(language);
+  const result = tokenize(registry, definition, source, options);
+  if (result.status !== "ok") throw new Error(language.id + ": " + result.reason);
+  expect(validTokens(source, result.tokens)).toBe(true);
+  let prior = 0;
+  const slices: string[] = [];
+  const colored = result.tokens.map(({ kind, from, to }) => {
+    const text = source.slice(from, to);
+    slices.push(source.slice(prior, from), text);
+    prior = to;
+    return [kind, text];
+  });
+  expect(slices.join("") + source.slice(prior)).toBe(source);
+  return colored;
+}
+
+it("reads Git ignore markers only in their pattern positions and preserves escaped whitespace", () => {
+  const source = [
+    "\uFEFF# メモ 🐈",
+    "!/logs/",
+    "\\#literal😀",
+    "\\!literal",
+    "  #not-a-comment",
+    "file  ",
+    "file\\  ",
+    String.raw`static\\ `,
+    "path/inline#literal",
+    "   ",
+    "!/last",
+  ].join("\r\n");
+  expect(ranges(gitignore, source)).toEqual([
+    ["comment", "# メモ 🐈"],
+    ["operator", "!"],
+    ["punctuation", "/"],
+    ["string", "logs"],
+    ["punctuation", "/"],
+    ["string", "\\#literal😀"],
+    ["string", "\\!literal"],
+    ["string", "  #not-a-comment"],
+    ["string", "file"],
+    ["string", "file\\ "],
+    ["string", String.raw`static\\`],
+    ["string", "path/inline#literal"],
+    ["operator", "!"],
+    ["punctuation", "/"],
+    ["string", "last"],
+  ]);
+});
+
+it("separates attribute patterns, macros, set/unset/reset/value, and an invalid negative pattern", () => {
+  const quoted = String.raw`"path \"猫🐈.txt"`;
+  const source = [
+    "  # heading",
+    quoted + " text -diff !merge eol=lf",
+    "!unused.txt text",
+    "\\!literal.txt binary",
+    "[attr]portable eol=lf",
+    "sample/** review= #outside",
+    '  "unfinished pattern',
+  ].join("\r\n");
+  expect(ranges(gitattributes, source)).toEqual([
+    ["comment", "# heading"],
+    ["string", quoted],
+    ["attribute", "text"],
+    ["operator", "-"],
+    ["attribute", "diff"],
+    ["operator", "!"],
+    ["attribute", "merge"],
+    ["attribute", "eol"],
+    ["operator", "="],
+    ["string", "lf"],
+    ["string", "\\!literal.txt"],
+    ["attribute", "binary"],
+    ["keyword", "[attr]portable"],
+    ["attribute", "eol"],
+    ["operator", "="],
+    ["string", "lf"],
+    ["string", "sample/**"],
+    ["attribute", "review"],
+    ["operator", "="],
+    ["string", '"unfinished pattern'],
+  ]);
+});
+
+it("colors dotenv assignments as raw text, even when a quoted value spans lines", () => {
+  const source = [
+    '\uFEFF \texport DEMO = "猫🐈#=a" # memo',
+    "TEXT = ${OTHER}=true",
+    "FLAG=12",
+    "VAR = '' # empty",
+    "MULTI='start",
+    "fake=not # a comment",
+    "end'",
+    "_NEXT= key#note",
+    "export = literal",
+  ].join("\r\n");
+  const tokens = ranges(dotenv, source);
+  expect(tokens.filter(([kind]) => kind === "property").map(([, raw]) => raw)).toEqual([
+    "DEMO",
+    "TEXT",
+    "FLAG",
+    "VAR",
+    "MULTI",
+    "_NEXT",
+    "export",
+  ]);
+  expect(tokens.filter(([kind]) => kind === "string").map(([, raw]) => raw)).toEqual([
+    '"猫🐈#=a"',
+    "${OTHER}=true",
+    "12",
+    "''",
+    "'start\r\nfake=not # a comment\r\nend'",
+    "key",
+    "literal",
+  ]);
+  expect(tokens.filter(([kind]) => kind === "comment").map(([, raw]) => raw)).toEqual([
+    "# memo",
+    "# empty",
+    "#note",
+  ]);
+  expect(tokens.filter(([kind]) => kind === "keyword")).toEqual([["keyword", "export"]]);
+});
+
+it("does not promote incomplete multiline dotenv content into later assignments", () => {
+  const source = '9INVALID=value\r\nGOOD="unclosed🐈\r\nNOT_A_KEY=fixture#inside';
+  expect(ranges(dotenv, source)).toEqual([
+    ["property", "GOOD"],
+    ["operator", "="],
+    ["string", '"unclosed🐈\r\nNOT_A_KEY=fixture#inside'],
+  ]);
+});
+
+it("highlights representative pyproject and uv shapes, not dates or types inside strings", () => {
+  const source = [
+    '\uFEFF[project."tool.name"] # section',
+    '2026 = "🐈 # string"',
+    "date = 1979-05-27",
+    "when = 1979-05-27 07:32:00.125Z",
+    "local = 12:32:00.1",
+    "timestamp = 1979-05-27T07:32:00-08:00",
+    "enabled = true",
+    "[[package]]",
+    'version = "1.0.0"',
+    "items = [",
+    '  { url = "https://example.test/#demo", size = 1_024, flag = false },',
+    '  { key."nested" = [0x2A, 0o42, 0b1001, 1e-6, +inf, -nan] },',
+    "]",
+  ].join("\r\n");
+  const tokens = ranges(toml, source);
+  const texts = (selected: string) =>
+    tokens.filter(([kind]) => kind === selected).map(([, raw]) => raw);
+  expect(texts("property")).toEqual([
+    "project",
+    '"tool.name"',
+    "2026",
+    "date",
+    "when",
+    "local",
+    "timestamp",
+    "enabled",
+    "package",
+    "version",
+    "items",
+    "url",
+    "size",
+    "flag",
+    "key",
+    '"nested"',
+  ]);
+  expect(texts("number")).toEqual(["1_024", "0x2A", "0o42", "0b1001", "1e-6", "+inf", "-nan"]);
+  expect(texts("literal")).toEqual([
+    "1979-05-27",
+    "1979-05-27 07:32:00.125Z",
+    "12:32:00.1",
+    "1979-05-27T07:32:00-08:00",
+    "true",
+    "false",
+  ]);
+  expect(texts("comment")).toEqual(["# section"]);
+  expect(texts("string")).toEqual(['"🐈 # string"', '"1.0.0"', '"https://example.test/#demo"']);
+});
+
+it("keeps TOML multiline and single-line strings separate with their original spelling", () => {
+  const basic = '"""the first 🐈\r\n[[not_a_table]]\r\n# literal\r\nlast"""""';
+  const literal = "'''file\\name\r\n# literal'''";
+  const short = '"truncated\\';
+  const source = ["basic = " + basic, "path = " + literal, "short = " + short, "next = 42"].join(
+    "\r\n",
+  );
+  const tokens = ranges(toml, source);
+  expect(tokens.filter(([kind]) => kind === "string")).toEqual([
+    ["string", basic],
+    ["string", literal],
+    ["string", short],
+  ]);
+  expect(tokens.filter(([kind]) => kind === "property").map(([, raw]) => raw)).toEqual([
+    "basic",
+    "path",
+    "short",
+    "next",
+  ]);
+  expect(tokens).toContainEqual(["number", "42"]);
+  expect(tokens.filter(([kind]) => kind === "comment")).toEqual([]);
+});
+
+it.each([gitignore, gitattributes, dotenv, toml])(
+  "preserves $id raw Unicode and respects interval budget on larger input",
+  (language) => {
+    const prefix =
+      language === gitattributes
+        ? "*.txt -diff eol=lf"
+        : language === gitignore
+          ? "!/🐈/"
+          : language === dotenv
+            ? 'DEMO="🐈#"'
+            : 'demo = "🐈#"';
+    const source = (prefix + "\r\n# " + "読む🐈".repeat(45) + "\r\n").repeat(120);
+    expect(ranges(language, source).length).toBeGreaterThan(200);
+    expect(tokenize(registry, language, source, { ...options, maxTokens: 5 })).toEqual({
+      status: "plain",
+      reason: "limit",
+    });
+  },
+);
