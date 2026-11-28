@@ -173,3 +173,32 @@ it("reads SQLite dollar parameters as one name, including namespaces and optiona
     ["keyword", "SELECT"],
   ]);
 });
+
+it("uses SQLite's single named-bind token for each documented prefix, without losing cast syntax", () => {
+  const source =
+    'SELECT :::root, :jp::銘柄(asof), @key(--label), $plan::line(), ?11, value::text, "a::b";';
+  const marks = ranges(source);
+  expect(marks.filter(([kind]) => kind === "property")).toEqual([
+    ["property", ":::root"],
+    ["property", ":jp::銘柄(asof)"],
+    ["property", "@key(--label)"],
+    ["property", "$plan::line()"],
+    ["property", "?11"],
+    ["property", '"a::b"'],
+  ]);
+  expect(marks.filter(([kind]) => kind === "operator")).toEqual([["operator", "::"]]);
+  expect(marks.some(([kind]) => kind === "comment")).toBe(false);
+  expect(ranges("SELECT @incomplete(label FROM t").filter(([kind]) => kind === "keyword")).toEqual([
+    ["keyword", "SELECT"],
+    ["keyword", "FROM"],
+  ]);
+});
+
+it("treats a byte-order marker at a token boundary as space, but preserves one in quoted text", () => {
+  const marks = ranges("\ufeffSELECT '\ufeff';\r\n\ufeffSELECT 2;");
+  expect(marks.filter(([kind]) => kind === "keyword")).toEqual([
+    ["keyword", "SELECT"],
+    ["keyword", "SELECT"],
+  ]);
+  expect(marks).toContainEqual(["string", "'\ufeff'"]);
+});

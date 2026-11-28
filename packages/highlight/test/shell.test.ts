@@ -177,3 +177,50 @@ it("keeps command position after a bare negation or an opening group, not in arg
     ),
   ).toBe(false);
 });
+
+it("marks each leading environment assignment, but not subsequent command arguments", () => {
+  const source = [
+    'FIRST=one EMPTY= SECOND="$existing" ESCAPED=with\\ space ./build FIRST=argument',
+    'FRONT=1 "$program" FIRST=argument; AFTER=ok runner',
+    "FRONT=1 inline\\",
+    "continued=ordinary; READY=always GOOD+=yes runner",
+  ].join("\r\n");
+  expect(ranges(source).filter(([kind]) => kind === "property")).toEqual([
+    ["property", "FIRST"],
+    ["property", "EMPTY"],
+    ["property", "SECOND"],
+    ["property", "$existing"],
+    ["property", "ESCAPED"],
+    ["property", "FRONT"],
+    ["property", "$program"],
+    ["property", "AFTER"],
+    ["property", "FRONT"],
+    ["property", "READY"],
+    ["property", "GOOD"],
+  ]);
+});
+
+it("joins escaped physical lines inside heredoc operators without coloring their bodies", () => {
+  const source = [
+    "cat <\\",
+    "<'END' <<\\",
+    "-TAB",
+    "$inside",
+    "END",
+    "\t$also_inside",
+    "\tTAB",
+    "echo $outside",
+  ].join("\r\n");
+  const marks = ranges(source);
+  expect(marks.filter(([kind]) => kind === "operator")).toEqual([
+    ["operator", "<\\\r\n<"],
+    ["operator", "<<\\\r\n-"],
+  ]);
+  expect(marks.filter(([kind]) => kind === "marker")).toEqual([
+    ["marker", "'END'"],
+    ["marker", "TAB"],
+    ["marker", "END"],
+    ["marker", "\tTAB"],
+  ]);
+  expect(marks.filter(([kind]) => kind === "property")).toEqual([["property", "$outside"]]);
+});

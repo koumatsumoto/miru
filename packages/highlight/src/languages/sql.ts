@@ -14,10 +14,10 @@ const keywords = new Set(
   ).split(" "),
 );
 const literals = new Set(["TRUE", "FALSE", "NULL"]);
-const operators = new Set(["->", "||", "==", "!=", "<=", ">=", "<>", "<<", ">>", "::"]);
+const operators = new Set(["->", "||", "==", "!=", "<=", ">=", "<>", "<<", ">>"]);
 const identifier = /[A-Za-z_\u0080-\uffff][A-Za-z0-9_$\u0080-\uffff]*/y;
 const identifierTail = /[A-Za-z0-9_$\u0080-\uffff]+/y;
-const dollarName = /(?:::)*[A-Za-z0-9_$\u0080-\uffff](?:[A-Za-z0-9_$\u0080-\uffff]|::)*/y;
+const bindName = /(?:::)*[A-Za-z0-9_$\u0080-\uffff](?:[A-Za-z0-9_$\u0080-\uffff]|::)*/y;
 const parameterIndex = /[0-9]+/y;
 const number =
   /(?:0[xX][0-9A-Fa-f](?:_?[0-9A-Fa-f])*|(?:[0-9](?:_?[0-9])*(?:\.(?:[0-9](?:_?[0-9])*)?)?|\.[0-9](?:_?[0-9])*)(?:[eE][+-]?[0-9](?:_?[0-9])*)?)/y;
@@ -37,11 +37,12 @@ export const sql: Language = {
   aliases: [],
   extensions: [".sql"],
   scan({ source, emit }) {
-    let at = source[0] === "\ufeff" ? 1 : 0;
+    let at = 0;
     while (at < source.length) {
       const start = at;
       const c = source[at++];
       const next = source[at];
+      if (c === "\ufeff") continue;
       if (c === "-" && next === "-") {
         // In SQLite a lone CR is still part of the comment.
         const lf = source.indexOf("\n", at + 1);
@@ -68,19 +69,18 @@ export const sql: Language = {
         if (parameterIndex.test(source)) at = parameterIndex.lastIndex;
         emit(start, at, "property");
       } else if (c === ":" || c === "@" || c === "$") {
-        const name = c === "$" ? dollarName : identifierTail;
-        name.lastIndex = at;
-        if (name.test(source)) {
-          at = name.lastIndex;
-          // SQLite dollar parameters may use Tcl namespace segments and one opaque index.
-          if (c === "$" && source[at] === "(") {
+        bindName.lastIndex = at;
+        if (bindName.test(source)) {
+          at = bindName.lastIndex;
+          // SQLite's named bind token can include namespaces and one opaque index.
+          if (source[at] === "(") {
             at++;
             while (at < source.length && !") \t\n\r\v\f\0".includes(source[at])) at++;
             if (source[at] !== ")") continue;
             at++;
           }
           emit(start, at, "property");
-        }
+        } else if (c === ":" && next === ":") emit(start, ++at, "operator");
       } else if ((c >= "0" && c <= "9") || (c === "." && next >= "0" && next <= "9")) {
         number.lastIndex = start;
         if (number.test(source)) {
