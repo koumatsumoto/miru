@@ -411,3 +411,23 @@ it("uses JSX opening-name trivia without mistaking a TSX generic or comparison f
     "42": "number",
   });
 });
+
+it("keeps regex boundaries across escapes, character classes and physical lines", () => {
+  for (const newline of ["\n", "\r", "\r\n", "\u2028", "\u2029"]) {
+    const source =
+      "const labels = [/a/i, /[/]/]; const unfinished = /now" +
+      "\\" +
+      newline +
+      "const next = /later/; const ratio = 6 / 2;";
+    const result = tokenize(registry, registry.forFence("js"), source, {
+      maxTokens: 200,
+      maxEmbeddedDepth: 1,
+    });
+    if (result.status !== "ok") throw new Error(result.reason);
+    expect(
+      result.tokens
+        .filter(({ kind }) => kind === "regexp")
+        .map(({ from, to }) => source.slice(from, to)),
+    ).toEqual(["/a/i", "/[/]/", "/later/"]);
+  }
+});
