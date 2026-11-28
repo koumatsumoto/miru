@@ -2,6 +2,7 @@ import { expect, it } from "vite-plus/test";
 import {
   MarkdownLimitError,
   originalCodeText,
+  originalCodeWithMap,
   originalRanges,
   parseMarkdown,
   type CodeBlock,
@@ -24,6 +25,24 @@ it("maps fence marks and code body past a partially expanded quote tab", () => {
       .map(({ from, to }) => source.slice(from, to))
       .join(""),
   ).toBe("const id = 42;\r\n");
+});
+
+it("maps the original code value after mixed line endings, partial tabs and virtual EOF", () => {
+  const source = "> ~~~csv\r\n>\t猫🐈,犬\r> A,B\n> C,D\r\n> 最後,行";
+  const quote = parseMarkdown(source, { dialect: "gfm" }).children[0];
+  if (quote.kind !== "blockQuote" || quote.children[0]?.kind !== "codeBlock")
+    throw new Error("quoted fence missing");
+  const block = quote.children[0];
+  expect(block.value).toBe("  猫🐈,犬\nA,B\nC,D\n最後,行\n");
+  const { value, sourceMap } = originalCodeWithMap(block, source);
+  expect(value).toBe("  猫🐈,犬\rA,B\nC,D\r\n最後,行");
+  expect(value).toBe(originalCodeText(block, source));
+  const original = (from: number, to: number) =>
+    originalRanges(sourceMap, from, to).map((range) => source.slice(range.from, range.to));
+  expect(original(0, 2)).toEqual(["\t"]);
+  expect(original(value.indexOf("🐈"), value.indexOf("🐈") + 2)).toEqual(["🐈"]);
+  expect(original(value.indexOf("\r\n"), value.indexOf("\r\n") + 2)).toEqual(["\r\n"]);
+  expect(original(value.indexOf("最後"), value.length + 1)).toEqual(["最後,行"]);
 });
 
 it("recognizes block markers at a short logical tab indent inside quotes", () => {
