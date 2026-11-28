@@ -118,3 +118,50 @@ it("requires valid original ranges, including gaps in the budget", () => {
     reason: "invalid-tokens",
   });
 });
+
+it("resumes TSX code after comments in a generic arrow's parameter head", () => {
+  for (const head of [
+    "<T /* comment */,>",
+    "<const /* comment */ T,>",
+    "<T extends Widget> /* comment */",
+  ]) {
+    const tokens = colored(
+      "const id = " + head + "(value: T) => value;\nexport const next = 42;",
+      "tsx",
+    );
+    expect(tokens).toMatchObject({ "/* comment */": "comment", export: "keyword", "42": "number" });
+    expect(Object.values(tokens)).not.toContain("tag");
+  }
+  expect(colored("const view = <Select extends={true}>(text)</Select>;", "tsx")).toMatchObject({
+    Select: "tag",
+    extends: "attribute",
+  });
+});
+
+it("distinguishes regexp after declarations from division after expressions", () => {
+  for (const declaration of [
+    "function f(arg = function () {}) {}",
+    "export default async function () {}",
+    "class Model extends mix({}) {}",
+  ])
+    expect(colored(declaration + " /ok/.test(text);", "js")).toHaveProperty("/ok/", "regexp");
+
+  for (const body of ["function () {}", "class {}", "({ x: 1 })"]) {
+    const tokens = colored("const value = " + body + " / a / b;", "js");
+    expect(tokens).toMatchObject({ "/": "operator" });
+    expect(Object.values(tokens)).not.toContain("regexp");
+  }
+});
+
+it("keeps division after a postfix non-null assertion or contextual identifier", () => {
+  for (const [language, source] of [
+    ["ts", "const x = value! / a / b;"],
+    ["js", "const of = 24; const x = of / a / b;"],
+  ]) {
+    const tokens = colored(source, language);
+    expect(tokens).toMatchObject({ "/": "operator" });
+    expect(Object.values(tokens)).not.toContain("regexp");
+  }
+  expect(colored("const ok = !/a/.test(text);", "ts")).toHaveProperty("/a/", "regexp");
+  expect(colored("for (const of of /a/.exec(text)) {}", "js")).toHaveProperty("/a/", "regexp");
+});

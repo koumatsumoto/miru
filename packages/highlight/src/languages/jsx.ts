@@ -1,20 +1,52 @@
 import type { TokenKind } from "../index.ts";
 
+function skipTypeTrivia(source: string, start: number): number {
+  let at = start;
+  while (at < source.length) {
+    if (/\s/u.test(source[at])) at++;
+    else if (source.startsWith("/*", at)) {
+      const end = source.indexOf("*/", at + 2);
+      if (end < 0) return source.length;
+      at = end + 2;
+    } else if (source.startsWith("//", at)) {
+      at += 2;
+      while (at < source.length && !/[\r\n\u2028\u2029]/u.test(source[at])) at++;
+    } else break;
+  }
+  return at;
+}
+
 export function jsxOpening(source: string, at: number, typed: boolean): boolean {
   if (!/^<(?:>|[$_\p{ID_Start}])/u.test(source.slice(at, at + 4))) return false;
   // TSX's disambiguating trailing comma, default, or constraint takes
   // precedence over JSX in an arrow's type parameter list.
   if (!typed) return true;
   const head = source.slice(at, at + 512);
-  const parameter = /^<((?:(?:const|in|out)\s+)*)[$_\p{ID_Start}][$\p{ID_Continue}]*\s*/u.exec(
-    head,
-  );
+  const name = /[$_\p{ID_Start}][$\p{ID_Continue}]*/uy;
+  name.lastIndex = 1;
+  let parameter = name.exec(head);
   if (!parameter) return true;
-  const next = head.slice(parameter[0].length);
+  let after = skipTypeTrivia(head, name.lastIndex);
+  let hasModifier = false;
+  while (["const", "in", "out"].includes(parameter[0]) && after > name.lastIndex) {
+    name.lastIndex = after;
+    const next = name.exec(head);
+    if (!next) break;
+    parameter = next;
+    after = skipTypeTrivia(head, name.lastIndex);
+    hasModifier = true;
+  }
+  const next = head.slice(after);
   if (/^[,=]/u.test(next)) return false;
-  if (parameter[1] || /^extends\b/u.test(next)) {
+  const constraint = /^extends\b/u.test(next);
+  // "extends" is also a legal JSX attribute; do not read its value as a type.
+  if (constraint && /^[=>/]/u.test(next.slice(skipTypeTrivia(next, 7)))) return true;
+  if (hasModifier || constraint) {
     const end = typeArgumentEnd(source, at);
-    if (end !== undefined && /^\s*\(/u.test(source.slice(end, end + 512))) return false;
+    if (end !== undefined) {
+      const tail = source.slice(end, end + 512);
+      if (tail[skipTypeTrivia(tail, 0)] === "(") return false;
+    }
   }
   return true;
 }
