@@ -446,7 +446,7 @@ it("starts an expression after spread, but keeps a member dot and division disti
     });
   }
   for (const id of ["jsx", "tsx"]) {
-    expect(colored("read(...<Shelf/>.items);", id)).toMatchObject({
+    expect(colored("const row = {...<Shelf/>}; const n = store.items;", id)).toMatchObject({
       Shelf: "tag",
       items: "property",
     });
@@ -460,6 +460,35 @@ it("does not take a conditional's leading decimal point as an optional chain", (
       ".35": "number",
       "?.": "operator",
       width: "property",
+    });
+  }
+});
+
+it("distinguishes prefix updates of a regexp property from postfix division", () => {
+  for (const id of ["js", "ts", "jsx", "tsx"]) {
+    expect(colored("const next = ++/雲/u.lastIndex; old++ / factor;", id)).toMatchObject({
+      "/雲/u": "regexp",
+      lastIndex: "property",
+      "/": "operator",
+    });
+    expect(colored("let count = 2\r\ncount\r\n--/空/u.lastIndex;", id)).toHaveProperty(
+      "/空/u",
+      "regexp",
+    );
+  }
+});
+
+it("starts a new regexp statement after a break or labeled continue with a newline", () => {
+  const source =
+    "while (open) { break\r\n/雨/u.test(raw); }\r\n" +
+    "wait: while (open) { continue wait /* done\r\n */ /雪/u.test(raw); }\r\n" +
+    "const ratio = item.break / scale;";
+  for (const id of ["js", "ts", "jsx", "tsx"]) {
+    expect(colored(source, id)).toMatchObject({
+      "/雨/u": "regexp",
+      "/雪/u": "regexp",
+      break: "property",
+      "/": "operator",
     });
   }
 });

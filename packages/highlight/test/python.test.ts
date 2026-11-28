@@ -313,3 +313,37 @@ it("recognizes compact match subjects and case literal patterns, not member anno
   }
   expect(texts("match.kind: int\ncase.caption: str", "keyword")).toEqual([]);
 });
+
+it("reads soft keyword headers containing unparenthesized lambdas", () => {
+  const source = [
+    "match lambda value=1: lambda item=2: item:",
+    "    case [line, *_] if lambda option=3: option: pass",
+    "match.field: int",
+  ].join("\r\n");
+  expect(texts(source, "keyword")).toEqual([
+    "match",
+    "lambda",
+    "lambda",
+    "case",
+    "_",
+    "if",
+    "lambda",
+    "pass",
+  ]);
+});
+
+it("marks a decorator expression without changing its tokens or the infix matrix operator", () => {
+  const source = [
+    '@(registry["検証🐈"][4])',
+    "@registry.checked",
+    "@lambda rule: rule",
+    "async def checked(value):",
+    "    return value @ weights",
+  ].join("\r\n");
+  expect(texts(source, "attribute")).toEqual(["@", "@registry.checked", "@"]);
+  expect(texts(source, "operator")).toEqual(["@"]);
+  expect(texts(source, "string")).toEqual(['"検証🐈"']);
+  expect(texts(source, "number")).toEqual(["4"]);
+  expect(texts(source, "keyword")).toEqual(["lambda", "async", "def", "return"]);
+  expect(texts(source, "function")).toEqual(["checked"]);
+});
