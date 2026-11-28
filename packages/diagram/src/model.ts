@@ -170,11 +170,14 @@ function edgeBudget(total: number) {
 }
 
 function flowStatement(input: Row, nodes: Map<string, Node>, edges: Edge[]) {
-  function group() {
+  function group(atStatementStart = false) {
     const ids = new Set<string>();
     do {
       const id = input.name();
       const opener = input.peek();
+      // Mermaid permits an anonymous subgraph. Do not display it as a bare node.
+      if (atStatementStart && !ids.size && id === "subgraph" && (opener === ";" || input.end()))
+        return input.invalid();
       if (opener === "[" || opener === "(" || opener === "{") {
         input.take(opener);
         const shape = opener === "[" ? "box" : opener === "(" ? "round" : "decision";
@@ -186,7 +189,7 @@ function flowStatement(input: Row, nodes: Map<string, Node>, edges: Edge[]) {
     return ids;
   }
 
-  let left = group();
+  let left = group(true);
   for (;;) {
     let label = "";
     let style: Edge["style"];
