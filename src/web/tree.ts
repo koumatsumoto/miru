@@ -377,9 +377,12 @@ export function createTree(
           const recursive = folder.recursive ? () => expandAll([folder]) : undefined;
           button.oncontextmenu = (event) => menu(event, entry, false, recursive);
           button.onkeydown = (event) => keyboardMenu(event, entry, false, recursive);
+          button.ondblclick = () => {
+            if (active()) void navigate("top", entry.id);
+          };
         }
-        button.onclick = async () => {
-          if (loading || !active()) return;
+        button.onclick = async (event) => {
+          if (loading || !active() || (folder && event.detail > 1)) return;
           loading = true;
           try {
             if (folder) {
