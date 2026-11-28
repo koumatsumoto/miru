@@ -96,6 +96,12 @@
   box-shadow: 0 1px 4px #0001;
   color: var(--accent);
 }
+@media (forced-colors: active) {
+  .modes .active:not(:focus-visible) {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+}
 #content {
   flex: 1;
   min-height: 0;
