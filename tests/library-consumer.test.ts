@@ -40,7 +40,7 @@ it("uses the five library APIs outside the Miru application", () => {
           import assert from "node:assert/strict";
           import { parseMarkdown } from "@koumatsumoto/miru-markdown";
           import { createRegistry, tokenize } from "@koumatsumoto/miru-highlight";
-          import { javascript, python, yaml } from "@koumatsumoto/miru-highlight/languages";
+          import { javascript, python, yaml, gitignore, gitattributes, dotenv, toml, shell, sql, html, xml, css, csv, tsv } from "@koumatsumoto/miru-highlight/languages";
           import { markdownLanguage } from "@koumatsumoto/miru-highlight-markdown";
           import { diffLines } from "@koumatsumoto/miru-diff";
           import * as diagram from "@koumatsumoto/miru-diagram";
@@ -52,7 +52,7 @@ it("uses the five library APIs outside the Miru application", () => {
             aliases: ["example"],
             scan(ctx) { ctx.emit(0, 1, "number"); },
           };
-          const registry = createRegistry([javascript, markdownLanguage, toy, python, yaml]);
+          const registry = createRegistry([javascript, markdownLanguage, toy, python, yaml, gitignore, gitattributes, dotenv, toml, shell, sql, html, xml, css, csv, tsv]);
           const options = { maxTokens: 100, maxEmbeddedDepth: 1 };
           const standalone = tokenize(registry, registry.forFilename("a.toy"), "1", options);
           assert.deepEqual(standalone, { status: "ok", tokens: [{ from: 0, to: 1, kind: "number" }] });
@@ -72,6 +72,24 @@ it("uses the five library APIs outside the Miru application", () => {
                 t.kind === "number" && source.slice(t.from, t.to) === "23"
               ));
             }
+          }
+
+          for (const [fence, filename, snippet] of [
+            ["gitignore", ".gitignore", "# note"],
+            ["gitattributes", ".gitattributes", "*.sh text"],
+            ["env", ".env.sample", "MIRU_EXAMPLE='test'"],
+            ["toml", "uv.lock", "version = 1"],
+            ["bash", "publish.sh", "echo $HOME"],
+            ["sql", "store.sql", "SELECT 1"],
+            ["html", "sample.htm", "<p id=x>text</p>"],
+            ["xml", "fact.xbrl", "<x:value>1</x:value>"],
+            ["css", "sample.css", "p { color: #369 }"],
+            ["csv", "table.csv", 'a,"b,c",d'],
+            ["tsv", "table.tsv", "a\tb"],
+          ]) {
+            const choice = registry.forFilename(filename);
+            assert(choice && choice === registry.forFence(fence), filename);
+            assert(tokenize(registry, choice, snippet, options).tokens?.length, filename);
           }
 
           assert.deepEqual(diffLines("same\nold\n", "same\nnew\n", () => false), [

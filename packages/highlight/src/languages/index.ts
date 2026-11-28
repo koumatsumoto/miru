@@ -10,3 +10,12 @@ export const jsonc = jsonLanguage(true);
 
 export { python } from "./python.ts";
 export { yaml } from "./yaml.ts";
+
+export { css } from "./css.ts";
+export { csv, tsv } from "./delimited.ts";
+export { dotenv } from "./dotenv.ts";
+export { gitattributes, gitignore } from "./git-patterns.ts";
+export { html, xml } from "./markup.ts";
+export { shell } from "./shell.ts";
+export { sql } from "./sql.ts";
+export { toml } from "./toml.ts";
