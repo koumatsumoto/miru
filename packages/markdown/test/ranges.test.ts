@@ -20,6 +20,60 @@ it("maps fence marks and code body past a partially expanded quote tab", () => {
   ).toBe("const id = 42;\r\n");
 });
 
+it("recognizes block markers at a short logical tab indent inside quotes", () => {
+  const match = (source: string, dialect: "commonmark" | "gfm") => {
+    const quoted = parseMarkdown(source, { dialect }).children[0];
+    if (quoted.kind !== "blockQuote") throw new Error("quote missing");
+    return quoted.children;
+  };
+  for (const dialect of ["commonmark", "gfm"] as const) {
+    const cases = [
+      ["> \t# Title\r\n", "heading", ["#"]],
+      ["> Title\r\n> \t===\r\n", "heading", ["==="]],
+      ["> \t2. Item\r\n", "list", ["2."]],
+      ["> \t~~~text\r\n> \tvalue\r\n> \t~~~\r\n", "codeBlock", ["~~~", "text", "~~~"]],
+      ["> \t> Nested\r\n", "blockQuote", [">"]],
+    ] as const;
+    for (const [source, kind, markers] of cases) {
+      const [block] = match(source, dialect);
+      expect(block.kind).toBe(kind);
+      const marks = block.kind === "list" ? block.children[0].marks : block.marks;
+      expect(marks.map(({ range }) => source.slice(range.from, range.to))).toEqual(markers);
+      if (block.kind === "blockQuote") expect(marks[0].range.from).toBe(source.lastIndexOf(">"));
+      if (block.kind === "codeBlock") {
+        expect(block.value).toBe("value\n");
+        expect(
+          originalRanges(block.sourceMap, 0, block.value.length)
+            .map(({ from, to }) => source.slice(from, to))
+            .join(""),
+        ).toBe("value\r\n");
+      }
+    }
+    expect(match("> \t2. Item\r\n>\r\n>     outside item\r\n", dialect)).toMatchObject([
+      { kind: "list", start: 2, children: [{ children: [{ kind: "paragraph" }] }] },
+      { kind: "codeBlock", form: "indented", value: "outside item\n" },
+    ]);
+    expect(match("> \t~~~\n> \tvalue\n> \t~~~\n> after\ncontinues\n", dialect)).toMatchObject([
+      { kind: "codeBlock", value: "value\n" },
+      {
+        kind: "paragraph",
+        children: [{ value: "after" }, { kind: "softBreak" }, { value: "continues" }],
+      },
+    ]);
+  }
+});
+
+it("keeps a root-level tab before a block marker or a potential closing fence as code", () => {
+  const options = { dialect: "gfm" } as const;
+  const source = "\t# Title\r\n\t2. Item\r\n\t~~~text\r\n\t> Nested\r\n";
+  expect(parseMarkdown(source, options).children).toMatchObject([
+    { kind: "codeBlock", form: "indented", value: "# Title\n2. Item\n~~~text\n> Nested\n" },
+  ]);
+  expect(parseMarkdown("~~~\n\t~~~\n~~~\n", options).children).toMatchObject([
+    { kind: "codeBlock", form: "fenced", value: "\t~~~\n" },
+  ]);
+});
+
 it("keeps a code line containing only an ideographic space and continues parsing", () => {
   const source = "    \u3000\n\n# next\n\n\u3000本文\u3000";
   for (const dialect of ["commonmark", "gfm"] as const) {

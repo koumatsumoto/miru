@@ -29,11 +29,12 @@ import { definitionAt } from "./references.ts";
 
 const blank = (line: Line) => /^[ \t]*$/u.test(line.text);
 const thematic = /^(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/u;
-const quote = /^ {0,3}>/u;
-const heading = /^ {0,3}(#{1,6})(?:[ \t]+|$)/u;
-const fence = /^ {0,3}(\x60{3,}|~{3,})(.*)$/u;
-const list = /^ {0,3}([-+*]|\d{1,9}[.)])(?=[ \t]|$)/u;
-const setext = /^ {0,3}(=+|-+)[ \t]*$/u;
+const quote = /^[ \t]*>/u;
+const heading = /^[ \t]*(#{1,6})(?:[ \t]+|$)/u;
+const fence = /^[ \t]*(\x60{3,}|~{3,})(.*)$/u;
+const fenceEnd = /^[ \t]*(\x60+|~+)[ \t]*$/u;
+const list = /^[ \t]*([-+*]|\d{1,9}[.)])(?=[ \t]|$)/u;
+const setext = /^[ \t]*(=+|-+)[ \t]*$/u;
 const tagBlock =
   /^<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?=[ \t]|\/?>|$)/iu;
 const standaloneTag =
@@ -54,11 +55,22 @@ function htmlBlock(text: string, gfm: boolean): { end?: RegExp; paragraph: boole
   if (tagBlock.test(text)) return { paragraph: true };
   if (standaloneTag.test(text)) return { paragraph: false };
 }
+// Container prefixes can leave a literal tab representing fewer than four
+// columns. Check indentation separately and keep regex indices in source units.
+function matchBlock(line: Line, pattern: RegExp) {
+  return indent(line) < 4 ? pattern.exec(line.text) : null;
+}
 function fenceAt(line: Line) {
   const m = fence.exec(line.text);
   return m && !(m[1][0] === "\x60" && m[2].includes("\x60")) ? m : undefined;
 }
+function fenceCloseAt(line: Line, opener: string) {
+  const closing = matchBlock(line, fenceEnd)?.[1];
+  if (closing && closing[0] === opener[0] && closing.length >= opener.length) return closing;
+}
 function infoForList(line: Line) {
+  const columns = indent(line);
+  if (columns >= 4) return;
   const found = list.exec(line.text);
   if (!found) return;
   const marker = found[1];
@@ -74,7 +86,7 @@ function infoForList(line: Line) {
     marker: marker.at(-1)!,
     ordered: marker.length > 1,
     start: marker.length > 1 ? Number(marker.slice(0, -1)) : 1,
-    width: found[0].length + padding,
+    width: columns + marker.length + padding,
     empty,
   };
 }
@@ -109,7 +121,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
   function leaf(line: Line) {
     let inner = line;
     for (let nested = 0; nested < 128; nested++) {
-      const quoted = quote.exec(inner.text);
+      const quoted = matchBlock(inner, quote);
       const listed = infoForList(inner);
       if (quoted) inner = removeIndent(sliceLine(inner, quoted[0].length), 1);
       else if (listed && !thematic.test(trimIndent(inner.text))) inner = listed.content;
@@ -180,9 +192,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
       let paragraph = false;
       return (line: Line) => {
         if (state?.kind === "fence") {
-          const match = /^ {0,3}(\x60+|~+)[ \t]*$/u.exec(line.text);
-          if (match && match[1][0] === state.opener[0] && match[1].length >= state.opener.length)
-            state = undefined;
+          if (fenceCloseAt(line, state.opener)) state = undefined;
           return false;
         }
         if (state?.kind === "html") {
@@ -244,10 +254,10 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
         i++;
         while (i < lines.length) {
           const l = lines[i++];
-          const ending = /^ {0,3}(\x60+|~+)[ \t]*$/u.exec(l.text);
-          if (ending && ending[1][0] === sequence[0] && ending[1].length >= sequence.length) {
+          const ending = fenceCloseAt(l, sequence);
+          if (ending) {
             const markerStart = l.text.indexOf(sequence[0]);
-            marks.push(mark(l, "fenceMarker", markerStart, markerStart + ending[1].length));
+            marks.push(mark(l, "fenceMarker", markerStart, markerStart + ending.length));
             break;
           }
           code.push(removeIndent(l, spaces));
@@ -298,7 +308,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
         const inParagraph = trackParagraph();
         for (; i < lines.length; i++) {
           const physical = lines[i];
-          const prefix = quote.exec(physical.text);
+          const prefix = matchBlock(physical, quote);
           if (prefix) {
             marks.push(mark(physical, "quoteMarker", prefix[0].length - 1, prefix[0].length));
             const child = removeIndent(sliceLine(physical, prefix[0].length), 1);
@@ -463,7 +473,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
       let align;
       while (i < lines.length && !blank(lines[i])) {
         const candidate = lines[i];
-        if (!candidate.lazy && (form = setext.exec(candidate.text))) break;
+        if (!candidate.lazy && (form = matchBlock(candidate, setext))) break;
         if (
           gfm &&
           paragraph.length === 1 &&
