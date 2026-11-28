@@ -89,6 +89,7 @@
   border: 0;
   background: transparent;
   font-size: var(--text-caption);
+  line-height: 1.25;
   padding: 5px 11px;
 }
 .modes .active {
