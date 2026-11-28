@@ -324,6 +324,25 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             expect(page.locator("#tree")).to_contain_text("test.txt")
             expect(page.locator("#tree")).to_contain_text("nested")
             expect(page.locator("#tree")).not_to_contain_text("readme.md")
+            folder_query.press("Escape")
+            def git_config(*args):
+                subprocess.run(["git", "-C", str(folder), "config", *args], env=env, check=True)
+            git_config("filter.browser-test.clean", "unused")
+            try:
+                page.locator("#tree .tree-entry").filter(
+                    has=page.locator(".tree-label", has_text=re.compile("^nested$"))
+                ).click()
+                expect(page.locator("#status")).to_contain_text("外部Gitフィルター")
+                expect(page.locator("#tree")).to_contain_text("readme.md")
+                filter_toggle.click()
+                expect(changes_filter).to_be_disabled()
+                expect(changes_filter).not_to_be_checked()
+            finally:
+                git_config("--remove-section", "filter.browser-test")
+            sync_from_heading()
+            expect(page.locator("#tree")).not_to_contain_text("readme.md")
+            filter_toggle.click()
+            expect(changes_filter).to_be_checked()
             folder_query.fill("modified-leaf")
             expect(page.locator("#tree")).to_contain_text("nested/deep/modified-leaf.txt")
             expect(page.locator("#tree")).not_to_contain_text("test.txt")
@@ -344,6 +363,32 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             expect(page.locator("#tree .tree-entry")).to_have_count(0)
             ignore_filter.uncheck()
             expect(page.locator("#tree")).to_contain_text("ignored-cache/cached.txt")
+            folder_query.fill("")
+            expect(page.locator("#tree")).to_contain_text("node_modules")
+            page.evaluate("""() => {
+              const tree = document.querySelector("#tree");
+              window.staleTreeResult = false;
+              new MutationObserver(() => {
+                if (tree.textContent.includes("cached.txt")) window.staleTreeResult = true;
+              }).observe(tree, {childList: true, subtree: true});
+            }""")
+            held_queries = []
+            def delay_first_tree_query(route):
+                body = route.request.post_data_json
+                if body.get("op") == "tree-search" and body.get("query") == "cached.txt":
+                    held_queries.append(route)
+                else:
+                    route.continue_()
+            page.route(url + "/api", delay_first_tree_query)
+            with page.expect_request(lambda request: request.url == url + "/api" and request.post_data_json.get("query") == "cached.txt"):
+                folder_query.fill("cached.txt")
+            expect(page.locator("#tree .tree-entry")).to_have_count(0)
+            folder_query.fill("readme")
+            held_queries[0].continue_()
+            expect(page.locator("#tree")).to_contain_text("readme.md")
+            expect(page.locator("#tree")).not_to_contain_text("cached.txt")
+            assert not page.evaluate("window.staleTreeResult"), "Obsolete tree search was rendered"
+            page.unroute(url + "/api", delay_first_tree_query)
             folder_query.fill("")
             expect(page.locator("#tree")).to_contain_text("node_modules")
             folder_query.press("Escape")

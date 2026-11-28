@@ -1,3 +1,4 @@
+import type { ViewerOutput } from "../shared/viewer-api.js";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
@@ -100,7 +101,12 @@ export async function startServer(options: ServerOptions = {}) {
           if (body.op === "connect") {
             const launch = options.authToken && options.redeemGrant?.(supplied);
             if (!launch) return reject(403);
-            return json(response, 200, { token, target: launch.target, diff: launch.diff });
+            const result: ViewerOutput<"connect"> = {
+              token,
+              target: launch.target,
+              diff: launch.diff,
+            };
+            return json(response, 200, result);
           }
           if (!authenticated) return reject(403);
           options.onActivity?.();

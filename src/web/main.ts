@@ -1,37 +1,23 @@
 import "./styles.css";
-import {
-  api,
-  element,
-  initialState,
-  notify,
-  rememberedFolders,
-  rememberView,
-  tabView,
-  type Entry,
-  type Mode,
-  type State,
-  type TabView,
-  type TreeFilters,
-} from "./api";
-import { createTree, type FileAction } from "./tree";
-import { renderPreview, disposePreview, type Content } from "./preview";
-import { renderCode } from "./syntax";
-import { renderDiff } from "./diff";
+import type { Entry, FileAction, State, TreeFilters } from "../shared/viewer-api";
+import { openBrowserTab } from "./tab-session";
+import { element, notify } from "./dom";
+import { createTree, type NavigateArgs } from "./tree";
+import { createFilePane } from "./file-pane";
+import { createTabView, diffStage, type Mode } from "./tab-view";
+import { bindTreeFilterControls } from "./tree-filter-controls";
 import { currentTheme, setTheme } from "./theme";
-import type { Theme } from "./colors";
 import { bindExplorerResize } from "./explorer-resize";
 import { bindHeaderSearch } from "./header-search";
-import { createLoadingSkeleton, skeletonDelay } from "./loading-skeleton";
-bindExplorerResize(element("explorer-resize"));
-let selected: Pick<Entry, "id" | "name"> | null = null,
-  mode: Mode = "preview",
-  generation = 0,
-  busy = true,
-  preferDiff = false;
+
+const browserTab = openBrowserTab();
+const { api, initialState } = browserTab;
+const tab = createTabView(browserTab.restoredView, browserTab.rememberView);
+const filePane = createFilePane(api);
+let selected: State["selected"] = null;
+let busy = true;
 let currentState: State | null = null;
-let expanded = new Set<string>();
-let filterPreferences = tabView()?.filters;
-const content = element("content");
+bindExplorerResize(element("explorer-resize"));
 const folderClickInterval = element<HTMLSelectElement>("folder-double-click-interval");
 const folderClickPreference = "miru.folderDoubleClickInterval";
 try {
@@ -49,239 +35,58 @@ folderClickInterval.onchange = () => {
   }
 };
 const stage = element<HTMLSelectElement>("stage");
-stage.value = tabView()?.stage ?? "unstaged";
-const filterToggle = element<HTMLButtonElement>("tree-filter-toggle");
+stage.value = tab.current()?.stage ?? "unstaged";
 const refreshButton = element<HTMLButtonElement>("refresh");
-const filterPanel = element("tree-filters");
-const treeQuery = element<HTMLInputElement>("tree-query");
-let filterTimer: ReturnType<typeof setTimeout> | undefined;
-let treeQueryGeneration = 0;
-let runningTreeQuery = false;
-let pendingTreeQuery: number | undefined;
-function setFilterPanel(open: boolean, restoreFocus = false) {
-  filterPanel.hidden = !open;
-  filterToggle.setAttribute("aria-expanded", String(open));
-  if (open) treeQuery.focus();
-  else if (restoreFocus) filterToggle.focus();
+
+function updateFileControls() {
+  filePane.updateControls(selected, tab.current()?.mode, busy);
 }
-filterToggle.onclick = () => setFilterPanel(filterPanel.hasAttribute("hidden"), true);
-document.addEventListener("pointerdown", (event) => {
-  if (
-    event.target instanceof Node &&
-    !filterPanel.contains(event.target) &&
-    !filterToggle.contains(event.target)
-  )
-    setFilterPanel(false);
-});
-filterPanel.addEventListener("focusout", (event) => {
-  if (
-    event.relatedTarget instanceof Node &&
-    !filterPanel.contains(event.relatedTarget) &&
-    !filterToggle.contains(event.relatedTarget)
-  )
-    setFilterPanel(false);
-});
-for (const control of [filterPanel, filterToggle])
-  control.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !filterPanel.hidden && !event.isComposing) {
-      event.preventDefault();
-      setFilterPanel(false, true);
-    }
-  });
-function updateFilterIndicator() {
-  const filters = effectiveFilters();
-  const active = filters.excludeIgnored || filters.changedOnly || Boolean(treeQuery.value.trim());
-  filterToggle.toggleAttribute("data-active", active);
-  if (active) filterToggle.setAttribute("aria-description", "絞り込み中");
-  else filterToggle.removeAttribute("aria-description");
+function show(keepContent = false) {
+  const view = tab.current();
+  if (view) return filePane.show(selected, view, keepContent);
 }
 
-const filterInputs = {
-  excludeGit: element<HTMLInputElement>("exclude-git"),
-  excludeIgnored: element<HTMLInputElement>("exclude-ignored"),
-  changedOnly: element<HTMLInputElement>("changed-only"),
-} as const;
-function effectiveFilters(state = currentState): TreeFilters {
-  return {
-    excludeGit: filterPreferences?.excludeGit ?? true,
-    excludeIgnored: Boolean(state?.repository && filterPreferences?.excludeIgnored),
-    changedOnly: Boolean(state?.repository && !state.gitMessage && filterPreferences?.changedOnly),
-  };
-}
-function updateFilterControls() {
-  const activeFilters = effectiveFilters();
-  updateFilterIndicator();
-  for (const key of ["excludeGit", "excludeIgnored", "changedOnly"] as const) {
-    const input = filterInputs[key];
-    const reason =
-      key === "excludeGit"
-        ? ""
-        : !currentState?.repository
-          ? "Git管理のフォルダで使えます。"
-          : key === "changedOnly"
-            ? (currentState.gitMessage ?? "")
-            : "";
-    input.checked = activeFilters[key];
-    input.disabled = busy || Boolean(reason);
-    input.parentElement!.title = reason;
-    if (reason) input.setAttribute("aria-description", reason);
-    else input.removeAttribute("aria-description");
-  }
-}
-function saveView(state: State): TabView {
-  const view: TabView = {
-    context: {
-      root: state.root?.displayPath ?? null,
-      selected: selected?.id ?? null,
-      diffMode: state.diffMode,
-    },
-    mode,
-    stage: stage.value === "staged" ? "staged" : "unstaged",
-    expanded: [...expanded].slice(0, rememberedFolders),
-    filters: filterPreferences,
-  };
-  rememberView(view);
-  return view;
-}
-function rememberFolder(id: string, open: boolean) {
-  if (!currentState) return;
-  // Keep a bounded live expansion set. Only a smaller prefix is saved for page reloads
-  // so a previously expanded big repository cannot stall startup.
-  if (open) {
-    if (expanded.has(id) || expanded.size >= 384) return;
-    expanded.add(id);
-  } else if (!expanded.delete(id)) return;
-  saveView(currentState);
-}
-function message(text: string) {
-  const p = document.createElement("p");
-  p.className = "message";
-  p.textContent = text;
-  content.replaceChildren(p);
-}
-function updateFileControls() {
-  element("file-bar").hidden = !selected;
-  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-mode]")) {
-    button.classList.toggle("active", button.dataset.mode === mode);
-    button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
-    button.disabled = busy || !selected;
-  }
-  element("diff-options").hidden = mode !== "diff" || !selected;
-}
-async function show(keepContent = false) {
-  const current = ++generation;
-  const entry = selected;
-  const context = tabView()?.context ?? null;
-  disposePreview();
-  updateFileControls();
-  element("external").hidden = true;
-  if (!entry) return;
-  element("file-name").textContent = entry.name;
-  if (!keepContent) content.replaceChildren();
-  content.setAttribute("aria-busy", "true");
-  const loadingTimer = setTimeout(() => {
-    if (current === generation) content.replaceChildren(createLoadingSkeleton());
-  }, skeletonDelay);
-  try {
-    let view: HTMLElement;
-    if (mode === "diff") {
-      const result = await api<{
-        before: string;
-        after: string;
-        binary: boolean;
-        message?: string;
-        notice?: string;
-      }>("diff", { id: entry.id, stage: stage.value }, context);
-      if (current !== generation) return;
-      if (result.message) {
-        message(result.message);
-        return;
-      }
-      view = renderDiff(result.before, result.after);
-      if (result.notice) {
-        const wrapper = document.createElement("div");
-        wrapper.className = "diff-notice";
-        const notice = document.createElement("p");
-        notice.className = "message";
-        notice.textContent = result.notice;
-        wrapper.append(notice, view);
-        view = wrapper;
-      }
-    } else {
-      const file = await api<Content>("read", { id: entry.id }, context);
-      if (current !== generation) return;
-      element("external").hidden = file.mime !== "text/html";
-      if (mode === "code") {
-        const source =
-          file.binary || file.data ? "この画像・バイナリのソースは表示できません。" : file.text;
-        view = await renderCode(source, file.binary || file.data ? "" : entry.name, currentTheme());
-      } else view = await renderPreview(file, entry.id, currentTheme(), entry.name, context);
-    }
-    if (current === generation) content.replaceChildren(view);
-  } catch (error) {
-    if (current === generation)
-      message(`${(error as Error).message} 削除済みファイルは差分を選んでください。`);
-  } finally {
-    clearTimeout(loadingTimer);
-    if (current === generation) content.removeAttribute("aria-busy");
-  }
-}
 const tree = createTree(
-  (entry) => {
-    if (busy || !currentState) return;
+  api,
+  (entry: Entry) => {
+    const view = tab.current();
+    if (busy || !view) return;
     setSettings(false);
     selected = entry;
-    mode = preferDiff ? "diff" : "preview";
-    saveView(currentState);
+    tab.update({
+      context: { ...view.context, selected: entry.id },
+      mode: view.context.diffMode ? "diff" : "preview",
+    });
+    updateFileControls();
     void show();
   },
   navigate,
   openFileAction,
   reloadWorkspace,
-  rememberFolder,
+  tab.rememberFolder,
   () => Number(folderClickInterval.value),
-  (state, warning) => {
-    if (state !== currentState) return;
-    state.gitMessage = warning;
-    updateFilterControls();
-    notify(warning);
+  (result) => {
+    filters.update(result.filters);
+    if (result.gitMessage) notify(result.gitMessage);
   },
 );
+const filters = bindTreeFilterControls(() => busy, renderTree, changeFilter);
+
+async function renderTree(query = filters.query(), current?: () => boolean) {
+  const view = tab.current();
+  if (currentState && view?.filters)
+    await tree.render(currentState, view.context, tab.expanded(), view.filters, query, current);
+}
+
 async function apply(state: State, keepMode = false) {
-  generation++;
-  disposePreview();
-  const previous = tabView();
-  clearTimeout(filterTimer);
-  treeQueryGeneration++;
-  const sameFolder =
-    previous?.context.root === (state.root?.displayPath ?? null) &&
-    previous.context.diffMode === state.diffMode;
-  const previousMode =
-    keepMode && sameFolder && state.selected?.id === previous?.context.selected
-      ? previous.mode
-      : undefined;
-  mode = previousMode ?? (state.diffMode ? "diff" : "preview");
-  if (!sameFolder) treeQuery.value = "";
-  expanded = sameFolder ? (currentState ? expanded : new Set(previous?.expanded)) : new Set();
-  filterPreferences ??= { excludeGit: true, excludeIgnored: false, changedOnly: state.diffMode };
+  const { sameFolder, keepContent } = tab.apply(state, keepMode);
   currentState = state;
-  preferDiff = state.diffMode;
   selected = state.selected;
-  const view = saveView(state);
   updateFileControls();
-  updateFilterControls();
-  element("external").hidden = true;
-  if (!selected) {
-    element("file-name").textContent = "";
-    content.replaceChildren();
-    content.removeAttribute("aria-busy");
-  }
+  filters.reset(sameFolder);
+  notify("");
   // A Git/list error must not prevent an already selected file from being opened.
-  await Promise.all([
-    tree.render(state, view.context, expanded, effectiveFilters(state), treeQuery.value),
-    selected ? show(previousMode !== undefined) : undefined,
-  ]);
-  if (state.gitMessage) notify(state.gitMessage);
+  await Promise.all([renderTree(), show(keepContent)]);
 }
 function setBusy(value: boolean) {
   busy = value;
@@ -292,78 +97,28 @@ function setBusy(value: boolean) {
   headerSearch.setBusy(value);
   document.querySelector("main")!.inert = value;
   updateFileControls();
-  updateFilterControls();
+  filters.update();
 }
-async function changeFilter(key: keyof TreeFilters) {
-  const state = currentState;
-  const context = tabView()?.context;
-  const previous = filterPreferences;
-  if (busy || !state || !context || !previous) return;
-  clearTimeout(filterTimer);
-  treeQueryGeneration++;
-  const input = filterInputs[key];
+async function changeFilter(key: keyof TreeFilters, input: HTMLInputElement) {
+  const previous = tab.current()?.filters;
+  if (busy || !previous) return;
+  filters.invalidate();
   const restoreFocus = document.activeElement === input;
-  filterPreferences = { ...previous, [key]: input.checked };
-  saveView(state);
+  tab.update({ filters: { ...previous, [key]: input.checked } });
   setBusy(true);
   try {
-    await tree.render(state, context, expanded, effectiveFilters(state), treeQuery.value);
+    await renderTree();
   } catch (error) {
-    filterPreferences = previous;
-    saveView(state);
-    // The former choice and preview remain usable if Git cannot apply a filter.
-    await tree
-      .render(state, context, expanded, effectiveFilters(state), treeQuery.value)
-      .catch(() => {});
+    tab.update({ filters: previous });
+    await renderTree().catch(() => {});
     notify((error as Error).message);
   } finally {
     setBusy(false);
     if (restoreFocus && document.activeElement === document.body) input.focus();
   }
 }
-filterInputs.excludeGit.onchange = () => void changeFilter("excludeGit");
-filterInputs.excludeIgnored.onchange = () => void changeFilter("excludeIgnored");
-filterInputs.changedOnly.onchange = () => void changeFilter("changedOnly");
-async function runTreeQuery(current: number) {
-  const state = currentState;
-  const context = tabView()?.context;
-  if (!state || !context || busy || current !== treeQueryGeneration) return;
-  if (runningTreeQuery) {
-    pendingTreeQuery = current;
-    return;
-  }
-  runningTreeQuery = true;
-  try {
-    await tree.render(
-      state,
-      context,
-      expanded,
-      effectiveFilters(state),
-      treeQuery.value,
-      () => current === treeQueryGeneration && state === currentState,
-    );
-  } catch (error) {
-    if (current === treeQueryGeneration) notify((error as Error).message);
-  } finally {
-    runningTreeQuery = false;
-    const pending = pendingTreeQuery;
-    pendingTreeQuery = undefined;
-    if (pending !== undefined) void runTreeQuery(pending);
-  }
-}
-function refreshTreeQuery() {
-  updateFilterIndicator();
-  notify("");
-  const current = ++treeQueryGeneration;
-  clearTimeout(filterTimer);
-  filterTimer = setTimeout(() => void runTreeQuery(current), 130);
-}
-treeQuery.oninput = (event) => {
-  if (!(event as InputEvent).isComposing) refreshTreeQuery();
-};
-treeQuery.addEventListener("compositionend", refreshTreeQuery);
 
-async function navigate(op: string, id?: string) {
+async function navigate(...[op, id]: NavigateArgs) {
   if (busy) return;
   setSettings(false);
   setBusy(true);
@@ -371,7 +126,8 @@ async function navigate(op: string, id?: string) {
   notify("");
   let applied = false;
   try {
-    const state = await api<State>(op, { id });
+    const context = tab.current()?.context;
+    const state = await (op === "parent" ? api(op, {}, context) : api(op, { id }, context));
     await apply(state);
     applied = true;
   } catch (error) {
@@ -387,7 +143,7 @@ async function openFileAction(op: FileAction, id: string) {
   const state = currentState;
   openingFileAction = true;
   try {
-    await api(op, { id });
+    await api(op, { id }, tab.current()?.context);
     if (state === currentState)
       notify(
         {
@@ -432,7 +188,7 @@ function showSelectedTheme() {
 async function loadTheme() {
   themeFields.disabled = true;
   try {
-    const prefs = await api<{ theme?: Theme }>("preferences", {}, null);
+    const prefs = await api("preferences", {});
     if (prefs.theme === "light" || prefs.theme === "dark") setTheme(prefs.theme);
     themeMessage.textContent = "";
   } catch (error) {
@@ -444,10 +200,16 @@ async function loadTheme() {
 }
 themeFields.addEventListener("change", async (event) => {
   const control = event.target;
-  if (!(control instanceof HTMLInputElement) || !control.checked || themeFields.disabled) return;
+  if (
+    !(control instanceof HTMLInputElement) ||
+    !control.checked ||
+    themeFields.disabled ||
+    (control.value !== "light" && control.value !== "dark")
+  )
+    return;
   themeFields.disabled = true;
   try {
-    const prefs = await api<{ theme: Theme }>("set-theme", { theme: control.value }, null);
+    const prefs = await api("set-theme", { theme: control.value });
     setTheme(prefs.theme);
     themeMessage.textContent = "";
     if (selected) void show();
@@ -469,10 +231,11 @@ async function reloadWorkspace() {
   setBusy(true);
   headerSearch.clear();
   try {
-    const state = currentState ? await api<State>("refresh") : await initialState();
+    const state = currentState
+      ? await api("refresh", {}, tab.current()?.context)
+      : await initialState();
     if (!currentState) await loadTheme();
     await apply(state, true);
-    notify(state.gitMessage ?? "");
   } catch (error) {
     notify((error as Error).message);
   } finally {
@@ -488,20 +251,20 @@ refreshButton.onclick = () => void reloadWorkspace();
 for (const button of document.querySelectorAll<HTMLButtonElement>("[data-mode]"))
   button.onclick = () => {
     if (busy || !selected || !currentState) return;
-    mode = button.dataset.mode as Mode;
-    saveView(currentState);
+    tab.update({ mode: button.dataset.mode as Mode });
+    updateFileControls();
     void show();
   };
 stage.onchange = () => {
   if (busy || !selected || !currentState) return;
-  saveView(currentState);
+  tab.update({ stage: diffStage(stage.value) });
   void show();
 };
 element("external").onclick = async () => {
   if (!selected || busy) return;
   setBusy(true);
   try {
-    await api("external", { id: selected.id });
+    await api("external", { id: selected.id }, tab.current()?.context);
     notify("外部ブラウザで開きました。ファイル内のスクリプトが実行される場合があります。");
   } catch (error) {
     notify((error as Error).message);
@@ -515,7 +278,7 @@ const headerSearch = bindHeaderSearch({
   results: element("results"),
   loading: element("search-loading"),
   isBusy: () => busy,
-  search: (query) => api("search", { query }),
+  search: (query) => api("search", { query }, tab.current()?.context),
   open: (id) => navigate("openSearch", id),
   notify,
 });

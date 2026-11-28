@@ -3,17 +3,11 @@ import { lstat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { absolutePath, Workspace, UserError } from "./workspace.js";
-import {
-  listDirectory,
-  readContent,
-  openSearchResult,
-  searchInRoot,
-  mediaType,
-  readRegular,
-} from "./files.js";
-import { detectRepository, getStatus, ignoredNames, readDiff, type GitChange } from "./git.js";
+import { readContent, openSearchResult, searchInRoot, mediaType, readRegular } from "./files.js";
+import { readDiff, repositoryState } from "./git.js";
 import { localResource } from "./preview.js";
-import { searchTree } from "./tree-search.js";
+import { listTree, filterTree } from "./tree-operations.js";
+import type { State, ViewContext, ViewerOperation, ViewerOutput } from "../shared/viewer-api.js";
 import { readPreferences, setThemePreference } from "./preferences.js";
 import { editFile, EditorError, openBrowser, openDirectory, revealFile } from "./browser.js";
 
@@ -27,12 +21,7 @@ export interface ViewerOptions {
   editor?: (target: string) => Promise<void>;
 }
 
-interface TabContext {
-  root: string | null;
-  selected: string | null;
-  diffMode: boolean;
-}
-function tabContext(value: unknown): TabContext | null {
+function tabContext(value: unknown): ViewContext | null {
   if (value == null) return null;
   if (
     typeof value !== "object" ||
@@ -51,21 +40,11 @@ function tabContext(value: unknown): TabContext | null {
     diffMode: value.diffMode,
   };
 }
-async function repositoryState(root: string) {
-  const repo = await detectRepository(root);
-  let changes: GitChange[] = [];
-  let gitMessage: string | null = null;
-  try {
-    if (repo) changes = await getStatus(repo, root);
-  } catch (error) {
-    gitMessage =
-      error instanceof UserError
-        ? error.message
-        : "Git状態を取得できません。ファイル閲覧は利用できます。";
-  }
-  return { repo, changes, gitMessage };
-}
-async function state(workspace: Workspace, diffMode: boolean, selectedId?: string | null) {
+async function state(
+  workspace: Workspace,
+  diffMode: boolean,
+  selectedId?: string | null,
+): Promise<State> {
   const root = workspace.root!;
   const { repo, changes, gitMessage } = await repositoryState(root);
   if (selectedId) {
@@ -137,7 +116,9 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
   const openFolder = options.directoryOpener ?? openDirectory;
   const reveal = options.revealer ?? revealFile;
   const edit = options.editor ?? editFile;
-  return async function operation(body: Record<string, unknown>) {
+  return async function operation(
+    body: Record<string, unknown>,
+  ): Promise<ViewerOutput<Exclude<ViewerOperation, "connect">>> {
     const workspace = new Workspace(home, idKey);
     const context = tabContext(body.context);
     if (body.diffMode !== undefined && typeof body.diffMode !== "boolean")
@@ -174,48 +155,10 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
       case "openEntry":
         await workspace.open(await workspace.resolve(body.id), workspace.root!);
         return state(workspace, diffMode);
-      case "list": {
-        if (body.excludeIgnored !== undefined && typeof body.excludeIgnored !== "boolean")
-          throw new UserError("除外フィルターの指定が不正です。");
-        const target = await workspace.resolve(body.id, true);
-        const { repo, changes, gitMessage } = await repositoryState(workspace.root!);
-        let entries = await listDirectory(workspace, target, changes);
-        if (body.excludeIgnored && repo) {
-          // Keep changed paths, including staged deletions and their parents,
-          // even if their former names now match an ignore rule.
-          const candidates = entries.filter((entry) => !entry.changed);
-          const ignored = await ignoredNames(
-            repo,
-            target,
-            candidates.map((entry) => entry.name),
-            new Set(
-              candidates
-                .filter((entry) => entry.directory && !entry.symlink)
-                .map((entry) => entry.name),
-            ),
-          );
-          entries = entries.filter((entry) => !ignored.has(entry.name));
-        }
-        return { entries, ...(gitMessage ? { gitMessage } : {}) };
-      }
-      case "tree-search": {
-        if (
-          typeof body.query !== "string" ||
-          (body.excludeGit !== undefined && typeof body.excludeGit !== "boolean") ||
-          typeof body.excludeIgnored !== "boolean" ||
-          typeof body.changedOnly !== "boolean"
-        )
-          throw new UserError("絞り込みの指定が不正です。");
-        const { repo, changes, gitMessage } = await repositoryState(workspace.root!);
-        const result = await searchTree(workspace, body.query, {
-          repo,
-          changes,
-          excludeGit: body.excludeGit === true,
-          excludeIgnored: body.excludeIgnored,
-          changedOnly: body.changedOnly && !gitMessage,
-        });
-        return { ...result, ...(gitMessage ? { gitMessage } : {}) };
-      }
+      case "list":
+        return listTree(workspace, body);
+      case "tree-search":
+        return filterTree(workspace, body);
       case "parent":
         await workspace.parent();
         return state(workspace, diffMode);

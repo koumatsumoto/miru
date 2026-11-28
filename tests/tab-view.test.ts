@@ -1,0 +1,92 @@
+import { afterEach, expect, it, vi } from "vite-plus/test";
+import type { State } from "../src/shared/viewer-api";
+import { createTabSession } from "../src/web/tab-session";
+import { createTabView } from "../src/web/tab-view";
+
+const token = "a".repeat(64);
+const state: State = {
+  root: { id: "root-id", name: "work", displayPath: "/work", canParent: true },
+  selected: { id: "file-id", name: "file.txt" },
+  repository: "repo",
+  gitMessage: null,
+  diffMode: false,
+  changeCount: 0,
+};
+
+afterEach(() => vi.unstubAllGlobals());
+
+it("restores the existing miru.tab.v1 record, including a legacy filter preference", async () => {
+  const context = { root: "/work", selected: "file-id", diffMode: false };
+  const getItem = vi.fn(() =>
+    JSON.stringify({
+      token,
+      view: {
+        context,
+        mode: "diff",
+        stage: "staged",
+        expanded: ["folder-id"],
+        filters: { excludeIgnored: true, changedOnly: false },
+      },
+    }),
+  );
+  const setItem = vi.fn();
+  const fetch = vi.fn(async () => Response.json(state));
+  vi.stubGlobal("fetch", fetch);
+  const session = createTabSession(undefined, undefined, () => ({ getItem, setItem }));
+  const tab = createTabView(session.restoredView, session.rememberView);
+  expect(getItem).toHaveBeenCalledWith("miru.tab.v1");
+  expect(await session.initialState()).toEqual(state);
+  expect(fetch).toHaveBeenCalledWith(
+    "/api",
+    expect.objectContaining({
+      body: JSON.stringify({ op: "state", context }),
+    }),
+  );
+  expect(tab.apply(state, true).view).toEqual({
+    context,
+    mode: "diff",
+    stage: "staged",
+    expanded: ["folder-id"],
+    filters: { excludeGit: true, excludeIgnored: true, changedOnly: false },
+  });
+  expect(setItem).toHaveBeenCalledWith(
+    "miru.tab.v1",
+    JSON.stringify({ token, view: tab.current() }),
+  );
+
+  const moved = { ...state, root: { ...state.root!, displayPath: "/other" }, selected: null };
+  expect(tab.apply(moved, true)).toMatchObject({
+    sameFolder: false,
+    keepContent: false,
+    view: { mode: "preview", stage: "staged", expanded: [], filters: { excludeIgnored: true } },
+  });
+});
+
+it("connects and renders in memory when the browser denies tab storage", async () => {
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ token, target: "/work", diff: false }))
+    .mockResolvedValueOnce(Response.json(state))
+    .mockResolvedValueOnce(Response.json({ theme: "light" }));
+  vi.stubGlobal("fetch", fetch);
+  const session = createTabSession("b".repeat(64), undefined, () => {
+    throw new Error("Access denied");
+  });
+  const tab = createTabView(session.restoredView, session.rememberView);
+  const [initial, preferences] = await Promise.all([
+    session.initialState(),
+    session.api("preferences", {}),
+  ]);
+  expect(preferences).toEqual({ theme: "light" });
+  expect(fetch.mock.calls.map(([, init]) => JSON.parse(init.body).op)).toEqual([
+    "connect",
+    "state",
+    "preferences",
+  ]);
+  tab.apply(initial, true);
+  tab.rememberFolder("folder-id", true);
+  expect(tab.current()).toMatchObject({
+    expanded: ["folder-id"],
+    context: { selected: "file-id" },
+  });
+});

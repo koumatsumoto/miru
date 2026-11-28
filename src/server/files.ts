@@ -1,3 +1,4 @@
+import type { Content, Entry, HeaderSearch } from "../shared/viewer-api.js";
 import { lstat, opendir, open, realpath } from "node:fs/promises";
 import path from "node:path";
 import { constants } from "node:fs";
@@ -61,7 +62,7 @@ export async function readRegular(
     await handle.close();
   }
 }
-export async function readContent(target: string, root?: string) {
+export async function readContent(target: string, root?: string): Promise<Content> {
   const bytes = await readRegular(target, MAX_BYTES, root);
   const mime = mediaType(target);
   const binary =
@@ -78,7 +79,11 @@ export async function readContent(target: string, root?: string) {
     data: mime.startsWith("image/") || mime === "application/pdf" ? bytes.toString("base64") : "",
   };
 }
-export async function listDirectory(workspace: Workspace, target: string, changes: GitChange[]) {
+export async function listDirectory(
+  workspace: Workspace,
+  target: string,
+  changes: GitChange[],
+): Promise<Entry[]> {
   const entries = new Map<
     string,
     { name: string; directory: boolean; deleted: boolean; symlink: boolean; changed: boolean }
@@ -136,14 +141,14 @@ export async function listDirectory(workspace: Workspace, target: string, change
       return { ...entry, id: workspace.id(entryPath), path: entryPath };
     });
 }
-export async function searchInRoot(workspace: Workspace, query: string) {
+export async function searchInRoot(workspace: Workspace, query: string): Promise<HeaderSearch> {
   const root = workspace.root;
   if (!root) throw new UserError("先にフォルダを開いてください。");
   const needle = query.trim().toLocaleLowerCase().replaceAll("\\", "/");
   if (needle.length < 2) return { results: [], truncated: false };
   if (needle.length > 256) throw new UserError("検索文字列が長すぎます。");
   const pending = [root];
-  const results: { id: string; name: string; displayPath: string; directory: boolean }[] = [];
+  const results: HeaderSearch["results"] = [];
   const deadline = Date.now() + 1800;
   let visited = 0;
   let interrupted = false;

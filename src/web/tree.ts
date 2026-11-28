@@ -1,12 +1,15 @@
-import {
-  api,
-  element,
-  notify,
-  type Entry,
-  type State,
-  type TreeFilters,
-  type ViewContext,
-} from "./api";
+import type {
+  Entry,
+  FileAction,
+  State,
+  TreeFilters,
+  TreeListing,
+  ViewContext,
+} from "../shared/viewer-api";
+import type { ViewerClient } from "./api";
+import { element, notify } from "./dom";
+
+export type NavigateArgs = ["parent"] | ["top" | "openSearch", string];
 const svgNamespace = "http://www.w3.org/2000/svg";
 const iconPaths = {
   chevron: "m6 4 4 4-4 4",
@@ -19,7 +22,6 @@ const iconPaths = {
   link: "M9 5h4v4 M13 5l-5 5 M7 4H3v9h9V9",
 } as const;
 type Icon = keyof typeof iconPaths;
-export type FileAction = "reveal" | "edit" | "open-folder";
 const expansionLimits = { folders: 150, depth: 12, rows: 4000, ms: 5000 } as const;
 class ExpansionLimit extends Error {}
 interface Folder {
@@ -56,13 +58,14 @@ function fileIcon(entry: Entry): Icon {
 }
 
 export function createTree(
+  api: ViewerClient,
   select: (entry: Entry) => void,
-  navigate: (op: string, id?: string) => Promise<void>,
+  navigate: (...args: NavigateArgs) => Promise<void>,
   fileAction: (op: FileAction, id: string) => Promise<void>,
   sync: () => Promise<void>,
   expansionChanged: (id: string, expanded: boolean) => void,
   doubleClickInterval: () => number,
-  gitWarning: (state: State, message: string) => void,
+  presentFilters: (result: TreeListing) => void,
 ) {
   const tree = element("tree");
   const heading = element("folder-name");
@@ -141,7 +144,7 @@ export function createTree(
     }
     if (entry?.directory) {
       addItem(root ? "親を一段表示" : "ここをトップにして表示", () =>
-        navigate(root ? "parent" : "top", entry.id),
+        root ? navigate("parent") : navigate("top", entry.id),
       );
       if (!entry.deleted)
         addItem("エクスプローラーで開く", () => fileAction("open-folder", entry.id));
@@ -215,38 +218,31 @@ export function createTree(
     tree.replaceChildren();
     const active = () => generation === current && currentQuery();
     let selectedId = view.selected;
-    let changedOnly = filters.changedOnly;
-    let rootDrawn = false;
-    async function list(id: string) {
-      const result = await api<{ entries: Entry[]; gitMessage?: string }>(
-        "list",
-        filters.excludeIgnored ? { id, excludeIgnored: true } : { id },
-        view,
-      );
+    let applied = filters;
+    async function list(id: string, isRoot = false) {
+      const result = await api("list", { id, ...applied }, view);
       if (!active()) return [];
-      if (result.gitMessage) {
-        const wasFiltered = changedOnly;
-        changedOnly = false;
-        gitWarning(state, result.gitMessage);
-        // Git can become unavailable while expanding under a previously filtered
-        // root. Rebuild the whole tree without that filter rather than mixing scopes.
-        if (wasFiltered && rootDrawn) {
-          const fallbackGeneration = generation + 1;
-          try {
-            await render(state, { ...view, selected: selectedId }, expandedFolders, {
-              ...filters,
-              changedOnly: false,
-            });
-          } catch (error) {
-            if (generation === fallbackGeneration) report(error);
-          }
-          return [];
+      if (isRoot || result.gitMessage) presentFilters(result);
+      // A Git failure can invalidate an already-filtered tree. Request a
+      // consistent set of rows, while preserving the user's preference.
+      if (!isRoot && applied.changedOnly && !result.filters.applied.changedOnly) {
+        const fallbackGeneration = generation + 1;
+        try {
+          await render(
+            state,
+            { ...view, selected: selectedId },
+            expandedFolders,
+            result.filters.applied,
+            query,
+            currentQuery,
+          );
+        } catch (error) {
+          if (generation === fallbackGeneration && currentQuery()) report(error);
         }
+        return [];
       }
-      return result.entries.filter(
-        (entry) =>
-          (!filters.excludeGit || entry.name !== ".git") && (!changedOnly || entry.changed),
-      );
+      if (isRoot) applied = result.filters.applied;
+      return result.entries;
     }
     async function walk(folders: Folder[], wanted: () => boolean, all = false) {
       if (!active() || !wanted()) return;
@@ -443,11 +439,11 @@ export function createTree(
           }
         };
       }
-      if (!entries.length && !changedOnly) {
+      if (!entries.length && !applied.changedOnly) {
         const empty = document.createElement("small");
         empty.className = "muted tree-empty";
         empty.style.setProperty("--tree-depth", String(depth));
-        empty.textContent = filters.excludeIgnored ? "表示する項目はありません" : "空のフォルダ";
+        empty.textContent = applied.excludeIgnored ? "表示する項目はありません" : "空のフォルダ";
         container.append(empty);
       }
       return folders;
@@ -469,22 +465,18 @@ export function createTree(
     bindHeading(rootEntry);
     if (rootEntry) {
       if (query.trim()) {
-        const result = await api<{
-          entries: (Entry & { displayPath: string })[];
-          truncated: boolean;
-          gitMessage?: string;
-        }>("tree-search", { query, ...filters }, view);
+        const result = await api("tree-search", { query, ...filters }, view);
         if (!active()) return;
-        if (result.gitMessage) gitWarning(state, result.gitMessage);
+        applied = result.filters.applied;
+        presentFilters(result);
         draw(result.entries, tree, 0);
         if (result.truncated)
           report(new Error("表示の上限に達しました。ファイル名を絞り込んでください。"));
         return;
       }
-      const entries = await list(rootEntry.id);
+      const entries = await list(rootEntry.id, true);
       if (!active()) return;
       const folders = draw(entries, tree, 0);
-      rootDrawn = true;
       bindHeading(rootEntry, () => expandAll(folders));
       await walk(folders, active);
     }

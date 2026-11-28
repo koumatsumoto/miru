@@ -1,0 +1,101 @@
+import type { Theme } from "./theme.js";
+
+export interface ViewContext {
+  root: string | null;
+  selected: string | null;
+  diffMode: boolean;
+}
+
+export type Stage = "unstaged" | "staged";
+export type FileAction = "reveal" | "edit" | "open-folder";
+
+export interface TreeFilters {
+  excludeGit: boolean;
+  excludeIgnored: boolean;
+  changedOnly: boolean;
+}
+
+export interface TreeFilterState {
+  applied: TreeFilters;
+  unavailable: Partial<Record<keyof TreeFilters, string>>;
+}
+
+export interface State {
+  root: { id: string; name: string; displayPath: string; canParent: boolean } | null;
+  selected: { id: string; name: string } | null;
+  repository: string | null;
+  gitMessage: string | null;
+  diffMode: boolean;
+  changeCount: number;
+}
+
+export interface Entry {
+  id: string;
+  name: string;
+  path: string;
+  directory: boolean;
+  deleted: boolean;
+  symlink: boolean;
+  changed: boolean;
+}
+
+export interface TreeListing<E extends Entry = Entry> {
+  entries: E[];
+  filters: TreeFilterState;
+  gitMessage?: string;
+}
+export type TreeSearch = TreeListing<Entry & { displayPath: string }> & { truncated: boolean };
+export interface HeaderSearch {
+  results: { id: string; name: string; displayPath: string; directory: boolean }[];
+  truncated: boolean;
+}
+
+export interface Content {
+  mime: string;
+  binary: boolean;
+  text: string;
+  data: string;
+}
+export type Resource = Omit<Content, "binary"> & { id: string };
+
+export interface GitDiff {
+  before: string;
+  after: string;
+  binary: boolean;
+  message?: string;
+  notice?: string;
+}
+
+export interface Launch {
+  target?: string;
+  diffMode?: boolean;
+}
+
+type Operation<Input, Output> = { input: Input; output: Output };
+type Empty = Record<string, never>;
+type Target = { id: string };
+type Done = { ok: true };
+
+type ViewerOperations = {
+  connect: Operation<Empty, { token: string; target?: string; diff: boolean }>;
+  state: Operation<Launch, State>;
+  refresh: Operation<Empty, State>;
+  home: Operation<Empty, State>;
+  parent: Operation<Empty, State>;
+  top: Operation<Target, State>;
+  openEntry: Operation<Target, State>;
+  search: Operation<{ query: string }, HeaderSearch>;
+  openSearch: Operation<Target, State>;
+  list: Operation<Target & TreeFilters, TreeListing>;
+  "tree-search": Operation<{ query: string } & TreeFilters, TreeSearch>;
+  read: Operation<Target, Content>;
+  resource: Operation<Target & { reference: string }, Resource>;
+  diff: Operation<Target & { stage: Stage }, GitDiff>;
+  preferences: Operation<Empty, { theme?: Theme }>;
+  "set-theme": Operation<{ theme: Theme }, { theme: Theme }>;
+  external: Operation<Target, Done>;
+} & Record<FileAction, Operation<Target, Done>>;
+
+export type ViewerOperation = keyof ViewerOperations;
+export type ViewerInput<K extends ViewerOperation> = ViewerOperations[K]["input"];
+export type ViewerOutput<K extends ViewerOperation> = ViewerOperations[K]["output"];

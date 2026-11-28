@@ -5,9 +5,9 @@ Miru は、ローカルのファイルと Git 差分を既存のブラウザー�
 ## 起動から表示まで
 
 1. [CLI](../src/cli.ts) が引数を解釈する。常駐モードでは [daemon-client](../src/server/daemon-client.ts) がユーザー専用ソケットを介して [daemon](../src/server/daemon.ts) に起動先を渡す。各タブは同じ HTTP アドレスを使い、起動時に一度だけ使える grant を API の認証情報と交換する。前面起動では CLI がその閲覧用の HTTP Server を直接起動する。
-2. [Web の API クライアント](../src/web/api.ts) が起動情報またはタブの復元情報を添えて `state` を要求する。[HTTP Server](../src/server/server.ts) が Host・Origin・認証情報・入力サイズを確認し、認証済みの要求を[閲覧操作](../src/server/viewer-operations.ts)に渡す。
+2. [タブ接続](../src/web/tab-session.ts) が起動情報またはタブの復元情報を [API クライアント](../src/web/api.ts) に渡し、`state` を要求する。[HTTP Server](../src/server/server.ts) が Host・Origin・認証情報・入力サイズを確認し、認証済みの要求を[閲覧操作](../src/server/viewer-operations.ts)に渡す。
 3. 閲覧操作は要求ごとに [Workspace](../src/server/workspace.ts) を作る。既存のタブからのファイル操作ではトップを復元し、必要な ID をそのトップに照らして検証する。その上で、[ファイル一覧・本文](../src/server/files.ts)、[Git 状態・差分](../src/server/git.ts)、[ツリー検索](../src/server/tree-search.ts)などの処理を呼び出す。
-4. [Web の画面](../src/web/main.ts) は結果を受けてツリーやプレビューを描く。表示中に次の操作が始まったら、新しい操作の結果を優先する。常駐版の更新では [ビルドの切り替え](../src/server/local-update.ts)が完了した後、同じアドレスで再読み込みした各タブが自分の表示を復元する。
+4. [画面の組み立て](../src/web/main.ts)は結果を[タブの表示状態](../src/web/tab-view.ts)に反映し、[ツリー](../src/web/tree.ts)と[ファイルペイン](../src/web/file-pane.ts)に描画を任せる。[タブの保存処理](../src/web/tab-storage.ts)が復元用の値を読み書きする。表示中に次の操作が始まったら、新しい操作の結果を優先する。常駐版の更新では [ビルドの切り替え](../src/server/local-update.ts)が完了した後、同じアドレスで再読み込みした各タブが自分の表示を復元する。
 
 ## 状態の所有者と寿命
 
@@ -24,10 +24,10 @@ Miru は、ローカルのファイルと Git 差分を既存のブラウザー�
 ## 機能を追加するときの判断例
 
 - **既存操作への入口を増やす。** フォルダのダブルクリックとメニューの「ここをトップにして表示」は同じ `top` 操作を使う。クリック間隔の判定は [ツリー](../src/web/tree.ts)、移動先の検証は Workspace の `top` が担当する。「パスをコピー」は Server が返した行のパスをブラウザーのクリップボードに書き込むだけで完結する。
-- **新しい絞り込み条件を足す。** タブが保持する「変更のみを希望」と、Server が知る「いま Git 状態を取得できる」は別の値である。現在、通常一覧の `.git`・「変更のみ」は Web 側、検索時は Server 側に判定がある。今後は通常一覧とツリー検索で条件の意味をそろえ、Server が表示対象と適用結果を返す設計に寄せる。直下一覧、再帰的に一致したファイル、ヘッダーのファイル・フォルダ検索はそれぞれの出力を保つ。
+- **新しい絞り込み条件を足す。** タブが保持する「変更のみを希望」と、Server が知る「いま Git 状態を取得できる」は別の値である。[ツリー操作](../src/server/tree-operations.ts)で通常一覧とツリー検索の条件の入力・利用可否を判定する。UI は希望値をタブに保持し、Server が返す行と適用結果を表示する。通常一覧は直下の項目、ツリー検索は配下の一致ファイル、ヘッダー検索は配下の一致ファイルとフォルダを返す。
 - **プレビューや差分を足す。** Git の比較元・比較先の取得とローカル資源の読み出しは Server が担う。差分の行比較と配置、Markdown・PDF の描画はブラウザーで行う。[プレビュー](../src/web/preview.ts)は文書の HTML を無害化して隔離フレームに表示し、[Server](../src/server/preview.ts) は参照するローカル資源の種類と範囲を検証する。重い処理の置き場所を変えるときは、入力遅延・転送量・他タブへの影響を測定する。
 
-`src/shared/` には、Web と Server の両方で使い、Node や DOM に依存しない定義を置く。既存の例は[テーマ](../src/shared/theme.ts)と [Mermaid の制約](../src/shared/mermaid.ts)。Web と Server をつなぐ HTTP API では、操作名・入力・応答の対応を変更の単位とする。現在は Web が応答型を呼び出しごとに指定しているため、共有型を導入する最初の対象は一覧と絞り込みとする。HTTP から届く値の実行時検証は Server が担当する。
+`src/shared/` には、Web と Server の両方で使い、Node や DOM に依存しない定義を置く。既存の例は[テーマ](../src/shared/theme.ts)と [Mermaid の制約](../src/shared/mermaid.ts)。[HTTP API の共有型](../src/shared/viewer-api.ts)で操作名・入力・応答を対応づける。HTTP から届く値の実行時検証は Server が担当する。更新前に開いたタブからも一覧を取得できるよう、省略された一覧のフィルターは無効として扱う。
 
 ## 境界を検証する
 
