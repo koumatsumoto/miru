@@ -560,3 +560,20 @@ it("recovers fenced code text with original endings, EOF and split tabs", () => 
     expect(originalCodeText(code, source)).toBe(expected);
   }
 });
+
+it("keeps an actual ASCII DEL literal out of URI autolinks but accepts the encoded spelling", () => {
+  const bad = "<https://example.invalid/a\u007fb>";
+  const escaped = "<https://example.invalid/a%7Fb>";
+  const nonAscii = "<https://example.invalid/花>";
+  const source = bad + " " + escaped + " " + nonAscii;
+  for (const dialect of ["commonmark", "gfm"] as const) {
+    const paragraph = parseMarkdown(source, { dialect }).children[0];
+    if (paragraph.kind !== "paragraph") throw new Error("line missing");
+    const links = paragraph.children.filter((node) => node.kind === "link");
+    expect(links.map((node) => source.slice(node.range.from, node.range.to))).toEqual([
+      escaped,
+      nonAscii,
+    ]);
+    expect(paragraph.children[0]).toMatchObject({ kind: "text", value: bad + " " });
+  }
+});

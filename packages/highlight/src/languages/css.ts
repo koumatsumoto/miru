@@ -6,7 +6,15 @@ const name =
   /(?:[-_a-z0-9\u0080-\u{10ffff}]|\\(?:[0-9a-f]{1,6}(?:\r\n|[\t\n\f\r ])?|[^\r\n\f]))+/iuy;
 const number = /[+-]?(?:[0-9]*\.[0-9]+|[0-9]+)(?:[eE][+-]?[0-9]+)?/y;
 const hexColor = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/iu;
-const declarationAtRules = new Set(["font-face", "page", "counter-style", "property"]);
+const declarationAtRules = new Set([
+  "counter-style",
+  "font-face",
+  "font-palette-values",
+  "page",
+  "position-try",
+  "property",
+  "view-transition",
+]);
 
 function matchEnd(pattern: RegExp, source: string, from: number) {
   pattern.lastIndex = from;

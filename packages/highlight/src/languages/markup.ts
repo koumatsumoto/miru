@@ -11,7 +11,8 @@ const xmlStart =
 const xmlNamePattern = `[${xmlStart}][${xmlStart}0-9.\\u00b7\\u0300-\\u036f\\u203f-\\u2040-]*`;
 const xmlName = new RegExp(xmlNamePattern, "uy");
 const xmlReference = new RegExp(`&(?:#[0-9]+|#x[0-9a-fA-F]+|${xmlNamePattern});`, "uy");
-const htmlReference = /&(?:#[0-9]+|#[xX][0-9a-fA-F]+|[:_\p{L}][:_\p{L}\p{M}\p{N}.-]*);/uy;
+// Only the shape is checked; a named-reference table is not needed for source coloring.
+const htmlReference = /&(?:#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);/y;
 const htmlDoctype = /<!doctype(?=[\t\n\f\r >])/iy;
 const xmlDoctype = /<!DOCTYPE(?=[\t\n\r ])/y;
 const space = /[\t\n\f\r ]/u;

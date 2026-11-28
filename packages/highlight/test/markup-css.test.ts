@@ -228,3 +228,36 @@ it("on truncated sources never uses an embedded scanner, emits invalid ranges or
     reason: "limit",
   });
 });
+
+it("does not color ampersand text as a named HTML reference when it has XML-only spelling", () => {
+  const source = '<p label="&amp; &draft.name; &日本語;">&path-label; &#X41; &lt;</p>';
+  expect(
+    marked(source, html)
+      .filter((t) => t.kind === "literal")
+      .map((t) => t.text),
+  ).toEqual(["&amp;", "&#X41;", "&lt;"]);
+  expect(
+    marked(source, xml)
+      .filter((t) => t.kind === "literal")
+      .map((t) => t.text),
+  ).toEqual(["&amp;", "&draft.name;", "&日本語;", "&path-label;", "&lt;"]);
+});
+
+it("classifies descriptors of declaration-only CSS at-rules as properties, not selectors", () => {
+  const source =
+    "@font-palette-values --paper { font-family: Paper; override-colors: 0 #0bf; }\r\n" +
+    "@position-try --above { position-area: top; margin-bottom: 12px; }\r\n" +
+    "@view-transition { navigation: auto; }\r\n" +
+    "@media (width >= 50px) { article:hover { color: #abd; } }";
+  const tokens = marked(source, css);
+  expect(tokens.filter((t) => t.kind === "property").map((t) => t.text)).toEqual([
+    "font-family",
+    "override-colors",
+    "position-area",
+    "margin-bottom",
+    "navigation",
+    "color",
+  ]);
+  expect(tokens.filter((t) => t.kind === "literal").map((t) => t.text)).toEqual(["#0bf", "#abd"]);
+  expect(tokens.filter((t) => t.kind === "tag").map((t) => t.text)).toContain("article");
+});
