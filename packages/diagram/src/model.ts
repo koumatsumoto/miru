@@ -1,12 +1,10 @@
 export const diagramLimits = {
-  diagrams: 8,
   sourceCharacters: 12000,
   sourceLines: 200,
   edges: 150,
   pixels: 4000000,
   maxDimension: 4096,
   imageCharacters: 2 * 1024 * 1024,
-  timeoutMs: 5000,
 } as const;
 
 type Node = {

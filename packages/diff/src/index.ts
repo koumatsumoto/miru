@@ -7,7 +7,6 @@ export interface DiffPart {
 type Kind = "equal" | "added" | "removed";
 export const maxDiffLines = 30_000;
 const maxEdits = 10_000;
-const maxTime = 1_000;
 const maxTraceCells = 2_000_000; // At most 8 MB for recorded frontier coordinates.
 const maxWork = 8_000_000;
 
@@ -22,15 +21,18 @@ export function countDiffLines(text: string) {
   return count;
 }
 
-export function diffLines(before: string, after: string): DiffPart[] | undefined {
+/** Compare original lines. A limit or a stop request never returns partial runs. */
+export function diffLines(
+  before: string,
+  after: string,
+  shouldStop: () => boolean = () => false,
+): DiffPart[] | undefined {
   if (countDiffLines(before) + countDiffLines(after) > maxDiffLines) return;
   if (before === after) return before ? [{ value: before }] : [];
-  const deadline = performance.now() + maxTime;
-  const expired = () => performance.now() >= deadline;
   let work = 0;
   function spend() {
     work++;
-    return work <= maxWork && ((work & 255) !== 0 || !expired());
+    return work <= maxWork && ((work & 255) !== 0 || !shouldStop());
   }
 
   const left = lines(before);
@@ -48,7 +50,7 @@ export function diffLines(before: string, after: string): DiffPart[] | undefined
   }
   const oldLength = left.length - prefix - suffix;
   const newLength = right.length - prefix - suffix;
-  if (Math.abs(oldLength - newLength) > maxEdits || expired()) return;
+  if (Math.abs(oldLength - newLength) > maxEdits || shouldStop()) return;
 
   // Each frontier slot is the furthest old-line coordinate on one diagonal.
   // Pick a legal edge inside the grid. A tie prefers an insertion as the
@@ -107,7 +109,7 @@ export function diffLines(before: string, after: string): DiffPart[] | undefined
     }
     changesFrom(0, 0);
     append("equal", 0, prefix);
-    if (!expired()) return parts.reverse();
+    if (!shouldStop()) return parts.reverse();
   }
 
   // Deleting or adding the entire middle needs no frontier.
@@ -130,14 +132,14 @@ export function diffLines(before: string, after: string): DiffPart[] | undefined
     return false;
   }
   const common = hasCommonLine();
-  if (common === undefined || expired()) return;
+  if (common === undefined || shouldStop()) return;
   if (!common) return oldLength + newLength <= maxEdits ? finish([]) : undefined;
 
   const trace = [Int32Array.of(0)];
   let cells = 1;
   for (let edits = 1; edits <= maxEdits; edits++) {
     cells += edits + 1;
-    if (cells > maxTraceCells || expired()) return;
+    if (cells > maxTraceCells || shouldStop()) return;
     const row = new Int32Array(edits + 1).fill(-1);
     const previous = trace[edits - 1];
     trace.push(row);

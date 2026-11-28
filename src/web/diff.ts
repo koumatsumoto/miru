@@ -1,4 +1,4 @@
-import { countDiffLines, maxDiffLines } from "./line-diff";
+import { countDiffLines, maxDiffLines } from "@koumatsumoto/miru-diff";
 import { compareLines } from "./reading/worker-client";
 
 export async function renderDiff(

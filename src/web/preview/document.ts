@@ -1,11 +1,10 @@
+import { renderDiagramPng } from "@koumatsumoto/miru-diagram/browser";
 import type { Content, Resource } from "../../shared/viewer-api";
-import { themeVariables, type Theme } from "../colors";
+import { palette, themeVariables, type Theme } from "../colors";
 import documentCss from "../document.css?inline";
 import syntaxCss from "../reading/syntax.css?inline";
 import { cancelReading, highlightBlocks, parseDocument } from "../reading/worker-client";
 import { applyTokens, plainCode, renderCode } from "../reading/token-dom";
-import { diagramLimits, parseDiagram } from "./diagram-model";
-import { renderDiagramPng } from "./diagram-render";
 import { checkDocumentLimits, markdownDom } from "./markdown-dom";
 import { resolveImages } from "./images";
 
@@ -73,25 +72,27 @@ function previewFallback(source: string) {
   panel.append(notice, plainCode(source));
   return panel;
 }
+const maxDiagramsPerDocument = 8;
+const diagramTimeBudgetMs = 5_000;
+
 async function diagrams(nodes: HTMLPreElement[], theme: Theme, active: () => boolean) {
-  const deadline = performance.now() + diagramLimits.timeoutMs;
+  const deadline = performance.now() + diagramTimeBudgetMs;
   for (const [index, pre] of nodes.entries()) {
     if (!active()) return;
     const doc = pre.ownerDocument;
     try {
-      if (index >= diagramLimits.diagrams)
-        throw new Error("Mermaidは1文書につき8個まで表示できます。");
+      if (index >= maxDiagramsPerDocument)
+        throw new Error(`Mermaidは1文書につき${maxDiagramsPerDocument}個まで表示できます。`);
       // Yield between diagrams so a new file or theme can supersede this preview.
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
       if (!active()) return;
       if (performance.now() >= deadline) throw new Error("図を描画できる時間を超えました。");
-      const diagram = parseDiagram(pre.textContent ?? "");
-      const png = renderDiagramPng(diagram, theme);
+      const { kind, png } = renderDiagramPng(pre.textContent ?? "", palette[theme]);
       const figure = doc.createElement("figure");
       figure.className = "mermaid-figure";
       const image = doc.createElement("img");
       image.alt =
-        (diagram.kind === "flow" ? "フローチャート" : "シーケンス図") +
+        (kind === "flow" ? "フローチャート" : "シーケンス図") +
         "（ソースを展開して内容を確認できます）";
       image.src = png;
       const details = doc.createElement("details");

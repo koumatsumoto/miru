@@ -310,6 +310,9 @@ sequenceDiagram
 
 `packages/markdown` parses CommonMark and GFM, `packages/highlight`
 tokenizes source, and `packages/highlight-markdown` connects the two.
+`packages/diff` computes line changes, and `packages/diagram` parses and renders
+basic diagrams. These reusable modules are separate from the desktop application
+in `src`; see the [architecture guide](docs/architecture.md).
 They expose TypeScript entry points and have package-local tests, including
 all 1,329 published specification examples. The npm workspaces build from a
 single root lockfile. Miru's browser code owns workers, rendering, and theme;

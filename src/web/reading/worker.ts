@@ -1,3 +1,4 @@
+import { diffLines, type DiffPart } from "@koumatsumoto/miru-diff";
 import { displayIntervals, tokenize, type TokenResult } from "@koumatsumoto/miru-highlight";
 import {
   MarkdownLimitError,
@@ -8,7 +9,6 @@ import {
 import { displayCode, fenceInfo } from "./code-text";
 import { languages } from "./languages";
 import { isHighlightable, syntaxLimits } from "./limits";
-import { diffLines, type DiffPart } from "../line-diff";
 
 export interface Fence {
   from: number;
@@ -53,7 +53,14 @@ function selectedFences(nodes: Block[], source: string) {
 }
 function respond(request: Request): Reply {
   const { id, op } = request;
-  if (op === "diff") return { id, op, parts: diffLines(request.before, request.after) };
+  if (op === "diff") {
+    const deadline = performance.now() + 1_000;
+    return {
+      id,
+      op,
+      parts: diffLines(request.before, request.after, () => performance.now() >= deadline),
+    };
+  }
   if (op === "parse") {
     try {
       const document = parseMarkdown(request.source, {

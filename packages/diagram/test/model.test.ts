@@ -1,5 +1,6 @@
 import { expect, it } from "vite-plus/test";
-import { diagramLimits, parseDiagram } from "../src/web/preview/diagram-model";
+import { parseDiagram } from "../src/index.ts";
+import { diagramLimits } from "../src/model.ts";
 
 it("parses graph directions and Japanese plain-text shapes in encounter order", () => {
   for (const [direction, expected] of [
