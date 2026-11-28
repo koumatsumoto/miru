@@ -1,0 +1,260 @@
+import { describe, expect, it } from "vite-plus/test";
+import {
+  MarkdownLimitError,
+  originalCodeText,
+  originalCodeWithMap,
+  originalRanges,
+  parseMarkdown,
+  type Dialect,
+} from "../src/index.ts";
+
+const dialects = ["commonmark", "gfm"] as const satisfies readonly Dialect[];
+
+describe("dialect selection and block structure", () => {
+  it.each([
+    ["commonmark", "text"],
+    ["gfm", "delete"],
+  ] as const)("interprets two tildes according to the selected %s dialect", (dialect, kind) => {
+    const doc = parseMarkdown("~~差替前~~", { dialect });
+    expect(doc).toMatchObject({
+      kind: "document",
+      children: [{ kind: "paragraph", children: [{ kind }] }],
+    });
+  });
+
+  it.each([
+    ["ATX headings", "## 記録", { kind: "heading", form: "atx", level: 2 }],
+    ["Setext headings", "記録\n---", { kind: "heading", form: "setext", level: 2 }],
+    ["thematic breaks", "---", { kind: "thematicBreak" }],
+    [
+      "ordered lists inside quotes",
+      "> 2. 作業",
+      { kind: "blockQuote", children: [{ kind: "list", ordered: true, start: 2 }] },
+    ],
+    ["indented code", "    const n = 4", { kind: "codeBlock", form: "indented", info: "" }],
+  ] as const)("recognizes %s in both dialects", (_name, source, block) => {
+    for (const dialect of dialects)
+      expect(parseMarkdown(source, { dialect }).children).toMatchObject([block]);
+  });
+});
+
+describe("fenced code and exact source recovery", () => {
+  it.each([
+    [
+      "a shorter run of the same marker",
+      "~~~~text\n一\n~~~\n二\n~~~~~",
+      { value: "一\n~~~\n二\n", fence: { marker: "~", length: 4 } },
+    ],
+    [
+      "a run of a different marker",
+      "~~~\n一\n" + String.fromCharCode(96).repeat(3) + "\n~~~",
+      { value: "一\n" + String.fromCharCode(96).repeat(3) + "\n" },
+    ],
+  ] as const)("does not close a fenced block on %s", (_name, source, code) => {
+    for (const dialect of dialects)
+      expect(parseMarkdown(source, { dialect }).children).toMatchObject([
+        { kind: "codeBlock", form: "fenced", ...code },
+      ]);
+  });
+
+  it("stops an unclosed fenced block at its containing quote instead of eating the next heading", () => {
+    const source = "> ~~~txt\n> 記録\n# 次";
+    for (const dialect of dialects)
+      expect(parseMarkdown(source, { dialect }).children).toMatchObject([
+        { kind: "blockQuote", children: [{ kind: "codeBlock", value: "記録\n" }] },
+        { kind: "heading", level: 1, children: [{ value: "次" }] },
+      ]);
+  });
+
+  it.each(dialects)(
+    "%s separates normalized code from its exact source and projection",
+    (dialect) => {
+      const source = "> ~~~csv\r\n>\t猫🐈,犬\r> A,B\r\n> 最後";
+      const [quote] = parseMarkdown(source, { dialect }).children;
+      if (quote?.kind !== "blockQuote" || quote.children[0]?.kind !== "codeBlock")
+        throw new Error("quoted fence not found");
+      const code = quote.children[0];
+      expect(code.value).toBe("  猫🐈,犬\nA,B\n最後\n");
+      const raw = originalCodeWithMap(code, source);
+      expect(raw.value).toBe("  猫🐈,犬\rA,B\r\n最後");
+      expect(originalCodeText(code, source)).toBe(raw.value);
+      const emoji = raw.value.indexOf("🐈");
+      const newline = raw.value.indexOf("\r\n");
+      for (const [from, to, expected] of [
+        [0, 2, "\t"],
+        [emoji, emoji + 2, "🐈"],
+        [newline, newline + 2, "\r\n"],
+      ] as const) {
+        const pieces = originalRanges(raw.sourceMap, from, to);
+        expect(pieces.map(({ from, to }) => source.slice(from, to)).join("")).toBe(expected);
+      }
+    },
+  );
+
+  it("keeps a language hint while leaving unknown fence content literal and recoverable", () => {
+    const raw = "一つの &amp; と * 印\r\n";
+    const source = "~~~unknown &amp;\r\n" + raw + "~~~";
+    const [block] = parseMarkdown(source, { dialect: "gfm" }).children;
+    if (block.kind !== "codeBlock") throw new Error("fence missing");
+    expect(block.info).toBe("unknown &");
+    expect(block.value).toBe("一つの &amp; と * 印\n");
+    expect(originalCodeText(block, source)).toBe(raw);
+  });
+});
+
+describe("inline text and source coordinates", () => {
+  it.each(dialects)(
+    "%s ignores a leading BOM, normalizes NUL, and retains UTF-16 source coordinates",
+    (dialect) => {
+      const source = "\uFEFF# 𐐨\r\n\r\n後\0続";
+      const doc = parseMarkdown(source, { dialect });
+      expect(doc.range).toEqual({ from: 0, to: source.length });
+      expect(doc.children).toMatchObject([
+        {
+          kind: "heading",
+          range: { from: 1, to: 7 },
+          children: [{ value: "𐐨", range: { from: 3, to: 5 } }],
+        },
+        { kind: "paragraph", children: [{ value: "後\uFFFD続" }] },
+      ]);
+      expect(doc.children[0].marks.map(({ range }) => source.slice(range.from, range.to))).toEqual([
+        "#",
+      ]);
+    },
+  );
+
+  it.each(dialects)(
+    "%s keeps code spans literal and applies emphasis, escapes and entities to text",
+    (dialect) => {
+      const tick = String.fromCharCode(96);
+      const source = "**強** _弱_ " + tick + "&amp;" + tick + " \\* &amp;";
+      const [paragraph] = parseMarkdown(source, { dialect }).children;
+      if (paragraph.kind !== "paragraph") throw new Error("paragraph missing");
+      expect(paragraph.children.filter((node) => node.kind !== "text")).toMatchObject([
+        { kind: "strong", children: [{ value: "強" }] },
+        { kind: "emphasis", children: [{ value: "弱" }] },
+        { kind: "codeSpan", value: "&amp;" },
+      ]);
+      expect(paragraph.children.at(-1)).toMatchObject({ kind: "text", value: " * &" });
+    },
+  );
+
+  it.each([
+    ["a tab followed by two spaces", "hardBreak", "\t  \r\n"],
+    ["two spaces followed by a tab", "softBreak", "  \t\r\n"],
+    ["a backslash before LF", "hardBreak", "\\\n"],
+    ["a lone CR", "softBreak", "\r"],
+  ] as const)("classifies %s as %s and keeps its original source range", (_name, kind, ending) => {
+    const source = "葉" + ending + "次";
+    for (const dialect of dialects) {
+      const [paragraph] = parseMarkdown(source, { dialect }).children;
+      if (paragraph.kind !== "paragraph") throw new Error("paragraph missing");
+      expect(paragraph.children[1]).toMatchObject({
+        kind,
+        range: { from: 1, to: 1 + ending.length },
+      });
+    }
+  });
+
+  it.each(dialects)(
+    "%s resolves references by case folding and rejects DEL auto-link syntax",
+    (dialect) => {
+      const bad = "<https://example.invalid/a\u007fb>";
+      const good = "<https://example.invalid/a%7Fb>";
+      const input =
+        "[呼称][Äbec] ![図](fig.png) " + bad + " " + good + '\n\n[äBEC]: ./notes "見出し"';
+      const [paragraph] = parseMarkdown(input, { dialect }).children;
+      if (paragraph.kind !== "paragraph") throw new Error("paragraph missing");
+      expect(paragraph.children.filter((n) => n.kind === "link")).toMatchObject([
+        { destination: "./notes", title: "見出し", children: [{ value: "呼称" }] },
+        { destination: "https://example.invalid/a%7Fb" },
+      ]);
+      expect(paragraph.children.find((n) => n.kind === "image")).toMatchObject({
+        kind: "image",
+        destination: "fig.png",
+        children: [{ value: "図" }],
+      });
+      expect(
+        paragraph.children.find((n) => n.kind === "text" && n.value.includes(bad)),
+      ).toMatchObject({
+        kind: "text",
+        value: " " + bad + " ",
+      });
+    },
+  );
+});
+
+describe("GFM additions", () => {
+  it("parses explicit GFM tables after prose, respecting escaped pipes and absent cells", () => {
+    const source =
+      "在庫の集計。\r\n| 名 | 値 |\r\n| --- | :---: |\r\n| A\\|B | **12** |\r\n| C |\r\n";
+    const gfm = parseMarkdown(source, { dialect: "gfm" });
+    expect(gfm.children).toMatchObject([
+      { kind: "paragraph", children: [{ value: "在庫の集計。" }] },
+      {
+        kind: "table",
+        align: [null, "center"],
+        rows: [
+          [{ children: [{ value: "A|B" }] }, { children: [{ kind: "strong" }] }],
+          [{ children: [{ value: "C" }] }, { children: [] }],
+        ],
+      },
+    ]);
+    expect(
+      parseMarkdown(source, { dialect: "commonmark" }).children.every((n) => n.kind !== "table"),
+    ).toBe(true);
+  });
+
+  it("recognizes GFM tasks and one/two tildes but not triples", () => {
+    const source = "- [X] 済\r\n- [ ] 未\r\n\r\n~旧~ ~~修正~~ ~~~保持~~~";
+    const [list, paragraph] = parseMarkdown(source, { dialect: "gfm" }).children;
+    expect(list).toMatchObject({
+      kind: "list",
+      children: [{ task: "checked" }, { task: "unchecked" }],
+    });
+    if (paragraph.kind !== "paragraph") throw new Error("paragraph missing");
+    expect(paragraph.children.filter((i) => i.kind === "delete")).toHaveLength(2);
+    expect(paragraph.children.at(-1)).toMatchObject({ kind: "text", value: " ~~~保持~~~" });
+  });
+
+  it.each([
+    ["default", undefined, undefined, true, true],
+    ["only autolinks disabled", false, undefined, false, true],
+    ["only tag filter disabled", undefined, false, true, false],
+    ["both disabled", false, false, false, false],
+  ] as const)(
+    "%s: controls autolinks independently from tag filter metadata",
+    (_scenario, autolink, filter, linkExpected, filterExpected) => {
+      const source = "資料 <textarea>注記</textarea> https://example.invalid/info";
+      const [paragraph] = parseMarkdown(source, {
+        dialect: "gfm",
+        extendedAutolinks: autolink,
+        tagFilter: filter,
+      }).children;
+      if (paragraph.kind !== "paragraph") throw new Error("paragraph missing");
+      expect(paragraph.children.some((i) => i.kind === "link")).toBe(linkExpected);
+      const tag = paragraph.children.find((i) => i.kind === "rawHtml");
+      expect(tag?.value).toBe("<textarea>");
+      expect(tag?.filteredValue).toBe(filterExpected ? "&lt;textarea>" : undefined);
+    },
+  );
+});
+
+describe("parser limits", () => {
+  it("enforces requested node limits with a typed error, not a partial document", () => {
+    expect(() =>
+      parseMarkdown("# Report", { dialect: "gfm", limits: { maxNodes: 1, maxDepth: 4 } }),
+    ).toThrow(MarkdownLimitError);
+  });
+
+  it("applies depth independently from node count and accepts the same input below the cap", () => {
+    const source = "> > > Three nested quotes";
+    expect(() =>
+      parseMarkdown(source, { dialect: "gfm", limits: { maxNodes: 100, maxDepth: 1 } }),
+    ).toThrow(MarkdownLimitError);
+    expect(
+      parseMarkdown(source, { dialect: "gfm", limits: { maxNodes: 100, maxDepth: 8 } }).children[0]
+        ?.kind,
+    ).toBe("blockQuote");
+  });
+});
