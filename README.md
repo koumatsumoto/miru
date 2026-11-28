@@ -249,10 +249,12 @@ those separately in a test environment, then run `npm run build && npm run test:
 The test uses `/usr/bin/chromium` if present, otherwise Playwright's installed
 Chromium; `CHROMIUM_PATH` overrides it. It creates only temporary local files,
 starts a local receiver, and checks that document previews send it no requests.
-CI runs type/lint/format/unit/build/audit/packed-install/browser checks on the
-latest Node 24 and 26 for pull requests and pushes to `main`. Branch pushes do
-not also start a second copy of the pull request checks. The test never downloads
-a browser automatically.
+On pull requests and pushes to `main`, CI runs static checks, unit tests, builds,
+the npm audit, offline package installation, resident-service and local-upstream
+checks, and Chromium acceptance on Linux with Node 24 and 26. A separate Node 24
+job checks native Windows Explorer selection bindings without opening a window.
+Branch pushes do not duplicate pull request checks. Local browser tests do not
+download Chromium automatically.
 
 Keep Chromium checks focused on user journeys that cross the browser and local
 filesystem (such as syncing a file after an external edit) or behavior only a real
@@ -316,22 +318,10 @@ sequenceDiagram
   participants. The preview yields between diagrams and checks a five-second
   budget between them, not during a synchronous Canvas operation.
 
-## Layout and distribution
+## Distribution
 
-`packages/markdown` parses CommonMark and GFM, `packages/highlight`
-tokenizes source, and `packages/highlight-markdown` connects the two.
-`packages/diff` computes line changes, and `packages/diagram` parses and renders
-basic diagrams. These reusable modules are separate from the desktop application
-in `src`; see the [architecture guide](docs/architecture.md).
-They expose TypeScript entry points and have package-local tests, including
-all 1,329 published specification examples. The npm workspaces build from a
-single root lockfile. Miru's browser code manages worker lifetimes, view layout
-and theme; the libraries handle parsing, diff computation and Canvas drawing.
-The server owns filesystem and Git access and OS opening.
-
-The tarball contains `dist/cli.mjs`, a versioned asset manifest, the web
-viewer and reading worker, and the notices for retained data assets.
-Diff and diagram rendering are first-party. There are **no runtime npm
-dependencies** and no CDN use; build and test tools remain development dependencies.
-The viewer does not edit files in place or expose them for remote access. The
-local resident service is supported; automatic filename guessing is not. Requirements: [issue #1](https://github.com/koumatsumoto/miru/issues/1), [viewer workflow #3](https://github.com/koumatsumoto/miru/issues/3).
+The npm tarball contains `dist/cli.mjs`, a versioned asset manifest, the web
+viewer and its reading worker, and notices for retained data assets. The five
+library workspaces build from one root lockfile and are bundled into MIRU, not
+installed separately. For their public entry points and responsibilities, see
+the [architecture guide](docs/architecture.md).
