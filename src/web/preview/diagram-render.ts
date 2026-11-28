@@ -126,7 +126,7 @@ function placeCaption(arms: Arm[], label: Label, occupied: Rect[]): Caption {
   for (const { from, to } of arms.toReversed().sort((a, b) => fit(b) - fit(a))) {
     const horizontal = from.y === to.y;
     const run = Math.max(Math.abs(to.x - from.x), Math.abs(to.y - from.y));
-    const slack = Math.max(0, (run - (horizontal ? width : height)) / 2 - 3);
+    const slack = Math.max(0, run / 2 - 3);
     const middle = point((from.x + to.x) / 2, (from.y + to.y) / 2);
     const normal = (horizontal ? height : width) / 2 + 8;
     for (const shift of slack ? [0, -slack, slack] : [0]) {

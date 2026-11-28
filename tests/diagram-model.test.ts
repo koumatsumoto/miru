@@ -80,6 +80,19 @@ it("keeps markup-like text, comments and separators inert inside flow labels", (
   });
 });
 
+it("distinguishes attached line markers from node IDs beginning with o or x", () => {
+  for (const link of ["A---oB", "A---xB", 'A -- "再確認" ---oB', "A -- 確認 ---xB"]) {
+    expect(() => parseDiagram("flowchart LR\n" + link), link).toThrow("2行目");
+  }
+  expect(parseDiagram('flowchart LR\nA --- oB; oB -- "再確認" --- xB; xB -->oB')).toMatchObject({
+    edges: [
+      { from: "A", to: "oB", label: "", style: "line" },
+      { from: "oB", to: "xB", label: "再確認", style: "line" },
+      { from: "xB", to: "oB", label: "", style: "arrow" },
+    ],
+  });
+});
+
 it("keeps sequence aliases, implicit declaration order, self messages and line kinds", () => {
   expect(
     parseDiagram(

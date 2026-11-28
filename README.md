@@ -3,8 +3,8 @@
 A **zero-runtime-dependency, local file and Git viewer** for desktop browsers.
 Run `miru` instead of opening an editor just to inspect a folder.
 
-- **Zero external requests while viewing.** The browser talks only to MIRU's
-  local loopback server. No CDN, telemetry, external images, or online service.
+- **Zero external requests while viewing.** MIRU's pages contact only its local
+  loopback server. No CDN, telemetry, external images, or online service.
   Viewed files stay on your machine.
 - **Zero runtime npm dependencies.** Markdown, syntax highlighting, line
   diffs, and basic diagrams use MIRU's own code and standard Node/browser APIs.

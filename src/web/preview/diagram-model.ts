@@ -97,9 +97,17 @@ function row(text: string, number: number) {
     if (!take(close)) invalid();
     return content;
   }
+  function rejectAttachedMarker() {
+    // An adjacent o/x belongs to an unsupported link operator, not to a label or node ID.
+    if (text[at] === "o" || text[at] === "x") invalid();
+  }
+  function takeLine() {
+    if (!take("---")) return false;
+    rejectAttachedMarker();
+    return true;
+  }
   function edgeLabel() {
-    // No space after `--`: these letters belong to unsupported link operators.
-    if (text[at] === "o" || text[at] === "x") return invalid();
+    rejectAttachedMarker();
     if (peek() === '"') return quoted();
     return (
       plainUntil(
@@ -121,7 +129,7 @@ function row(text: string, number: number) {
     // physical line ending. Quote the label to keep it as text.
     return peek() === '"' ? quoted() : plainUntil(() => text[at] === ";");
   }
-  return { peek, take, name, end, finish, label, edgeLabel, alias, message, invalid };
+  return { peek, take, name, end, finish, label, takeLine, edgeLabel, alias, message, invalid };
 }
 
 type Row = ReturnType<typeof row>;
@@ -165,11 +173,11 @@ function flowStatement(input: Row, nodes: Map<string, Node>, edges: Edge[]) {
     let label = "";
     let style: Edge["style"];
     if (input.take("-->")) style = "arrow";
-    else if (input.take("---")) style = "line";
+    else if (input.takeLine()) style = "line";
     else if (input.take("--")) {
       label = input.edgeLabel();
       if (input.take("-->")) style = "arrow";
-      else if (input.take("---")) style = "line";
+      else if (input.takeLine()) style = "line";
       else return input.invalid();
     } else return;
     if (input.take("|")) {

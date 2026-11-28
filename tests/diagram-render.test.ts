@@ -122,6 +122,30 @@ it.each(["LR", "RL", "TB", "BT"] as const)(
   },
 );
 
+it.each(["LR", "RL", "TB", "BT"] as const)(
+  "keeps both labels when two edges share only two endpoints (%s)",
+  (direction) => {
+    const layout = layoutDiagram(
+      {
+        kind: "flow",
+        direction,
+        nodes: [nodes[0], nodes[1]],
+        edges: [
+          { from: nodes[0].id, to: nodes[1].id, label: "優先経路", style: "arrow" },
+          { from: nodes[0].id, to: nodes[1].id, label: "予備の経路", style: "line" },
+        ],
+      },
+      measure,
+    );
+    const [first, second] = layout.paths.map((route) => route.caption!);
+    expect([first.label.lines.join(""), second.label.lines.join("")]).toEqual([
+      "優先経路",
+      "予備の経路",
+    ]);
+    expect([first.x, first.y]).not.toEqual([second.x, second.y]);
+  },
+);
+
 it("includes both ends of a long caption on an isolated self loop", () => {
   const label = "処理結果の反映をもう一度確認する";
   const layout = layoutDiagram(
