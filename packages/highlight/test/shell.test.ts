@@ -147,3 +147,80 @@ it("keeps unterminated heredocs opaque, respects the shared limit, and preserves
   expect(scan("cat " + "<<'D' ".repeat(36) + "\n" + body).status).toBe("ok");
   expect(scan('printf "%s" "$(' + "(".repeat(128) + "🐈").status).toBe("ok");
 });
+
+it("keeps command position after a bare negation or an opening group, not in arguments", () => {
+  const source = [
+    "if ! { if ready; then ACT=ok run; fi; }; then",
+    "  printf %s ! { } !ready {not,a,group} \\! '{'",
+    "fi",
+  ].join("\r\n");
+  const marks = ranges(source);
+  expect(marks.filter(([kind]) => kind === "keyword").map(([, text]) => text)).toEqual([
+    "if",
+    "!",
+    "{",
+    "if",
+    "then",
+    "fi",
+    "}",
+    "then",
+    "fi",
+  ]);
+  expect(marks.filter(([kind]) => kind === "property")).toEqual([["property", "ACT"]]);
+  expect(ranges("!(true); !(false)").filter(([kind]) => kind === "keyword")).toEqual([
+    ["keyword", "!"],
+    ["keyword", "!"],
+  ]);
+  expect(
+    ranges("!ready; printf %s !(ignored); {literal}; \\!; '{}'").some(
+      ([kind]) => kind === "keyword",
+    ),
+  ).toBe(false);
+});
+
+it("marks each leading environment assignment, but not subsequent command arguments", () => {
+  const source = [
+    'FIRST=one EMPTY= SECOND="$existing" ESCAPED=with\\ space ./build FIRST=argument',
+    'FRONT=1 "$program" FIRST=argument; AFTER=ok runner',
+    "FRONT=1 inline\\",
+    "continued=ordinary; READY=always GOOD+=yes runner",
+  ].join("\r\n");
+  expect(ranges(source).filter(([kind]) => kind === "property")).toEqual([
+    ["property", "FIRST"],
+    ["property", "EMPTY"],
+    ["property", "SECOND"],
+    ["property", "$existing"],
+    ["property", "ESCAPED"],
+    ["property", "FRONT"],
+    ["property", "$program"],
+    ["property", "AFTER"],
+    ["property", "FRONT"],
+    ["property", "READY"],
+    ["property", "GOOD"],
+  ]);
+});
+
+it("joins escaped physical lines inside heredoc operators without coloring their bodies", () => {
+  const source = [
+    "cat <\\",
+    "<'END' <<\\",
+    "-TAB",
+    "$inside",
+    "END",
+    "\t$also_inside",
+    "\tTAB",
+    "echo $outside",
+  ].join("\r\n");
+  const marks = ranges(source);
+  expect(marks.filter(([kind]) => kind === "operator")).toEqual([
+    ["operator", "<\\\r\n<"],
+    ["operator", "<<\\\r\n-"],
+  ]);
+  expect(marks.filter(([kind]) => kind === "marker")).toEqual([
+    ["marker", "'END'"],
+    ["marker", "TAB"],
+    ["marker", "END"],
+    ["marker", "\tTAB"],
+  ]);
+  expect(marks.filter(([kind]) => kind === "property")).toEqual([["property", "$outside"]]);
+});

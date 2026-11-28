@@ -171,8 +171,9 @@ do not navigate there expecting MIRU.
   cover common Bash and SQLite syntax without expansion or execution.
   HTML (`.html .htm`), XML (`.xml .xbrl .xsd .svg`), CSS, CSV, and TSV use
   their corresponding fence labels (`html`, `xml`, `css`, `csv`, `tsv`).
-  Markup and CSS highlight source syntax, not DOM or layout. CSS Nesting is
-  not fully classified. HTML and SVG remain source-only. CSV marks only commas
+  Markup and CSS highlight source syntax, not DOM or layout. Malformed HTML is
+  not repaired into a browser DOM, and CSS Nesting is not fully classified. HTML
+  and SVG remain source-only. CSV marks only commas
   between fields, and TSV marks every literal tab, even between quotes.
   Unknown and over-budget text remains plain within the normal file read limit.
 - The isolated Markdown preview supports GFM, disabled links, and up to 40
@@ -193,7 +194,11 @@ do not navigate there expecting MIRU.
   on the unstaged side. Deleted files, rename sources, unborn HEAD, binary content,
   and unmerged files are handled explicitly. A rename source outside the visible top
   is never read; it is displayed as an addition if that source is reported by Git. The viewer never stages,
-  commits, saves, or updates the Git index.
+  commits, saves, or updates the Git index. The displayed diff compares stored
+  text without applying Git filters or normalizing line endings. A CRLF
+  working file can therefore show line-ending changes against an LF index.
+  The pane headings identify differing final line endings when both sides
+  have text; individual interior line endings are not annotated.
 - The lower-left gear opens Settings in the viewer. Light/dark is stored in
   `~/.miru/settings.json`, outside the viewed files. The lower right shows the app version and
   build revision when available. **最新に同期** in the Explorer context menu
@@ -236,7 +241,7 @@ Do not expose or reverse-proxy the service.
 
 ## Development and verification
 
-Start with the [architecture guide](docs/architecture.md) for component responsibilities, state ownership and testing boundaries. The [design system](docs/design-system.md) covers the web viewer’s styles and interaction patterns. See [AGENTS.md](AGENTS.md) for repository working conventions.
+Start with the [architecture guide](docs/architecture.md) for component responsibilities, state ownership and testing boundaries. The [reading specification](docs/reading-spec.md) defines the supported syntax, deliberate differences, and executable test IDs. The [design system](docs/design-system.md) covers the web viewer’s styles and interaction patterns. See [AGENTS.md](AGENTS.md) for repository working conventions.
 
 The npm-local Vite+ CLI runs Vite, Vitest, Oxlint, Oxfmt, and tsdown (`vp pack`).
 The `vite` npm alias is required by Vite+'s Vitest integration. TypeScript is
@@ -314,10 +319,12 @@ sequenceDiagram
   `BT`. Use plain identifiers, square/rounded/decision nodes, ordinary arrows
   or lines, and simple edge labels. Chains and branches can reuse identifiers.
 - Sequence: explicit `participant` or `actor` (optional `as` display name),
-  implicit participants, and solid `->>` or dashed `-->>` messages. Use plain
+  implicit participants, and solid `->>` or dashed `-->>` messages. Actors
+  and participants both use boxes. Use plain
   text labels and normally one message per line. Semicolons can separate
-  statements; quote a label or message to keep a literal semicolon. Display
-  names can contain Japanese text. IDs use ASCII letters, digits, underscores,
+  statements; quote a label or message to keep a literal semicolon. In unquoted
+  messages, `#59;` denotes a semicolon and `#35;` denotes a hash. Display names
+  can contain Japanese text. IDs use ASCII letters, digits, underscores,
   dots, or hyphens; start with a letter, digit, or underscore.
 - Other Mermaid diagram types, subgraphs, custom styles, loops/notes, links,
   HTML behavior, frontmatter, and initialization directives are not supported.

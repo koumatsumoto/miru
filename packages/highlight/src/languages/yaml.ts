@@ -1,6 +1,7 @@
 import type { Language, ScanContext, TokenKind } from "../index.ts";
 
 type Line = { start: number; first: number; end: number; indent: number };
+type Flow = { close: "]" | "}"; key: boolean };
 
 const space = (char: string | undefined) => char === " " || char === "\t";
 const flowMarks = new Set(["[", "]", "{", "}", ","]);
@@ -47,21 +48,24 @@ function colon(source: string, at: number, end: number, inFlow: boolean, adjacen
     (separated(source, at + 1, end) || (inFlow && (adjacent || flowMarks.has(source[at + 1]))))
   );
 }
-function continuesPlain(source: string, line: Line, floor: number) {
+function plainContinuationEnd(
+  source: string,
+  line: Line,
+  floor: number,
+  inFlow: boolean,
+  explicitKey: boolean,
+) {
   const { first, end, indent } = line;
   const c = source[first];
-  if (
-    indent <= floor ||
-    documentMarker(source, line) ||
-    "#[]{}&,|>*!'\"%@`".includes(c) ||
-    ((c === "-" || c === "?" || c === ":") && separated(source, first + 1, end))
-  )
-    return false;
+  // After a plain scalar has begun, the grammar is plain-char, not plain-first.
+  if (indent <= floor || documentMarker(source, line) || c === "#" || (inFlow && flowMarks.has(c)))
+    return undefined;
   for (let at = first; at < end; at++) {
-    if ((source[at] === "#" && space(source[at - 1])) || colon(source, at, end, false))
-      return false;
+    if ((inFlow && flowMarks.has(source[at])) || (source[at] === "#" && space(source[at - 1])))
+      return at;
+    if (colon(source, at, end, inFlow)) return inFlow && explicitKey && at > first ? at : undefined;
   }
-  return true;
+  return end;
 }
 function quoteEnd(source: string, lines: Line[], row: number, at: number, floor: number) {
   const quote = source[at++];
@@ -96,9 +100,9 @@ function propertyEnd(source: string, start: number, end: number) {
 
 function scan({ source, emit }: ScanContext) {
   const lines = physicalLines(source);
-  const flow: string[] = [];
+  const flow: Flow[] = [];
   let flowFloor = -1;
-  let pending: { floor: number; tagged: boolean } | undefined;
+  let pending: { floor: number; tagged: boolean; explicitKey?: boolean } | undefined;
   let block: { floor: number; indent?: number } | undefined;
   for (let row = 0; row < lines.length; row++) {
     let line = lines[row];
@@ -121,14 +125,14 @@ function scan({ source, emit }: ScanContext) {
     let i = line.first;
     if (pending && line.indent <= pending.floor) pending = undefined;
     let nodeFloor = pending?.floor ?? line.indent - 1;
-    let explicitKey = false;
+    let explicitKey = pending?.explicitKey ?? false;
     let tagged = pending?.tagged ?? false;
 
     if (boundary) {
       flow.length = 0;
       pending = undefined;
       nodeFloor = line.indent - 1;
-      tagged = false;
+      explicitKey = tagged = false;
       emit(i, i + 3, "marker");
       i += 3;
     } else if (
@@ -152,33 +156,37 @@ function scan({ source, emit }: ScanContext) {
       flow.length = 0;
       pending = undefined;
       continue;
-    } else if (flow.length && line.indent <= flowFloor && source[i] !== flow.at(-1)) {
+    } else if (flow.length && line.indent <= flowFloor && source[i] !== flow.at(-1)?.close) {
       // A dedent out of an unfinished flow value resumes block highlighting.
       flow.length = 0;
     }
 
     while ((i = skipSpace(source, i, line.end)) < line.end) {
       const c = source[i];
-      const inFlow = flow.length !== 0;
+      const collection = flow.at(-1);
+      const inFlow = collection !== undefined;
       if (c === "#" && (i === line.first || space(source[i - 1]))) {
         emit(i, line.end, "comment");
         break;
       }
       if (c === "[" || c === "{") {
         if (!inFlow) flowFloor = nodeFloor;
-        flow.push(c === "[" ? "]" : "}");
+        flow.push({ close: c === "[" ? "]" : "}", key: c === "{" });
         explicitKey = tagged = false;
         pending = undefined;
         emit(i, ++i, "punctuation");
         continue;
       }
-      if (inFlow && (c === "]" || c === "}" || c === ",")) {
-        if (c !== "," && flow.pop() !== c) flow.length = 0;
+      if (collection && (c === "]" || c === "}" || c === ",")) {
+        if (c === ",") collection.key = collection.close === "}";
+        else if (flow.pop()?.close !== c) flow.length = 0;
         tagged = explicitKey = false;
         pending = undefined;
         emit(i, ++i, "punctuation");
         const next = skipSpace(source, i, line.end);
-        if (c !== "," && colon(source, next, line.end, inFlow, true)) {
+        if (c !== "," && colon(source, next, line.end, true, true)) {
+          const parent = flow.at(-1);
+          if (parent) parent.key = false;
           emit(next, next + 1, "punctuation");
           i = next + 1;
         }
@@ -189,8 +197,10 @@ function scan({ source, emit }: ScanContext) {
         (c === "?" && separated(source, i + 1, line.end)) ||
         colon(source, i, line.end, inFlow)
       ) {
-        pending = inFlow ? undefined : { floor: (nodeFloor = i - line.start), tagged: false };
         explicitKey = c === "?";
+        if (collection && c === ":") collection.key = false;
+        const floor = inFlow ? flowFloor : (nodeFloor = i - line.start);
+        pending = inFlow && !explicitKey ? undefined : { floor, tagged: false, explicitKey };
         tagged = false;
         emit(i, ++i, "punctuation");
         continue;
@@ -201,7 +211,8 @@ function scan({ source, emit }: ScanContext) {
           emit(i, end, c === "!" ? "tag" : "attribute");
           if (c === "!") tagged = true;
           // Properties can occupy separate physical lines before their actual value.
-          pending = c === "*" ? undefined : { floor: inFlow ? flowFloor : nodeFloor, tagged };
+          pending =
+            c === "*" ? undefined : { floor: inFlow ? flowFloor : nodeFloor, tagged, explicitKey };
           i = end;
           continue;
         }
@@ -247,21 +258,29 @@ function scan({ source, emit }: ScanContext) {
       const key = closed && colon(source, next, line.end, inFlow, quoted);
       const startRow = row;
       // Blank folding belongs to the scalar only when followed by its content.
-      if (!key && !explicitKey && !inFlow && !quoted && i === line.end) {
+      if (!key && !quoted && i === line.end) {
         for (let candidate = row + 1; candidate < lines.length; candidate++) {
           const nextLine = lines[candidate];
           if (nextLine.first === nextLine.end) continue;
-          if (!continuesPlain(source, nextLine, nodeFloor)) break;
+          const continuation = plainContinuationEnd(
+            source,
+            nextLine,
+            inFlow ? flowFloor : nodeFloor,
+            inFlow,
+            explicitKey,
+          );
+          if (continuation === undefined) break;
           row = candidate;
           line = nextLine;
-          i = line.end;
+          i = continuation;
+          if (i < line.end) break; // Leave the closing delimiter or comment for the next token.
         }
       }
       const end = quoted ? i : trimSpace(source, start, i);
       const value = source.slice(start, end);
       const core = !quoted && !tagged && row === startRow;
       const kind: TokenKind =
-        key || explicitKey
+        key || explicitKey || collection?.key
           ? "property"
           : core && coreLiteral.test(value)
             ? "literal"
@@ -272,7 +291,8 @@ function scan({ source, emit }: ScanContext) {
       explicitKey = tagged = false;
       pending = undefined;
       if (key) {
-        if (!inFlow) {
+        if (collection) collection.key = false;
+        else {
           nodeFloor = start - line.start;
           pending = { floor: nodeFloor, tagged: false };
         }

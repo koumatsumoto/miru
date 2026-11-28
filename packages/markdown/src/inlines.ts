@@ -9,7 +9,7 @@ const html =
 // The CommonMark URI autolink production excludes ASCII controls and spaces.
 const auto =
   // eslint-disable-next-line no-control-regex
-  /^<(?:([a-zA-Z][a-zA-Z0-9+.-]{1,31}:[^<>\u0000-\u0020]*)|([a-zA-Z0-9.!#$%&'*+/=?^_\x60{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*))>/u;
+  /^<(?:([a-zA-Z][a-zA-Z0-9+.-]{1,31}:[^<>\u0000-\u0020\u007f]*)|([a-zA-Z0-9.!#$%&'*+/=?^_\x60{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*))>/u;
 interface Delimiter {
   char: string;
   start: number;
@@ -347,7 +347,7 @@ export function parseInlines(
       if (escaped || source[end] === "\n") {
         const next = (escaped ? i + 1 : end) + 1;
         append({
-          kind: escaped || /^ {2,}$/u.test(source.slice(i, end)) ? "hardBreak" : "softBreak",
+          kind: escaped || source.endsWith("  ", end) ? "hardBreak" : "softBreak",
           range: span(i, next),
           marks: [],
         });

@@ -46,6 +46,23 @@ function escapeEnd(source: string, at: number) {
   return isNewline(source[at + 1]) ? nextLine(source, at + 1) : Math.min(at + 2, source.length);
 }
 
+function operatorAt(source: string, start: number) {
+  for (const operator of operators) {
+    if (source.startsWith(operator, start)) return [operator, start + operator.length] as const;
+    if (source[start] !== operator[0]) continue;
+    // Match the logical operator, but keep its original source interval.
+    let at = start + 1;
+    let index = 1;
+    for (; index < operator.length; index++) {
+      while (source[at] === "\\" && isNewline(source[at + 1])) at = escapeEnd(source, at);
+      if (source[at] !== operator[index]) break;
+      at++;
+    }
+    if (index === operator.length) return [operator, at] as const;
+  }
+  return [source[start], start + 1] as const;
+}
+
 type Group = ")" | "}" | '"' | "'" | "`" | "ansi";
 
 // Only locate the end of a group. Do not evaluate parameter or command text.
@@ -222,7 +239,12 @@ export const shell: Language = {
     const { source, emit } = context;
     const pending: HereDoc[] = [];
     let wordStart = true;
-    let commandStart: boolean = true;
+    // An assignment prefix allows another assignment, but not a reserved word.
+    let position: "command" | "assignment" | "argument" = "command";
+    function takeWord() {
+      if (wordStart) position = "argument";
+      wordStart = false;
+    }
     let at = source[0] === "\ufeff" ? 1 : 0;
     while (at < source.length) {
       const start = at;
@@ -235,13 +257,14 @@ export const shell: Language = {
         at = nextLine(source, at);
         for (const doc of pending) at = hereBody(context, at, doc);
         pending.length = 0;
-        wordStart = commandStart = true;
+        wordStart = true;
+        position = "command";
       } else if (wordStart && c === "#") {
         at = lineEnd(source, at);
         emit(start, at, "comment");
       } else if (c === "\\") {
         at = escapeEnd(source, at);
-        if (!isNewline(next)) wordStart = commandStart = false;
+        if (!isNewline(next)) takeWord();
       } else if (
         c === '"' ||
         c === "'" ||
@@ -254,22 +277,27 @@ export const shell: Language = {
           at = groupEnd(source, at + (c === "$" ? 2 : 1), close);
           emit(start, at, "string");
         }
-        wordStart = commandStart = false;
+        takeWord();
       } else if (c === "$") {
         at = parameterEnd(source, at);
         if (at > start) emit(start, at, "property");
         else at++;
-        wordStart = commandStart = false;
+        takeWord();
+      } else if (wordStart && position === "command" && "!{}".includes(c) && isBoundary(next)) {
+        // These reserved words are ordinary text inside an argument or a larger word.
+        emit(start, ++at, "keyword");
+        wordStart = false;
+        position = c === "}" ? "argument" : "command";
       } else if (wordStart && c === "(" && next === "(") {
         // Arithmetic uses << as a shift, not a here-document.
         at = groupEnd(source, at + 1, ")");
         emit(start, start + 2, "operator");
         if (at > start + 3 && source.slice(at - 2, at) === "))") emit(at - 2, at, "operator");
         wordStart = true;
-        commandStart = false;
+        position = "argument";
       } else if ("|&;()<>".includes(c)) {
-        const operator = operators.find((value) => source.startsWith(value, at)) ?? c;
-        at += operator.length;
+        const [operator, end] = operatorAt(source, at);
+        at = end;
         emit(start, at, "operator");
         if (operator === "<<" || operator === "<<-") {
           const delimiter = hereDelimiter(source, at, operator === "<<-");
@@ -278,16 +306,17 @@ export const shell: Language = {
             pending.push(delimiter.doc);
             emit(delimiter.from, delimiter.to, "marker");
             at = delimiter.to;
-            wordStart = commandStart = false;
+            wordStart = false;
+            position = "argument";
             continue;
           }
         }
         wordStart = true;
-        commandStart = !operator.includes("<") && !operator.includes(">");
+        position = operator.includes("<") || operator.includes(">") ? "argument" : "command";
       } else {
         name.lastIndex = at;
         const word: string | undefined =
-          wordStart && commandStart ? name.exec(source)?.[0] : undefined;
+          wordStart && position !== "argument" ? name.exec(source)?.[0] : undefined;
         if (word) {
           at = name.lastIndex;
           const assignment = source.startsWith("+=", at) ? 2 : source[at] === "=" ? 1 : 0;
@@ -295,19 +324,16 @@ export const shell: Language = {
             emit(start, at, "property");
             emit(at, at + assignment, "operator");
             at += assignment;
-            commandStart = false;
-          } else {
-            commandStart = false;
-            if (isBoundary(source[at]) && commandWords.has(word)) {
-              emit(start, at, "keyword");
-              commandStart = commandFollows.has(word);
-            }
-          }
+            position = "assignment";
+          } else if (position === "command" && isBoundary(source[at]) && commandWords.has(word)) {
+            emit(start, at, "keyword");
+            if (!commandFollows.has(word)) position = "argument";
+          } else position = "argument";
+          wordStart = false;
         } else {
           at++;
-          commandStart = false;
+          takeWord();
         }
-        wordStart = false;
       }
     }
   },

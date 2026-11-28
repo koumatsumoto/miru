@@ -91,9 +91,20 @@ function row(text: string, number: number) {
     return text.slice(start, at).trim();
   }
   function label(close: string, opener?: string) {
+    const start = at;
+    const first = peek();
+    // Rich shapes should fall back to source instead of becoming a basic node.
+    // A quoted label can still contain these characters.
+    if (
+      opener &&
+      (["[", "(", "{", "/", "\\"].includes(first ?? "") || (opener === "[" && text[start] === "|"))
+    )
+      return invalid();
     const content =
-      peek() === '"' ? quoted() : plainUntil(() => text[at] === close || text[at] === opener);
-    if (!take(close)) invalid();
+      first === '"' ? quoted() : plainUntil(() => text[at] === close || text[at] === opener);
+    // Mermaid reserves the adjacent delimiters (-…-) for an elliptical node.
+    const ellipse = opener === "(" && text[start] === "-" && at > start + 2 && text[at - 1] === "-";
+    if (ellipse || !take(close)) return invalid();
     return content;
   }
   function rejectAttachedMarker() {
@@ -124,9 +135,20 @@ function row(text: string, number: number) {
       : plainUntil(() => text[at] === ";" || text.startsWith("%%", at));
   }
   function message() {
-    // An unquoted semicolon is a sequence statement separator, like a
-    // physical line ending. Quote the label to keep it as text.
-    return peek() === '"' ? quoted() : plainUntil(() => text[at] === ";");
+    if (peek() === '"') return quoted();
+    // In plain sequence messages Mermaid uses these escapes for the statement
+    // separator and its escape prefix. Consume them before splitting statements.
+    let result = "";
+    let start = at;
+    while (at < text.length && text[at] !== ";") {
+      const code = text[at] === "#" ? text.slice(at + 1, at + 4) : "";
+      if (code === "59;" || code === "35;") {
+        result += text.slice(start, at) + (code === "59;" ? ";" : "#");
+        at += 4;
+        start = at;
+      } else at++;
+    }
+    return (result + text.slice(start, at)).trim();
   }
   return { peek, take, name, end, finish, label, takeLine, edgeLabel, alias, message, invalid };
 }
@@ -148,16 +170,16 @@ function edgeBudget(total: number) {
 }
 
 function flowStatement(input: Row, nodes: Map<string, Node>, edges: Edge[]) {
-  function group() {
+  function group(atStatementStart = false) {
     const ids = new Set<string>();
     do {
       const id = input.name();
       const opener = input.peek();
+      // Mermaid permits an anonymous subgraph. Do not display it as a bare node.
+      if (atStatementStart && !ids.size && id === "subgraph" && (opener === ";" || input.end()))
+        return input.invalid();
       if (opener === "[" || opener === "(" || opener === "{") {
         input.take(opener);
-        // Rich shape syntaxes are not a box/round/decision with a plain label.
-        // An explicit quoted label may still contain any of these characters.
-        if (["[", "(", "{", "/", "\\"].includes(input.peek() ?? "")) input.invalid();
         const shape = opener === "[" ? "box" : opener === "(" ? "round" : "decision";
         const close = opener === "[" ? "]" : opener === "(" ? ")" : "}";
         remember(nodes, { id, shape, label: input.label(close, opener) }, true);
@@ -167,9 +189,9 @@ function flowStatement(input: Row, nodes: Map<string, Node>, edges: Edge[]) {
     return ids;
   }
 
-  let left = group();
+  let left = group(true);
   for (;;) {
-    let label = "";
+    let label: string | undefined;
     let style: Edge["style"];
     if (input.take("-->")) style = "arrow";
     else if (input.takeLine()) style = "line";
@@ -180,12 +202,13 @@ function flowStatement(input: Row, nodes: Map<string, Node>, edges: Edge[]) {
       else return input.invalid();
     } else return;
     if (input.take("|")) {
-      if (label) input.invalid();
+      if (label !== undefined) input.invalid();
       label = input.label("|");
     }
     const right = group();
     edgeBudget(edges.length + left.size * right.size);
-    for (const from of left) for (const to of right) edges.push({ from, to, label, style });
+    for (const from of left)
+      for (const to of right) edges.push({ from, to, label: label ?? "", style });
     left = right;
   }
 }

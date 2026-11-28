@@ -65,6 +65,7 @@ it("keeps flow mapping, nested flow values, and quoted adjacent colons distinct"
     "entries",
     "task",
     "n",
+    "a:b",
     "more",
     "name",
     "value",
@@ -72,7 +73,6 @@ it("keeps flow mapping, nested flow values, and quoted adjacent colons distinct"
   ]);
   expect(spans(source, "literal")).toEqual(["true", "~", "False"]);
   expect(spans(source, "number")).toEqual(["0x2A"]);
-  expect(spans(source, "string")).toContain("a:b");
   expect(spans(source, "string")).toContain("https://example.test/check#now");
 });
 
@@ -287,4 +287,140 @@ it("folds empty lines into clearly continued plain scalars without swallowing si
   expect(spans(source, "number")).toEqual(["9", "4"]);
   expect(spans(source, "property")).toEqual(["label", "list", "ready", "next"]);
   expect(spans(source, "comment")).toEqual(["# comment ends the value"]);
+});
+
+it("keeps a continued plain scalar together before a separated end-of-line comment", () => {
+  const source = [
+    "status: false",
+    "",
+    "  alarm#1 🐈   # memo: not a property",
+    "next: 2",
+    "  # a comment-only line does not turn the number into a string",
+    "last: true",
+  ].join("\r\n");
+  expect(spans(source, "string")).toEqual(["false\r\n\r\n  alarm#1 🐈"]);
+  expect(spans(source, "comment")).toEqual([
+    "# memo: not a property",
+    "# a comment-only line does not turn the number into a string",
+  ]);
+  expect(spans(source, "literal")).toEqual(["true"]);
+  expect(spans(source, "number")).toEqual(["2"]);
+  expect(spans(source, "property")).toEqual(["status", "next", "last"]);
+});
+
+it("separates folded flow scalars from the next delimiter or comment, not at the line break", () => {
+  const source = [
+    "items: [false",
+    "  alarm, 1",
+    "  unit#1 # retained",
+    "  , 2",
+    "  , {nested: [null",
+    "    value]}]",
+    "ready: true",
+  ].join("\r\n");
+  expect(spans(source, "string")).toEqual([
+    "false\r\n  alarm",
+    "1\r\n  unit#1",
+    "null\r\n    value",
+  ]);
+  expect(spans(source, "number")).toEqual(["2"]);
+  expect(spans(source, "literal")).toEqual(["true"]);
+  expect(spans(source, "comment")).toEqual(["# retained"]);
+  expect(spans(source, "property")).toEqual(["items", "nested", "ready"]);
+  expect(spans(source, "punctuation")).toEqual([
+    ":",
+    "[",
+    ",",
+    ",",
+    ",",
+    "{",
+    ":",
+    "[",
+    "]}]",
+    ":",
+  ]);
+});
+
+it("does not restart a plain scalar just because a folded line starts with an indicator", () => {
+  const source = [
+    "first: false",
+    "  @night # an actual comment",
+    "second: 7",
+    '  "days" [review]',
+    "third: [null",
+    "  &marker, ~",
+    "  , true]",
+    "standalone: &real 1",
+  ].join("\r\n");
+  expect(spans(source, "string")).toEqual([
+    "false\r\n  @night",
+    '7\r\n  "days" [review]',
+    "null\r\n  &marker",
+  ]);
+  expect(spans(source, "attribute")).toEqual(["&real"]);
+  expect(spans(source, "literal")).toEqual(["~", "true"]);
+  expect(spans(source, "number")).toEqual(["1"]);
+  expect(spans(source, "comment")).toEqual(["# an actual comment"]);
+  expect(spans(source, "property")).toEqual(["first", "second", "third", "standalone"]);
+});
+
+it("keeps the complete explicit scalar key across block and flow line boundaries", () => {
+  const source = [
+    "? seasonal",
+    "  fulfillment",
+    ": active",
+    "next: 6",
+    "---",
+    "?",
+    "  &heading !!str",
+    "  5",
+    "  days",
+    ": repeated",
+    "watch: false",
+    "---",
+    "{ ? sunlight",
+    "    relief: blue, backup: green }",
+  ].join("\r\n");
+  expect(spans(source, "property")).toEqual([
+    "seasonal\r\n  fulfillment",
+    "next",
+    "5\r\n  days",
+    "watch",
+    "sunlight\r\n    relief",
+    "backup",
+  ]);
+  expect(spans(source, "string")).toEqual(["active", "repeated", "blue", "green"]);
+  expect(spans(source, "literal")).toEqual(["false"]);
+  expect(spans(source, "number")).toEqual(["6"]);
+  expect(spans(source, "attribute")).toEqual(["&heading"]);
+  expect(spans(source, "tag")).toEqual(["!!str"]);
+});
+
+it("colors flow mapping entries with an omitted value as keys without changing arrays", () => {
+  const source = [
+    "groups: !!set {draft, true, 4}",
+    "record: {'display name', active: false, values: [{value: 3, counter}, 42, true]}",
+    "complex: {[a, b]: false, 'extra':true, nested: {alpha, beta}, final:3}",
+  ].join("\r\n");
+  expect(spans(source, "property")).toEqual([
+    "groups",
+    "draft",
+    "true",
+    "4",
+    "record",
+    "'display name'",
+    "active",
+    "values",
+    "value",
+    "counter",
+    "complex",
+    "'extra'",
+    "nested",
+    "alpha",
+    "beta",
+    "final:3",
+  ]);
+  expect(spans(source, "string")).toEqual(["a", "b"]);
+  expect(spans(source, "literal")).toEqual(["false", "true", "false", "true"]);
+  expect(spans(source, "number")).toEqual(["3", "42"]);
 });

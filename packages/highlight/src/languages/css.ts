@@ -6,7 +6,15 @@ const name =
   /(?:[-_a-z0-9\u0080-\u{10ffff}]|\\(?:[0-9a-f]{1,6}(?:\r\n|[\t\n\f\r ])?|[^\r\n\f]))+/iuy;
 const number = /[+-]?(?:[0-9]*\.[0-9]+|[0-9]+)(?:[eE][+-]?[0-9]+)?/y;
 const hexColor = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/iu;
-const declarationAtRules = new Set(["font-face", "page", "counter-style", "property"]);
+const declarationAtRules = new Set([
+  "counter-style",
+  "font-face",
+  "font-palette-values",
+  "page",
+  "position-try",
+  "property",
+  "view-transition",
+]);
 
 function matchEnd(pattern: RegExp, source: string, from: number) {
   pattern.lastIndex = from;
@@ -15,6 +23,30 @@ function matchEnd(pattern: RegExp, source: string, from: number) {
 
 function identifierEnd(source: string, from: number) {
   return matchEnd(nameStart, source, from) > from ? matchEnd(name, source, from) : from;
+}
+
+function isUrlName(value: string) {
+  if (value.includes("\\")) {
+    value = value.replace(/\\(?:([0-9a-f]{1,6})(?:\r\n|[\t\n\f\r ])?|(.))/giu, (_, hex, letter) => {
+      if (!hex) return letter;
+      const code = Number.parseInt(hex, 16);
+      return code <= 0x7f ? String.fromCharCode(code) : "\ufffd";
+    });
+  }
+  return value.toLowerCase() === "url";
+}
+
+// Quoted arguments use the ordinary string scanner. Unquoted URLs (including a
+// partial URL at EOF) are opaque until their first unescaped closing parenthesis.
+function unquotedUrlEnd(source: string, open: number) {
+  let i = open + 1;
+  while (i < source.length && space.test(source[i])) i++;
+  if (source[i] === "'" || source[i] === '"') return open;
+  while (i < source.length && source[i] !== ")") {
+    if (source[i] === "\\" && i + 1 < source.length) i++;
+    i++;
+  }
+  return i;
 }
 
 function stringEnd(source: string, from: number) {
@@ -102,8 +134,20 @@ function scan({ source, emit }: ScanContext) {
             }
           }
           if (c === "." && !value) emit(i, end, "attribute");
-          else if (source[end] === "(") emit(i, end, "function");
-          else if (!value && !atRule) emit(i, end, "tag");
+          else if (source[end] === "(") {
+            emit(i, end, "function");
+            if (isUrlName(source.slice(i, end))) {
+              const close = unquotedUrlEnd(source, end);
+              if (close > end) {
+                emit(end, end + 1, "punctuation");
+                if (close > end + 1) emit(end + 1, close, "string");
+                if (close < source.length) emit(close, close + 1, "punctuation");
+                i = Math.min(close + 1, source.length);
+                head = false;
+                continue;
+              }
+            }
+          } else if (!value && !atRule) emit(i, end, "tag");
           i = end;
         } else {
           if (c === "(" || c === "[") brackets++;

@@ -113,3 +113,92 @@ it("obeys shared display bounds and returns monotone offsets for ordinary large 
   expect(validTokens(source, result.tokens)).toBe(true);
   expect(result.tokens[0]).toEqual({ from: 0, to: 6, kind: "keyword" });
 });
+
+it("marks SQLite transaction, foreign-key, and window words, not lookalike identifiers", () => {
+  const source =
+    "BEGIN IMMEDIATE; CREATE TABLE child(k REFERENCES parent ON DELETE CASCADE " +
+    "DEFERRABLE INITIALLY DEFERRED); SELECT k ISNULL, k NOTNULL, 'MATCH' FROM child; " +
+    "SELECT rank() OVER (ORDER BY k GROUPS CURRENT ROW EXCLUDE TIES) FROM child; " +
+    "SELECT immediate_count, cascaded, notnullify FROM child;";
+  expect(
+    ranges(source)
+      .filter(([kind]) => kind === "keyword")
+      .map(([, text]) => text),
+  ).toEqual([
+    "BEGIN",
+    "IMMEDIATE",
+    "CREATE",
+    "TABLE",
+    "REFERENCES",
+    "ON",
+    "DELETE",
+    "CASCADE",
+    "DEFERRABLE",
+    "INITIALLY",
+    "DEFERRED",
+    "SELECT",
+    "ISNULL",
+    "NOTNULL",
+    "FROM",
+    "SELECT",
+    "OVER",
+    "ORDER",
+    "BY",
+    "GROUPS",
+    "CURRENT",
+    "ROW",
+    "EXCLUDE",
+    "TIES",
+    "FROM",
+    "SELECT",
+    "FROM",
+  ]);
+});
+
+it("reads SQLite dollar parameters as one name, including namespaces and optional suffixes", () => {
+  const source = "SELECT $::note, $ledger::select(as-of), $jp::銘柄(), $n(--text), :ref, @peer;";
+  const marks = ranges(source);
+  expect(marks.filter(([kind]) => kind === "property").map(([, text]) => text)).toEqual([
+    "$::note",
+    "$ledger::select(as-of)",
+    "$jp::銘柄()",
+    "$n(--text)",
+    ":ref",
+    "@peer",
+  ]);
+  expect(marks.filter(([kind]) => kind === "keyword")).toEqual([["keyword", "SELECT"]]);
+  expect(marks.some(([kind]) => kind === "comment")).toBe(false);
+  expect(ranges("SELECT $broken(foo SELECT 1;").filter(([kind]) => kind === "keyword")).toEqual([
+    ["keyword", "SELECT"],
+    ["keyword", "SELECT"],
+  ]);
+});
+
+it("uses SQLite's single named-bind token for each documented prefix, without losing cast syntax", () => {
+  const source =
+    'SELECT :::root, :jp::銘柄(asof), @key(--label), $plan::line(), ?11, value::text, "a::b";';
+  const marks = ranges(source);
+  expect(marks.filter(([kind]) => kind === "property")).toEqual([
+    ["property", ":::root"],
+    ["property", ":jp::銘柄(asof)"],
+    ["property", "@key(--label)"],
+    ["property", "$plan::line()"],
+    ["property", "?11"],
+    ["property", '"a::b"'],
+  ]);
+  expect(marks.filter(([kind]) => kind === "operator")).toEqual([["operator", "::"]]);
+  expect(marks.some(([kind]) => kind === "comment")).toBe(false);
+  expect(ranges("SELECT @incomplete(label FROM t").filter(([kind]) => kind === "keyword")).toEqual([
+    ["keyword", "SELECT"],
+    ["keyword", "FROM"],
+  ]);
+});
+
+it("treats a byte-order marker at a token boundary as space, but preserves one in quoted text", () => {
+  const marks = ranges("\ufeffSELECT '\ufeff';\r\n\ufeffSELECT 2;");
+  expect(marks.filter(([kind]) => kind === "keyword")).toEqual([
+    ["keyword", "SELECT"],
+    ["keyword", "SELECT"],
+  ]);
+  expect(marks).toContainEqual(["string", "'\ufeff'"]);
+});

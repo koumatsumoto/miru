@@ -68,10 +68,12 @@ function fenceCloseAt(line: Line, opener: string) {
   const closing = matchBlock(line, fenceEnd)?.[1];
   if (closing && closing[0] === opener[0] && closing.length >= opener.length) return closing;
 }
-function tableStart(header: Line, delimiter?: Line) {
+function tableStart(header: Line, delimiter?: Line, requireHeaderPipe = false) {
   if (!delimiter || delimiter.lazy || indent(delimiter) >= 4 || setext.test(delimiter.text)) return;
   const align = tableAlignment(delimiter);
-  if (align && tableRow(header).cells.length === align.length) return align;
+  if (!align) return;
+  const { cells, pipes } = tableRow(header);
+  if (cells.length === align.length && (!requireHeaderPipe || pipes.length)) return align;
 }
 function infoForList(line: Line) {
   const columns = indent(line);
@@ -517,12 +519,28 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
       while (i < lines.length && !blank(lines[i])) {
         const candidate = lines[i];
         if (!candidate.lazy && (form = matchBlock(candidate, setext))) break;
-        if (gfm && paragraph.length === 1 && (align = tableStart(line, candidate))) break;
+        const header = paragraph.at(-1)!;
+        if (
+          gfm &&
+          !header.lazy &&
+          indent(header) < 4 &&
+          (align = tableStart(header, candidate, paragraph.length > 1))
+        )
+          break;
         if (interrupts(candidate)) break;
         paragraph.push(candidate);
         i++;
       }
       if (align) {
+        // A pipe header can be the last line of a paragraph before its delimiter.
+        const tableOffset = i - 1;
+        const headerLine = paragraph.pop()!;
+        const remaining = paragraph.length ? paragraphWithDefinitions(paragraph) : paragraph;
+        if (remaining.length)
+          body(
+            add({ kind: "paragraph", range: lineRange(remaining), marks: [], children: [] }),
+            remaining,
+          );
         const delimiter = lines[i++];
         const marks: Mark[] = [];
         const recordPipes = (value: Line, pipes: number[]) => {
@@ -543,7 +561,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
             return node;
           });
         };
-        const header = makeCells(line);
+        const header = makeCells(headerLine);
         recordPipes(delimiter, tableRow(delimiter).pipes);
         marks.push(mark(delimiter, "tableDelimiter", 0, delimiter.text.length));
         const rows = [];
@@ -564,7 +582,14 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
           !tableStart(lines[i], lines[i + 1])
         )
           rows.push(makeCells(lines[i++]));
-        add({ kind: "table", align, header, rows, range: lineRange(lines.slice(start, i)), marks });
+        add({
+          kind: "table",
+          align,
+          header,
+          rows,
+          range: lineRange(lines.slice(tableOffset, i)),
+          marks,
+        });
         // Only a paragraph can consume a lazy continuation. Let the
         // enclosing quote or list reprocess the line in its own container.
         if (lines[i]?.lazy) break;

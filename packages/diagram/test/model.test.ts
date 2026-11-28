@@ -123,6 +123,37 @@ it("keeps sequence aliases, implicit declaration order, self messages and line k
   });
 });
 
+it("reads encoded separators as sequence message text, not statement boundaries", () => {
+  const diagram = parseDiagram(
+    "sequenceDiagram\r\n" +
+      "Client->>Cache: 値#35;2#59;再読; Cache-->>Client: 完了#59;\r\n" +
+      'Client->>Client: "原文 #59; と ;"',
+  );
+  expect(diagram).toMatchObject({
+    messages: [
+      { from: "Client", to: "Cache", label: "値#2;再読", style: "solid" },
+      { from: "Cache", to: "Client", label: "完了;", style: "dashed" },
+      { from: "Client", to: "Client", label: "原文 #59; と ;", style: "solid" },
+    ],
+  });
+});
+
+it("falls back for advanced shapes without losing ordinary quoted or negative labels", () => {
+  for (const shape of ["A(-待機-)", "A[|img:icon|表示]", "A( (nested))"]) {
+    expect(() => parseDiagram("flowchart LR\n" + shape + " --> B")).toThrow("2行目");
+  }
+  expect(
+    parseDiagram('flowchart LR\nA("-待機-") --> B["|img:icon|表示"]; C(-3); D( -横-)'),
+  ).toMatchObject({
+    nodes: [
+      { id: "A", label: "-待機-", shape: "round" },
+      { id: "B", label: "|img:icon|表示", shape: "box" },
+      { id: "C", label: "-3", shape: "round" },
+      { id: "D", label: "-横-", shape: "round" },
+    ],
+  });
+});
+
 it("does not partially accept unsupported structures or configuration", () => {
   for (const [source, error] of [
     ["", "内容が空"],

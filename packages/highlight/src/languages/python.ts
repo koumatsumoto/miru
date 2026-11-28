@@ -89,8 +89,22 @@ export const python: Language = {
     // to one logical header and does not try to validate its Python expression.
     function suite(start: number, blockOnly: boolean) {
       let i = spaces(start);
-      if (!at(i) || ":=#".includes(at(i)) || (i === start && !open.includes(at(i)))) return false;
+      const c = at(i);
+      if (!c || ":=#".includes(c)) return false;
+      // A soft keyword needs a token boundary, not whitespace: case-1 and
+      // match"x" are headers, while match.attr and case.name are not.
+      if (
+        i === start &&
+        !open.includes(c) &&
+        !quote(c) &&
+        c !== "-" &&
+        !(c === "." && /[0-9]/u.test(at(i + 1))) &&
+        !(c === "\\" && newline(at(i + 1))) &&
+        !(blockOnly && ("+~*".includes(c) || source.startsWith("...", i)))
+      )
+        return false;
       let nested = 0;
+      let lambdaHeads = 0;
       while (i < source.length) {
         const c = at(i);
         if (quote(c)) {
@@ -100,6 +114,7 @@ export const python: Language = {
         }
         const id = word(i);
         if (id) {
+          if (!nested && id === "lambda") lambdaHeads++;
           const prefix = id.toLowerCase();
           const head = i + id.length;
           if (prefixes.has(prefix) && quote(at(head))) {
@@ -131,10 +146,17 @@ export const python: Language = {
             continue;
           }
           if (c === ":") {
+            // A lambda's parameter separator is not the match/case suite separator.
+            if (lambdaHeads > 0) {
+              lambdaHeads--;
+              i++;
+              continue;
+            }
             const after = at(spaces(i + 1));
             return !blockOnly || !after || newline(after) || after === "#";
           }
-          if (c === "=" && at(i + 1) !== "=" && !"=!<>".includes(at(i - 1))) return false;
+          if (!lambdaHeads && c === "=" && at(i + 1) !== "=" && !"=!<>".includes(at(i - 1)))
+            return false;
         }
         if (open.includes(c)) nested++;
         if (close.includes(c)) nested = Math.max(0, nested - 1);
@@ -146,7 +168,7 @@ export const python: Language = {
     function decoratorEnd(start: number) {
       let i = spaces(start + 1);
       let id = word(i);
-      if (!id) return start;
+      if (!id || keywords.has(id) || literals.has(id)) return start;
       i += id.length;
       while (at(spaces(i)) === ".") {
         const next = spaces(spaces(i) + 1);
@@ -315,12 +337,10 @@ export const python: Language = {
         const declared = definition;
         definition = undefined;
         if (c === "@" && head) {
-          const end = decoratorEnd(i);
-          if (end > i) {
-            i = end;
-            output(from, i, "attribute");
-            continue;
-          }
+          // Python accepts any decorator expression, not just a dotted name.
+          i = Math.max(i + 1, decoratorEnd(i));
+          output(from, i, "attribute");
+          continue;
         }
         if (quote(c)) {
           i = string(i, i, "", depth);

@@ -2,12 +2,30 @@ import type { Language, ScanContext } from "../types.ts";
 
 const htmlName = /[A-Za-z][^\t\n\f\r />=<"']*/y;
 const htmlAttribute = /[^\t\n\f\r />=<"']+/y;
-const xmlName = /[:_\p{L}][:_\p{L}\p{M}\p{N}.-]*/uy;
-const reference = /&(?:#[0-9]+|#[xX][0-9a-fA-F]+|[:_\p{L}][:_\p{L}\p{M}\p{N}.-]*);/uy;
+// XML 1.0 (Fifth Edition), productions 4 / 4a: these are code-point ranges,
+// not equivalent to Unicode letter/number categories.
+const xmlStart =
+  ":A-Z_a-z\\u00c0-\\u00d6\\u00d8-\\u00f6\\u00f8-\\u02ff\\u0370-\\u037d\\u037f-\\u1fff" +
+  "\\u200c-\\u200d\\u2070-\\u218f\\u2c00-\\u2fef\\u3001-\\ud7ff\\uf900-\\ufdcf" +
+  "\\ufdf0-\\ufffd\\u{10000}-\\u{effff}";
+const xmlNamePattern = `[${xmlStart}][${xmlStart}0-9.\\u00b7\\u0300-\\u036f\\u203f-\\u2040-]*`;
+const xmlName = new RegExp(xmlNamePattern, "uy");
+const xmlReference = new RegExp(`&(?:#[0-9]+|#x[0-9a-fA-F]+|${xmlNamePattern});`, "uy");
+// Only the shape is checked; a named-reference table is not needed for source coloring.
+const htmlReference = /&(?:#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);/y;
 const htmlDoctype = /<!doctype(?=[\t\n\f\r >])/iy;
 const xmlDoctype = /<!DOCTYPE(?=[\t\n\r ])/y;
 const space = /[\t\n\f\r ]/u;
-const rawTags = new Set(["script", "style", "title", "textarea"]);
+const rawTags = new Set([
+  "script",
+  "style",
+  "title",
+  "textarea",
+  "iframe",
+  "xmp",
+  "noembed",
+  "noframes",
+]);
 
 function matchEnd(pattern: RegExp, source: string, from: number) {
   pattern.lastIndex = from;
@@ -51,6 +69,7 @@ function scanMarkup({ source, emit }: ScanContext, xml: boolean) {
   const names = xml ? xmlName : htmlName;
   const attributes = xml ? xmlName : htmlAttribute;
   const doctype = xml ? xmlDoctype : htmlDoctype;
+  const reference = xml ? xmlReference : htmlReference;
 
   function references(from: number, to: number, isValue: boolean) {
     let start = from;
@@ -148,7 +167,7 @@ function scanMarkup({ source, emit }: ScanContext, xml: boolean) {
     }
     if (ending && !selfClosing && rawTags.has(tag)) {
       const end = rawEnd(source, i, tag);
-      // RCDATA references are visible; script/style payload is not scanned as code.
+      // Only RCDATA recognizes character references; raw payload is not scanned as markup.
       if (tag === "title" || tag === "textarea") references(i, end, false);
       i = end;
     }
