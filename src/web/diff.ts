@@ -1,5 +1,10 @@
-import { diffLines } from "diff";
-export function renderDiff(before: string, after: string): HTMLElement {
+import { compareLines } from "./reading/worker-client";
+
+export async function renderDiff(
+  before: string,
+  after: string,
+  compare = compareLines,
+): Promise<HTMLElement> {
   const wrapper = document.createElement("div");
   wrapper.className = "diff-grid";
   const left = document.createElement("div"),
@@ -36,7 +41,7 @@ export function renderDiff(before: string, after: string): HTMLElement {
       "行数が多すぎます（前後の合計3万行まで）。専用の差分ツールを使ってください。";
     return message;
   }
-  const parts = diffLines(before, after, { timeout: 1000, maxEditLength: 10000 });
+  const parts = await compare(before, after);
   if (!parts) {
     const message = document.createElement("p");
     message.className = "message";

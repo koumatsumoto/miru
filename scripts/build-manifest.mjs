@@ -8,7 +8,6 @@ const entries = {
   index: "web/index.html",
   licenses: "THIRD_PARTY_LICENSES.txt",
   worker: "",
-  mermaid: assets + "mermaid.tiny.js",
 };
 const webAssets = (await readdir(path.join(root, assets), { recursive: true, withFileTypes: true }))
   .filter((entry) => entry.isFile())
@@ -16,10 +15,12 @@ const webAssets = (await readdir(path.join(root, assets), { recursive: true, wit
     path.relative(root, path.join(entry.parentPath, entry.name)).split(path.sep).join("/"),
   )
   .sort();
+if (webAssets.includes(assets + "mermaid.tiny.js"))
+  throw new Error("The build contains the obsolete Mermaid Tiny bundle.");
 const workers = webAssets.filter((file) => /^web\/assets\/reading-worker-[\w-]+\.js$/u.test(file));
 if (workers.length !== 1) throw new Error("Expected one bundled reading worker.");
 entries.worker = workers[0];
 await writeFile(
   path.join(root, "build-manifest.json"),
-  JSON.stringify({ format: 2, entries, webAssets }) + "\n",
+  JSON.stringify({ format: 3, entries, webAssets }) + "\n",
 );

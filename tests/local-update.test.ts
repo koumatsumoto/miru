@@ -65,11 +65,14 @@ it("rolls back a failed server publication; preserves backup and both builds if 
   }
 });
 
-it("migrates a linked checkout with an active legacy build and rejects a missing v2 asset", async () => {
+it.each([
+  [1, 2],
+  [2, 3],
+] as const)("migrates a linked checkout from active format %i to format %i", async (from, to) => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-layout-test-")));
   try {
-    await writeUpdateSources(root);
-    const entry = await linkedLauncher(root);
+    await writeUpdateSources(root, from);
+    const entry = await linkedLauncher(root, from);
     const activate: Parameters<typeof updateLocalBuild>[2] = async (_, publish) => {
       await publish(async () => {});
       return {};
@@ -77,57 +80,72 @@ it("migrates a linked checkout with an active legacy build and rejects a missing
     await updateLocalBuild(entry, "local", activate);
     const legacy = await preferredEntry(entry);
     expect(legacy).not.toBe(entry);
+    const marker = path.join(root, ".cache/miru-builds/active.json");
+    const previous = await readFile(marker, "utf8");
 
-    const files = {
-      "cli.mjs": "// v2",
-      "THIRD_PARTY_LICENSES.txt": "licenses",
-      "web/index.html": '<script src="/assets/js.js"></script>__EV_SESSION__',
-      "web/assets/js.js": "0;",
-      "web/assets/mermaid.tiny.js": "fixture",
-      "web/assets/reading-worker-hash.js": "fixture",
-      "build-manifest.json": JSON.stringify({
-        format: 2,
-        entries: {
-          cli: "cli.mjs",
-          index: "web/index.html",
-          licenses: "THIRD_PARTY_LICENSES.txt",
-          worker: "web/assets/reading-worker-hash.js",
-          mermaid: "web/assets/mermaid.tiny.js",
-        },
-        webAssets: [
-          "web/assets/js.js",
-          "web/assets/mermaid.tiny.js",
-          "web/assets/reading-worker-hash.js",
-        ],
-      }),
-    };
-    const script = path.join(root, "scripts/build.mjs");
-    await writeFile(
-      script,
-      `import {mkdir,writeFile} from "node:fs/promises";
-import path from "node:path";
-for (const [name, text] of Object.entries(${JSON.stringify(files)})) {
-  const file=path.join(process.env.MIRU_BUILD_DIR,name);
-  await mkdir(path.dirname(file),{recursive:true});
-  await writeFile(file,text);
-}`,
-    );
+    await writeUpdateSources(root, to);
     await expect(updateLocalBuild(entry, "local", activate)).rejects.toThrow(
       "Rebuild the linked launcher",
     );
-    expect(await preferredEntry(entry)).toBe(legacy);
-    for (const [relative, value] of Object.entries(files)) {
-      const target = path.join(root, "dist", relative);
-      await mkdir(path.dirname(target), { recursive: true });
-      await writeFile(target, value);
-    }
+    expect(await readFile(marker, "utf8")).toBe(previous);
+    expect(await preferredEntry(entry, true)).toBe(legacy);
+
+    await rm(path.join(root, "dist"), { recursive: true });
+    await linkedLauncher(root, to);
     expect(await preferredEntry(entry)).toBe(legacy);
     expect(await preferredEntry(entry, true)).toBe(entry);
+    await expect(
+      updateLocalBuild(entry, "local", async (_, publish) => {
+        await publish(async () => {
+          throw new Error("injected publish failure during migration");
+        });
+        return {};
+      }),
+    ).rejects.toThrow("previous server and its tabs were not stopped");
+    expect(await readFile(marker, "utf8")).toBe(previous);
+    expect(await preferredEntry(entry)).toBe(legacy);
+
     await updateLocalBuild(entry, "local", activate);
     const active = await preferredEntry(entry);
     expect(active).not.toBe(legacy);
     expect(active).not.toBe(entry);
-    await rm(path.join(path.dirname(active), "web/assets/reading-worker-hash.js"));
+    expect(await preferredEntry(entry, true)).toBe(active);
+
+    await rm(path.join(path.dirname(active), "web/assets/reading-worker-fixture.js"));
+    expect(await preferredEntry(entry)).toBe(entry);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("rejects the old Mermaid Tiny asset and manifest role in format 3", async () => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-layout-obsolete-")));
+  try {
+    await writeUpdateSources(root, 3);
+    const entry = await linkedLauncher(root, 3);
+    await updateLocalBuild(entry, "local", async (_, publish) => {
+      await publish(async () => {});
+      return {};
+    });
+    const active = await preferredEntry(entry);
+    expect(active).not.toBe(entry);
+
+    const build = path.dirname(active);
+    const manifest = path.join(build, "build-manifest.json");
+    const layout = JSON.parse(await readFile(manifest, "utf8"));
+    const mermaid = "web/assets/mermaid.tiny.js";
+    await writeFile(path.join(build, mermaid), "obsolete fixture");
+    await writeFile(
+      manifest,
+      JSON.stringify({ ...layout, webAssets: [...layout.webAssets, mermaid].sort() }),
+    );
+    expect(await preferredEntry(entry)).toBe(entry);
+
+    await rm(path.join(build, mermaid));
+    await writeFile(
+      manifest,
+      JSON.stringify({ ...layout, entries: { ...layout.entries, mermaid } }),
+    );
     expect(await preferredEntry(entry)).toBe(entry);
   } finally {
     await rm(root, { recursive: true, force: true });

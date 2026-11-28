@@ -11,7 +11,8 @@ export function cancelReading() {
 function request(
   input:
     | Omit<Extract<Request, { op: "parse" }>, "id">
-    | Omit<Extract<Request, { op: "highlight" }>, "id">,
+    | Omit<Extract<Request, { op: "highlight" }>, "id">
+    | Omit<Extract<Request, { op: "diff" }>, "id">,
 ) {
   cancelReading();
   try {
@@ -67,4 +68,9 @@ export async function highlightBlocks(blocks: HighlightBlock[]) {
     reply.results.length === blocks.length
     ? reply.results
     : [];
+}
+
+export async function compareLines(before: string, after: string) {
+  const reply = await request({ op: "diff", before, after });
+  return reply?.op === "diff" && Array.isArray(reply.parts) ? reply.parts : undefined;
 }

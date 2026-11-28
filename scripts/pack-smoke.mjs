@@ -39,29 +39,20 @@ try {
     )
       throw new Error("Packaged CLI help unavailable.");
     const licenses = await readFile(path.join(root, "dist", "THIRD_PARTY_LICENSES.txt"), "utf8");
-    if (!licenses.includes("@mermaid-js/tiny")) throw new Error("Bundled Mermaid license missing.");
-    for (const notice of ["WHATWG", "Unicode", "diff", "Mermaid"]) {
-      if (!licenses.includes(notice)) throw new Error("Bundled attribution missing: " + notice);
-    }
-    for (const filename of [
-      "marked-16.3.0.txt",
-      "dompurify-3.4.17-apache-2.0.txt",
-      "dompurify-3.4.17-mpl-2.0.txt",
-      "lodash-4.18.1.txt",
-      "babel-helpers-7.29.10.txt",
-    ]) {
+    for (const filename of ["SOURCES.md", "UNICODE-LICENSE.txt"]) {
       const license = await readFile(
-        new URL("../licenses/mermaid-tiny/" + filename, import.meta.url),
+        new URL("../packages/markdown/src/data/" + filename, import.meta.url),
         "utf8",
       );
-      if (!licenses.includes(license))
-        throw new Error("Embedded Mermaid license missing: " + filename);
+      if (!licenses.includes(license)) throw new Error("Bundled data notice missing: " + filename);
     }
     const removed = new Set([
+      "@mermaid-js/tiny",
       "@shikijs/engine-javascript",
       "@shikijs/langs",
       "@shikijs/primitive",
       "@shikijs/themes",
+      "diff",
       "dompurify",
       "marked",
       "pdfjs-dist",
@@ -75,14 +66,24 @@ try {
       throw new Error("Packed manifest has unexpected dependencies.");
     if (
       info.files.some((file) =>
-        /(?:^|\/)(?:packages|node_modules)\/|\/(?:pdf\.worker[^/]*|pdfjs\/|typescript-[^/]*\.js|json-[^/]*\.js)/u.test(
+        /(?:^|\/)(?:packages|node_modules)\/|\/(?:mermaid\.tiny\.js$|pdf\.worker[^/]*|pdfjs\/|typescript-[^/]*\.js|json-[^/]*\.js)/u.test(
           file.path,
         ),
       )
     )
       throw new Error("Obsolete assets or workspace sources in tarball.");
     const layout = JSON.parse(await readFile(path.join(root, "dist/build-manifest.json"), "utf8"));
-    if (layout.format !== 2 || !layout.webAssets.includes(layout.entries.worker))
+    const packagedAssets = info.files
+      .map(({ path: file }) => file)
+      .filter((file) => file.startsWith("dist/web/assets/"))
+      .map((file) => file.slice("dist/".length))
+      .sort();
+    if (
+      layout.format !== 3 ||
+      Object.hasOwn(layout.entries, "mermaid") ||
+      !layout.webAssets.includes(layout.entries.worker) ||
+      JSON.stringify(layout.webAssets) !== JSON.stringify(packagedAssets)
+    )
       throw new Error("Invalid packed layout.");
     const viewRoot = path.join(directory, "view");
     await mkdir(viewRoot);
@@ -113,8 +114,8 @@ try {
     if (!response.ok) throw new Error("Packaged HTML unavailable.");
     const html = await response.text();
     const renderer = await fetch(url + "/renderer/mermaid");
-    if (!renderer.ok || !(await renderer.text()).includes('globalThis["mermaid"]'))
-      throw new Error("Bundled offline Mermaid renderer missing.");
+    if (renderer.status !== 404)
+      throw new Error("Obsolete Mermaid renderer route is still served.");
     for (const match of html.matchAll(/(?:src|href)="(\/assets\/[^" ]+)"/gu)) {
       if (!(await fetch(url + match[1])).ok) throw new Error("Packaged asset missing.");
     }

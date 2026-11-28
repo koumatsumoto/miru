@@ -31,7 +31,15 @@ Miru は、ローカルのファイルと Git 差分を既存のブラウザー�
 - **新しい絞り込み条件を足す。** タブが保持する「変更のみを希望」と、Server が知る「いま Git 状態を取得できる」は別の値である。[ツリー操作](../src/server/tree-operations.ts)で通常一覧とツリー検索の条件の入力・利用可否を判定する。UI は希望値をタブに保持し、Server が返す行と適用結果を表示する。通常一覧は直下の項目、ツリー検索は配下の一致ファイル、ヘッダー検索は配下の一致ファイルとフォルダを返す。
 - **文書やソースの表示を変える。** [ファイルペイン](../src/web/file-pane.ts)が選択と表示世代を保持し、[Worker クライアント](../src/web/reading/worker-client.ts)が解析・色付けの要求、打ち切り、破棄を管理する。[文書の表示](../src/web/preview/document.ts)は構文木から許可された DOM を作り、隔離フレームに配置する。[画像の読み出し](../src/server/preview-resources.ts)は Server がトップ・実体・種類を検証する。HTML は原文を表示し、PDF は選択情報からファイル名を表示する。既定アプリで開く操作は押下時に Server が実ファイルを再検査する。Git の比較元・比較先の取得は Server、差分の配置はブラウザーが担う。
 
-`src/shared/` には、Web と Server の両方で使い、Node や DOM に依存しない定義を置く。既存の例は[テーマ](../src/shared/theme.ts)と [Mermaid の制約](../src/shared/mermaid.ts)。[HTTP API の共有型](../src/shared/viewer-api.ts)で操作名・入力・応答を対応づける。HTTP から届く値の実行時検証は Server が担当する。更新前に開いたタブからも一覧を取得できるよう、省略された一覧のフィルターは無効として扱う。
+`src/shared/` には、Web と Server の両方で使い、Node や DOM に依存しない定義を置く。既存の例は[テーマ](../src/shared/theme.ts)。[HTTP API の共有型](../src/shared/viewer-api.ts)で操作名・入力・応答を対応づける。HTTP から届く値の実行時検証は Server が担当する。更新前に開いたタブからも一覧を取得できるよう、省略された一覧のフィルターは無効として扱う。
+
+## 行差分と図のプレビュー
+
+[Git](../src/server/git.ts) は比較対象の取得と閲覧境界を担当する。ブラウザーでは、上限付きの行差分が変更前後の原文から共通・削除・追加のまとまりを求め、[左右ペイン](../src/web/diff.ts)が番号と色を描く。段階の選択、Git index、比較中のファイルを差分の計算器が操作することはない。
+
+[図の解析](../src/web/preview/diagram-model.ts)は、Markdown に埋め込まれた基本フロー図・シーケンス図を型付きのモデルにする。[描画](../src/web/preview/diagram-render.ts)は固定形状とプレーンテキストを Canvas に描いて PNG を返す。図の内容を HTML や SVG として解釈せず、Server や別のフレームに渡さない。[文書プレビュー](../src/web/preview/document.ts)が図ごとに原文へ戻せるようにし、選択が変わったときは前の表示結果を破棄する。
+
+配布 manifest の v3 は CLI、閲覧画面、既存の読取 Worker、ライセンスと実在資産の一覧を検証し、旧描画バンドルを含めない。v1/v2 は既存の稼働世代としてだけ認識される。新しいランチャーでの一度きりの移行手順は [README](../README.md#quick-start-browser-viewer) を参照する。
 
 ## 閲覧用ライブラリ
 

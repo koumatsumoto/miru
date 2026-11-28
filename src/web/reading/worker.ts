@@ -8,6 +8,7 @@ import {
 import { displayCode, fenceInfo } from "./code-text";
 import { languages } from "./languages";
 import { isHighlightable, syntaxLimits } from "./limits";
+import { diffLines, type DiffPart } from "../line-diff";
 
 export interface Fence {
   from: number;
@@ -20,11 +21,13 @@ export interface HighlightBlock {
 export type Request = { id: number } & (
   | { op: "parse"; source: string }
   | { op: "highlight"; blocks: HighlightBlock[] }
+  | { op: "diff"; before: string; after: string }
 );
 export type Reply = { id: number } & (
   | { op: "parse"; document: DocumentNode; fences: Fence[] }
   | { op: "parse"; error: "limit" | "failed" }
   | { op: "highlight"; results: TokenResult[] }
+  | { op: "diff"; parts: DiffPart[] | undefined }
 );
 
 function selectedFences(nodes: Block[], source: string) {
@@ -50,6 +53,7 @@ function selectedFences(nodes: Block[], source: string) {
 }
 function respond(request: Request): Reply {
   const { id, op } = request;
+  if (op === "diff") return { id, op, parts: diffLines(request.before, request.after) };
   if (op === "parse") {
     try {
       const document = parseMarkdown(request.source, {

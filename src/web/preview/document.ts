@@ -4,8 +4,8 @@ import documentCss from "../document.css?inline";
 import syntaxCss from "../reading/syntax.css?inline";
 import { cancelReading, highlightBlocks, parseDocument } from "../reading/worker-client";
 import { applyTokens, plainCode, renderCode } from "../reading/token-dom";
-import { disposeMermaid, renderMermaid } from "./mermaid";
-import { mermaidLimits } from "../../shared/mermaid";
+import { diagramLimits, parseDiagram } from "./diagram-model";
+import { renderDiagramPng } from "./diagram-render";
 import { checkDocumentLimits, markdownDom } from "./markdown-dom";
 import { resolveImages } from "./images";
 
@@ -13,7 +13,6 @@ let generation = 0;
 export function disposePreview() {
   generation++;
   cancelReading();
-  disposeMermaid();
 }
 const csp =
   "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'none'; connect-src 'none'; media-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'; navigate-to 'none'";
@@ -26,7 +25,7 @@ const escape = (value: string) =>
     .replaceAll('"', "&quot;")
     .replaceAll("\r", "&#13;");
 
-// Only the DOM produced by markdownDom and the diagram service is serialized.
+// Only the DOM produced by markdownDom and first-party preview components is serialized.
 // Encode CR explicitly because an HTML parser otherwise normalizes CRLF.
 function serialize(node: Node): string {
   if (node.nodeType === Node.TEXT_NODE) return escape(node.nodeValue ?? "");
@@ -75,14 +74,18 @@ function previewFallback(source: string) {
   return panel;
 }
 async function diagrams(nodes: HTMLPreElement[], theme: Theme, active: () => boolean) {
+  const deadline = performance.now() + diagramLimits.timeoutMs;
   for (const [index, pre] of nodes.entries()) {
     if (!active()) return;
     const doc = pre.ownerDocument;
     try {
-      if (index >= mermaidLimits.diagrams)
+      if (index >= diagramLimits.diagrams)
         throw new Error("Mermaidは1文書につき8個まで表示できます。");
-      const png = await renderMermaid(pre.textContent ?? "", theme);
+      // Yield between diagrams so a new file or theme can supersede this preview.
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
       if (!active()) return;
+      if (performance.now() >= deadline) throw new Error("図を描画できる時間を超えました。");
+      const png = renderDiagramPng(parseDiagram(pre.textContent ?? ""), theme);
       const figure = doc.createElement("figure");
       figure.className = "mermaid-figure";
       const image = doc.createElement("img");
@@ -98,7 +101,7 @@ async function diagrams(nodes: HTMLPreElement[], theme: Theme, active: () => boo
       if (!active()) return;
       const message = doc.createElement("p");
       message.className = "mermaid-error";
-      message.textContent = (error as Error).message;
+      message.textContent = error instanceof Error ? error.message : "図を描画できません。";
       pre.before(message);
     }
   }

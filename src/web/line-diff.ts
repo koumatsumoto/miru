@@ -1,0 +1,133 @@
+export interface DiffPart {
+  value: string;
+  added?: true;
+  removed?: true;
+}
+
+type Kind = "equal" | "added" | "removed";
+const maxEdits = 10_000;
+const maxTime = 1_000;
+const maxTraceCells = 2_000_000; // At most 8 MB for recorded frontier coordinates.
+const maxWork = 8_000_000;
+
+function lines(text: string) {
+  // Include line endings in the comparison, without inventing a final empty line.
+  return text.match(/[^\n]*\n|[^\n]+$/gu) ?? [];
+}
+
+export function diffLines(before: string, after: string): DiffPart[] | undefined {
+  if (before === after) return before ? [{ value: before }] : [];
+  const deadline = performance.now() + maxTime;
+  const expired = () => performance.now() >= deadline;
+  let work = 0;
+  function spend() {
+    work++;
+    return work <= maxWork && ((work & 255) !== 0 || !expired());
+  }
+
+  const left = lines(before);
+  const right = lines(after);
+  const shared = Math.min(left.length, right.length);
+  let prefix = 0;
+  let suffix = 0;
+  while (prefix < shared && left[prefix] === right[prefix]) {
+    if (!spend()) return;
+    prefix++;
+  }
+  while (prefix + suffix < shared && left.at(-1 - suffix) === right.at(-1 - suffix)) {
+    if (!spend()) return;
+    suffix++;
+  }
+  const oldLength = left.length - prefix - suffix;
+  const newLength = right.length - prefix - suffix;
+  if (Math.abs(oldLength - newLength) > maxEdits || expired()) return;
+
+  // Each frontier slot is the furthest old-line coordinate on one diagonal.
+  // Pick a legal edge inside the grid. A tie prefers an insertion as the
+  // latest edge; duplicate lines still have a deterministic alignment.
+  function nextEdit(row: Int32Array, slot: number, diagonal: number) {
+    const insertion = row[slot] ?? -1;
+    const deletion = row[slot - 1] ?? -1;
+    const added = insertion >= 0 && insertion - diagonal <= newLength ? insertion : -1;
+    const removed = deletion >= 0 && deletion < oldLength ? deletion + 1 : -1;
+    if (added >= removed) return added >= 0 ? "added" : undefined;
+    return "removed";
+  }
+
+  function finish(trace: readonly Int32Array[]) {
+    const parts: DiffPart[] = [];
+    // Collect chunks backwards. Between equal ranges, group deletions before
+    // insertions in display order regardless of how their edges interleaved.
+    function append(kind: Kind, from: number, to: number) {
+      if (from === to) return;
+      const rows = kind === "added" ? right : left;
+      const value = rows.slice(from, to).join("");
+      parts.push(
+        kind === "equal"
+          ? { value }
+          : kind === "added"
+            ? { value, added: true }
+            : { value, removed: true },
+      );
+    }
+    let endX = oldLength;
+    let endY = newLength;
+    function changesFrom(x: number, y: number) {
+      append("added", prefix + y, prefix + endY);
+      append("removed", prefix + x, prefix + endX);
+    }
+    append("equal", left.length - suffix, left.length);
+    let x = oldLength;
+    let y = newLength;
+    for (let edits = trace.length - 1; edits > 0; edits--) {
+      if (!spend()) return;
+      const diagonal = x - y;
+      const slot = (diagonal + edits) / 2;
+      const previous = trace[edits - 1];
+      const edit = nextEdit(previous, slot, diagonal)!;
+      const previousX = previous[edit === "added" ? slot : slot - 1];
+      const matchedFrom = previousX + Number(edit === "removed");
+      const matchedY = matchedFrom - diagonal;
+      if (matchedFrom < x) {
+        changesFrom(x, y);
+        append("equal", prefix + matchedFrom, prefix + x);
+        endX = matchedFrom;
+        endY = matchedY;
+      }
+      x = previousX;
+      y = matchedY - Number(edit === "added");
+    }
+    changesFrom(0, 0);
+    append("equal", 0, prefix);
+    if (!expired()) return parts.reverse();
+  }
+
+  // Deleting or adding the entire middle needs no frontier.
+  if (!oldLength || !newLength) return finish([]);
+  const trace = [Int32Array.of(0)];
+  let cells = 1;
+  for (let edits = 1; edits <= maxEdits; edits++) {
+    cells += edits + 1;
+    if (cells > maxTraceCells || expired()) return;
+    const row = new Int32Array(edits + 1).fill(-1);
+    const previous = trace[edits - 1];
+    trace.push(row);
+    // At edit depth d, only diagonals -d, -d+2, …, d are reachable.
+    for (let slot = 0; slot <= edits; slot++) {
+      if (!spend()) return;
+      const diagonal = 2 * slot - edits;
+      const edit = nextEdit(previous, slot, diagonal);
+      if (!edit) continue;
+      let x = edit === "added" ? previous[slot] : previous[slot - 1] + 1;
+      let y = x - diagonal;
+      while (x < oldLength && y < newLength) {
+        if (!spend()) return;
+        if (left[prefix + x] !== right[prefix + y]) break;
+        x++;
+        y++;
+      }
+      row[slot] = x;
+      if (x === oldLength && y === newLength) return finish(trace);
+    }
+  }
+}

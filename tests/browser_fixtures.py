@@ -5,6 +5,32 @@ from pathlib import Path
 import subprocess
 
 
+FLOW_DIAGRAM = """flowchart LR
+  start[開始] --> check{結果は良好？}
+  check -->|はい| done[完了]
+  check -->|いいえ| retry[見直し]
+  retry --> check
+"""
+FLOW_ALTERNATE = FLOW_DIAGRAM.replace("開始", "受付")
+SEQUENCE_DIAGRAM = """sequenceDiagram
+  participant A as 依頼者
+  participant B as 作業者
+  A->>B: 確認を依頼
+  B->>B: 受付内容を確認
+  B-->>A: 結果を返答
+"""
+UNSUPPORTED_DIAGRAM = "pie\n  title 進捗\n  完了: 3\n"
+MALFORMED_DIAGRAM = "flowchart LR\n  A[閉じていないラベル\n"
+LIMIT_DIAGRAM = "flowchart TD\n  A[準備] --> B[確認]\n"
+DIFF_BASE = FLOW_DIAGRAM.replace("開始", "未着手")
+DIFF_STAGED = FLOW_DIAGRAM.replace("開始", "確認中")
+DIFF_WORKTREE = FLOW_DIAGRAM.replace("開始", "確認済")
+
+
+def _diagram_block(source: str) -> str:
+    return "```mermaid\n" + source + "```\n\n"
+
+
 @dataclass(frozen=True)
 class BrowserFixture:
     folder: Path
@@ -116,31 +142,18 @@ def build_workspace(home: Path, external: str) -> BrowserFixture:
         #editable{{background-image:image-set(url({external}/image-set) 1x)}}</style>
         <script>navigator.sendBeacon('{external}/beacon','blocked');fetch('{external}/fetch');parent.pwned=true;</script>
     ''')
-    (folder / "diagrams.md").write_text('''# Mermaid fixtures
-```mermaid
-flowchart LR
-  A[Local] --> B[Read only]
-```
-```mermaid
-sequenceDiagram
-  Alice->>Bob: Hello
-```
-```mermaid
-not a supported diagram
-```
-```mermaid
-%%{init: {"securityLevel": "loose"}}%%
-flowchart LR; A --> B
-```
-''' + "```mermaid\n" + "x" * 12001 + "\n```\n")
-    (folder / "diagram-limit.md").write_text("```mermaid\n%%{init: {}}%%\ngraph TD; A --> B\n```\n" * 9)
-    (folder / "one-diagram.md").write_text("```mermaid\ngraph TD; A --> B\n```\n")
-    (folder / "hostile-diagram.md").write_text(f'''```mermaid
-flowchart LR
-  A["<img src='{external}/diagram-image' onerror='parent.pwned=true'>"] --> B[Local]
-  click B href "{external}/diagram-link"
-```
-''')
+    (folder / "diagrams.md").write_text(
+        "# 作業の流れ\n\n" + "".join(map(_diagram_block, (
+            FLOW_DIAGRAM, SEQUENCE_DIAGRAM, FLOW_ALTERNATE, UNSUPPORTED_DIAGRAM,
+            MALFORMED_DIAGRAM, "flowchart LR\n  %% " + "x" * 12001 + "\n",
+        ))) + "## 図の後に読むメモ\n",
+        encoding="utf-8",
+    )
+    (folder / "diagram-limit.md").write_text(_diagram_block(LIMIT_DIAGRAM) * 9, encoding="utf-8")
+    (folder / "one-diagram.md").write_text(
+        _diagram_block(LIMIT_DIAGRAM) + "![確認用の画像](pixel.png)\n", encoding="utf-8",
+    )
+    (folder / "diagram-diff.md").write_text(_diagram_block(DIFF_BASE), encoding="utf-8")
     (folder / "doc.pdf").write_bytes(_pdf_bytes() + b"\0" * (2 * 1024 * 1024))
     (folder / "large.html").write_text("x" * (2 * 1024 * 1024 + 1))
     (folder / "node_modules").mkdir()
@@ -153,8 +166,10 @@ flowchart LR
     git("add", "-f", "tracked.skip")
     git("-c", "user.name=EV", "-c", "user.email=ev@example.test", "commit", "-qm", "base")
     (folder / "test.txt").write_text("staged\n")
-    git("add", "test.txt")
+    (folder / "diagram-diff.md").write_text(_diagram_block(DIFF_STAGED), encoding="utf-8")
+    git("add", "test.txt", "diagram-diff.md")
     (folder / "test.txt").write_text("unstaged\n")
+    (folder / "diagram-diff.md").write_text(_diagram_block(DIFF_WORKTREE), encoding="utf-8")
     (folder / "nested" / "deep" / "modified-leaf.txt").write_text("new untracked child")
     index_before = (folder / ".git" / "index").read_bytes()
     return BrowserFixture(folder, long_name, source_fixtures, index_before)
