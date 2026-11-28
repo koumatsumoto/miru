@@ -76,9 +76,6 @@ blockquote {
   margin-left: 0;
   margin-right: 0;
 }
-a {
-  color: var(--accent);
-}
 table {
   display: block;
   width: max-content;
