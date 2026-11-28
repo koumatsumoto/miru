@@ -138,6 +138,61 @@ it("resumes TSX code after comments in a generic arrow's parameter head", () => 
   });
 });
 
+it("keeps JSX tag comments from closing the tag or coloring literal child text", () => {
+  const source =
+    "const view = <Select\r\n" +
+    "  /* label > comment <Panel /> 🐈 */ extends={true}\r\n" +
+    "  // note > end tag\r\n" +
+    '  caption="a > b">plain /* literal &gt; */ {"x > y"}</Select>;\r\n' +
+    "export const after = 42;";
+  for (const language of ["jsx", "tsx"]) {
+    const result = tokenize(registry, registry.forFence(language), source, {
+      maxTokens: 200,
+      maxEmbeddedDepth: 1,
+    });
+    if (result.status !== "ok") throw new Error(result.reason);
+    const expected = [
+      ["/* label > comment <Panel /> 🐈 */", "comment"],
+      ["// note > end tag", "comment"],
+      ["extends", "attribute"],
+      ["caption", "attribute"],
+      ['"a > b"', "string"],
+      ['"x > y"', "string"],
+      ["export", "keyword"],
+      ["42", "number"],
+    ];
+    for (const [text, kind] of expected) {
+      const from = source.indexOf(text);
+      expect(result.tokens).toContainEqual({ from, to: from + text.length, kind });
+    }
+    const textStart = source.indexOf("plain");
+    const textEnd = source.indexOf('{"x > y"}');
+    expect(result.tokens.some(({ from, to }) => to > textStart && from < textEnd)).toBe(false);
+    expect(result.tokens.filter(({ kind }) => kind === "tag")).toHaveLength(2);
+  }
+  expect(
+    colored('const view = <Select /* one > two */ label="a > b" />; const after = 42;', "jsx"),
+  ).toMatchObject({ "/* one > two */": "comment", label: "attribute", "42": "number" });
+});
+
+it("still reads JSX type arguments after a tag comment", () => {
+  expect(
+    colored(
+      "const view = <Select /* note > */ <Option<List<Item>>> value={42} />; export const x = 7;",
+      "tsx",
+    ),
+  ).toMatchObject({
+    Select: "tag",
+    "/* note > */": "comment",
+    Option: "type",
+    List: "type",
+    Item: "type",
+    value: "attribute",
+    export: "keyword",
+    "7": "number",
+  });
+});
+
 it("distinguishes regexp after declarations from division after expressions", () => {
   for (const declaration of [
     "function f(arg = function () {}) {}",

@@ -1,17 +1,26 @@
 import type { TokenKind } from "../index.ts";
 
+function commentEnd(source: string, start: number) {
+  if (source.startsWith("/*", start)) {
+    const end = source.indexOf("*/", start + 2);
+    return end < 0 ? source.length : end + 2;
+  }
+  if (source.startsWith("//", start)) {
+    let at = start + 2;
+    while (at < source.length && !/[\r\n\u2028\u2029]/u.test(source[at])) at++;
+    return at;
+  }
+}
+
 function skipTypeTrivia(source: string, start: number): number {
   let at = start;
   while (at < source.length) {
     if (/\s/u.test(source[at])) at++;
-    else if (source.startsWith("/*", at)) {
-      const end = source.indexOf("*/", at + 2);
-      if (end < 0) return source.length;
-      at = end + 2;
-    } else if (source.startsWith("//", at)) {
-      at += 2;
-      while (at < source.length && !/[\r\n\u2028\u2029]/u.test(source[at])) at++;
-    } else break;
+    else {
+      const end = commentEnd(source, at);
+      if (end === undefined) break;
+      at = end;
+    }
   }
   return at;
 }
@@ -105,20 +114,29 @@ export function scanJsx(
       if (name) {
         emit(next, tagName.lastIndex, "tag");
         next = tagName.lastIndex;
-        if (!closing && typeArguments) {
-          let argument = next;
-          while (/[ \t\r\n]/u.test(source[argument] ?? "")) argument++;
-          const end = typeArgumentEnd(source, argument);
-          if (end !== undefined) {
-            typeArguments(argument, end);
-            next = end;
-          }
-        }
       }
+      let pendingTypeArguments = name && !closing ? typeArguments : undefined;
       let selfClosed = false;
       while (next < source.length) {
         const at = next;
         const char = source[next++];
+        if (/\s/u.test(char)) continue;
+        // Unlike JSX child text, a tag's trivia can contain JS comments.
+        const comment = char === "/" ? commentEnd(source, at) : undefined;
+        if (comment !== undefined) {
+          next = comment;
+          emit(at, next, "comment");
+          continue;
+        }
+        if (pendingTypeArguments) {
+          const end = typeArgumentEnd(source, at);
+          if (end !== undefined) pendingTypeArguments(at, end);
+          pendingTypeArguments = undefined;
+          if (end !== undefined) {
+            next = end;
+            continue;
+          }
+        }
         if (char === ">" || (char === "/" && source[next] === ">")) {
           selfClosed = char === "/";
           if (selfClosed) next++;
