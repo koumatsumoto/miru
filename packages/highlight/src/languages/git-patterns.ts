@@ -71,7 +71,8 @@ function scanAttributes({ source, emit }: ScanContext) {
       emit(start, end, "comment");
       return;
     }
-    if (source[start] === "!") return; // Negative patterns aren't attribute assignments.
+    // Quoting the pattern does not escape its literal leading exclamation mark.
+    if (source[start] === "!" || (source[start] === '"' && source[start + 1] === "!")) return;
     const pattern = patternEnd(source, start, end);
     const macro = source.slice(start, pattern).startsWith("[attr]");
     emit(start, pattern, macro ? "keyword" : "string");
