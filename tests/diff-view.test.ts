@@ -14,7 +14,15 @@ afterEach(() => {
 });
 
 describe("Git diff sources", () => {
-  it("compares the stored sides, not the Git-filtered working copy", async () => {
+  it.each([
+    {
+      name: "a content change",
+      working: "worktree",
+      status: "M",
+      changed: ["-staged", "+worktree"],
+    },
+    { name: "no content change", working: "staged", status: " ", changed: [] },
+  ])("compares the stored sides when Git reports $name", async ({ working, status, changed }) => {
     vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
     vi.stubEnv("GIT_CONFIG_GLOBAL", os.devNull);
     const root = await mkdtemp(path.join(os.tmpdir(), "miru-contract-eol-"));
@@ -29,7 +37,7 @@ describe("Git diff sources", () => {
       const lines = (word: string, eol = "\r\n") => ["begin", word, "end", ""].join(eol);
       await writeFile(path.join(root, ".gitattributes"), "*.txt text eol=crlf\n");
       await writeFile(file, lines("head"));
-      git("add", ".");
+      git("add", ".gitattributes", "price.txt");
       git(
         "-c",
         "user.name=MIRU tester",
@@ -41,10 +49,11 @@ describe("Git diff sources", () => {
       );
       await writeFile(file, lines("staged"));
       git("add", "price.txt");
-      await writeFile(file, lines("worktree"));
+      await writeFile(file, lines(working));
       const index = path.join(root, ".git", "index");
       const indexBefore = await readFile(index);
       const changes = await getStatus(root, root);
+      expect(changes).toEqual([{ path: file, indexStatus: "M", worktreeStatus: status }]);
 
       expect(await readDiff(root, file, "staged", changes)).toEqual({
         before: lines("head", "\n"),
@@ -54,7 +63,7 @@ describe("Git diff sources", () => {
       const raw = await readDiff(root, file, "unstaged", changes);
       expect(raw).toEqual({
         before: lines("staged", "\n"),
-        after: lines("worktree"),
+        after: lines(working),
         binary: false,
       });
       expect(diffLines(raw.before, raw.after)).toEqual([
@@ -62,12 +71,9 @@ describe("Git diff sources", () => {
         { added: true, value: raw.after },
       ]);
       const unified = git("diff", "--no-ext-diff", "--no-textconv", "-U0", "--", "price.txt");
-      expect(unified.split("\n").filter((row) => /^[+-](?![+-])/u.test(row))).toEqual([
-        "-staged",
-        "+worktree",
-      ]);
+      expect(unified.split("\n").filter((row) => /^[+-](?![+-])/u.test(row))).toEqual(changed);
       expect(await readFile(index)).toEqual(indexBefore);
-      expect(await readFile(file, "utf8")).toBe(lines("worktree"));
+      expect(await readFile(file, "utf8")).toBe(lines(working));
     } finally {
       await rm(root, { recursive: true, force: true });
     }

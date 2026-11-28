@@ -95,7 +95,7 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
     let typeHint = false;
     let declarationLead = false;
     let lineBreak = false;
-    let restrictedJump: "keyword" | "label" | undefined;
+    let pendingStatementEnd: "jump" | "complete" | undefined;
     const parens: string[] = [];
     const braces: boolean[] = [];
     const declarations: { parenDepth: number; braceDepth: number; needsParameters: boolean }[] = [];
@@ -123,10 +123,10 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
         emit(at, i, "comment");
         continue;
       }
-      const jump = restrictedJump;
-      restrictedJump = undefined;
-      // A new line ends a break/continue statement, even after its optional label.
-      if (jump && lineBreak) expectsValue = statement = true;
+      const pendingEnd = pendingStatementEnd;
+      pendingStatementEnd = undefined;
+      // A line break ends debugger, or break/continue with or without a label.
+      if (pendingEnd && lineBreak) expectsValue = statement = true;
       const startsStatement = statement;
       const startsDeclaration = startsStatement || declarationLead;
       const afterValue: boolean = !expectsValue;
@@ -214,9 +214,11 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
           kind = "type";
         else if (previous === "function" || following === "(") kind = "function";
         if (kind) emit(at, i, kind);
-        if (jump === "keyword" && !lineBreakBefore) restrictedJump = "label";
-        else if (kind === "keyword" && (word === "break" || word === "continue"))
-          restrictedJump = "keyword";
+        if (pendingEnd === "jump" && !lineBreakBefore) pendingStatementEnd = "complete";
+        else if (kind === "keyword") {
+          if (word === "break" || word === "continue") pendingStatementEnd = "jump";
+          else if (word === "debugger") pendingStatementEnd = "complete";
+        }
         afterDot = false;
         expectsValue =
           kind === "keyword" &&

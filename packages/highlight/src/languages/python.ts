@@ -5,6 +5,9 @@ const keywords = new Set(
     " ",
   ),
 );
+const suiteHeads = new Set(
+  "async class def elif else except finally for if try while with".split(" "),
+);
 const literals = new Set(["True", "False", "None"]);
 const prefixes = new Set(["r", "u", "b", "br", "rb", "f", "fr", "rf", "t", "tr", "rt"]);
 const maxFields = 12;
@@ -280,6 +283,7 @@ export const python: Language = {
       let nested = 0;
       let indent = 0;
       let pattern = false;
+      let suiteLambdas: number | undefined;
       let lineStart = false;
       let definition: "function" | "type" | undefined;
       let i = start;
@@ -298,6 +302,7 @@ export const python: Language = {
             first = simple = true;
             indent = 0;
             pattern = false;
+            suiteLambdas = undefined;
             definition = undefined;
           }
           i = nextLine(i);
@@ -370,6 +375,8 @@ export const python: Language = {
             output(from, i, "keyword");
             if (id === "class" || id === "def") definition = id === "class" ? "type" : "function";
             if (id === "if" && !nested) pattern = false;
+            if (head && suiteHeads.has(id)) suiteLambdas = 0;
+            if (id === "lambda" && !nested && suiteLambdas !== undefined) suiteLambdas++;
           } else if (declared) output(from, i, declared);
           else if (pattern && id === "_" && previous(from) !== ".") output(from, i, "keyword");
           else if (head && id === "match" && suite(i, true)) {
@@ -380,6 +387,7 @@ export const python: Language = {
             if (active && (active.caseIndent ?? indent) === indent && suite(i, false)) {
               active.caseIndent = indent;
               pattern = true;
+              suiteLambdas = 0;
               output(from, i, "keyword");
             }
           } else if (simpleHead && (id === "type" || id === "lazy")) {
@@ -406,7 +414,14 @@ export const python: Language = {
         } else if (punctuation.includes(c)) {
           if (open.includes(c)) nested++;
           if (close.includes(c)) nested = Math.max(0, nested - 1);
-          if (c === ":" && !nested) pattern = false;
+          if (c === ":" && !nested) {
+            pattern = false;
+            // Lambda parameters also end with ':', but do not start a simple suite.
+            if (suiteLambdas === 0) {
+              simple = true;
+              suiteLambdas = undefined;
+            } else if (suiteLambdas !== undefined) suiteLambdas--;
+          }
           if (c === ";" && !field && !nested) simple = true;
           output(from, ++i, "punctuation");
         } else i = step(i);

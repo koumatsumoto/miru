@@ -50,7 +50,7 @@ function htmlBlock(text: string, gfm: boolean): { end?: RegExp; paragraph: boole
     return { end: /<\/(?:pre|script|style|textarea)>/iu, paragraph: true };
   if (text.startsWith("<!--")) return { end: /-->/u, paragraph: true };
   if (text.startsWith("<?")) return { end: /\?>/u, paragraph: true };
-  if (/^<![A-Z]/u.test(text)) return { end: />/u, paragraph: true };
+  if ((gfm ? /^<![A-Z]/u : /^<![A-Za-z]/u).test(text)) return { end: />/u, paragraph: true };
   if (text.startsWith("<![CDATA[")) return { end: /\]\]>/u, paragraph: true };
   if (tagBlock.test(text)) return { paragraph: true };
   if (standaloneTag.test(text)) return { paragraph: false };
@@ -264,6 +264,8 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
     let i = 0;
     while (i < lines.length) {
       const line = lines[i];
+      // A lazy continuation can extend a paragraph, but cannot start a block.
+      if (line.lazy) break;
       if (blank(line)) {
         i++;
         continue;
@@ -387,6 +389,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
         let tight = true;
         let returned = false;
         for (; i < lines.length;) {
+          if (lines[i].lazy) break;
           const current = infoForList(lines[i]);
           if (
             !current ||
@@ -415,7 +418,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
               i++;
               continue;
             }
-            if (indent(candidate) >= current.width) {
+            if (!candidate.lazy && indent(candidate) >= current.width) {
               const child = removeIndent(candidate, current.width);
               content.push(child);
               i++;

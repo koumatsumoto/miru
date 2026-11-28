@@ -290,6 +290,37 @@ it("searches under the current top, revalidates results and refuses symlink esca
   const escape = list.entries.find((entry: { name: string }) => entry.name === "escape");
   expect((await api("openEntry", { id: escape.id })).status).toBe(400);
 });
+it.skipIf(process.platform === "win32")(
+  "finds literal backslashes in POSIX names without losing portable separator queries",
+  async () => {
+    const { root, api } = await fixture();
+    const directory = path.join(root, "files");
+    const literal = "notes\\alpha.md";
+    await writeFile(path.join(directory, literal), "literal");
+    await mkdir(path.join(directory, "weekly"));
+    const nested = path.join("weekly", "summary.md");
+    await writeFile(path.join(directory, nested), "nested");
+    await api("state");
+
+    for (const query of ["weekly/summary", "weekly\\summary"]) {
+      const result = await (await api("search", { query })).json();
+      expect(result).toMatchObject({
+        truncated: false,
+        results: [{ name: "summary.md", displayPath: nested, directory: false }],
+      });
+    }
+
+    const result = await (await api("search", { query: "NOTES\\ALPHA" })).json();
+    expect(result).toMatchObject({
+      truncated: false,
+      results: [{ name: literal, displayPath: literal, directory: false }],
+    });
+    const opened = await api("openSearch", { id: result.results[0].id });
+    expect(opened.status).toBe(200);
+    expect(await opened.json()).toMatchObject({ selected: { name: literal } });
+  },
+);
+
 it("allows opaque signed IDs only in the root where they were issued", async () => {
   const { api } = await fixture();
   const state = await (await api("state")).json();

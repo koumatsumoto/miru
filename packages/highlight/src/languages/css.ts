@@ -25,7 +25,8 @@ function identifierEnd(source: string, from: number) {
   return matchEnd(nameStart, source, from) > from ? matchEnd(name, source, from) : from;
 }
 
-function isUrlName(value: string) {
+// Match ASCII keywords after escaping, without changing original source ranges.
+function keywordName(value: string) {
   if (value.includes("\\")) {
     value = value.replace(/\\(?:([0-9a-f]{1,6})(?:\r\n|[\t\n\f\r ])?|(.))/giu, (_, hex, letter) => {
       if (!hex) return letter;
@@ -33,7 +34,7 @@ function isUrlName(value: string) {
       return code <= 0x7f ? String.fromCharCode(code) : "\ufffd";
     });
   }
-  return value.toLowerCase() === "url";
+  return value.toLowerCase();
 }
 
 // Quoted arguments use the ordinary string scanner. Unquoted URLs (including a
@@ -109,7 +110,7 @@ function scan({ source, emit }: ScanContext) {
       i = end;
     } else if (wordEnd > i + 1) {
       if (c === "@") {
-        if (head && !brackets) atRule = source.slice(i + 1, wordEnd).toLowerCase();
+        if (head && !brackets) atRule = keywordName(source.slice(i + 1, wordEnd));
         emit(i, wordEnd, "keyword");
       } else if (!value && !atRule) emit(i, wordEnd, "attribute");
       else if (value && hexColor.test(source.slice(i, wordEnd))) emit(i, wordEnd, "literal");
@@ -136,7 +137,7 @@ function scan({ source, emit }: ScanContext) {
           if (c === "." && !value) emit(i, end, "attribute");
           else if (source[end] === "(") {
             emit(i, end, "function");
-            if (isUrlName(source.slice(i, end))) {
+            if (keywordName(source.slice(i, end)) === "url") {
               const close = unquotedUrlEnd(source, end);
               if (close > end) {
                 emit(end, end + 1, "punctuation");

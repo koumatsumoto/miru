@@ -5,7 +5,9 @@ import { originalRanges, subsections } from "./lines.ts";
 import { inlineDestination, labelAt, labelKey, type Destination } from "./references.ts";
 
 const html =
-  /^(?:<!--(?:>|->|[\s\S]*?-->)|<\?[\s\S]*?\?>|<![A-Za-z]+[ \t\n]+[^>]*>|<!\[CDATA\[[\s\S]*?\]\]>|<\/[A-Za-z][A-Za-z0-9-]*[ \t\n]*>|<[A-Za-z][A-Za-z0-9-]*(?:[ \t\n]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t\n]*=[ \t\n]*(?:[^ \t\n"'=<>\x60]+|"[^"]*"|'[^']*'))?)*[ \t\n]*\/?>)/u;
+  /^(?:<!--(?:>|->|[\s\S]*?-->)|<\?[\s\S]*?\?>|<!\[CDATA\[[\s\S]*?\]\]>|<\/[A-Za-z][A-Za-z0-9-]*[ \t\n]*>|<[A-Za-z][A-Za-z0-9-]*(?:[ \t\n]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t\n]*=[ \t\n]*(?:[^ \t\n"'=<>\x60]+|"[^"]*"|'[^']*'))?)*[ \t\n]*\/?>)/u;
+const commonmarkDeclaration = /^<![A-Za-z][^>]*>/u;
+const gfmDeclaration = /^<![A-Z]+[ \t\n\v\f]+[^>]*>/u;
 // The CommonMark URI autolink production excludes ASCII controls and spaces.
 const auto =
   // eslint-disable-next-line no-control-regex
@@ -225,7 +227,7 @@ export function parseInlines(
         i = end;
         continue;
       }
-      const tag = html.exec(rest);
+      const tag = html.exec(rest) ?? (gfm ? gfmDeclaration : commonmarkDeclaration).exec(rest);
       if (
         tag &&
         !(

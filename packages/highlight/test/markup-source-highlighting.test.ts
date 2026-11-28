@@ -135,6 +135,21 @@ describe("CSS source", () => {
     );
   });
 
+  it("marks declarations in an escaped font-face at-rule while preserving its spelling", () => {
+    expectHighlighted(
+      css,
+      String.raw`@f\6f nt-face { font-family: One; src: local("Example"); } .panel { width: 2rem; }`,
+      {
+        keyword: [String.raw`@f\6f nt-face`],
+        property: ["font-family", "src", "width"],
+        function: ["local"],
+        string: ['"Example"'],
+        attribute: [".panel"],
+        number: ["2rem"],
+      },
+    );
+  });
+
   it("keeps comment-like text and an escaped closing parenthesis inside an unquoted URL", () => {
     expectHighlighted(
       css,
