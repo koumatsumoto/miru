@@ -1,0 +1,57 @@
+import { afterEach, expect, it, vi } from "vite-plus/test";
+import { diffLines } from "@koumatsumoto/miru-diff";
+import { renderDiff } from "../src/web/diff";
+
+afterEach(() => vi.unstubAllGlobals());
+
+class ElementFixture {
+  readonly children: ElementFixture[] = [];
+  readonly attributes = new Map<string, string>();
+  className = "";
+  textContent = "";
+  append(...nodes: ElementFixture[]) {
+    this.children.push(...nodes);
+  }
+  setAttribute(name: string, value: string) {
+    this.attributes.set(name, value);
+  }
+}
+
+it("preserves pane numbering, blank lines, gap alignment, and refusal messages at the renderer", async () => {
+  vi.stubGlobal("document", { createElement: () => new ElementFixture() });
+  const render = async (before: string, after: string) =>
+    (await renderDiff(before, after, async (a, b) => {
+      const parts = diffLines(a, b);
+      return parts ? { status: "ok", parts } : { status: "limit" };
+    })) as unknown as ElementFixture;
+  const context = "line\r\n\r\n".repeat(2_000);
+  const grid = await render(context + "old", context + "new");
+  expect(grid.className).toBe("diff-grid");
+  const [left, right] = grid.children;
+  expect(left.attributes.get("aria-label")).toBe("変更前");
+  expect(right.attributes.get("aria-label")).toBe("変更後");
+  expect(left.children.slice(1).map((row) => row.className.trim())).toEqual([
+    "diff-line",
+    "diff-line removed",
+    "diff-line gap",
+  ]);
+  expect(right.children.slice(1).map((row) => row.className.trim())).toEqual([
+    "diff-line",
+    "diff-line gap",
+    "diff-line added",
+  ]);
+  for (const pane of [left, right]) {
+    const [numbers, text] = pane.children[1].children;
+    expect(numbers.textContent.split("\n").at(-1)).toBe("4000");
+    expect(text.textContent.split("\n").slice(0, 4)).toEqual(["line", " ", "line", " "]);
+  }
+  expect(left.children[2].children[0].textContent).toBe("4001");
+  expect(right.children[3].children[0].textContent).toBe("4001");
+  expect((await render("a\n".repeat(15_000), "a\n".repeat(15_000))).className).toBe("diff-grid");
+  expect((await render("a\n".repeat(15_000), "a\n".repeat(15_001))).textContent).toContain("3万行");
+  expect((await render("", "a\n".repeat(10_001))).textContent).toContain("複雑すぎる");
+  const unavailable = (await renderDiff("a", "b", async () => ({
+    status: "unavailable",
+  }))) as unknown as ElementFixture;
+  expect(unavailable.textContent).toContain("ファイルを開き直してください");
+});

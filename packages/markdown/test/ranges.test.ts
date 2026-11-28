@@ -1,5 +1,11 @@
 import { expect, it } from "vite-plus/test";
-import { MarkdownLimitError, originalRanges, parseMarkdown, type CodeBlock } from "../src/index.ts";
+import {
+  MarkdownLimitError,
+  originalCodeText,
+  originalRanges,
+  parseMarkdown,
+  type CodeBlock,
+} from "../src/index.ts";
 import { renderSpecHtml } from "./spec/render.ts";
 
 it("maps fence marks and code body past a partially expanded quote tab", () => {
@@ -412,5 +418,21 @@ it("only closes tracked code at the owning quote depth before resuming laziness"
     ).toBe(
       "<blockquote>\n<ul>\n<li>\n<pre><code>Code\n</code></pre>\nFirst\nSecond</li>\n</ul>\n</blockquote>\n",
     );
+  }
+});
+
+it("recovers fenced code text with original endings, EOF and split tabs", () => {
+  const cases = [
+    ["~~~\nx", "x"],
+    ["  ~~~\n\tx\n  ~~~", "  x\n"],
+    ["> ~~~\r> 猫\r> ~~~", "猫\r"],
+    ["> ~~~\r\n> 猫\r\n> ~~~", "猫\r\n"],
+  ] as const;
+  for (const [source, expected] of cases) {
+    const first = parseMarkdown(source, { dialect: "gfm" }).children[0];
+    const code = first.kind === "blockQuote" ? first.children[0] : first;
+    expect(code.kind).toBe("codeBlock");
+    if (code.kind !== "codeBlock") throw new Error("Missing code block");
+    expect(originalCodeText(code, source)).toBe(expected);
   }
 });

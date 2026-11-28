@@ -1,11 +1,5 @@
-import { afterEach, expect, it, vi } from "vite-plus/test";
-import { renderDiff } from "../src/web/diff";
-import { countDiffLines, diffLines, maxDiffLines } from "../src/web/line-diff";
-
-afterEach(() => {
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-});
+import { expect, it } from "vite-plus/test";
+import { countDiffLines, diffLines, maxDiffLines } from "@koumatsumoto/miru-diff";
 
 it("groups edits between unchanged runs and keeps the original line endings", () => {
   const before = "\r\n同じ\r\n古い🐈\r\nもう一行\r\n末尾";
@@ -77,19 +71,17 @@ it("handles a large rewrite without a trace when no line can match", () => {
   expect(diffLines(before + "extra\n", after)).toBeUndefined();
 });
 
-it("stops at edit, memory and elapsed-time limits without returning partial runs", () => {
+it("stops at edit and memory limits or on request without returning partial runs", () => {
   const atLimit = "new\n".repeat(10_000);
   expect(diffLines("", atLimit)).toEqual([{ value: atLimit, added: true }]);
   expect(diffLines(atLimit, "")).toEqual([{ value: atLimit, removed: true }]);
   expect(diffLines("", atLimit + "extra\n")).toBeUndefined();
   expect(diffLines(atLimit + "extra\n", "")).toBeUndefined();
 
-  // Even without an elapsed-time limit, the backtrace cannot grow unbounded.
-  const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+  // Without a caller deadline the backtrace still cannot grow unbounded.
   const middle = (line: string) => line.repeat(550) + "shared\n" + line.repeat(550);
   expect(diffLines(middle("left\n"), middle("right\n"))).toBeUndefined();
-  clock.mockReturnValueOnce(0).mockReturnValue(1_000);
-  expect(diffLines("left\n", "right\n")).toBeUndefined();
+  expect(diffLines("left\n", "right\n", () => true)).toBeUndefined();
 });
 
 function minimumEdits(left: string[], right: string[]) {
@@ -138,56 +130,4 @@ it("reconstructs both inputs with a minimum edit count across small repeated-lin
       expect(changed).toBe(minimumEdits(left, right));
     }
   }
-});
-
-class ElementFixture {
-  readonly children: ElementFixture[] = [];
-  readonly attributes = new Map<string, string>();
-  className = "";
-  textContent = "";
-  append(...nodes: ElementFixture[]) {
-    this.children.push(...nodes);
-  }
-  setAttribute(name: string, value: string) {
-    this.attributes.set(name, value);
-  }
-}
-
-it("preserves pane numbering, blank lines, gap alignment, and refusal messages at the renderer", async () => {
-  vi.stubGlobal("document", { createElement: () => new ElementFixture() });
-  const render = async (before: string, after: string) =>
-    (await renderDiff(before, after, async (a, b) => {
-      const parts = diffLines(a, b);
-      return parts ? { status: "ok", parts } : { status: "limit" };
-    })) as unknown as ElementFixture;
-  const context = "line\r\n\r\n".repeat(2_000);
-  const grid = await render(context + "old", context + "new");
-  expect(grid.className).toBe("diff-grid");
-  const [left, right] = grid.children;
-  expect(left.attributes.get("aria-label")).toBe("変更前");
-  expect(right.attributes.get("aria-label")).toBe("変更後");
-  expect(left.children.slice(1).map((row) => row.className.trim())).toEqual([
-    "diff-line",
-    "diff-line removed",
-    "diff-line gap",
-  ]);
-  expect(right.children.slice(1).map((row) => row.className.trim())).toEqual([
-    "diff-line",
-    "diff-line gap",
-    "diff-line added",
-  ]);
-  for (const pane of [left, right]) {
-    const [numbers, text] = pane.children[1].children;
-    expect(numbers.textContent.split("\n").at(-1)).toBe("4000");
-    expect(text.textContent.split("\n").slice(0, 4)).toEqual(["line", " ", "line", " "]);
-  }
-  expect(left.children[2].children[0].textContent).toBe("4001");
-  expect(right.children[3].children[0].textContent).toBe("4001");
-  expect((await render("a\n".repeat(15_000), "a\n".repeat(15_000))).className).toBe("diff-grid");
-  expect((await render("a\n".repeat(15_000), "a\n".repeat(15_001))).textContent).toContain("3万行");
-  expect((await render("", "a\n".repeat(10_001))).textContent).toContain("複雑すぎる");
-  const unavailable = (await renderDiff("a", "b", async () => ({
-    status: "unavailable",
-  }))) as unknown as ElementFixture;
-  expect(unavailable.textContent).toContain("ファイルを開き直してください");
 });

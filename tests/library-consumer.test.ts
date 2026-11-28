@@ -1,0 +1,89 @@
+import { spawnSync } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { expect, it } from "vite-plus/test";
+
+it("uses the five library APIs outside the Miru application", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "miru-library-consumer-"));
+  try {
+    const scope = path.join(root, "node_modules", "@koumatsumoto");
+    mkdirSync(scope, { recursive: true });
+    for (const name of ["markdown", "highlight", "highlight-markdown", "diff", "diagram"]) {
+      const library = path.join(root, "packages", name);
+      const source = new URL("../packages/" + name + "/", import.meta.url);
+      mkdirSync(library, { recursive: true });
+      cpSync(new URL("src", source), path.join(library, "src"), { recursive: true });
+      const manifestPath = new URL("package.json", source);
+      const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+      const dependencies = Object.keys({
+        ...manifest.dependencies,
+        ...manifest.optionalDependencies,
+        ...manifest.peerDependencies,
+      }).sort();
+      expect(dependencies, name).toEqual(
+        name === "highlight-markdown"
+          ? ["@koumatsumoto/miru-highlight", "@koumatsumoto/miru-markdown"]
+          : [],
+      );
+      cpSync(manifestPath, path.join(library, "package.json"));
+      symlinkSync(library, path.join(scope, "miru-" + name), "junction");
+    }
+    // These source workspaces can be consumed without the application, not installed
+    // as npm registry packages. Junctions keep Node's TypeScript sources outside node_modules.
+    const usePackages = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        String.raw`
+          import assert from "node:assert/strict";
+          import { parseMarkdown } from "@koumatsumoto/miru-markdown";
+          import { createRegistry, tokenize } from "@koumatsumoto/miru-highlight";
+          import { javascript } from "@koumatsumoto/miru-highlight/languages";
+          import { markdownLanguage } from "@koumatsumoto/miru-highlight-markdown";
+          import { diffLines } from "@koumatsumoto/miru-diff";
+          import * as diagram from "@koumatsumoto/miru-diagram";
+
+          assert.equal(parseMarkdown("# A", { dialect: "gfm" }).children[0]?.kind, "heading");
+          const toy = {
+            id: "toy",
+            extensions: [".toy"],
+            aliases: ["example"],
+            scan(ctx) { ctx.emit(0, 1, "number"); },
+          };
+          const registry = createRegistry([javascript, markdownLanguage, toy]);
+          const options = { maxTokens: 100, maxEmbeddedDepth: 1 };
+          const standalone = tokenize(registry, registry.forFilename("a.toy"), "1", options);
+          assert.deepEqual(standalone, { status: "ok", tokens: [{ from: 0, to: 1, kind: "number" }] });
+          const fenced = tokenize(registry, registry.forFence("md"), "~~~example\n1\n~~~", options);
+          assert(fenced.tokens?.some(t => t.kind === "number"));
+
+          assert.deepEqual(diffLines("same\nold\n", "same\nnew\n", () => false), [
+            { value: "same\n" },
+            { value: "old\n", removed: true },
+            { value: "new\n", added: true },
+          ]);
+
+          // The portable entry point parses without the browser leaf. Importing
+          // that leaf is also inert; Canvas is used only when the renderer is called.
+          const flow = diagram.parseDiagram("flowchart LR\nA[下書き] --> B[公開]");
+          assert.equal(flow.kind, "flow");
+          assert.deepEqual(flow.nodes.map(node => node.label), ["下書き", "公開"]);
+          assert(!Object.hasOwn(diagram, "renderDiagramPng"));
+          for (const name of ["document", "window", "OffscreenCanvas"]) {
+            Object.defineProperty(globalThis, name, {
+              get() { throw new Error("Unexpected browser global access: " + name); },
+            });
+          }
+          const browser = await import("@koumatsumoto/miru-diagram/browser");
+          assert.equal(typeof browser.renderDiagramPng, "function");
+        `,
+      ],
+      { cwd: root, encoding: "utf8", env: { ...process.env, NODE_PATH: "" } },
+    );
+    expect(usePackages.status, usePackages.error?.message ?? usePackages.stderr).toBe(0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

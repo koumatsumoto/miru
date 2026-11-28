@@ -1,78 +1,172 @@
-import { readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { isBuiltin } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseSync } from "vite";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const allowed = {
-  markdown: [],
-  highlight: [],
-  "highlight-markdown": ["@koumatsumoto/miru-highlight", "@koumatsumoto/miru-markdown"],
+const root = realpathSync(process.argv[2] ?? fileURLToPath(new URL("../", import.meta.url)));
+const appDependencies = {
+  cli: ["cli", "server", "shared"],
+  server: ["server", "shared"],
+  web: ["web", "shared"],
+  shared: ["shared"],
 };
-const modules = new Map();
-for (const [dir, dependencies] of Object.entries(allowed)) {
-  const base = path.join(root, "packages", dir);
-  const manifest = JSON.parse(readFileSync(path.join(base, "package.json"), "utf8"));
-  const declared = Object.keys(manifest.dependencies ?? {}).sort();
-  if (JSON.stringify(declared) !== JSON.stringify(dependencies))
-    throw new Error("Unexpected library dependencies: " + manifest.name);
-  modules.set(dir, { base, name: manifest.name, exports: manifest.exports, dependencies });
-}
+const extraDependencies = [
+  "optionalDependencies",
+  "peerDependencies",
+  "bundleDependencies",
+  "bundledDependencies",
+];
+const manifestAt = (base) => JSON.parse(readFileSync(path.join(base, "package.json"), "utf8"));
+const relative = (file) => path.relative(root, file).split(path.sep).join("/");
+const codeFile = /\.(?:[cm]?[jt]s|[jt]sx)$/u;
 function within(parent, file) {
-  const relative = path.relative(parent, file);
-  return relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative);
+  const child = path.relative(parent, file);
+  return child !== ".." && !child.startsWith(".." + path.sep) && !path.isAbsolute(child);
 }
-function verify(file, owner) {
-  const { program, errors } = parseSync(file, readFileSync(file, "utf8"));
-  const fail = (reason) => {
-    throw new Error(path.relative(root, file) + " " + reason);
-  };
-  if (errors.length) fail("could not check imports");
-  const stack = [program];
-  while (stack.length) {
-    const node = stack.pop();
+function appLayer(file) {
+  const [area, layer] = relative(file).split("/");
+  if (area !== "src" || !layer) return;
+  return layer === "cli" || layer === "cli.ts"
+    ? "cli"
+    : Object.hasOwn(appDependencies, layer)
+      ? layer
+      : undefined;
+}
+
+function rejectExtras(manifest, fields) {
+  for (const field of fields)
+    if (Object.keys(manifest[field] ?? {}).length)
+      throw new Error(manifest.name + " cannot declare " + field);
+}
+rejectExtras(manifestAt(root), ["dependencies", ...extraDependencies]);
+
+const workspaces = new Map();
+const packages = path.join(root, "packages");
+for (const entry of readdirSync(packages, { withFileTypes: true })) {
+  const base = path.join(packages, entry.name);
+  if (!entry.isDirectory() || !existsSync(path.join(base, "package.json"))) continue;
+  const manifest = manifestAt(base);
+  const { name, exports, dependencies = {} } = manifest;
+  const source = path.join(base, "src");
+  if (typeof name !== "string" || workspaces.has(name))
+    throw new Error(relative(base) + " needs a unique workspace package name");
+  if (!exports || !Object.hasOwn(exports, "."))
+    throw new Error(name + " needs an explicit public entry");
+  for (const [key, value] of Object.entries(exports)) {
+    const target = typeof value === "string" ? path.resolve(base, value) : "";
+    if (
+      (key !== "." && !key.startsWith("./")) ||
+      key.includes("*") ||
+      typeof value !== "string" ||
+      !value.startsWith("./") ||
+      !codeFile.test(target) ||
+      !existsSync(target) ||
+      !within(source, realpathSync(target))
+    )
+      throw new Error(name + " must export a literal source entry: " + key);
+  }
+  rejectExtras(manifest, extraDependencies);
+  workspaces.set(name, { name, source, exports, dependencies: Object.keys(dependencies) });
+}
+
+const visited = new Set();
+function checkWorkspace(name, ancestors = []) {
+  if (ancestors.includes(name))
+    throw new Error("Circular workspace dependencies: " + [...ancestors, name].join(" -> "));
+  if (visited.has(name)) return;
+  for (const dependency of workspaces.get(name).dependencies) {
+    if (!workspaces.has(dependency))
+      throw new Error(name + " declares a non-workspace dependency: " + dependency);
+    checkWorkspace(dependency, [...ancestors, name]);
+  }
+  visited.add(name);
+}
+for (const name of workspaces.keys()) checkWorkspace(name);
+
+function* moduleReferences(program, fail) {
+  const nodes = [program];
+  while (nodes.length) {
+    const node = nodes.pop();
     if (!node || typeof node !== "object") continue;
-    const importer = node.type === "ImportExpression" || node.type === "TSImportType";
-    const target =
-      node.source ?? (node.type === "TSExternalModuleReference" ? node.expression : undefined);
-    if (importer && owner && typeof target?.value !== "string") fail("requires a literal import");
-    if (target && typeof target.value === "string") {
-      const specifier = target.value;
-      if (specifier.startsWith(".")) {
-        const imported = path.resolve(path.dirname(file), specifier);
-        let resolved = imported;
-        try {
-          resolved = realpathSync(imported);
-        } catch {}
-        const packages = path.join(root, "packages");
-        if (owner ? !within(owner.base, resolved) : within(packages, resolved))
-          fail("crosses package boundary: " + specifier);
-      } else {
-        const library = [...modules.values()].find(
-          ({ name }) => specifier === name || specifier.startsWith(name + "/"),
-        );
-        if (owner && (!library || !owner.dependencies.includes(library.name)))
-          fail("imports undeclared dependency: " + specifier);
-        if (library) {
-          const subpath = "." + specifier.slice(library.name.length);
-          if (
-            !(subpath in library.exports) ||
-            (!owner && !within(path.join(root, "src/web"), file))
-          )
-            fail("imports unavailable entry: " + specifier);
-        }
-      }
-    }
+    if (
+      node.type === "ImportDeclaration" ||
+      node.type === "ImportExpression" ||
+      node.type === "ExportAllDeclaration" ||
+      node.type === "TSImportType" ||
+      (node.type === "ExportNamedDeclaration" && node.source)
+    )
+      yield node.source;
+    if (node.type === "TSExternalModuleReference") yield node.expression;
+    if (node.type === "CallExpression" && node.callee?.name === "require") yield node.arguments[0];
+    if (
+      node.type === "MemberExpression" &&
+      node.object?.type === "MetaProperty" &&
+      node.object.meta?.name === "import" &&
+      (node.computed ? node.property?.value === "glob" : node.property?.name === "glob")
+    )
+      fail("declares implicit module entries: import.meta.glob");
+    // Vite treats a local worker URL as a separate module entry.
+    if (
+      node.type === "NewExpression" &&
+      ["Worker", "SharedWorker"].includes(node.callee?.name) &&
+      node.arguments[0]?.type === "NewExpression" &&
+      node.arguments[0].callee?.name === "URL"
+    )
+      yield node.arguments[0].arguments[0];
     for (const value of Object.values(node)) {
-      if (Array.isArray(value)) stack.push(...value);
-      else if (value && typeof value === "object") stack.push(value);
+      if (Array.isArray(value)) nodes.push(...value);
+      else if (value && typeof value === "object") nodes.push(value);
     }
   }
 }
-for (const location of ["src", ...[...modules.keys()].map((dir) => "packages/" + dir + "/src")]) {
-  const base = path.join(root, location);
-  const owner = modules.get(location.split("/")[1]);
-  for (const file of readdirSync(base, { recursive: true })) {
-    if (/\.(?:ts|tsx|mts|cts)$/u.test(file)) verify(path.join(base, file), owner);
+
+function verify(file, workspace) {
+  const layer = appLayer(file);
+  const fail = (reason) => {
+    throw new Error(relative(file) + ": " + reason);
+  };
+  if (!workspace && !layer) fail("has no application layer");
+  const { program, errors } = parseSync(file, readFileSync(file, "utf8"));
+  if (errors.length) fail("could not parse imports");
+  for (const target of moduleReferences(program, fail)) {
+    const specifier = target?.value;
+    if (typeof specifier !== "string") fail("requires a literal module specifier");
+    if (specifier.startsWith("./") || specifier.startsWith("../")) {
+      const filename = path.resolve(path.dirname(file), specifier.split(/[?#]/u, 1)[0]);
+      const resolved = existsSync(filename) ? realpathSync(filename) : filename;
+      if (
+        workspace
+          ? !within(workspace.source, resolved)
+          : !appDependencies[layer].includes(appLayer(resolved))
+      )
+        fail("crosses layer boundary: " + specifier);
+      continue;
+    }
+    if (isBuiltin(specifier)) {
+      if (layer === "cli" || layer === "server") continue;
+      fail("imports a Node builtin outside CLI/Server: " + specifier);
+    }
+    const [scope, name] = specifier.split("/");
+    const library = workspaces.get(scope.startsWith("@") ? scope + "/" + name : scope);
+    const subpath = "." + specifier.slice(library?.name.length ?? 0);
+    if (!library || !Object.hasOwn(library.exports, subpath))
+      fail("imports an unavailable module: " + specifier);
+    if (
+      layer !== "web" &&
+      (!workspace?.dependencies.includes(library.name) || subpath === "./browser")
+    )
+      fail("imports an unavailable workspace entry: " + specifier);
   }
 }
+
+for (const [base, workspace] of [
+  [path.join(root, "src"), undefined],
+  ...Array.from(workspaces.values(), (definition) => [definition.source, definition]),
+])
+  for (const entry of readdirSync(base, { recursive: true, withFileTypes: true })) {
+    const file = path.join(entry.parentPath, entry.name);
+    if (entry.isSymbolicLink())
+      throw new Error(relative(file) + ": linked source is not supported");
+    if (entry.isFile() && codeFile.test(entry.name)) verify(file, workspace);
+  }

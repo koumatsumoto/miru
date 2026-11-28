@@ -1,6 +1,6 @@
 import { expect, it } from "vite-plus/test";
-import { parseDiagram, type Diagram } from "../src/web/preview/diagram-model";
-import { diagramBitmapSize, layoutDiagram } from "../src/web/preview/diagram-render";
+import { parseDiagram, type Diagram } from "../src/index.ts";
+import { diagramBitmapSize, layoutDiagram } from "../src/layout.ts";
 
 const measure = (text: string) => Array.from(text).length * 12;
 const nodes = [

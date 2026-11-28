@@ -1,14 +1,15 @@
+import { diffLines, type DiffPart } from "@koumatsumoto/miru-diff";
 import { displayIntervals, tokenize, type TokenResult } from "@koumatsumoto/miru-highlight";
 import {
   MarkdownLimitError,
+  originalCodeText,
   parseMarkdown,
   type Block,
   type DocumentNode,
 } from "@koumatsumoto/miru-markdown";
-import { displayCode, fenceInfo } from "./code-text";
+import { isDiagramFence } from "./fence-policy";
 import { languages } from "./languages";
 import { isHighlightable, syntaxLimits } from "./limits";
-import { diffLines, type DiffPart } from "../line-diff";
 
 export interface Fence {
   from: number;
@@ -40,8 +41,8 @@ function selectedFences(nodes: Block[], source: string) {
       else if (block.kind === "list") for (const item of block.children) select(item.children);
       else if (block.kind === "codeBlock" && block.form === "fenced") {
         const language = languages.forFence(block.info);
-        if (!language || fenceInfo(block.info) === "mermaid") continue;
-        const code = displayCode(block, source);
+        if (!language || isDiagramFence(block.info)) continue;
+        const code = originalCodeText(block, source);
         if (code.length > remaining || !isHighlightable(code)) continue;
         remaining -= code.length;
         fences.push({ from: block.range.from, languageId: language.id });
@@ -53,7 +54,14 @@ function selectedFences(nodes: Block[], source: string) {
 }
 function respond(request: Request): Reply {
   const { id, op } = request;
-  if (op === "diff") return { id, op, parts: diffLines(request.before, request.after) };
+  if (op === "diff") {
+    const deadline = performance.now() + 1_000;
+    return {
+      id,
+      op,
+      parts: diffLines(request.before, request.after, () => performance.now() >= deadline),
+    };
+  }
   if (op === "parse") {
     try {
       const document = parseMarkdown(request.source, {

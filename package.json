@@ -23,7 +23,7 @@
   "scripts": {
     "dev": "vp build --watch",
     "build": "node scripts/build.mjs",
-    "typecheck": "tsc --noEmit && tsc -p packages/markdown && tsc -p packages/highlight && tsc -p packages/highlight-markdown && node scripts/check-package-boundaries.mjs",
+    "typecheck": "tsc --noEmit && node scripts/typecheck-packages.mjs && node scripts/check-package-boundaries.mjs",
     "lint": "vp lint",
     "format": "vp fmt",
     "format:check": "vp fmt --check",
@@ -33,6 +33,8 @@
     "prepack": "npm run build"
   },
   "devDependencies": {
+    "@koumatsumoto/miru-diagram": "0.0.0",
+    "@koumatsumoto/miru-diff": "0.0.0",
     "@koumatsumoto/miru-highlight": "0.0.0",
     "@koumatsumoto/miru-highlight-markdown": "0.0.0",
     "@koumatsumoto/miru-markdown": "0.0.0",
