@@ -5,6 +5,8 @@ type Flow = Extract<Diagram, { kind: "flow" }>;
 type Sequence = Extract<Diagram, { kind: "sequence" }>;
 type Measure = (text: string) => number;
 type Point = { x: number; y: number };
+type Rect = { left: number; top: number; right: number; bottom: number };
+type Arm = { from: Point; to: Point };
 type Label = { lines: string[]; width: number; height: number };
 type Caption = Point & { label: Label };
 type Box = Point & {
@@ -25,6 +27,7 @@ type Layout = { width: number; height: number; boxes: Box[]; paths: Path[] };
 const font = "14px system-ui, sans-serif";
 const lineHeight = 20;
 const padding = 26;
+const captionPadding = 4;
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const point = (x: number, y: number): Point => ({ x, y });
 
@@ -99,6 +102,87 @@ function rankFlow(count: number, connections: { start: number; end: number }[]) 
   return ranks;
 }
 
+function rectangle({ x, y }: Point, width: number, height: number): Rect {
+  return { left: x - width / 2, top: y - height / 2, right: x + width / 2, bottom: y + height / 2 };
+}
+
+function overlaps(a: Rect, b: Rect) {
+  return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+}
+
+function placeCaption(arms: Arm[], label: Label, occupied: Rect[]): Caption {
+  const width = label.width + 2 * captionPadding;
+  const height = label.height;
+  // Prefer a readable horizontal arm, then a vertical arm with enough room.
+  // The target arm wins ties, but either end or side can be used.
+  const fit = ({ from, to }: Arm) =>
+    from.y === to.y
+      ? Math.abs(to.x - from.x) >= width
+        ? 2
+        : 0
+      : Math.abs(to.y - from.y) >= height
+        ? 1
+        : 0;
+  for (const { from, to } of arms.toReversed().sort((a, b) => fit(b) - fit(a))) {
+    const horizontal = from.y === to.y;
+    const run = Math.max(Math.abs(to.x - from.x), Math.abs(to.y - from.y));
+    const slack = Math.max(0, (run - (horizontal ? width : height)) / 2 - 3);
+    const middle = point((from.x + to.x) / 2, (from.y + to.y) / 2);
+    const normal = (horizontal ? height : width) / 2 + 8;
+    for (const shift of slack ? [0, -slack, slack] : [0]) {
+      for (const side of horizontal ? [-1, 1] : [1, -1]) {
+        const p = horizontal
+          ? point(middle.x + shift, middle.y + side * normal)
+          : point(middle.x + side * normal, middle.y + shift);
+        const bounds = rectangle(p, width + 4, height + 4);
+        if (!occupied.some((rect) => overlaps(rect, bounds))) return { ...p, label };
+      }
+    }
+  }
+  throw new Error("図のラベルを重ねずに配置できません。");
+}
+
+function frameFlow(boxes: Box[], paths: Path[], labels: Label[]): Layout {
+  const occupied = boxes.map((box) => rectangle(box, box.width + 4, box.height + 4));
+  const arms = paths.map(({ points }) =>
+    points
+      .slice(1)
+      .flatMap((to, i): Arm[] =>
+        to.x === points[i].x && to.y === points[i].y ? [] : [{ from: points[i], to }],
+      ),
+  );
+  for (const route of arms)
+    for (const { from, to } of route)
+      occupied.push(
+        rectangle(
+          point((from.x + to.x) / 2, (from.y + to.y) / 2),
+          Math.abs(to.x - from.x) + 10,
+          Math.abs(to.y - from.y) + 10,
+        ),
+      );
+  paths.forEach((path, i) => {
+    const label = labels[i];
+    if (!label.lines.length) return;
+    path.caption = placeCaption(arms[i], label, occupied);
+    occupied.push(rectangle(path.caption, label.width + 2 * captionPadding, label.height));
+  });
+  const left = Math.min(...occupied.map((r) => r.left));
+  const top = Math.min(...occupied.map((r) => r.top));
+  for (const p of [
+    ...boxes,
+    ...paths.flatMap(({ points, caption }) => (caption ? [...points, caption] : points)),
+  ]) {
+    p.x += padding - left;
+    p.y += padding - top;
+  }
+  return {
+    width: Math.max(...occupied.map((r) => r.right)) - left + 2 * padding,
+    height: Math.max(...occupied.map((r) => r.bottom)) - top + 2 * padding,
+    boxes,
+    paths,
+  };
+}
+
 function layoutFlow(diagram: Flow, measure: Measure): Layout {
   const connections = endpoints(
     diagram.nodes.map(({ id }) => id),
@@ -135,20 +219,25 @@ function layoutFlow(diagram: Flow, measure: Measure): Layout {
       group.reduce((size, i) => size + crossSize(boxes[i]), 0) + (group.length - 1) * gutter,
   );
   const span = Math.max(...groupSpans);
-  const length = 2 * padding + groupSizes.reduce((a, b) => a + b) + (groups.length - 1) * gap;
+  const length = groupSizes.reduce((a, b) => a + b) + (groups.length - 1) * gap;
 
-  // Long or backward connections use outer rails instead of traversing other boxes.
-  const outer = connections.map(({ start, end }) => ranks[end] !== ranks[start] + 1);
+  // Long, backward, and parallel connections use separate outer rails.
+  const seen = new Set<string>();
+  const outer = connections.map(({ start, end }) => {
+    const pair = `${start}:${end}`;
+    const parallel = seen.has(pair);
+    seen.add(pair);
+    return parallel || ranks[end] !== ranks[start] + 1;
+  });
   const captionsAcross = Math.max(
     0,
     ...captions.map((label) => (horizontal ? label.height : label.width)),
   );
-  const railGap = captionsAcross + 20;
-  const firstBox = padding + captionsAcross / 2 + outer.filter(Boolean).length * railGap;
-  let axis = padding;
+  const railGap = captionsAcross + 28;
+  let axis = 0;
   groups.forEach((group, rank) => {
     const middle = axis + groupSizes[rank] / 2;
-    let lane = firstBox + (span - groupSpans[rank]) / 2;
+    let lane = (span - groupSpans[rank]) / 2;
     for (const i of group) {
       const size = crossSize(boxes[i]);
       Object.assign(boxes[i], xy(sign > 0 ? middle : length - middle, lane + size / 2));
@@ -157,19 +246,39 @@ function layoutFlow(diagram: Flow, measure: Measure): Layout {
     axis += groupSizes[rank] + gap;
   });
 
-  let rail = firstBox - 14;
+  function portOffsets(near: "start" | "end", far: "start" | "end") {
+    const byBox: number[][] = boxes.map(() => []);
+    const offsets: number[] = Array(connections.length).fill(0);
+    connections.forEach((edge, i) => byBox[edge[near]].push(i));
+    byBox.forEach((edges, node) => {
+      if (edges.length < 2) return;
+      edges.sort((a, b) => cross(boxes[connections[a][far]]) - cross(boxes[connections[b][far]]));
+      const step = Math.min(16, (0.65 * crossSize(boxes[node])) / edges.length);
+      edges.forEach((i, j) => (offsets[i] = (j - (edges.length - 1) / 2) * step));
+    });
+    return offsets;
+  }
+
+  function edgeAt(box: Box, offset: number) {
+    if (box.shape === "decision") return mainSize(box) * (0.5 - Math.abs(offset) / crossSize(box));
+    const radius = box.shape === "round" ? Math.min(box.width, box.height) / 2 : 6;
+    const curve = Math.max(0, Math.abs(offset) - crossSize(box) / 2 + radius);
+    return mainSize(box) / 2 - radius + Math.sqrt(radius ** 2 - curve ** 2);
+  }
+
+  const starts = portOffsets("start", "end");
+  const ends = portOffsets("end", "start");
+  let rail = -14;
   const paths = connections.map(({ start, end, style }, i): Path => {
     const a = boxes[start];
     const b = boxes[end];
-    const aMain = main(a) + (sign * mainSize(a)) / 2;
-    const bMain = main(b) - (sign * mainSize(b)) / 2;
+    const aMain = main(a) + sign * edgeAt(a, starts[i]);
+    const bMain = main(b) - sign * edgeAt(b, ends[i]);
     const out = main(a) + (sign * groupSizes[ranks[start]]) / 2;
     const into = main(b) - (sign * groupSizes[ranks[end]]) / 2;
-    const aCross = cross(a);
-    const bCross = cross(b);
-    const label = captions[i];
+    const aCross = cross(a) + starts[i];
+    const bCross = cross(b) + ends[i];
     let route: Point[];
-    let caption: Point;
     if (outer[i]) {
       const exit = out + sign * 14;
       const entry = into - sign * 14;
@@ -181,24 +290,14 @@ function layoutFlow(diagram: Flow, measure: Measure): Layout {
         xy(entry, bCross),
         xy(bMain, bCross),
       ];
-      caption = xy((exit + entry) / 2, rail - (horizontal ? label.height : label.width) / 2 - 5);
       rail -= railGap;
     } else {
       const middle = (out + into) / 2;
       route = [xy(aMain, aCross), xy(middle, aCross), xy(middle, bCross), xy(bMain, bCross)];
-      // Keep labels off the shared bend so two branches stay visibly connected.
-      caption = horizontal
-        ? point(bMain - sign * (label.width / 2 + 8), bCross - label.height / 2 - 5)
-        : point(
-            aCross === bCross ? bCross + label.width / 2 + 8 : (aCross + bCross) / 2,
-            middle - label.height / 2 - 5,
-          );
     }
-    return { points: route, arrow: style === "arrow", caption: { ...caption, label } };
+    return { points: route, arrow: style === "arrow" };
   });
-  const trailing = horizontal || !captionsAcross ? captionsAcross / 2 : captionsAcross + 8;
-  const size = xy(length, firstBox + span + padding + trailing);
-  return { width: size.x, height: size.y, boxes, paths };
+  return frameFlow(boxes, paths, captions);
 }
 
 function layoutSequence(diagram: Sequence, measure: Measure): Layout {
@@ -343,7 +442,12 @@ export function renderDiagramPng(diagram: Diagram, theme: Theme): string {
     if (!caption?.label.lines.length) continue;
     const { x, y, label } = caption;
     ctx.fillStyle = colors.bg;
-    ctx.fillRect(x - label.width / 2 - 4, y - label.height / 2, label.width + 8, label.height);
+    ctx.fillRect(
+      x - label.width / 2 - captionPadding,
+      y - label.height / 2,
+      label.width + 2 * captionPadding,
+      label.height,
+    );
     ctx.fillStyle = colors.fg;
     drawLabel(ctx, caption);
   }

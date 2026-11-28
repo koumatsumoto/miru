@@ -69,6 +69,78 @@ it("routes feedback, self and skipped layers outside boxes without losing an edg
   }
 });
 
+it.each(["LR", "RL", "TB", "BT"] as const)(
+  "keeps parallel, fan and loop captions legible inside the %s image",
+  (direction) => {
+    const diagram = {
+      kind: "flow",
+      direction,
+      nodes: [...nodes],
+      edges: [
+        { from: "a", to: "b", label: "処理結果の反映をもう一度確認する", style: "arrow" },
+        { from: "a", to: "b", label: "同じ接続の別の確認方法", style: "line" },
+        { from: "a", to: "c", label: "先に関連情報を取り直す", style: "arrow" },
+        { from: "c", to: "b", label: "確認済みならそのまま進める", style: "arrow" },
+        { from: "b", to: "a", label: "作業前の状態に戻す", style: "arrow" },
+        { from: "b", to: "b", label: "この結果を再計算してから確かめる", style: "arrow" },
+      ],
+    } satisfies Diagram;
+    const layout = layoutDiagram(diagram, measure);
+    const captions = layout.paths.map(({ caption }) => caption!);
+    expect(layout).toEqual(layoutDiagram(diagram, measure));
+    expect(captions.map(({ label }) => label.lines.join(""))).toEqual(
+      diagram.edges.map(({ label }) => label),
+    );
+    expect(layout.paths[0].points).not.toEqual(layout.paths[1].points);
+    const rect = (x: number, y: number, w: number, h: number) => [
+      x - w / 2,
+      y - h / 2,
+      x + w / 2,
+      y + h / 2,
+    ];
+    const ink = captions.map(({ x, y, label }) => rect(x, y, label.width + 8, label.height));
+    const boxInk = layout.boxes.map(({ x, y, width, height }) => rect(x, y, width, height));
+    const strokes = layout.paths.flatMap(({ points }) =>
+      points.slice(1).map((to, i) => {
+        const from = points[i];
+        return rect(
+          (from.x + to.x) / 2,
+          (from.y + to.y) / 2,
+          Math.abs(from.x - to.x) + 2,
+          Math.abs(from.y - to.y) + 2,
+        );
+      }),
+    );
+    ink.forEach(([left, top, right, bottom], i) => {
+      expect(left).toBeGreaterThan(0);
+      expect(top).toBeGreaterThan(0);
+      expect(right).toBeLessThan(layout.width);
+      expect(bottom).toBeLessThan(layout.height);
+      for (const [l, t, r, b] of [...boxInk, ...strokes, ...ink.slice(0, i)])
+        expect(right <= l || r <= left || bottom <= t || b <= top).toBe(true);
+    });
+  },
+);
+
+it("includes both ends of a long caption on an isolated self loop", () => {
+  const label = "処理結果の反映をもう一度確認する";
+  const layout = layoutDiagram(
+    {
+      kind: "flow",
+      direction: "LR",
+      nodes: [nodes[0]],
+      edges: [{ from: "a", to: "a", label, style: "arrow" }],
+    },
+    measure,
+  );
+  const { x, y, label: caption } = layout.paths[0].caption!;
+  expect(caption.lines.join("")).toBe(label);
+  expect(x - caption.width / 2 - 4).toBeGreaterThan(0);
+  expect(x + caption.width / 2 + 4).toBeLessThan(layout.width);
+  expect(y - caption.height / 2).toBeGreaterThan(0);
+  expect(y + caption.height / 2).toBeLessThan(layout.height);
+});
+
 it("keeps both sequence directions and self messages in source order", () => {
   const label = "確認用の長い日本語ラベル👩‍💻".repeat(4);
   const layout = layoutDiagram(
