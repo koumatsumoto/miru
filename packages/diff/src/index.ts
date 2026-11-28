@@ -27,7 +27,7 @@ export function diffLines(
   after: string,
   shouldStop: () => boolean = () => false,
 ): DiffPart[] | undefined {
-  if (countDiffLines(before) + countDiffLines(after) > maxDiffLines) return;
+  if (shouldStop() || countDiffLines(before) + countDiffLines(after) > maxDiffLines) return;
   if (before === after) return before ? [{ value: before }] : [];
   let work = 0;
   function spend() {

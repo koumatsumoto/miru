@@ -11,15 +11,20 @@ export async function renderDiff(
   const left = document.createElement("div"),
     right = document.createElement("div");
   left.className = right.className = "diff-side";
-  for (const [pane, label] of [
-    [left, "変更前"],
-    [right, "変更後"],
+  const ending = (source: string) =>
+    source.endsWith("\r\n") ? "CRLF" : source.endsWith("\n") ? "LF" : "なし";
+  const oldEnding = ending(before);
+  const newEnding = ending(after);
+  for (const [pane, label, last] of [
+    [left, "変更前", oldEnding],
+    [right, "変更後", newEnding],
   ] as const) {
     pane.tabIndex = 0;
     pane.setAttribute("role", "region");
     pane.setAttribute("aria-label", label);
     const heading = document.createElement("strong");
-    heading.textContent = label;
+    heading.textContent =
+      before && after && oldEnding !== newEnding ? `${label}（末尾改行: ${last}）` : label;
     pane.append(heading);
   }
   let oldLine = 1,

@@ -55,3 +55,26 @@ it("preserves pane numbering, blank lines, gap alignment, and refusal messages a
   }))) as unknown as ElementFixture;
   expect(unavailable.textContent).toContain("ファイルを開き直してください");
 });
+
+it("labels different final line endings without changing body text or numbering", async () => {
+  vi.stubGlobal("document", { createElement: () => new ElementFixture() });
+  for (const [before, after, oldHeading, newHeading] of [
+    ["line  ", "line  \n", "変更前（末尾改行: なし）", "変更後（末尾改行: LF）"],
+    ["line\r\n", "line\n", "変更前（末尾改行: CRLF）", "変更後（末尾改行: LF）"],
+    ["old", "new", "変更前", "変更後"],
+    ["", "new\n", "変更前", "変更後"],
+  ]) {
+    const grid = (await renderDiff(before, after, async () => ({
+      status: "ok",
+      parts: diffLines(before, after)!,
+    }))) as unknown as ElementFixture;
+    const [left, right] = grid.children;
+    expect(left.children[0].textContent).toBe(oldHeading);
+    expect(right.children[0].textContent).toBe(newHeading);
+    const added = right.children.at(-1)!;
+    expect(added.children.map((span) => span.textContent)).toEqual([
+      "1",
+      after.replace(/\r?\n$/u, ""),
+    ]);
+  }
+});

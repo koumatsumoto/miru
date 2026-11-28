@@ -131,3 +131,9 @@ it("reconstructs both inputs with a minimum edit count across small repeated-lin
     }
   }
 });
+
+it("honors an already requested stop even for identical or empty inputs", () => {
+  for (const text of ["", "unchanged\r\n"]) {
+    expect(diffLines(text, text, () => true)).toBeUndefined();
+  }
+});
