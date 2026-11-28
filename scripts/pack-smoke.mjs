@@ -79,7 +79,7 @@ try {
     }
     if (!info.files.some((file) => /pdf\.worker.*\.mjs$/u.test(file.path)))
       throw new Error("PDF worker missing.");
-    for (const asset of [/syntax-worker-.*\.js$/u, /typescript-.*\.js$/u, /json-.*\.js$/u]) {
+    for (const asset of [/reading-worker-.*\.js$/u, /typescript-.*\.js$/u, /json-.*\.js$/u]) {
       const bundled = info.files.find((file) => asset.test(file.path));
       if (!bundled || !(await fetch(url + bundled.path.replace("dist/web", ""))).ok)
         throw new Error("Packaged syntax asset missing.");

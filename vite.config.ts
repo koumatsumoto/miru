@@ -17,7 +17,10 @@ try {
 export default defineConfig({
   root: "src/web",
   define: { __MIRU_VERSION__: JSON.stringify(`v${version}${revision ? ` · ${revision}` : ""}`) },
-  worker: { format: "es" },
+  worker: {
+    format: "es",
+    rolldownOptions: { output: { entryFileNames: "assets/reading-worker-[hash].js" } },
+  },
   build: { outDir: path.join(outDir, "web"), emptyOutDir: true, assetsInlineLimit: 0 },
   pack: {
     entry: ["src/cli.ts"],

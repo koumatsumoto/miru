@@ -1,4 +1,14 @@
-import { access, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm } from "node:fs/promises";
+import {
+  access,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { expect, it } from "vite-plus/test";
@@ -50,6 +60,75 @@ it("rolls back a failed server publication; preserves backup and both builds if 
     expect(await readFile(path.join(builds, backup!), "utf8")).toBe(previous);
     await access(previousEntry);
     await access(candidate!);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("migrates a linked checkout with an active legacy build and rejects a missing v2 asset", async () => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-layout-test-")));
+  try {
+    await writeUpdateSources(root);
+    const entry = await linkedLauncher(root);
+    const activate: Parameters<typeof updateLocalBuild>[2] = async (_, publish) => {
+      await publish(async () => {});
+      return {};
+    };
+    await updateLocalBuild(entry, "local", activate);
+    const legacy = await preferredEntry(entry);
+    expect(legacy).not.toBe(entry);
+
+    const files = {
+      "cli.mjs": "// v2",
+      "THIRD_PARTY_LICENSES.txt": "licenses",
+      "web/index.html": '<script src="/assets/js.js"></script>__EV_SESSION__',
+      "web/assets/js.js": "0;",
+      "web/assets/mermaid.tiny.js": "fixture",
+      "web/assets/reading-worker-hash.js": "fixture",
+      "build-manifest.json": JSON.stringify({
+        format: 2,
+        entries: {
+          cli: "cli.mjs",
+          index: "web/index.html",
+          licenses: "THIRD_PARTY_LICENSES.txt",
+          worker: "web/assets/reading-worker-hash.js",
+          mermaid: "web/assets/mermaid.tiny.js",
+        },
+        webAssets: [
+          "web/assets/js.js",
+          "web/assets/mermaid.tiny.js",
+          "web/assets/reading-worker-hash.js",
+        ],
+      }),
+    };
+    const script = path.join(root, "scripts/build.mjs");
+    await writeFile(
+      script,
+      `import {mkdir,writeFile} from "node:fs/promises";
+import path from "node:path";
+for (const [name, text] of Object.entries(${JSON.stringify(files)})) {
+  const file=path.join(process.env.MIRU_BUILD_DIR,name);
+  await mkdir(path.dirname(file),{recursive:true});
+  await writeFile(file,text);
+}`,
+    );
+    await expect(updateLocalBuild(entry, "local", activate)).rejects.toThrow(
+      "Rebuild the linked launcher",
+    );
+    expect(await preferredEntry(entry)).toBe(legacy);
+    for (const [relative, value] of Object.entries(files)) {
+      const target = path.join(root, "dist", relative);
+      await mkdir(path.dirname(target), { recursive: true });
+      await writeFile(target, value);
+    }
+    expect(await preferredEntry(entry)).toBe(legacy);
+    expect(await preferredEntry(entry, true)).toBe(entry);
+    await updateLocalBuild(entry, "local", activate);
+    const active = await preferredEntry(entry);
+    expect(active).not.toBe(legacy);
+    expect(active).not.toBe(entry);
+    await rm(path.join(path.dirname(active), "web/assets/reading-worker-hash.js"));
+    expect(await preferredEntry(entry)).toBe(entry);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

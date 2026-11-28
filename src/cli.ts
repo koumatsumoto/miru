@@ -69,7 +69,10 @@ async function main() {
 
   // npm link stays on the stable checkout launcher. A successful update also
   // makes new CLI behavior available, without changing the link or live dist.
-  const activeEntry = await preferredEntry(entry);
+  const activeEntry = await preferredEntry(
+    entry,
+    raw.length === 2 && raw[0] === "update" && raw[1] === "--local",
+  );
   if (activeEntry !== entry) {
     const activeCli = spawn(process.execPath, [activeEntry, ...raw], { stdio: "inherit" });
     const [code] = await once(activeCli, "exit");
