@@ -216,6 +216,7 @@ export const python: Language = {
     function format(start: number, depth: number, field: Field): Boundary {
       let i = start;
       let literal = start;
+      let inspectedLineEnd = -1;
       while (i < source.length) {
         const c = at(i);
         if (c === "}") {
@@ -224,10 +225,11 @@ export const python: Language = {
           return i + 1;
         }
         // A newline alone can be legal in a format specifier. Resynchronize
-        // only on an apparent closing short quote before a new statement.
-        if (c === field.recoverAtQuote) {
+        // only on an apparent closing short quote before a new statement. If
+        // that quote already looked past a comment, do not rescan the line.
+        if (c === field.recoverAtQuote && i > inspectedLineEnd) {
           let line = spaces(i + 1);
-          if (at(line) === "#") line = lineEnd(line);
+          if (at(line) === "#") line = inspectedLineEnd = lineEnd(line);
           if (newline(at(line))) {
             const next = spaces(nextLine(line));
             if (startsStatement(next)) {

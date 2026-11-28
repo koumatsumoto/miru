@@ -267,6 +267,12 @@ it("keeps valid format newlines but resumes after a short format's stray quote a
   const edited = `f"{pending:03" # broken\r\nnow = "完成🐈"\r\n@記録`;
   expect(texts(edited, "string")).toEqual([`f"`, `03"`, `"完成🐈"`]);
   expect(texts(edited, "attribute")).toEqual(["@記録"]);
+  const resumed = `f"{pending:03" # edit " # another\r\nstill_pending\r\nformat"\r\nnow = "ok"`;
+  expect(texts(resumed, "string")).toEqual([
+    `f"`,
+    `03" # edit " # another\r\nstill_pending\r\nformat"`,
+    `"ok"`,
+  ]);
 });
 
 it("never consumes a second named-escape opener as part of a malformed Unicode name", () => {
