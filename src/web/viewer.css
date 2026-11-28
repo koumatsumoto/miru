@@ -92,6 +92,10 @@
   overflow: auto;
   position: relative;
 }
+#content > .loading-skeleton {
+  max-width: 560px;
+  padding: var(--space-panel-inline);
+}
 .message {
   padding: 30px;
   color: var(--muted);

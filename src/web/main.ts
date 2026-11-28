@@ -21,6 +21,7 @@ import { currentTheme, setTheme } from "./theme";
 import type { Theme } from "./colors";
 import { bindExplorerResize } from "./explorer-resize";
 import { bindHeaderSearch } from "./header-search";
+import { createLoadingSkeleton, skeletonDelay } from "./loading-skeleton";
 bindExplorerResize(element("explorer-resize"));
 let selected: Pick<Entry, "id" | "name"> | null = null,
   mode: Mode = "preview",
@@ -150,7 +151,7 @@ function updateFileControls() {
   }
   element("diff-options").hidden = mode !== "diff" || !selected;
 }
-async function show() {
+async function show(keepContent = false) {
   const current = ++generation;
   const entry = selected;
   const context = tabView()?.context ?? null;
@@ -159,7 +160,11 @@ async function show() {
   element("external").hidden = true;
   if (!entry) return;
   element("file-name").textContent = entry.name;
-  message("読み込み中…");
+  if (!keepContent) content.replaceChildren();
+  content.setAttribute("aria-busy", "true");
+  const loadingTimer = setTimeout(() => {
+    if (current === generation) content.replaceChildren(createLoadingSkeleton());
+  }, skeletonDelay);
   try {
     let view: HTMLElement;
     if (mode === "diff") {
@@ -199,6 +204,9 @@ async function show() {
   } catch (error) {
     if (current === generation)
       message(`${(error as Error).message} 削除済みファイルは差分を選んでください。`);
+  } finally {
+    clearTimeout(loadingTimer);
+    if (current === generation) content.removeAttribute("aria-busy");
   }
 }
 const tree = createTree(
@@ -230,12 +238,11 @@ async function apply(state: State, keepMode = false) {
   const sameFolder =
     previous?.context.root === (state.root?.displayPath ?? null) &&
     previous.context.diffMode === state.diffMode;
-  mode =
-    keepMode && sameFolder && previous && state.selected?.id === previous.context.selected
+  const previousMode =
+    keepMode && sameFolder && state.selected?.id === previous?.context.selected
       ? previous.mode
-      : state.diffMode
-        ? "diff"
-        : "preview";
+      : undefined;
+  mode = previousMode ?? (state.diffMode ? "diff" : "preview");
   if (!sameFolder) treeQuery.value = "";
   expanded = sameFolder ? (currentState ? expanded : new Set(previous?.expanded)) : new Set();
   filterPreferences ??= { excludeGit: true, excludeIgnored: false, changedOnly: state.diffMode };
@@ -249,11 +256,12 @@ async function apply(state: State, keepMode = false) {
   if (!selected) {
     element("file-name").textContent = "";
     content.replaceChildren();
+    content.removeAttribute("aria-busy");
   }
   // A Git/list error must not prevent an already selected file from being opened.
   await Promise.all([
     tree.render(state, view.context, expanded, effectiveFilters(state), treeQuery.value),
-    selected ? show() : undefined,
+    selected ? show(previousMode !== undefined) : undefined,
   ]);
   if (state.gitMessage) notify(state.gitMessage);
 }
@@ -485,6 +493,7 @@ const headerSearch = bindHeaderSearch({
   form: element("search-form"),
   query: element("query"),
   results: element("results"),
+  loading: element("search-loading"),
   isBusy: () => busy,
   search: (query) => api("search", { query }),
   open: (id) => navigate("openSearch", id),
