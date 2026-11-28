@@ -316,6 +316,7 @@ it("blocks resource and symlink escapes, tolerates errors, and only opens explic
   expect((await api("resource", { id: html.id, reference: "escape/secret" })).status).toBe(400);
   expect((await api("external", { id: text.id })).status).toBe(400);
   expect(opened).toEqual([]);
+  expect((await api("external", { id: html.id, expectedKind: null })).status).toBe(400);
   expect((await api("external", { id: html.id })).status).toBe(200);
   expect(opened).toEqual([path.join(root, "files", "page.html")]);
   expect((await api("read", { id: text.id })).status).toBe(200);

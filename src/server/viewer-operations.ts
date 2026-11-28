@@ -248,7 +248,8 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
     external: async ({ workspace, body }) => {
       const target = await regularFile(workspace, body.id);
       const kind = externalKind(target);
-      if (!kind || kind !== (body.expectedKind ?? "html"))
+      const expected = body.expectedKind === undefined ? "html" : body.expectedKind;
+      if (!kind || kind !== expected)
         throw new UserError("既定のアプリで開けるのは選択した HTML・PDF ファイルです。");
       const original = await lstat(target);
       const fresh = await regularFile(workspace, body.id);
