@@ -1,4 +1,4 @@
-import type { TreeFilters, TreeFilterState } from "../shared/viewer-api";
+import { treeFilterKeys, type TreeFilters, type TreeFilterState } from "../shared/viewer-api";
 import { element, notify } from "./dom";
 
 export function bindTreeFilterControls(
@@ -43,8 +43,7 @@ export function bindTreeFilterControls(
         setFilterPanel(false, true);
       }
     });
-  function updateFilterIndicator() {
-    const filters = status?.applied;
+  function updateFilterIndicator(filters = status?.applied) {
     const active =
       Boolean(filters?.excludeIgnored || filters?.changedOnly) || Boolean(treeQuery.value.trim());
     filterToggle.toggleAttribute("data-active", active);
@@ -58,21 +57,23 @@ export function bindTreeFilterControls(
     changedOnly: element<HTMLInputElement>("changed-only"),
   } as const;
   let status: TreeFilterState | undefined;
-  function updateControls(next?: TreeFilterState) {
+  function updateControls(requested?: TreeFilters, next?: TreeFilterState) {
     if (next) status = next;
-    updateFilterIndicator();
-    for (const key of Object.keys(filterInputs) as (keyof TreeFilters)[]) {
+    const displayed = status?.applied ?? requested;
+    updateFilterIndicator(displayed);
+    for (const key of treeFilterKeys) {
       const input = filterInputs[key];
       const reason = status?.unavailable[key] ?? "";
-      if (next || !isBusy()) input.checked = status?.applied[key] ?? key === "excludeGit";
-      input.disabled = isBusy() || !status || Boolean(reason);
+      if (next || !isBusy()) input.checked = displayed?.[key] ?? key === "excludeGit";
+      // A failed first listing still lets the user turn off a saved filter and retry.
+      input.disabled = isBusy() || (status ? Boolean(reason) : !requested?.[key]);
       input.parentElement!.title = reason;
       if (reason) input.setAttribute("aria-description", reason);
       else input.removeAttribute("aria-description");
     }
   }
 
-  for (const key of Object.keys(filterInputs) as (keyof TreeFilters)[]) {
+  for (const key of treeFilterKeys) {
     const input = filterInputs[key];
     input.onchange = () => void change(key, input);
   }
@@ -116,11 +117,8 @@ export function bindTreeFilterControls(
     update: updateControls,
     reset(sameFolder: boolean) {
       invalidate();
-      if (!sameFolder) {
-        treeQuery.value = "";
-        status = undefined;
-      }
-      updateControls();
+      status = undefined;
+      if (!sameFolder) treeQuery.value = "";
     },
     invalidate,
   };

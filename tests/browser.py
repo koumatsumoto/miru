@@ -320,6 +320,56 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             expect(filter_toggle).to_have_attribute("data-active", "")
             assert folder_query.bounding_box()["y"] < ignore_filter.bounding_box()["y"] < changes_filter.bounding_box()["y"]
             expect(page.locator("#tree")).to_contain_text("tracked.skip")
+            # A saved ignore preference must be switchable even if the first list fails.
+            def fail_ignored_list(route):
+                body = route.request.post_data_json
+                if body.get("op") == "list" and body.get("excludeIgnored"):
+                    route.fulfill(status=400, content_type="application/json", body='{"error":"ignore list unavailable"}')
+                else:
+                    route.continue_()
+            page.route(url + "/api", fail_ignored_list)
+            page.reload()
+            expect(page.locator("#status")).to_have_text("ignore list unavailable")
+            filter_toggle.click()
+            expect(ignore_filter).to_be_enabled()
+            expect(ignore_filter).to_be_checked()
+            ignore_filter.uncheck()
+            expect(page.locator("#tree")).to_contain_text("ignored.skip")
+            expect(page.locator("#status")).to_be_empty()
+            page.unroute(url + "/api", fail_ignored_list)
+            ignore_filter.check()
+            expect(page.locator("body")).to_have_attribute("aria-busy", "false")
+            expect(ignore_filter).to_be_checked()
+            expect(page.locator("#tree")).not_to_contain_text("ignored.skip")
+            folder_query.press("Escape")
+
+            # The root and children must agree if the viewed folder stops being a Git repo.
+            metadata = folder / ".git"
+            moved_metadata = home / "saved-git-dir"
+            metadata.rename(moved_metadata)
+            nested_row = page.locator("#tree .tree-entry").filter(
+                has=page.locator(".tree-label", has_text=re.compile("^nested$"))
+            )
+            try:
+                nested_row.click()
+                expect(page.locator("#tree")).to_contain_text("child.txt")
+                expect(page.locator("#tree")).to_contain_text("ignored.skip")
+                filter_toggle.click()
+                expect(ignore_filter).to_be_disabled()
+                expect(ignore_filter).not_to_be_checked()
+                folder_query.press("Escape")
+            finally:
+                moved_metadata.rename(metadata)
+            deep_row = page.locator("#tree .tree-entry").filter(
+                has=page.locator(".tree-label", has_text=re.compile("^deep$"))
+            )
+            deep_row.click()
+            expect(page.locator("#tree")).to_contain_text("deep-preview.txt")
+            expect(page.locator("#tree")).not_to_contain_text("ignored.skip")
+            deep_row.click()
+            nested_row.click()
+            filter_toggle.click()
+            expect(ignore_filter).to_be_checked()
             changes_filter.check()
             expect(page.locator("#tree")).to_contain_text("test.txt")
             expect(page.locator("#tree")).to_contain_text("nested")
@@ -343,6 +393,10 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             expect(page.locator("#tree")).not_to_contain_text("readme.md")
             filter_toggle.click()
             expect(changes_filter).to_be_checked()
+            folder_query.press("Escape")
+            expect(nested_row).to_have_attribute("aria-expanded", "true")
+            nested_row.click()
+            filter_toggle.click()
             folder_query.fill("modified-leaf")
             expect(page.locator("#tree")).to_contain_text("nested/deep/modified-leaf.txt")
             expect(page.locator("#tree")).not_to_contain_text("test.txt")

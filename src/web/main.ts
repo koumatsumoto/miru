@@ -46,6 +46,7 @@ function show(keepContent = false) {
   if (view) return filePane.show(selected, view, keepContent);
 }
 
+let gitWarning: string | undefined;
 const tree = createTree(
   api,
   (entry: Entry) => {
@@ -66,8 +67,10 @@ const tree = createTree(
   tab.rememberFolder,
   () => Number(folderClickInterval.value),
   (result) => {
-    filters.update(result.filters);
-    if (result.gitMessage) notify(result.gitMessage);
+    filters.update(tab.current()?.filters, result.filters);
+    if (result.gitMessage || (gitWarning && element("status").textContent === gitWarning))
+      notify(result.gitMessage ?? "");
+    gitWarning = result.gitMessage;
   },
 );
 const filters = bindTreeFilterControls(() => busy, renderTree, changeFilter);
@@ -97,12 +100,13 @@ function setBusy(value: boolean) {
   headerSearch.setBusy(value);
   document.querySelector("main")!.inert = value;
   updateFileControls();
-  filters.update();
+  filters.update(tab.current()?.filters);
 }
 async function changeFilter(key: keyof TreeFilters, input: HTMLInputElement) {
   const previous = tab.current()?.filters;
   if (busy || !previous) return;
   filters.invalidate();
+  notify("");
   const restoreFocus = document.activeElement === input;
   tab.update({ filters: { ...previous, [key]: input.checked } });
   setBusy(true);

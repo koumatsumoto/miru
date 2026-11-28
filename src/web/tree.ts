@@ -1,10 +1,12 @@
-import type {
-  Entry,
-  FileAction,
-  State,
-  TreeFilters,
-  TreeListing,
-  ViewContext,
+import {
+  treeFilterKeys,
+  type Entry,
+  type FileAction,
+  type State,
+  type TreeFilters,
+  type TreeListing,
+  type TreeFilterState,
+  type ViewContext,
 } from "../shared/viewer-api";
 import type { ViewerClient } from "./api";
 import { element, notify } from "./dom";
@@ -211,6 +213,7 @@ export function createTree(
     filters: TreeFilters,
     query = "",
     currentQuery = () => true,
+    restoreExpanded = true,
   ) {
     const current = ++generation;
     cancelExpansion();
@@ -218,30 +221,40 @@ export function createTree(
     tree.replaceChildren();
     const active = () => generation === current && currentQuery();
     let selectedId = view.selected;
-    let applied = filters;
-    async function list(id: string, isRoot = false) {
-      const result = await api("list", { id, ...applied }, view);
+    let rootFilters: TreeFilterState;
+    async function list(id: string, opening?: () => boolean, walking = false) {
+      const result = await api("list", { id, ...filters }, view);
       if (!active()) return [];
-      if (isRoot || result.gitMessage) presentFilters(result);
-      // A Git failure can invalidate an already-filtered tree. Request a
-      // consistent set of rows, while preserving the user's preference.
-      if (!isRoot && applied.changedOnly && !result.filters.applied.changedOnly) {
-        const fallbackGeneration = generation + 1;
+      if (!opening) {
+        rootFilters = result.filters;
+        presentFilters(result);
+      } else if (
+        treeFilterKeys.some(
+          (key) =>
+            result.filters.applied[key] !== rootFilters.applied[key] ||
+            result.filters.unavailable[key] !== rootFilters.unavailable[key],
+        )
+      ) {
+        // A directory can gain or lose Git support between two listings. Keep
+        // the entire tree on one set of filters, using the original preferences.
+        if (opening()) expansionChanged(id, true);
+        const nextGeneration = generation + 1;
         try {
           await render(
             state,
             { ...view, selected: selectedId },
             expandedFolders,
-            result.filters.applied,
+            filters,
             query,
             currentQuery,
+            // A mismatch during automatic expansion must not restart the same walk.
+            !walking,
           );
         } catch (error) {
-          if (generation === fallbackGeneration && currentQuery()) report(error);
+          if (generation === nextGeneration && currentQuery()) report(error);
         }
         return [];
       }
-      if (isRoot) applied = result.filters.applied;
       return result.entries;
     }
     async function walk(folders: Folder[], wanted: () => boolean, all = false) {
@@ -370,7 +383,7 @@ export function createTree(
               async open(wanted, budget) {
                 if (!active() || !wanted()) return [];
                 if (!listed) {
-                  pending ??= list(entry.id).finally(() => {
+                  pending ??= list(entry.id, wanted, Boolean(budget)).finally(() => {
                     pending = undefined;
                   });
                   const next = await pending;
@@ -439,11 +452,13 @@ export function createTree(
           }
         };
       }
-      if (!entries.length && !applied.changedOnly) {
+      if (!entries.length && !rootFilters.applied.changedOnly) {
         const empty = document.createElement("small");
         empty.className = "muted tree-empty";
         empty.style.setProperty("--tree-depth", String(depth));
-        empty.textContent = applied.excludeIgnored ? "表示する項目はありません" : "空のフォルダ";
+        empty.textContent = rootFilters.applied.excludeIgnored
+          ? "表示する項目はありません"
+          : "空のフォルダ";
         container.append(empty);
       }
       return folders;
@@ -467,18 +482,18 @@ export function createTree(
       if (query.trim()) {
         const result = await api("tree-search", { query, ...filters }, view);
         if (!active()) return;
-        applied = result.filters.applied;
+        rootFilters = result.filters;
         presentFilters(result);
         draw(result.entries, tree, 0);
         if (result.truncated)
           report(new Error("表示の上限に達しました。ファイル名を絞り込んでください。"));
         return;
       }
-      const entries = await list(rootEntry.id, true);
+      const entries = await list(rootEntry.id);
       if (!active()) return;
       const folders = draw(entries, tree, 0);
       bindHeading(rootEntry, () => expandAll(folders));
-      await walk(folders, active);
+      if (restoreExpanded) await walk(folders, active);
     }
   }
   return { render, cancelExpansion };
