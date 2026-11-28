@@ -67,8 +67,16 @@ it("keeps markup-like text, comments and separators inert inside flow labels", (
       { label: "注記; &amp; %%", style: "line" },
     ],
   });
-  expect(parseDiagram("flowchart LR\nA -- あり --> B")).toMatchObject({
-    edges: [{ label: "あり", style: "arrow" }],
+  expect(
+    parseDiagram(
+      'flowchart LR\nA--あり-->B; B--"再試行; 確認 %% そのまま"---C; C -- x も表示 --> D',
+    ),
+  ).toMatchObject({
+    edges: [
+      { from: "A", to: "B", label: "あり", style: "arrow" },
+      { from: "B", to: "C", label: "再試行; 確認 %% そのまま", style: "line" },
+      { from: "C", to: "D", label: "x も表示", style: "arrow" },
+    ],
   });
 });
 
@@ -118,6 +126,10 @@ it("does not partially accept unsupported structures or configuration", () => {
     ["flowchart LR\nA --> B\nclassDef important color:red", "3行目"],
     ["flowchart LR\nA[未閉じ", "2行目"],
     ["flowchart LR\nA -->", "2行目"],
+    ["flowchart LR\nA --o B; C --> D", "2行目"],
+    ["flowchart LR\nA --x B --> C", "2行目"],
+    ["flowchart LR\nA -- 仮のラベル; C --> D", "2行目"],
+    ["flowchart LR\nA -- 仮のラベル %% C --> D", "2行目"],
     ["sequenceDiagram\nA->>B no colon", "2行目"],
     ["sequenceDiagram\nparticipant A as", "2行目"],
     ["sequenceDiagram\nparticipant A\nNote right of A: 注釈", "3行目"],
@@ -137,7 +149,9 @@ it("checks input, physical rows, named entities and expanded connections at thei
   for (const end of ["\n", "\r", "\r\n"]) {
     const lines = ["flowchart LR", "A", ...Array(diagramLimits.sourceLines - 2).fill("%% 注記")];
     expect(parseDiagram(lines.join(end))).toMatchObject({ kind: "flow" });
-    expect(() => parseDiagram(lines.join(end) + end)).toThrow("200行");
+    expect(parseDiagram(lines.join(end) + end)).toMatchObject({ kind: "flow" });
+    expect(() => parseDiagram(lines.join(end) + end + "%% 201行目")).toThrow("200行");
+    expect(() => parseDiagram(lines.join(end) + end + end)).toThrow("200行");
   }
   const ids = Array.from({ length: diagramLimits.sourceLines }, (_, index) => "A" + index);
   expect(parseDiagram("flowchart TB; " + ids.join("; "))).toMatchObject({

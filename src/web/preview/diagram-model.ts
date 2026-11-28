@@ -98,9 +98,18 @@ function row(text: string, number: number) {
     return content;
   }
   function edgeLabel() {
-    return peek() === '"'
-      ? quoted()
-      : plainUntil(() => text.startsWith("-->", at) || text.startsWith("---", at));
+    // No space after `--`: these letters belong to unsupported link operators.
+    if (text[at] === "o" || text[at] === "x") return invalid();
+    if (peek() === '"') return quoted();
+    return (
+      plainUntil(
+        () =>
+          text[at] === ";" ||
+          text.startsWith("%%", at) ||
+          text.startsWith("-->", at) ||
+          text.startsWith("---", at),
+      ) || invalid()
+    );
   }
   function alias() {
     return peek() === '"'
@@ -207,7 +216,9 @@ export function parseDiagram(source: string): Diagram {
   const tooLarge = "Mermaidが大きすぎます（12,000文字・200行まで）。";
   if (source.length > diagramLimits.sourceCharacters) throw new Error(tooLarge);
   // Limit the split as well as the input length, before allocating parser state.
-  const lines = source.replace(/^\uFEFF/u, "").split(/\r\n|[\r\n]/u, diagramLimits.sourceLines + 1);
+  const lines = source.replace(/^\uFEFF/u, "").split(/\r\n|[\r\n]/u, diagramLimits.sourceLines + 2);
+  // A final newline terminates its physical row; it does not start a new one.
+  if (lines.at(-1) === "") lines.pop();
   if (lines.length > diagramLimits.sourceLines) throw new Error(tooLarge);
 
   let header: Pick<Flow, "kind" | "direction"> | Pick<Sequence, "kind"> | undefined;
