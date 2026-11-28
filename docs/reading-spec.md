@@ -3,13 +3,16 @@
 閲覧仕様の正本はテストコードです。例の入力と期待値を一緒に読みます。
 対応しない入力をどう扱うかも、成功例と同じ場所にあります。
 
-| 知りたいこと                               | テスト                                                                                                                                    |
-| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| ファイル・フェンスの選択から原文の表示まで | [閲覧パイプライン](../tests/reading-pipeline.test.ts)                                                                                     |
-| コード・設定・マークアップの色付け         | [ハイライト](../packages/highlight/test/)                                                                                                 |
-| Markdownの構造、フェンスと元の区間         | [文書構造](../packages/markdown/test/document-reading-behavior.test.ts)・[フェンス](../packages/highlight-markdown/test/markdown.test.ts) |
-| Mermaidの構文、配置、画像化と原文への退避  | [図](../packages/diagram/test/diagram-behavior.test.ts)                                                                                   |
-| 改行を残す差分とGitの表示                  | [行差分](../packages/diff/test/line-comparison.test.ts)・[差分の画面](../tests/diff-view.test.ts)                                         |
+| 知りたいこと                                 | テスト                                                                                                                                    |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| ファイル・フェンスの選択から原文の表示まで   | [閲覧パイプライン](../tests/reading-pipeline.test.ts)                                                                                     |
+| JavaScript / TypeScript / JSX・Python の字句 | [式・文・宣言](../packages/highlight/test/expressions.test.ts)                                                                            |
+| 設定ファイル・Git規則・dotenv                | [設定形式](../packages/highlight/test/configuration.test.ts)                                                                              |
+| Shell・SQLite・CSV/TSV の原文                | [シェルとデータ形式](../packages/highlight/test/shell-data.test.ts)                                                                       |
+| HTML / XML / CSS の原文の色付け              | [マークアップ](../packages/highlight/test/markup-source-highlighting.test.ts)                                                             |
+| Markdownの構造、フェンスと元の区間           | [文書構造](../packages/markdown/test/document-reading-behavior.test.ts)・[フェンス](../packages/highlight-markdown/test/markdown.test.ts) |
+| Mermaidの構文、配置、画像化と原文への退避    | [図](../packages/diagram/test/diagram-behavior.test.ts)                                                                                   |
+| 改行を残す差分とGitの表示                    | [行差分](../packages/diff/test/line-comparison.test.ts)・[差分の画面](../tests/diff-view.test.ts)                                         |
 
 設計意図と責務は [アーキテクチャ](architecture.md)、操作は [README](../README.md)、
 外部実装との比較と採否は [#60](https://github.com/koumatsumoto/miru/pull/60) を参照します。
