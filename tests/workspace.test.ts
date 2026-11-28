@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { Workspace } from "../src/server/workspace";
 import { listDirectory, openSearchResult, readRegular, searchInRoot } from "../src/server/files";
-import { localResource } from "../src/server/preview";
+import { localResource } from "../src/server/preview-resources";
 const dirs: string[] = [];
 async function fixture() {
   const root = await mkdtemp(path.join(os.tmpdir(), "ev-scope-"));
@@ -69,11 +69,13 @@ describe("explicit scope and bounded files", () => {
     await expect(readRegular(path.join(root, "visible", "leak"), 100, ws.root!)).rejects.toThrow();
     expect(await readFile(path.join(root, "outside", "secret"), "utf8")).toBe("private");
   });
-  it("resolves local raster/CSS only inside scope, never external URLs or SVG", async () => {
+  it("resolves local raster only inside scope, never external URLs or SVG", async () => {
     const { root, ws } = await fixture();
     await writeFile(path.join(root, "visible", "style.css"), "body {color:red}");
     const id = ws.id(path.join(root, "visible", "file.md"));
-    expect((await localResource(ws, id, "style.css")).mime).toBe("text/css");
+    await expect(localResource(ws, id, "style.css")).rejects.toThrow();
+    await writeFile(path.join(root, "visible", "pic.png"), "image bytes");
+    expect((await localResource(ws, id, "pic.png")).mime).toBe("image/png");
     for (const reference of [
       "https://example.com/x",
       "//example.com/x",

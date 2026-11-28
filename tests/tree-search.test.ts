@@ -61,6 +61,7 @@ it("matches file names and relative paths recursively without reading content or
         directory: false,
         deleted: false,
         symlink: false,
+        externalKind: null,
         changed: false,
       },
     ],

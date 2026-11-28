@@ -10,7 +10,7 @@ import {
   MarkdownLimitError,
 } from "./ast.ts";
 import { unescape } from "./characters.ts";
-import { cells, tableAlignment } from "./gfm.ts";
+import { cells, filterTags, tableAlignment } from "./gfm.ts";
 import { parseInlines } from "./inlines.ts";
 import { indent, lineRange, linesOf, mapped, removeIndent, sliceLine, type Line } from "./lines.ts";
 import { definitionAt } from "./references.ts";
@@ -69,6 +69,7 @@ function infoForList(line: Line) {
 
 export function parseMarkdown(source: string, options: ParseOptions): DocumentNode {
   const gfm = options.dialect === "gfm";
+  const tagFilter = gfm && options.tagFilter !== false;
   const definitions = new Map<string, Definition>();
   const pending: Array<{ lines: Line[]; children: Inline[]; table?: boolean }> = [];
   let count = 0;
@@ -157,10 +158,33 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
       }
       return original.slice(start);
     }
-    function mayContinue(last: Line | undefined) {
-      return (
-        !!last && !blank(last) && indent(last) < 4 && !interrupts(last) && !setext.test(last.text)
-      );
+    function trackParagraph() {
+      let state: { kind: "fence"; opener: string } | { kind: "html"; end?: RegExp } | undefined;
+      return (line: Line) => {
+        if (state?.kind === "fence") {
+          const match = /^ {0,3}(\x60+|~+)[ \t]*$/u.exec(line.text);
+          if (match && match[1][0] === state.opener[0] && match[1].length >= state.opener.length)
+            state = undefined;
+          return false;
+        }
+        if (state?.kind === "html") {
+          if (state.end ? state.end.test(line.text) : blank(line)) state = undefined;
+          return false;
+        }
+        const last = leaf(line);
+        if (blank(last) || indent(last) >= 4) return false;
+        const fence = fenceAt(last);
+        if (fence) {
+          state = { kind: "fence", opener: fence[1] };
+          return false;
+        }
+        const raw = htmlBlock(last.text.trimStart(), gfm);
+        if (raw) {
+          if (!raw.end?.test(last.text)) state = { kind: "html", end: raw.end };
+          return false;
+        }
+        return !interrupts(last) && !setext.test(last.text);
+      };
     }
     let i = 0;
     while (i < lines.length) {
@@ -250,6 +274,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
         const content: Line[] = [];
         const marks: Mark[] = [];
         let lazy = false;
+        const inParagraph = trackParagraph();
         for (; i < lines.length; i++) {
           const physical = lines[i];
           const prefix = quote.exec(physical.text);
@@ -257,7 +282,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
             marks.push(mark(physical, "quoteMarker", prefix[0].length - 1, prefix[0].length));
             const child = removeIndent(sliceLine(physical, prefix[0].length), 1);
             content.push(child);
-            lazy = mayContinue(leaf(child));
+            lazy = inParagraph(child);
           } else if (lazy && !blank(physical) && !interrupts(physical)) {
             content.push({ ...physical, lazy: true });
           } else break;
@@ -291,7 +316,8 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
           const itemStart = i;
           const itemLine = lines[i++];
           const content = [current.content];
-          let lazy = mayContinue(leaf(current.content));
+          const inParagraph = trackParagraph();
+          let lazy = inParagraph(current.content);
           let endedWithBlank = false;
           while (i < lines.length) {
             const candidate = lines[i];
@@ -302,7 +328,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
                 break;
               }
               endedWithBlank = true;
-              lazy = false;
+              lazy = inParagraph(candidate);
               content.push(candidate);
               i++;
               continue;
@@ -311,7 +337,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
               const child = removeIndent(candidate, current.width);
               content.push(child);
               i++;
-              lazy = mayContinue(leaf(child));
+              lazy = inParagraph(child);
               endedWithBlank = false;
               continue;
             }
@@ -385,11 +411,13 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
           if (raw.end?.test(candidate.text)) break;
         } while (i < lines.length && (raw.end || !blank(lines[i])));
         const selected = lines.slice(start, i);
+        const content = mapped(selected, selected.at(-1)!.after > selected.at(-1)!.end);
         add({
           kind: "rawHtml",
           range: lineRange(selected),
           marks: [],
-          ...mapped(selected, selected.at(-1)!.after > selected.at(-1)!.end),
+          ...content,
+          filteredValue: tagFilter ? filterTags(content.value) : undefined,
         });
         continue;
       }
@@ -481,6 +509,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
       definitions,
       gfm,
       options.extendedAutolinks !== false,
+      tagFilter,
       use,
     );
     if (job.table) {

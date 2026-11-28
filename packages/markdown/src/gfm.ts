@@ -23,7 +23,7 @@ export function cells(line: Line): Line[] {
   return out;
 }
 export function tableAlignment(line: Line): Alignment[] | undefined {
-  if (!/^[ \t:|\-]+$/u.test(line.text)) return;
+  if (!/^[ \t:|-]+$/u.test(line.text)) return;
   const values = cells(line).map((cell) => cell.text);
   if (!values.length || values.some((v) => !/^:?-+:?$/u.test(v))) return;
   return values.map((v) =>
@@ -71,4 +71,12 @@ export function extendedLink(source: string, at: number) {
         : "";
     return { text: mail[0] + path, destination: mail[1] ? mail[0] + path : "mailto:" + mail[2] };
   }
+}
+
+export function filterTags(value: string): string | undefined {
+  const result = value.replace(
+    /<(?=\/?(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?=[ />\t\n]))/giu,
+    "&lt;",
+  );
+  return result === value ? undefined : result;
 }

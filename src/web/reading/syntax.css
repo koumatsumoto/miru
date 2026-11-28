@@ -1,0 +1,55 @@
+.syntax-highlighted {
+  --syntax-keyword: #d73a49;
+  --syntax-type: #6f42c1;
+  --syntax-value: #005cc5;
+  --syntax-string: #032f62;
+  --syntax-tag: #0969da;
+  background: var(--bg);
+  color: var(--fg);
+}
+[data-theme="dark"] .syntax-highlighted {
+  --syntax-keyword: #f97583;
+  --syntax-type: #b392f0;
+  --syntax-value: #79b8ff;
+  --syntax-string: #9ecbff;
+  --syntax-tag: #79b8ff;
+}
+.token-keyword,
+.token-operator {
+  color: var(--syntax-keyword);
+}
+.token-type,
+.token-function {
+  color: var(--syntax-type);
+}
+.token-property,
+.token-number,
+.token-literal,
+.token-attribute {
+  color: var(--syntax-value);
+}
+.token-string,
+.token-regexp,
+.token-code {
+  color: var(--syntax-string);
+}
+.token-tag,
+.token-heading,
+.token-link {
+  color: var(--syntax-tag);
+}
+.token-heading,
+.token-strong {
+  font-weight: bold;
+}
+.token-comment,
+.token-marker {
+  color: var(--muted);
+}
+.token-comment,
+.token-emphasis {
+  font-style: italic;
+}
+.token-strike {
+  text-decoration: line-through;
+}

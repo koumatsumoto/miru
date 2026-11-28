@@ -107,8 +107,12 @@ export function mapped(lines: readonly Line[], finalBreak = false) {
   return { value: parts.join(""), sourceMap };
 }
 
-export function originalRanges(map: readonly SourceSegment[], from: number, to: number): Range[] {
-  const out: Range[] = [];
+export function subsections(
+  map: readonly SourceSegment[],
+  from: number,
+  to: number,
+): SourceSegment[] {
+  if (from >= to) return [];
   let low = 0;
   let high = map.length;
   while (low < high) {
@@ -116,15 +120,22 @@ export function originalRanges(map: readonly SourceSegment[], from: number, to: 
     if (map[mid].valueTo <= from) low = mid + 1;
     else high = mid;
   }
+  const out: SourceSegment[] = [];
   for (let i = low; i < map.length && map[i].valueFrom < to; i++) {
     const part = map[i];
-    if (part.from === part.to) continue;
-    if (part.to - part.from === part.valueTo - part.valueFrom) {
-      out.push({
-        from: part.from + Math.max(0, from - part.valueFrom),
-        to: part.to - Math.max(0, part.valueTo - to),
-      });
-    } else out.push({ from: part.from, to: part.to });
+    const start = Math.max(from, part.valueFrom);
+    const end = Math.min(to, part.valueTo);
+    const linear = part.to - part.from === part.valueTo - part.valueFrom;
+    out.push({
+      from: linear ? part.from + start - part.valueFrom : part.from,
+      to: linear ? part.to - part.valueTo + end : part.to,
+      valueFrom: start - from,
+      valueTo: end - from,
+    });
   }
   return out;
+}
+
+export function originalRanges(map: readonly SourceSegment[], from: number, to: number): Range[] {
+  return subsections(map, from, to).flatMap(({ from, to }) => (from === to ? [] : [{ from, to }]));
 }

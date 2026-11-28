@@ -56,21 +56,39 @@ def build_workspace(home: Path, external: str) -> BrowserFixture:
         "sample.ts": "type Key = string;",
         "sample.tsx": "const component = <div>Hello</div>;",
         "sample.jsx": "const component = <div>Hello</div>;",
-        "sample.py": "def greet(name):\n    return name",
-        "sample.css": "div { color: blue; }",
-        "sample.sh": 'echo "$HOME"',
-        "sample.yml": "enabled: true",
-        "sample.toml": 'name = "miru"',
-        "sample.sql": "SELECT name FROM files;",
+        "sample.jsonc": '{"value": /* comment */ true,}',
+        "sample.md": "# Header **strong**",
     }
     for filename, source in source_fixtures.items():
         (folder / filename).write_bytes((source + "\r\n").encode())
+    (folder / "sample.py").write_text("def greet(name): return name")
     (folder / "oversized.json").write_text('"' + ("a" * 1024) + '"')
     (folder / "code-fallback.md").write_text(
         'Unknown: `inline`\n\n```not-a-language\n<script>parent.pwned = true</script>\n```\n'
         + "```json\n" + ("a" * 1024) + "\n```\n"
     )
     (folder / "page.html").write_text(f'''<link rel="stylesheet" href="local.css"><h1>Isolated HTML</h1><img src="pixel.png"><img src="{external}/image"><iframe src="{external}/frame"></iframe><script>fetch('{external}/script');parent.pwned=true</script><form action="{external}/form"><input><button>Submit</button></form><style>.y{{background:u\\72l({external}/escaped)}} @font-face{{font-family:x;src:url({external}/font)}}</style><a href="{external}/navigate">Disabled link</a>''')
+    (folder / "allowed.md").write_text(f"""
+<details open><summary>Summary</summary>
+
+**Inside the details** with <kbd>Esc</kbd><br>Next.
+
+<img width="64" height="2" src="pixel.png" alt="Local raster" srcset="{external}/blocked">
+
+</details>
+
+![Outside](../outside-secret.png)
+
+[Disabled link]({external}/disabled)
+
+<style>body {{color:red}}</style>
+
+<span>Readable as source</span>
+
+```js
+const kitty = "🐈"
+```
+""".replace("\n","\r\n").rstrip("\r\n"), newline="")
     (folder / "hostile.html").write_text(f'''
         <meta http-equiv="refresh" content="0; url={external}/refresh">
         <base href="{external}/base/"><h1>Hostile fixture</h1>
@@ -113,7 +131,8 @@ flowchart LR
   click B href "{external}/diagram-link"
 ```
 ''')
-    (folder / "doc.pdf").write_bytes(_pdf_bytes())
+    (folder / "doc.pdf").write_bytes(_pdf_bytes() + b"\0" * (2 * 1024 * 1024))
+    (folder / "large.html").write_text("x" * (2 * 1024 * 1024 + 1))
     (folder / "node_modules").mkdir()
     (folder / "node_modules" / "hidden-search.txt").write_text("excluded")
     (folder / "test.txt").write_text("before\n")

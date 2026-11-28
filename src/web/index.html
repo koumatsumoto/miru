@@ -149,6 +149,7 @@
               ><button data-mode="code" disabled>コード</button
               ><button data-mode="diff" disabled>差分</button>
             </div>
+            <button id="external" type="button" hidden>既定のアプリで開く</button>
           </div>
           <div id="diff-options" hidden>
             <label
@@ -160,9 +161,6 @@
             >
           </div>
           <div id="content" tabindex="0" role="region" aria-label="ファイルの内容"></div>
-          <button id="external" hidden>
-            HTMLを外部ブラウザで開く（スクリプトが動く場合があります）
-          </button>
         </div>
         <section id="settings-panel" class="viewer-pane" aria-labelledby="settings-title" hidden>
           <div class="viewer-bar">

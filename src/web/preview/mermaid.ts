@@ -1,5 +1,5 @@
-import type { Theme } from "./colors";
-import { isMermaidImage, mermaidInputError, mermaidLimits } from "../shared/mermaid";
+import type { Theme } from "../colors";
+import { isMermaidImage, mermaidInputError, mermaidLimits } from "../../shared/mermaid";
 
 const active = new Set<() => void>();
 export function disposeMermaid() {

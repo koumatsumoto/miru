@@ -1,12 +1,14 @@
 import { type Inline, type Mark, type Range, type SourceSegment } from "./ast.ts";
 import { decodeCharacterReferences, escapeable, punctuation, whitespace } from "./characters.ts";
-import { extendedLink } from "./gfm.ts";
-import { originalRanges } from "./lines.ts";
+import { extendedLink, filterTags } from "./gfm.ts";
+import { originalRanges, subsections } from "./lines.ts";
 import { inlineDestination, labelAt, labelKey, type Destination } from "./references.ts";
 
 const html =
   /^(?:<!--(?:>|->|[\s\S]*?-->)|<\?[\s\S]*?\?>|<![A-Za-z]+[ \t\n]+[^>]*>|<!\[CDATA\[[\s\S]*?\]\]>|<\/[A-Za-z][A-Za-z0-9-]*[ \t\n]*>|<[A-Za-z][A-Za-z0-9-]*(?:[ \t\n]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t\n]*=[ \t\n]*(?:[^ \t\n"'=<>\x60]+|"[^"]*"|'[^']*'))?)*[ \t\n]*\/?>)/u;
+// The CommonMark URI autolink production excludes ASCII controls and spaces.
 const auto =
+  // eslint-disable-next-line no-control-regex
   /^<(?:([a-zA-Z][a-zA-Z0-9+.-]{1,31}:[^<>\u0000-\u0020]*)|([a-zA-Z0-9.!#$%&'*+/=?^_\x60{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*))>/u;
 interface Delimiter {
   char: string;
@@ -36,6 +38,7 @@ export function parseInlines(
   definitions: ReadonlyMap<string, Omit<Destination, "end">>,
   gfm: boolean,
   extendedAutolinks: boolean,
+  tagFilter: boolean,
   use: (depth?: number) => void,
 ): Inline[] {
   const sentinel = {} as Piece;
@@ -219,18 +222,13 @@ export function parseInlines(
       ) {
         const value = tag[0];
         const end = i + value.length;
-        const sourceMap = originalRanges(map, i, end);
-        let offset = 0;
         append({
           kind: "rawHtml",
           value,
+          filteredValue: tagFilter ? filterTags(value) : undefined,
           range: span(i, end),
           marks: [],
-          sourceMap: sourceMap.map((r) => {
-            const valueFrom = offset;
-            offset += r.to - r.from;
-            return { ...r, valueFrom, valueTo: offset };
-          }),
+          sourceMap: subsections(map, i, end),
         });
         i = end;
         continue;

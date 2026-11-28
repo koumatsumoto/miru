@@ -37,6 +37,7 @@ export type Dialect = "commonmark" | "gfm";
 export interface ParseOptions {
   dialect: Dialect;
   extendedAutolinks?: boolean;
+  tagFilter?: boolean;
   limits?: { maxNodes: number; maxDepth: number };
 }
 export class MarkdownLimitError extends Error {}
@@ -76,6 +77,7 @@ export interface ListItem extends Node {
 export interface RawHtml extends Node {
   kind: "rawHtml";
   value: string;
+  filteredValue?: string;
   sourceMap: SourceSegment[];
 }
 export type Inline =

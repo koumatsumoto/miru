@@ -3,6 +3,7 @@ import type { Entry, FileAction, State, TreeFilters } from "../shared/viewer-api
 import { openBrowserTab } from "./tab-session";
 import { element, notify } from "./dom";
 import { createTree, type NavigateArgs } from "./tree";
+import { availableModes, externalKind } from "./file-modes";
 import { createFilePane } from "./file-pane";
 import { createTabView, diffStage, type Mode } from "./tab-view";
 import { bindTreeFilterControls } from "./tree-filter-controls";
@@ -95,7 +96,7 @@ function setBusy(value: boolean) {
   busy = value;
   if (value) tree.cancelExpansion();
   document.body.setAttribute("aria-busy", String(value));
-  element<HTMLButtonElement>("external").disabled = value;
+  setExternalBusy();
   refreshButton.disabled = value;
   headerSearch.setBusy(value);
   document.querySelector("main")!.inert = value;
@@ -255,7 +256,9 @@ refreshButton.onclick = () => void reloadWorkspace();
 for (const button of document.querySelectorAll<HTMLButtonElement>("[data-mode]"))
   button.onclick = () => {
     if (busy || !selected || !currentState) return;
-    tab.update({ mode: button.dataset.mode as Mode });
+    const mode = button.dataset.mode as Mode;
+    if (!availableModes(selected).includes(mode)) return;
+    tab.update({ mode });
     updateFileControls();
     void show();
   };
@@ -264,16 +267,28 @@ stage.onchange = () => {
   tab.update({ stage: diffStage(stage.value) });
   void show();
 };
-element("external").onclick = async () => {
-  if (!selected || busy) return;
-  setBusy(true);
+let externalOpening = false;
+const externalButton = element<HTMLButtonElement>("external");
+function setExternalBusy() {
+  externalButton.disabled = busy || externalOpening;
+}
+externalButton.onclick = async () => {
+  const entry = selected;
+  const expectedKind = externalKind(entry);
+  const context = tab.current()?.context;
+  if (!entry || !expectedKind || busy || externalOpening) return;
+  externalOpening = true;
+  setExternalBusy();
   try {
-    await api("external", { id: selected.id }, tab.current()?.context);
-    notify("外部ブラウザで開きました。ファイル内のスクリプトが実行される場合があります。");
+    await api("external", { id: entry.id, expectedKind }, context);
+    if (entry === selected) notify("既定のアプリで開きました。");
   } catch (error) {
-    notify((error as Error).message);
+    if (entry === selected) notify((error as Error).message);
   } finally {
-    setBusy(false);
+    externalOpening = false;
+    setExternalBusy();
+    if (entry === selected && document.activeElement === document.body && !externalButton.disabled)
+      externalButton.focus();
   }
 };
 const headerSearch = bindHeaderSearch({

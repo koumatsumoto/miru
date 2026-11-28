@@ -1,0 +1,166 @@
+import type { Content, Resource } from "../../shared/viewer-api";
+import { themeVariables, type Theme } from "../colors";
+import documentCss from "../document.css?inline";
+import syntaxCss from "../reading/syntax.css?inline";
+import { cancelReading, highlightBlocks, parseDocument } from "../reading/worker-client";
+import { applyTokens, plainCode, renderCode } from "../reading/token-dom";
+import { disposeMermaid, renderMermaid } from "./mermaid";
+import { mermaidLimits } from "../../shared/mermaid";
+import { markdownDom } from "./markdown-dom";
+import { resolveImages } from "./images";
+
+let generation = 0;
+export function disposePreview() {
+  generation++;
+  cancelReading();
+  disposeMermaid();
+}
+const csp =
+  "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'none'; connect-src 'none'; media-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'; navigate-to 'none'";
+const voidTags = new Set(["img", "br", "hr"]);
+const escape = (value: string) =>
+  value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("\r", "&#13;");
+
+// Only the DOM produced by markdownDom and the diagram service is serialized.
+// Encode CR explicitly because an HTML parser otherwise normalizes CRLF.
+function serialize(node: Node): string {
+  if (node.nodeType === Node.TEXT_NODE) return escape(node.nodeValue ?? "");
+  const element = node as HTMLElement;
+  const name = element.localName;
+  const attributes = Array.from(
+    element.attributes,
+    (value) => " " + value.name + '="' + escape(value.value) + '"',
+  ).join("");
+  const start = "<" + name + attributes + ">";
+  return voidTags.has(name)
+    ? start
+    : start + Array.from(element.childNodes, serialize).join("") + "</" + name + ">";
+}
+function frame(root: HTMLElement, theme: Theme) {
+  const iframe = document.createElement("iframe");
+  iframe.title = "隔離プレビュー";
+  iframe.className = "document-preview";
+  iframe.setAttribute("sandbox", "");
+  iframe.referrerPolicy = "no-referrer";
+  iframe.srcdoc =
+    '<!doctype html><html data-theme="' +
+    theme +
+    '"><head><meta charset="utf-8">' +
+    '<meta http-equiv="Content-Security-Policy" content="' +
+    csp +
+    '"><meta name="referrer" content="no-referrer">' +
+    "<style>:root{" +
+    themeVariables(theme) +
+    ";color-scheme:" +
+    theme +
+    "}" +
+    documentCss +
+    syntaxCss +
+    "</style></head>" +
+    serialize(root) +
+    "</html>";
+  return iframe;
+}
+function previewFallback(source: string) {
+  const panel = document.createElement("div");
+  const notice = document.createElement("p");
+  notice.className = "message";
+  notice.textContent = "Markdown のプレビューを表示できません。原文を表示します。";
+  panel.append(notice, plainCode(source));
+  return panel;
+}
+async function diagrams(nodes: HTMLPreElement[], theme: Theme, active: () => boolean) {
+  for (const [index, pre] of nodes.entries()) {
+    if (!active()) return;
+    const doc = pre.ownerDocument;
+    try {
+      if (index >= mermaidLimits.diagrams)
+        throw new Error("Mermaidは1文書につき8個まで表示できます。");
+      const png = await renderMermaid(pre.textContent ?? "", theme);
+      if (!active()) return;
+      const figure = doc.createElement("figure");
+      figure.className = "mermaid-figure";
+      const image = doc.createElement("img");
+      image.alt = "Mermaidの図（ソースを展開して内容を確認できます）";
+      image.src = png;
+      const details = doc.createElement("details");
+      const summary = doc.createElement("summary");
+      summary.textContent = "Mermaidソース";
+      details.append(summary, pre.cloneNode(true));
+      figure.append(image, details);
+      pre.replaceWith(figure);
+    } catch (error) {
+      if (!active()) return;
+      const message = doc.createElement("p");
+      message.className = "mermaid-error";
+      message.textContent = (error as Error).message;
+      pre.before(message);
+    }
+  }
+}
+async function markdown(
+  source: string,
+  theme: Theme,
+  resource: (reference: string) => Promise<Resource>,
+) {
+  const current = generation;
+  const active = () => current === generation;
+  const parsed = await parseDocument(source);
+  if (!active() || !parsed) return previewFallback(source);
+  try {
+    const dom = markdownDom(
+      document.implementation.createHTMLDocument(),
+      parsed.document,
+      source,
+      parsed.fences,
+    );
+    const color = async () => {
+      const results = await highlightBlocks(dom.highlights.map((item) => item.block));
+      if (active())
+        for (const [i, item] of dom.highlights.entries())
+          applyTokens(item.node, item.block.source, results[i]);
+    };
+    await Promise.all([
+      color(),
+      resolveImages(dom.images, resource, active),
+      diagrams(dom.diagrams, theme, active),
+    ]);
+    return active() ? frame(dom.root, theme) : previewFallback(source);
+  } catch {
+    return previewFallback(source);
+  }
+}
+export async function renderPreview(
+  content: Content,
+  theme: Theme,
+  filename: string,
+  resource: (reference: string) => Promise<Resource>,
+): Promise<HTMLElement> {
+  if (content.binary) {
+    const notice = document.createElement("p");
+    notice.className = "message";
+    notice.textContent = "このバイナリ形式は表示できません。";
+    return notice;
+  }
+  if (content.mime === "text/markdown") return markdown(content.text, theme, resource);
+  if (content.mime === "image/svg+xml")
+    return plainCode(
+      "SVGは安全のためソースだけを表示します。\n\n" +
+        new TextDecoder().decode(Uint8Array.from(atob(content.data), (c) => c.charCodeAt(0))),
+    );
+  if (content.mime.startsWith("image/")) {
+    const wrapper = document.createElement("div");
+    wrapper.className = "image-preview";
+    const image = document.createElement("img");
+    image.alt = "選択した画像";
+    image.src = "data:" + content.mime + ";base64," + content.data;
+    wrapper.append(image);
+    return wrapper;
+  }
+  return renderCode(content.text, content.mime === "text/html" ? "" : filename);
+}

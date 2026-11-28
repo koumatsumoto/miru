@@ -5,7 +5,7 @@ const named = entities as Record<string, string>;
 const folded = folds as Record<string, string>;
 export const punctuation = /^[\p{P}\p{S}]$/u;
 export const whitespace = /^[\p{Zs}\t\n\f\r]$/u;
-export const escapeable = /^[!-/:-@\[-\x60{-~]$/u;
+export const escapeable = /^[!-/:-@[-\x60{-~]$/u;
 
 export function caseFold(s: string): string {
   return Array.from(s, (c) => (Object.hasOwn(folded, c) ? folded[c] : c)).join("");
@@ -25,7 +25,7 @@ export function decodeCharacterReferences(text: string): string {
 }
 export function unescape(text: string): string {
   return text.replace(
-    /\\[!-/:-@\[-\x60{-~]|&(?:#[0-9]+|#[xX][0-9A-Fa-f]+|[A-Za-z][A-Za-z0-9]+);/gu,
+    /\\[!-/:-@[-\x60{-~]|&(?:#[0-9]+|#[xX][0-9A-Fa-f]+|[A-Za-z][A-Za-z0-9]+);/gu,
     (raw) => (raw.startsWith("\\") ? raw[1] : decodeCharacterReferences(raw)),
   );
 }

@@ -3,9 +3,16 @@ import { lstat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { absolutePath, Workspace, UserError } from "./workspace.js";
-import { readContent, openSearchResult, searchInRoot, mediaType, readRegular } from "./files.js";
+import {
+  readContent,
+  openSearchResult,
+  searchInRoot,
+  externalKind,
+  mediaType,
+  readRegular,
+} from "./files.js";
 import { readDiff, repositoryState } from "./git.js";
-import { localResource } from "./preview.js";
+import { localResource } from "./preview-resources.js";
 import { listBatch, listTree, filterTree } from "./tree-operations.js";
 import {
   readViewContext,
@@ -15,13 +22,13 @@ import {
   type ViewerOutput,
 } from "../shared/viewer-api.js";
 import { readPreferences, setThemePreference } from "./preferences.js";
-import { editFile, EditorError, openBrowser, openDirectory, revealFile } from "./browser.js";
+import { editFile, EditorError, openDefaultFile, openDirectory, revealFile } from "./browser.js";
 
 export interface ViewerOptions {
   target?: string;
   diff?: boolean;
   home?: string;
-  opener?: (target: string, isFile?: boolean) => Promise<void>;
+  opener?: (target: string) => Promise<void>;
   directoryOpener?: (target: string) => Promise<void>;
   revealer?: (target: string) => Promise<void>;
   editor?: (target: string) => Promise<void>;
@@ -53,6 +60,17 @@ async function state(
       /* stale selection */
     }
   }
+  let selected: State["selected"] = null;
+  if (workspace.selected) {
+    const id = workspace.id(workspace.selected);
+    const target = await workspace.resolve(id).catch(() => null);
+    const info = target && (await lstat(target).catch(() => null));
+    selected = {
+      id,
+      name: path.basename(workspace.selected),
+      externalKind: target && info && info.isFile() ? externalKind(target) : null,
+    };
+  }
   return {
     root: {
       id: workspace.id(root),
@@ -60,9 +78,7 @@ async function state(
       displayPath: root,
       canParent: path.dirname(root) !== root,
     },
-    selected: workspace.selected
-      ? { id: workspace.id(workspace.selected), name: path.basename(workspace.selected) }
-      : null,
+    selected,
     repository: repo ? path.basename(repo) : null,
     gitMessage,
     diffMode,
@@ -129,7 +145,7 @@ function hasOperation<T extends object>(handlers: T, op: unknown): op is keyof T
 // restores and validates its own workspace rather than sharing tab state.
 export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
   const home = options.home ?? homedir();
-  const opener = options.opener ?? openBrowser;
+  const opener = options.opener ?? openDefaultFile;
   const openFolder = options.directoryOpener ?? openDirectory;
   const reveal = options.revealer ?? revealFile;
   const edit = options.editor ?? editFile;
@@ -231,9 +247,26 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
     },
     external: async ({ workspace, body }) => {
       const target = await regularFile(workspace, body.id);
-      if (mediaType(target) !== "text/html")
-        throw new UserError("外部ブラウザで開けるのは通常のHTMLファイルだけです。");
-      await opener(target, true);
+      const kind = externalKind(target);
+      if (!kind || kind !== (body.expectedKind ?? "html"))
+        throw new UserError("既定のアプリで開けるのは選択した HTML・PDF ファイルです。");
+      const original = await lstat(target);
+      const fresh = await regularFile(workspace, body.id);
+      const info = await lstat(fresh);
+      if (
+        !original.isFile() ||
+        !info.isFile() ||
+        fresh !== target ||
+        info.dev !== original.dev ||
+        info.ino !== original.ino ||
+        externalKind(fresh) !== kind
+      )
+        throw new UserError("ファイルが変わりました。更新して再度選んでください。");
+      try {
+        await opener(fresh);
+      } catch {
+        throw new UserError("既定のアプリを起動できません。OSの設定を確認してください。");
+      }
       return { ok: true };
     },
   } satisfies Omit<Handlers, keyof typeof independent>;

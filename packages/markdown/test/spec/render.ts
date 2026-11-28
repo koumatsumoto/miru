@@ -14,15 +14,7 @@ function href(text: string) {
       .replaceAll("]", "%5D"),
   );
 }
-function raw(text: string, gfm: boolean) {
-  return gfm
-    ? text.replace(
-        /<(?=\/?(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?=[ />\t\n]))/giu,
-        "&lt;",
-      )
-    : text;
-}
-export function renderSpecHtml(doc: DocumentNode, gfm: boolean): string {
+export function renderSpecHtml(doc: DocumentNode): string {
   function plain(nodes: Inline[]): string {
     return nodes
       .map((n) =>
@@ -49,7 +41,7 @@ export function renderSpecHtml(doc: DocumentNode, gfm: boolean): string {
           case "hardBreak":
             return "<br />\n";
           case "rawHtml":
-            return raw(n.value, gfm);
+            return n.filteredValue ?? n.value;
           case "image":
             return (
               '<img src="' +
@@ -88,7 +80,7 @@ export function renderSpecHtml(doc: DocumentNode, gfm: boolean): string {
       case "definition":
         return "";
       case "rawHtml":
-        return raw(node.value, gfm).replace(/\n?$/u, "\n");
+        return (node.filteredValue ?? node.value).replace(/\n?$/u, "\n");
       case "paragraph":
         return "<p>" + inline(node.children) + "</p>\n";
       case "heading":

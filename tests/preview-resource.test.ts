@@ -2,7 +2,7 @@ import { afterEach, expect, it } from "vite-plus/test";
 import { mkdtemp, mkdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { localResource } from "../src/server/preview";
+import { localResource } from "../src/server/preview-resources";
 import { UserError, Workspace } from "../src/server/workspace";
 
 const dirs: string[] = [];
@@ -14,7 +14,7 @@ async function fixture() {
   await mkdir(visible);
   await mkdir(outside);
   await writeFile(path.join(visible, "page.html"), "<h1>Local</h1>");
-  await writeFile(path.join(outside, "secret.css"), "/* private outside scope */");
+  await writeFile(path.join(outside, "secret.png"), "/* private outside scope */");
   const workspace = new Workspace(root);
   await workspace.open(visible);
   return { visible, outside, workspace, id: workspace.id(path.join(visible, "page.html")) };
@@ -56,28 +56,30 @@ it("rejects decoded traversal, remote schemes, controls and malformed references
 
 it("allows URL-encoded literal names, local parent references and in-scope resource symlinks", async () => {
   const { visible, workspace, id } = await fixture();
-  const name = "日本語 #?%.css";
-  const css = "body { color: red; }";
-  await writeFile(path.join(visible, name), css);
+  const name = "日本語 #?%.png";
+  const bytes = "image bytes";
+  await writeFile(path.join(visible, name), bytes);
   expect(
     await localResource(workspace, id, `${encodeURIComponent(name)}?version=1#theme`),
-  ).toMatchObject({ mime: "text/css", text: css });
+  ).toMatchObject({ mime: "image/png", text: "", data: Buffer.from(bytes).toString("base64") });
   await mkdir(path.join(visible, "nested"));
   await writeFile(path.join(visible, "nested", "page.md"), "# Nested");
   const nestedId = workspace.id(path.join(visible, "nested", "page.md"));
-  expect((await localResource(workspace, nestedId, `../${encodeURIComponent(name)}`)).text).toBe(
-    css,
+  expect((await localResource(workspace, nestedId, `../${encodeURIComponent(name)}`)).data).toBe(
+    Buffer.from(bytes).toString("base64"),
   );
-  await symlink(path.join(visible, name), path.join(visible, "linked.css"));
-  expect((await localResource(workspace, id, "linked.css")).text).toBe(css);
+  await symlink(path.join(visible, name), path.join(visible, "linked.png"));
+  expect((await localResource(workspace, id, "linked.png")).data).toBe(
+    Buffer.from(bytes).toString("base64"),
+  );
 });
 
 it("decodes only once so double-encoded dot segments remain literal filenames", async () => {
   const { visible, workspace, id } = await fixture();
   await mkdir(path.join(visible, "%2e%2e"));
-  await writeFile(path.join(visible, "%2e%2e", "literal.css"), "/* literal directory */");
-  expect((await localResource(workspace, id, "%252e%252e/literal.css")).text).toBe(
-    "/* literal directory */",
+  await writeFile(path.join(visible, "%2e%2e", "literal.png"), "/* literal directory */");
+  expect((await localResource(workspace, id, "%252e%252e/literal.png")).data).toBe(
+    Buffer.from("/* literal directory */").toString("base64"),
   );
 });
 
@@ -85,13 +87,13 @@ it("revalidates resource and base paths after a directory is replaced by an esca
   const { visible, outside, workspace, id } = await fixture();
   const assets = path.join(visible, "assets");
   await mkdir(assets);
-  await writeFile(path.join(assets, "secret.css"), "/* initially public */");
+  await writeFile(path.join(assets, "secret.png"), "/* initially public */");
   await writeFile(path.join(assets, "page.html"), "<h1>Initial</h1>");
   await writeFile(path.join(outside, "page.html"), "<h1>Private</h1>");
   const nestedId = workspace.id(path.join(assets, "page.html"));
-  expect((await localResource(workspace, id, "assets/secret.css")).text).toContain("public");
+  expect((await localResource(workspace, id, "assets/secret.png")).mime).toBe("image/png");
   await rename(assets, path.join(visible, "old-assets"));
   await symlink(outside, assets);
-  await expect(localResource(workspace, id, "assets/secret.css")).rejects.toBeInstanceOf(UserError);
-  await expect(localResource(workspace, nestedId, "secret.css")).rejects.toBeInstanceOf(UserError);
+  await expect(localResource(workspace, id, "assets/secret.png")).rejects.toBeInstanceOf(UserError);
+  await expect(localResource(workspace, nestedId, "secret.png")).rejects.toBeInstanceOf(UserError);
 });

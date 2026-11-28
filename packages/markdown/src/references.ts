@@ -30,7 +30,7 @@ export function destinationAt(text: string, at: number, empty: boolean) {
   let i = at;
   for (; i < text.length; i++) {
     const char = text[i];
-    if (/[\u0000-\u0020\u007f]/u.test(char)) break;
+    if (char.charCodeAt(0) <= 32 || char.charCodeAt(0) === 127) break;
     if (char === "\\" && /[()\\]/u.test(text[i + 1] ?? "")) {
       i++;
       continue;

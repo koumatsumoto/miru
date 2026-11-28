@@ -30,3 +30,13 @@ it("bounds excessive nesting and node counts", () => {
       parseMarkdown(source, { dialect: "gfm", limits: { maxNodes: 20, maxDepth: 4 } }),
     ).toThrow(MarkdownLimitError);
 });
+
+it("ends block quotes and list items before unprefixed fenced code continuation", () => {
+  for (const source of ["> ~~~js\n> const x = 1\noutside", "- ~~~js\n  const x = 1\noutside"]) {
+    const doc = parseMarkdown(source, { dialect: "gfm" });
+    expect(doc.children.map((node) => node.kind)).toEqual([
+      source[0] === ">" ? "blockQuote" : "list",
+      "paragraph",
+    ]);
+  }
+});

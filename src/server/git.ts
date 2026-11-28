@@ -2,7 +2,7 @@ import type { GitDiff } from "../shared/viewer-api.js";
 import { execFile } from "node:child_process";
 import path from "node:path";
 import { isUtf8 } from "node:buffer";
-import { readRegular } from "./files.js";
+import { externalKind, readRegular } from "./files.js";
 import { inside, UserError } from "./workspace.js";
 export interface GitChange {
   path: string;
@@ -319,6 +319,13 @@ export async function readDiff(
       binary: false,
       message: "競合が未解決です。MIRUの外で解決してください。",
     };
+  if (externalKind(file) === "pdf") {
+    const status = stage === "staged" ? change?.indexStatus : change?.worktreeStatus;
+    const changed = Boolean(status && status !== " " && status !== ".");
+    return changed
+      ? { before: "", after: "", binary: true, message: "バイナリの差分はテキスト表示できません。" }
+      : { before: "", after: "", binary: false };
+  }
   let before: Buffer, after: Buffer;
   let notice: string | undefined;
   if (stage === "staged") {

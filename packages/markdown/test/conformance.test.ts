@@ -77,8 +77,9 @@ for (const { dialect, version, examples, total, mandatory: required, ranges } of
           const ast = parseMarkdown(markdown, {
             dialect,
             extendedAutolinks: section !== "Autolinks",
+            tagFilter: section !== "HTML blocks",
           });
-          const observed = renderSpecHtml(ast, dialect === "gfm" && section !== "HTML blocks");
+          const observed = renderSpecHtml(ast);
           const except = exceptions.find(
             (x) => x.suite === dialect && x.version === version && x.example === example,
           );

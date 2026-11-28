@@ -30,18 +30,19 @@ export interface TreeFilterState {
   unavailable: Partial<Record<keyof TreeFilters, string>>;
 }
 
+export type ExternalKind = "html" | "pdf";
+export type SelectedFile = { id: string; name: string; externalKind?: ExternalKind | null };
+
 export interface State {
   root: { id: string; name: string; displayPath: string; canParent: boolean } | null;
-  selected: { id: string; name: string } | null;
+  selected: SelectedFile | null;
   repository: string | null;
   gitMessage: string | null;
   diffMode: boolean;
   changeCount: number;
 }
 
-export interface Entry {
-  id: string;
-  name: string;
+export interface Entry extends SelectedFile {
   path: string;
   directory: boolean;
   deleted: boolean;
@@ -73,6 +74,16 @@ export interface Content {
   text: string;
   data: string;
 }
+const rasterMimes = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "image/avif",
+  "image/bmp",
+  "image/x-icon",
+]);
+export const isRasterMime = (mime: string) => rasterMimes.has(mime);
 export type Resource = Omit<Content, "binary"> & { id: string };
 
 export interface GitDiff {
@@ -111,7 +122,7 @@ type ViewerOperations = {
   diff: Operation<Target & { stage: Stage }, GitDiff>;
   preferences: Operation<Empty, { theme?: Theme }>;
   "set-theme": Operation<{ theme: Theme }, { theme: Theme }>;
-  external: Operation<Target, Done>;
+  external: Operation<Target & { expectedKind?: ExternalKind }, Done>;
 } & Record<FileAction, Operation<Target, Done>>;
 
 export type ViewerOperation = keyof ViewerOperations;

@@ -1,0 +1,87 @@
+import { displayIntervals, tokenize, type TokenResult } from "@koumatsumoto/miru-highlight";
+import {
+  MarkdownLimitError,
+  parseMarkdown,
+  type Block,
+  type DocumentNode,
+} from "@koumatsumoto/miru-markdown";
+import { displayCode, fenceInfo } from "./code-text";
+import { languages } from "./languages";
+import { isHighlightable, syntaxLimits } from "./limits";
+
+export interface Fence {
+  from: number;
+  languageId: string;
+}
+export interface HighlightBlock {
+  source: string;
+  hint: { filename: string } | { languageId: string };
+}
+export type Request = { id: number } & (
+  | { op: "parse"; source: string }
+  | { op: "highlight"; blocks: HighlightBlock[] }
+);
+export type Reply = { id: number } & (
+  | { op: "parse"; document: DocumentNode; fences: Fence[] }
+  | { op: "parse"; error: "limit" | "failed" }
+  | { op: "highlight"; results: TokenResult[] }
+);
+
+function selectedFences(nodes: Block[], source: string) {
+  const fences: Fence[] = [];
+  let remaining = syntaxLimits.total;
+  function select(blocks: Block[]) {
+    for (const block of blocks) {
+      if (fences.length >= syntaxLimits.blocks) return;
+      if (block.kind === "blockQuote") select(block.children);
+      else if (block.kind === "list") for (const item of block.children) select(item.children);
+      else if (block.kind === "codeBlock" && block.form === "fenced") {
+        const language = languages.forFence(block.info);
+        if (!language || fenceInfo(block.info) === "mermaid") continue;
+        const code = displayCode(block, source);
+        if (code.length > remaining || !isHighlightable(code)) continue;
+        remaining -= code.length;
+        fences.push({ from: block.range.from, languageId: language.id });
+      }
+    }
+  }
+  select(nodes);
+  return fences;
+}
+function respond(request: Request): Reply {
+  const { id, op } = request;
+  if (op === "parse") {
+    try {
+      const document = parseMarkdown(request.source, {
+        dialect: "gfm",
+        limits: { maxNodes: 100_000, maxDepth: 128 },
+      });
+      return { id, op, document, fences: selectedFences(document.children, request.source) };
+    } catch (error) {
+      return { id, op, error: error instanceof MarkdownLimitError ? "limit" : "failed" };
+    }
+  }
+  let remaining = syntaxLimits.tokens;
+  let remainingInput = syntaxLimits.total;
+  let blocks = 0;
+  const results: TokenResult[] = request.blocks.map(({ source, hint }) => {
+    const language =
+      "filename" in hint
+        ? languages.forFilename(hint.filename)
+        : languages.forFence(hint.languageId);
+    if (!language) return { status: "plain", reason: "unknown-language" };
+    if (blocks >= syntaxLimits.blocks || source.length > remainingInput || !isHighlightable(source))
+      return { status: "plain", reason: "limit" };
+    blocks++;
+    remainingInput -= source.length;
+    const result = tokenize(languages, language, source, {
+      maxTokens: remaining,
+      maxEmbeddedDepth: 1,
+    });
+    if (result.status === "ok") remaining -= displayIntervals(source, result.tokens);
+    return result;
+  });
+  return { id, op, results };
+}
+globalThis.onmessage = (event: MessageEvent<Request>) =>
+  globalThis.postMessage(respond(event.data));

@@ -61,7 +61,7 @@ it("keeps the launch default, entry validation and opener dispatch request-local
     text: "<h1>Local</h1>",
   });
   await expect(operation({ op: "external", id, context })).resolves.toEqual({ ok: true });
-  expect(opener).toHaveBeenCalledExactlyOnceWith(file, true);
+  expect(opener).toHaveBeenCalledExactlyOnceWith(file);
   expect(await operation({ op: "refresh", context })).toEqual(initial);
 });
 
