@@ -8,4 +8,8 @@
   SHA-256 ff8d8fefbf123574205085d6714c36149eb946d717a0c585c27f0f4ef58c4183.
   The table retains common and full mappings. See the accompanying Unicode license.
 
-Generate with `python3 scripts/generate-markdown-data.py <source-directory>`.
+To regenerate, save the sources as `entities.json` and `CaseFolding.txt`. Put
+these and the two [conformance inputs](../../test/spec/SOURCES.md) in one directory.
+Check all four SHA-256 hashes before running
+`python3 scripts/generate-markdown-data.py <source-directory>`: it updates
+both the runtime and conformance JSON files.

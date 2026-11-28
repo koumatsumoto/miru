@@ -35,7 +35,7 @@ npm ci
 npm run build
 ```
 
-In WSL/Linux, register the short command once with `npm link`. This uses the
+On Linux (including WSL), register the short command once with `npm link`. This uses the
 checkout you are already working in; it does not install a system service.
 Without a global link, use `node dist/cli.mjs` in place of `miru`.
 
@@ -50,7 +50,7 @@ miru stop            # stop the resident server
 miru update          # fetch official main, build and switch to it
 ```
 
-The first `miru <path>` starts the local server if needed. Browser tabs use
+On Linux, WSL, and macOS, the first `miru <path>` starts the resident server if needed. Browser tabs use
 the same address (`http://127.0.0.1:41783/` by default) but retain their own folder
 and selection. If the port is occupied, MIRU reports an error rather than silently
 changing addresses. Use `MIRU_PORT` with a fixed value from 1024 to 65535 to choose
@@ -120,7 +120,7 @@ do not navigate there expecting MIRU.
 - With no argument, Miru opens the home directory in the regular file tree.
   An explicit path opens that file or folder. A nonexistent path produces an
   error; there is no ambiguous or single-match filename fallback.
-- Regular browsing shows all files, with a per-file diff for Git changes.
+- Regular browsing is not limited to changed paths and offers per-file Git comparison.
   Launch with `miru diff` to show only changed paths and open diffs by default.
   Detecting a parent repository never silently widens the visible top.
   Both views are read-only, not an editor or a Git client.
@@ -130,16 +130,17 @@ do not navigate there expecting MIRU.
   supported. Document links stay disabled to preserve the local safety boundary.
 - A `mermaid` fence can render a basic flowchart or sequence diagram as a static
   PNG using MIRU's built-in Canvas renderer. It does not run Mermaid. No
-  renderer frame, network request, external fonts, or generated SVG is needed.
+  separate diagram renderer, external network request, external fonts, or SVG is needed.
   **Mermaidソース** reveals the exact fence content. If a diagram is unsupported
   or too large, MIRU keeps the source visible with an explanation.
-  The supported syntax and limits are listed below.
+  See [offline diagrams](#offline-diagrams) for examples.
 - The header search finds files and folders under the current top by name or partial
   relative path, using at least two characters. Use Down Arrow to reach the results
   and Escape to clear the search. Search waits briefly after input, skips `.git`,
   `node_modules`, and symlinks, and stops at 100 results, 30,000 entries, or
   approximately 1.8 seconds. Narrow a truncated search. A new query clears the
-  previous results.
+  previous results. Selecting a folder result makes it the top. Selecting a file
+  result makes its containing folder the top and opens the file in regular mode.
 - Click a folder to expand its children. The normal tree hides `.git` by default;
   uncheck **.git を除外** to show it. `node_modules` is not hidden by default. The funnel beside the folder heading filters the current tree by filename or
   relative path (not file contents), hides Git-ignored entries, or keeps only
@@ -148,8 +149,7 @@ do not navigate there expecting MIRU.
   Right-click the top name to open it in Explorer or show one parent level (↑). Keyboard users can focus a folder
   and press Shift+F10 (or the Menu key), then Enter. Escape closes the menu and
   returns focus. Tab reaches files and the scrollable preview/diff panes; a skip
-  link goes directly to the preview. Only navigating to a new top or parent
-  changes the browsing scope.
+  link goes directly to the preview. Selecting a file in the tree leaves the top unchanged.
 - Drag the Explorer divider to resize the sidebar (desktop, 200px minimum). Focus the divider
   and use the arrow keys to resize or Home to go to the minimum. The preview stays blank until
   you select a file. Choose Preview, Code, or Diff when available. Markdown
@@ -166,7 +166,7 @@ do not navigate there expecting MIRU.
   can be colored conservatively; YAML folding never changes the displayed source.
   Git ignore and attributes, DotEnv (`.env`, `.env.*`, `.dev.vars.example`), and TOML
   recognize file names as well as fence labels (`gitignore`, `gitattributes`,
-  `env`, `toml`). `uv.lock` is TOML but usually exceeds the highlighting budget.
+  `env`, `toml`). `uv.lock` is also recognized as TOML.
   Shell (`.sh .bash`, fences `sh`/`bash`/`shell`) and SQL (`.sql`, fence `sql`)
   cover common Bash and SQLite syntax without expansion or execution.
   HTML (`.html .htm`), XML (`.xml .xbrl .xsd .svg`), CSS, CSV, and TSV use
@@ -177,8 +177,9 @@ do not navigate there expecting MIRU.
   between fields, and TSV marks every literal tab, even between quotes.
   Unknown and over-budget text remains plain within the normal file read limit.
 - The isolated Markdown preview supports GFM, disabled links, and up to 40
-  relative raster images from the visible top. Raw Markdown HTML supports
-  `details[open]`, `summary`, `br`, `kbd`, and
+  eligible relative raster image lookups. Paths are resolved from the document
+  within the visible top; unavailable images display a label. Raw Markdown HTML supports
+  `details[open]` in document flow, `summary` inside it, `br`, `kbd`, and
   `img[src,alt,title,width,height]`. Other tags display as text. Document
   scripts, user CSS, and network requests are disabled.
   Large or deeply nested Markdown can fall back to its source even below the text read limit.
@@ -241,7 +242,7 @@ Do not expose or reverse-proxy the service.
 
 ## Development and verification
 
-Start with the [architecture guide](docs/architecture.md) for component responsibilities, state ownership and testing boundaries. The [reading test guide](docs/reading-spec.md) points to the executable tests that define supported behavior and fallback. The [design system](docs/design-system.md) covers the web viewer’s styles and interaction patterns. See [AGENTS.md](AGENTS.md) for repository working conventions.
+Start with the [architecture guide](https://github.com/koumatsumoto/miru/blob/main/docs/architecture.md) for component responsibilities, state ownership and testing boundaries. The [reading test guide](https://github.com/koumatsumoto/miru/blob/main/docs/reading-spec.md) points to the executable tests that define supported behavior and fallback. The [design system](https://github.com/koumatsumoto/miru/blob/main/docs/design-system.md) covers the web viewer’s styles and interaction patterns. See [AGENTS.md](https://github.com/koumatsumoto/miru/blob/main/AGENTS.md) for repository working conventions.
 
 The npm-local Vite+ CLI runs Vite, Vitest, Oxlint, Oxfmt, and tsdown (`vp pack`).
 The `vite` npm alias is required by Vite+'s Vitest integration. TypeScript is
@@ -262,8 +263,9 @@ npm pack                     # distributable tarball, builds via prepack
 Browser acceptance uses Python 3.12+, Playwright **1.62.0**, and Chromium. Install
 those separately in a test environment, then run `npm run build && npm run test:browser`.
 The test uses `/usr/bin/chromium` if present, otherwise Playwright's installed
-Chromium; `CHROMIUM_PATH` overrides it. It creates only temporary local files,
-starts a local receiver, and checks that document previews send it no requests.
+Chromium; `CHROMIUM_PATH` overrides it. It uses temporary input files and a local
+receiver to check that previews send no requests, and saves screenshots under
+`.cache/`.
 On pull requests and pushes to `main`, CI runs static checks, unit tests, builds,
 the npm audit, offline package installation, resident-service and local-upstream
 checks, and Chromium acceptance on Linux with Node 24 and 26. A separate Node 24
@@ -315,25 +317,9 @@ sequenceDiagram
 ```
 ````
 
-- Flowchart: `flowchart` or `graph`, followed by `LR`, `RL`, `TD`, `TB`, or
-  `BT`. Use plain identifiers, square/rounded/decision nodes, ordinary arrows
-  or lines, and simple edge labels. Chains and branches can reuse identifiers.
-- Sequence: explicit `participant` or `actor` (optional `as` display name),
-  implicit participants, and solid `->>` or dashed `-->>` messages. Actors
-  and participants both use boxes. Use plain
-  text labels and normally one message per line. Semicolons can separate
-  statements; quote a label or message to keep a literal semicolon. In unquoted
-  messages, `#59;` denotes a semicolon and `#35;` denotes a hash. Display names
-  can contain Japanese text. IDs use ASCII letters, digits, underscores,
-  dots, or hyphens; start with a letter, digit, or underscore.
-- Other Mermaid diagram types, subgraphs, custom styles, loops/notes, links,
-  HTML behavior, frontmatter, and initialization directives are not supported.
-  Use the source or a local raster image for such diagrams.
-- Limits: 8 diagrams per document, 12,000 characters, 200 lines and 150 edges
-  or messages per diagram. The PNG is capped at 4 million pixels, 4,096
-  pixels per side, and a 2 MiB PNG data URL. There are at most 200 nodes or
-  participants. The preview yields between diagrams and checks a five-second
-  budget between them, not during a synchronous Canvas operation.
+Only a subset of flowchart and sequence syntax is rendered. Use the source or
+a local raster image for other diagram types. The [diagram tests](https://github.com/koumatsumoto/miru/blob/main/packages/diagram/test/diagram-behavior.test.ts)
+show the accepted syntax and resource limits.
 
 ## Distribution
 
@@ -341,4 +327,4 @@ The npm tarball contains `dist/cli.mjs`, a versioned asset manifest, the web
 viewer and its reading worker, and notices for retained data assets. The five
 library workspaces build from one root lockfile and are bundled into MIRU, not
 installed separately. For their public entry points and responsibilities, see
-the [architecture guide](docs/architecture.md).
+the [architecture guide](https://github.com/koumatsumoto/miru/blob/main/docs/architecture.md).
