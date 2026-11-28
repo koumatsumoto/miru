@@ -1,0 +1,13 @@
+{
+  "name": "@koumatsumoto/miru-highlight-markdown",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@koumatsumoto/miru-highlight": "0.0.0",
+    "@koumatsumoto/miru-markdown": "0.0.0"
+  }
+}

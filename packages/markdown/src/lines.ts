@@ -1,0 +1,130 @@
+import type { Range, SourceSegment } from "./ast.ts";
+
+export interface Line {
+  text: string;
+  start: number;
+  end: number;
+  after: number;
+  prefix: number;
+  column: number;
+  lazy?: boolean;
+}
+
+export function linesOf(source: string): Line[] {
+  const result: Line[] = [];
+  let start = 0;
+  for (const match of source.matchAll(/\r\n|[\r\n]/gu)) {
+    const end = match.index;
+    result.push({
+      text: source.slice(start, end).replaceAll("\0", "\uFFFD"),
+      start,
+      end,
+      after: end + match[0].length,
+      prefix: 0,
+      column: 0,
+    });
+    start = end + match[0].length;
+  }
+  if (start < source.length)
+    result.push({
+      text: source.slice(start).replaceAll("\0", "\uFFFD"),
+      start,
+      end: source.length,
+      after: source.length,
+      prefix: 0,
+      column: 0,
+    });
+  return result;
+}
+
+export function sliceLine(line: Line, units: number): Line {
+  let column = line.column;
+  for (const character of line.text.slice(0, units))
+    column += character === "\t" ? 4 - (column % 4) : 1;
+  return {
+    ...line,
+    text: line.text.slice(units),
+    start: line.start + Math.max(0, units - line.prefix),
+    prefix: Math.max(0, line.prefix - units),
+    column,
+  };
+}
+
+export function indent(line: Line): number {
+  let column = line.column;
+  for (const character of line.text) {
+    if (character === " ") column++;
+    else if (character === "\t") column += 4 - (column % 4);
+    else break;
+  }
+  return column - line.column;
+}
+
+export function removeIndent(line: Line, width: number): Line {
+  let left = width;
+  for (let i = 0; i < line.text.length; i++) {
+    const char = line.text[i];
+    if ((char !== " " && char !== "\t") || left === 0) return sliceLine(line, i);
+    const columns = char === "\t" ? 4 - ((line.column + width - left) % 4) : 1;
+    if (columns > left) {
+      const tail = sliceLine(line, i + 1);
+      return {
+        ...tail,
+        start: tail.start - 1,
+        text: " ".repeat(columns - left) + tail.text,
+        prefix: columns - left,
+        column: line.column + width,
+      };
+    }
+    left -= columns;
+  }
+  return sliceLine(line, line.text.length);
+}
+
+export function lineRange(lines: readonly Line[]): Range {
+  return { from: lines[0]?.start ?? 0, to: lines.at(-1)?.after ?? 0 };
+}
+
+export function mapped(lines: readonly Line[], finalBreak = false) {
+  const parts: string[] = [];
+  const sourceMap: SourceSegment[] = [];
+  let cursor = 0;
+  function add(text: string, from: number, to: number) {
+    if (!text) return;
+    sourceMap.push({ from, to, valueFrom: cursor, valueTo: cursor + text.length });
+    parts.push(text);
+    cursor += text.length;
+  }
+  for (const [i, line] of lines.entries()) {
+    add(line.text.slice(0, line.prefix), line.start, line.start + 1);
+    add(
+      line.text.slice(line.prefix),
+      line.start + (line.prefix ? 1 : 0),
+      line.start + line.text.length - line.prefix + (line.prefix ? 1 : 0),
+    );
+    if (i + 1 < lines.length || finalBreak) add("\n", line.end, line.after);
+  }
+  return { value: parts.join(""), sourceMap };
+}
+
+export function originalRanges(map: readonly SourceSegment[], from: number, to: number): Range[] {
+  const out: Range[] = [];
+  let low = 0;
+  let high = map.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (map[mid].valueTo <= from) low = mid + 1;
+    else high = mid;
+  }
+  for (let i = low; i < map.length && map[i].valueFrom < to; i++) {
+    const part = map[i];
+    if (part.from === part.to) continue;
+    if (part.to - part.from === part.valueTo - part.valueFrom) {
+      out.push({
+        from: part.from + Math.max(0, from - part.valueFrom),
+        to: part.to - Math.max(0, part.valueTo - to),
+      });
+    } else out.push({ from: part.from, to: part.to });
+  }
+  return out;
+}

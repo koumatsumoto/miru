@@ -1,0 +1,46 @@
+export const tokenKinds = [
+  "keyword",
+  "type",
+  "function",
+  "property",
+  "string",
+  "number",
+  "literal",
+  "comment",
+  "regexp",
+  "operator",
+  "punctuation",
+  "tag",
+  "attribute",
+  "heading",
+  "emphasis",
+  "strong",
+  "strike",
+  "link",
+  "code",
+  "marker",
+] as const;
+export type TokenKind = (typeof tokenKinds)[number];
+export interface Token {
+  from: number;
+  to: number;
+  kind: TokenKind;
+}
+export interface ScanContext {
+  source: string;
+  emit(from: number, to: number, kind: TokenKind): void;
+  embedded(info: string, source: string): readonly Token[];
+}
+export interface Language {
+  id: string;
+  extensions: readonly string[];
+  aliases: readonly string[];
+  scan(context: ScanContext): void;
+}
+export interface Registry {
+  forFilename(name: string): Language | undefined;
+  forFence(info: string): Language | undefined;
+}
+export type TokenResult =
+  | { status: "ok"; tokens: readonly Token[] }
+  | { status: "plain"; reason: "unknown-language" | "limit" | "invalid-tokens" };

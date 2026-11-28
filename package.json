@@ -12,6 +12,9 @@
     "ev": "dist/cli.mjs",
     "miru": "dist/cli.mjs"
   },
+  "workspaces": [
+    "packages/*"
+  ],
   "files": [
     "dist",
     "README.md",
@@ -21,7 +24,7 @@
   "scripts": {
     "dev": "vp build --watch",
     "build": "node scripts/build.mjs",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p packages/markdown && tsc -p packages/highlight && tsc -p packages/highlight-markdown && node scripts/check-package-boundaries.mjs",
     "lint": "vp lint",
     "format": "vp fmt",
     "format:check": "vp fmt --check",
@@ -31,6 +34,9 @@
     "prepack": "npm run build"
   },
   "devDependencies": {
+    "@koumatsumoto/miru-highlight": "0.0.0",
+    "@koumatsumoto/miru-highlight-markdown": "0.0.0",
+    "@koumatsumoto/miru-markdown": "0.0.0",
     "@mermaid-js/tiny": "12.3.0",
     "@shikijs/engine-javascript": "4.6.0",
     "@shikijs/langs": "4.6.0",

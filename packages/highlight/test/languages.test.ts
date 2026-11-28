@@ -1,0 +1,67 @@
+import { expect, it } from "vite-plus/test";
+import { createRegistry, tokenize, type Language } from "../src/index.ts";
+import { javascript, typescript, tsx, jsx, json, jsonc } from "../src/languages/index.ts";
+const registry = createRegistry([javascript, typescript, tsx, jsx, json, jsonc]);
+function colored(source: string, id: string) {
+  const result = tokenize(registry, registry.forFence(id), source, {
+    maxTokens: 200,
+    maxEmbeddedDepth: 1,
+  });
+  if (result.status !== "ok") throw new Error(result.reason);
+  return Object.fromEntries(result.tokens.map((t) => [source.slice(t.from, t.to), t.kind]));
+}
+it("uses the same rules for extensions and code fences", () => {
+  expect(registry.forFilename("src/API.d.MTS")).toBe(typescript);
+  expect(registry.forFence("TS linenums")).toBe(typescript);
+  expect(registry.forFilename("tsconfig.json")).toBe(json);
+  expect(registry.forFilename("main.py")).toBeUndefined();
+  expect(() => createRegistry([javascript, { ...tsx, aliases: ["js"] }])).toThrow("Duplicate");
+});
+it("distinguishes regexes, division, and nested templates", () => {
+  expect(
+    colored("if (x) /[/]/i.test(x); a / b; return \x60outer ${x+ \x60inner ${42}\x60}\x60", "js"),
+  ).toMatchObject({ "/[/]/i": "regexp", "/": "operator", "42": "number", "\x60outer ": "string" });
+});
+it("recognizes TSX generics, JSX tags, and nested expressions", () => {
+  expect(
+    colored("const render = <T,>(value: T) => <Tag count={42}><b>{value}</b></Tag>", "tsx"),
+  ).toMatchObject({
+    const: "keyword",
+    T: "type",
+    Tag: "tag",
+    count: "attribute",
+    "42": "number",
+    b: "tag",
+  });
+  expect(colored("a < b", "jsx")).toMatchObject({ "<": "operator" });
+});
+it("distinguishes JSON keys, values and JSONC comments", () => {
+  expect(colored('{"key":"value","arr":[true,/* comment */-3.1e+2]}', "jsonc")).toMatchObject({
+    '"key"': "property",
+    '"value"': "string",
+    true: "literal",
+    "/* comment */": "comment",
+    "-3.1e+2": "number",
+  });
+  expect(colored('{"key":/* comment */2}', "json")).not.toHaveProperty("/* comment */");
+});
+it("requires valid original ranges, including gaps in the budget", () => {
+  const sample: Language = {
+    id: "toy",
+    extensions: [".toy"],
+    aliases: ["toylang"],
+    scan({ emit }) {
+      emit(1, 2, "keyword");
+    },
+  };
+  const toy = createRegistry([sample]);
+  expect(toy.forFilename("demo.toy")).toBe(toy.forFence("toylang"));
+  expect(tokenize(toy, sample, "abc", { maxTokens: 2, maxEmbeddedDepth: 1 })).toEqual({
+    status: "plain",
+    reason: "limit",
+  });
+  expect(tokenize(toy, sample, "🐈", { maxTokens: 5, maxEmbeddedDepth: 1 })).toEqual({
+    status: "plain",
+    reason: "invalid-tokens",
+  });
+});

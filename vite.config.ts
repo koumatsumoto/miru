@@ -29,7 +29,11 @@ export default defineConfig({
     dts: false,
     sourcemap: false,
   },
-  test: { root: ".", include: ["tests/**/*.test.ts"], testTimeout: 15000 },
+  test: {
+    root: ".",
+    include: ["tests/**/*.test.ts", "packages/*/test/**/*.test.ts"],
+    testTimeout: 15000,
+  },
   lint: { ignorePatterns: ["dist/**", "node_modules/**"] },
   fmt: { ignorePatterns: ["dist/**", "node_modules/**", "package-lock.json"] },
 });

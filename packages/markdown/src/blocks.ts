@@ -1,0 +1,516 @@
+import {
+  type Block,
+  type Definition,
+  type Inline,
+  type ListItem,
+  type Mark,
+  type Node,
+  type ParseOptions,
+  type DocumentNode,
+  MarkdownLimitError,
+} from "./ast.ts";
+import { unescape } from "./characters.ts";
+import { cells, tableAlignment } from "./gfm.ts";
+import { parseInlines } from "./inlines.ts";
+import { indent, lineRange, linesOf, mapped, removeIndent, sliceLine, type Line } from "./lines.ts";
+import { definitionAt } from "./references.ts";
+
+const blank = (line: Line) => /^[ \t]*$/u.test(line.text);
+const thematic = /^(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/u;
+const quote = /^ {0,3}>/u;
+const heading = /^ {0,3}(#{1,6})(?:[ \t]+|$)/u;
+const fence = /^ {0,3}(\x60{3,}|~{3,})(.*)$/u;
+const list = /^ {0,3}([-+*]|\d{1,9}[.)])(?=[ \t]|$)/u;
+const setext = /^ {0,3}(=+|-+)[ \t]*$/u;
+const tagBlock =
+  /^<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?=[ \t]|\/?>|$)/iu;
+const standaloneTag =
+  /^(?:<\/[a-z][a-z0-9-]*[ \t]*>|<[a-z][a-z0-9-]*(?:[ \t]+[a-z_:][a-z0-9_.:-]*(?:[ \t]*=[ \t]*(?:[^ \t"'=<>\x60]+|"[^"]*"|'[^']*'))?)*[ \t]*\/?>)[ \t]*$/iu;
+
+function htmlBlock(text: string, gfm: boolean): { end?: RegExp; paragraph: boolean } | undefined {
+  if (
+    (gfm
+      ? /^<(?:pre|script|style)(?=[ \t>]|$)/iu
+      : /^<(?:pre|script|style|textarea)(?=[ \t>]|$)/iu
+    ).test(text)
+  )
+    return { end: /<\/(?:pre|script|style|textarea)>/iu, paragraph: true };
+  if (text.startsWith("<!--")) return { end: /-->/u, paragraph: true };
+  if (text.startsWith("<?")) return { end: /\?>/u, paragraph: true };
+  if (/^<![A-Z]/u.test(text)) return { end: />/u, paragraph: true };
+  if (text.startsWith("<![CDATA[")) return { end: /\]\]>/u, paragraph: true };
+  if (tagBlock.test(text)) return { paragraph: true };
+  if (standaloneTag.test(text)) return { paragraph: false };
+}
+function fenceAt(line: Line) {
+  const m = fence.exec(line.text);
+  return m && !(m[1][0] === "\x60" && m[2].includes("\x60")) ? m : undefined;
+}
+function infoForList(line: Line) {
+  const found = list.exec(line.text);
+  if (!found) return;
+  const marker = found[1];
+  const markStart = found[0].length - marker.length;
+  const rest = sliceLine(line, found[0].length);
+  const empty = blank(rest);
+  const offset = indent(rest);
+  const padding = empty || offset > 4 ? 1 : offset;
+  return {
+    content: removeIndent(rest, padding),
+    markStart,
+    markEnd: found[0].length,
+    marker: marker.at(-1)!,
+    ordered: marker.length > 1,
+    start: marker.length > 1 ? Number(marker.slice(0, -1)) : 1,
+    width: found[0].length + padding,
+    empty,
+  };
+}
+
+export function parseMarkdown(source: string, options: ParseOptions): DocumentNode {
+  const gfm = options.dialect === "gfm";
+  const definitions = new Map<string, Definition>();
+  const pending: Array<{ lines: Line[]; children: Inline[]; table?: boolean }> = [];
+  let count = 0;
+  function use(depth = 0) {
+    if (options.limits && (++count > options.limits.maxNodes || depth > options.limits.maxDepth))
+      throw new MarkdownLimitError("Markdown limit exceeded");
+  }
+  function mark(line: Line, role: Mark["role"], from: number, to: number): Mark {
+    return { role, range: { from: line.start + from, to: line.start + to } };
+  }
+  const interrupts = (line: Line, allowList = true) => {
+    if (indent(line) > 3) return false;
+    const text = line.text.trimStart();
+    if (
+      quote.test(line.text) ||
+      heading.test(line.text) ||
+      fenceAt(line) ||
+      thematic.test(text) ||
+      htmlBlock(text, gfm)?.paragraph
+    )
+      return true;
+    const item = allowList && infoForList(line);
+    return !!item && !item.empty && (!item.ordered || item.start === 1);
+  };
+  function leaf(line: Line) {
+    let inner = line;
+    for (let nested = 0; nested < 128; nested++) {
+      const quoted = quote.exec(inner.text);
+      const listed = infoForList(inner);
+      if (quoted) inner = removeIndent(sliceLine(inner, quoted[0].length), 1);
+      else if (listed && !thematic.test(inner.text.trimStart())) inner = listed.content;
+      else break;
+    }
+    return inner;
+  }
+  function blocks(lines: Line[], depth: number): Block[] {
+    use(depth);
+    const out: Block[] = [];
+    function add<T extends Block>(node: T) {
+      use(depth);
+      out.push(node);
+      return node;
+    }
+    function body(node: { children: Inline[] }, paragraph: Line[], table = false) {
+      pending.push({ lines: paragraph, children: node.children, table });
+    }
+    function makeCode(
+      raw: Line[],
+      bodyLines: Line[],
+      node: Omit<
+        Extract<Block, { kind: "codeBlock" }>,
+        keyof Node | "kind" | "value" | "sourceMap"
+      >,
+      marks: Mark[] = [],
+    ) {
+      return add({
+        kind: "codeBlock",
+        range: lineRange(raw),
+        marks,
+        ...node,
+        ...mapped(bodyLines, true),
+      });
+    }
+    function paragraphWithDefinitions(original: Line[]) {
+      let start = 0;
+      while (start < original.length && original[start].text.trimStart().startsWith("[")) {
+        const joined = original
+          .slice(start)
+          .map((l) => l.text)
+          .join("\n");
+        const hit = definitionAt(joined);
+        if (!hit) break;
+        const length = joined.slice(0, hit.end).replace(/\n$/u, "").split("\n").length;
+        const selected = original.slice(start, start + length);
+        const node: Definition = {
+          kind: "definition",
+          label: hit.label,
+          destination: hit.destination,
+          title: hit.title,
+          range: lineRange(selected),
+          marks: [{ role: "referenceLabel", range: lineRange(selected) }],
+        };
+        if (!definitions.has(hit.label)) definitions.set(hit.label, node);
+        add(node);
+        start += length;
+      }
+      return original.slice(start);
+    }
+    function mayContinue(last: Line | undefined) {
+      return (
+        !!last && !blank(last) && indent(last) < 4 && !interrupts(last) && !setext.test(last.text)
+      );
+    }
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i];
+      if (blank(line)) {
+        i++;
+        continue;
+      }
+      const start = i;
+      const spaces = indent(line);
+      const text = line.text.trimStart();
+      if (spaces >= 4) {
+        const code: Line[] = [];
+        let end = i;
+        while (end < lines.length && (blank(lines[end]) || indent(lines[end]) >= 4)) {
+          code.push(removeIndent(lines[end++], 4));
+        }
+        while (code.length && !code.at(-1)!.text.trim()) {
+          code.pop();
+          end--;
+        }
+        // A nonblank opening line always keeps at least one line in the block.
+        makeCode(lines.slice(i, end), code, { form: "indented", info: "" });
+        i = end;
+        continue;
+      }
+      const f = fenceAt(line);
+      if (f) {
+        const sequence = f[1];
+        const base = line.text.indexOf(sequence);
+        const info = f[2].trim();
+        const infoStart = base + sequence.length + f[2].length - f[2].trimStart().length;
+        const marks = [mark(line, "fenceMarker", base, base + sequence.length)];
+        if (info) marks.push(mark(line, "fenceInfo", infoStart, infoStart + info.length));
+        const code: Line[] = [];
+        i++;
+        while (i < lines.length) {
+          const l = lines[i++];
+          const ending = /^ {0,3}(\x60+|~+)[ \t]*$/u.exec(l.text);
+          if (ending && ending[1][0] === sequence[0] && ending[1].length >= sequence.length) {
+            const markerStart = l.text.indexOf(sequence[0]);
+            marks.push(mark(l, "fenceMarker", markerStart, markerStart + ending[1].length));
+            break;
+          }
+          code.push(removeIndent(l, spaces));
+        }
+        makeCode(
+          lines.slice(start, i),
+          code,
+          {
+            form: "fenced",
+            fence: { marker: sequence[0], length: sequence.length },
+            info: unescape(info),
+          },
+          marks,
+        );
+        continue;
+      }
+      const h = heading.exec(line.text);
+      if (h) {
+        const begin = line.text.indexOf("#");
+        const startText = h[0].length;
+        const withClosing = line.text.slice(startText);
+        const closing = /(?:^|[ \t]+)(#+)[ \t]*$/u.exec(withClosing);
+        const content = withClosing.slice(0, closing?.index).trimEnd();
+        const marks = [mark(line, "headingMarker", begin, begin + h[1].length)];
+        if (closing) {
+          const at = startText + closing.index + closing[0].indexOf("#");
+          marks.push(mark(line, "headingMarker", at, at + closing[1].length));
+        }
+        body(
+          add({
+            kind: "heading",
+            level: h[1].length,
+            form: "atx",
+            children: [],
+            range: lineRange([line]),
+            marks,
+          }),
+          [{ ...sliceLine(line, startText), text: content }],
+        );
+        i++;
+        continue;
+      }
+      const q = quote.exec(line.text);
+      if (q) {
+        const content: Line[] = [];
+        const marks: Mark[] = [];
+        let lazy = false;
+        for (; i < lines.length; i++) {
+          const physical = lines[i];
+          const prefix = quote.exec(physical.text);
+          if (prefix) {
+            marks.push(mark(physical, "quoteMarker", prefix[0].length - 1, prefix[0].length));
+            const child = removeIndent(sliceLine(physical, prefix[0].length), 1);
+            content.push(child);
+            lazy = mayContinue(leaf(child));
+          } else if (lazy && !blank(physical) && !interrupts(physical)) {
+            content.push({ ...physical, lazy: true });
+          } else break;
+        }
+        add({
+          kind: "blockQuote",
+          children: blocks(content, depth + 1),
+          marks,
+          range: lineRange(lines.slice(start, i)),
+        });
+        continue;
+      }
+      if (thematic.test(text)) {
+        add({ kind: "thematicBreak", marks: [], range: lineRange([line]) });
+        i++;
+        continue;
+      }
+      const first = infoForList(line);
+      if (first) {
+        const children: ListItem[] = [];
+        let tight = true;
+        for (; i < lines.length;) {
+          const current = infoForList(lines[i]);
+          if (
+            !current ||
+            current.marker !== first.marker ||
+            current.ordered !== first.ordered ||
+            thematic.test(lines[i].text.trimStart())
+          )
+            break;
+          const itemStart = i;
+          const itemLine = lines[i++];
+          const content = [current.content];
+          let lazy = mayContinue(leaf(current.content));
+          let endedWithBlank = false;
+          while (i < lines.length) {
+            const candidate = lines[i];
+            if (blank(candidate)) {
+              if (content.length === 1 && blank(content[0])) {
+                endedWithBlank = true;
+                while (i < lines.length && blank(lines[i])) i++;
+                break;
+              }
+              endedWithBlank = true;
+              lazy = false;
+              content.push(candidate);
+              i++;
+              continue;
+            }
+            if (indent(candidate) >= current.width) {
+              const child = removeIndent(candidate, current.width);
+              content.push(child);
+              i++;
+              lazy = mayContinue(leaf(child));
+              endedWithBlank = false;
+              continue;
+            }
+            if (lazy && !interrupts(candidate) && !infoForList(candidate)) {
+              content.push({ ...candidate, lazy: true });
+              i++;
+              continue;
+            }
+            break;
+          }
+          const itemNodes = blocks(content, depth + 1);
+          const marks = [mark(itemLine, "listMarker", current.markStart, current.markEnd)];
+          let task: ListItem["task"] = null;
+          const initial = itemNodes[0];
+          const taskMatch =
+            gfm &&
+            initial?.kind === "paragraph" &&
+            /^[ \t]*\[([ xX])\](?:[ \t]+|$)/u.exec(content[0].text);
+          if (taskMatch && initial?.kind === "paragraph") {
+            task = taskMatch[1] === " " ? "unchecked" : "checked";
+            const entry = pending.findLast((x) => x.children === initial.children)!;
+            entry.lines = [
+              sliceLine(entry.lines[0], taskMatch[0].trimStart().length),
+              ...entry.lines.slice(1),
+            ];
+            const a = content[0].text.indexOf("[");
+            marks.push(mark(content[0], "taskMarker", a, a + 3));
+          }
+          for (let j = 1; j < itemNodes.length; j++) {
+            const gap = content.find(
+              (l) =>
+                l.start >= itemNodes[j - 1].range.to &&
+                l.after <= itemNodes[j].range.from &&
+                blank(l),
+            );
+            if (gap || content.some((l) => blank(l) && l.after === itemNodes[j - 1].range.to))
+              tight = false;
+          }
+          const next = lines[i] && infoForList(lines[i]);
+          if (
+            endedWithBlank &&
+            next &&
+            next.marker === first.marker &&
+            next.ordered === first.ordered
+          )
+            tight = false;
+          use(depth + 1);
+          children.push({
+            kind: "listItem",
+            range: lineRange(lines.slice(itemStart, i)),
+            children: itemNodes,
+            task,
+            marks,
+          });
+        }
+        add({
+          kind: "list",
+          ordered: first.ordered,
+          start: first.start,
+          tight,
+          children,
+          range: lineRange(lines.slice(start, i)),
+          marks: [],
+        });
+        continue;
+      }
+      const raw = htmlBlock(text, gfm);
+      if (raw) {
+        do {
+          const candidate = lines[i++];
+          if (raw.end?.test(candidate.text)) break;
+        } while (i < lines.length && (raw.end || !blank(lines[i])));
+        const selected = lines.slice(start, i);
+        add({
+          kind: "rawHtml",
+          range: lineRange(selected),
+          marks: [],
+          ...mapped(selected, selected.at(-1)!.after > selected.at(-1)!.end),
+        });
+        continue;
+      }
+      const paragraph = [line];
+      i++;
+      let form: RegExpExecArray | null = null;
+      let align;
+      while (i < lines.length && !blank(lines[i])) {
+        const candidate = lines[i];
+        if (!candidate.lazy && (form = setext.exec(candidate.text))) break;
+        if (
+          gfm &&
+          paragraph.length === 1 &&
+          indent(candidate) < 4 &&
+          (align = tableAlignment(candidate)) &&
+          cells(line).length === align.length
+        )
+          break;
+        align = undefined;
+        if (interrupts(candidate)) break;
+        paragraph.push(candidate);
+        i++;
+      }
+      if (align) {
+        const delimiter = lines[i++];
+        const makeCells = (value: Line) => {
+          const lineCells = cells(value);
+          return Array.from({ length: align!.length }, (_, column) => {
+            const cell = lineCells[column];
+            use(depth + 1);
+            const node = {
+              range: cell ? lineRange([cell]) : { from: value.end, to: value.end },
+              children: [] as Inline[],
+              marks: [],
+            };
+            if (cell) body(node, [cell], true);
+            return node;
+          });
+        };
+        const rows = [];
+        while (
+          i < lines.length &&
+          !blank(lines[i]) &&
+          !interrupts(lines[i]) &&
+          !htmlBlock(lines[i].text.trimStart(), gfm)
+        )
+          rows.push(makeCells(lines[i++]));
+        const header = makeCells(line);
+        const marks = [mark(delimiter, "tableDelimiter", 0, delimiter.text.length)];
+        add({ kind: "table", align, header, rows, range: lineRange(lines.slice(start, i)), marks });
+        continue;
+      }
+      const remaining = paragraphWithDefinitions(paragraph);
+      if (form && remaining.length) {
+        const markerLine = lines[i++];
+        const at = markerLine.text.indexOf(form[1]);
+        body(
+          add({
+            kind: "heading",
+            form: "setext",
+            level: form[1][0] === "=" ? 1 : 2,
+            children: [],
+            range: lineRange([...remaining, markerLine]),
+            marks: [mark(markerLine, "headingMarker", at, at + form[1].length)],
+          }),
+          remaining,
+        );
+      } else if (remaining.length) {
+        body(
+          add({ kind: "paragraph", range: lineRange(remaining), marks: [], children: [] }),
+          remaining,
+        );
+      }
+    }
+    return out;
+  }
+  const children = blocks(linesOf(source), 0);
+  for (const job of pending) {
+    const trimmed = job.lines.map((line, index) => {
+      const start = line.text.length - line.text.trimStart().length;
+      const l = sliceLine(line, start);
+      return index === job.lines.length - 1 ? { ...l, text: l.text.trimEnd() } : l;
+    });
+    const input = mapped(trimmed);
+    // A table's escaped pipe is literal even inside a code span.
+    const parsed = parseInlines(
+      input.value,
+      input.sourceMap,
+      definitions,
+      gfm,
+      options.extendedAutolinks !== false,
+      use,
+    );
+    if (job.table) {
+      const walk = (nodes: Inline[]) => {
+        for (const node of nodes) {
+          if (node.kind === "codeSpan") node.value = node.value.replace(/\\\|/gu, "|");
+          if ("children" in node) walk(node.children);
+        }
+      };
+      walk(parsed);
+    }
+    for (const child of parsed) job.children.push(child);
+  }
+  const doc: DocumentNode = {
+    kind: "document",
+    range: { from: 0, to: source.length },
+    marks: [],
+    children,
+  };
+  if (options.limits) {
+    const stack: Array<{ node: Node; depth: number }> = [{ node: doc, depth: 0 }];
+    while (stack.length) {
+      const { node, depth } = stack.pop()!;
+      if (depth > options.limits.maxDepth) throw new MarkdownLimitError("Markdown depth exceeded");
+      if ("children" in node)
+        for (const n of node.children as Node[]) stack.push({ node: n, depth: depth + 1 });
+      if ("header" in node && "rows" in node)
+        for (const n of [...(node.header as Node[]), ...(node.rows as Node[][]).flat()])
+          stack.push({ node: n, depth: depth + 1 });
+    }
+  }
+  return doc;
+}
