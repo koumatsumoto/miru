@@ -1,12 +1,8 @@
+import { readFileSync } from "node:fs";
+import { parseSync } from "vite";
 import type { TokenResult } from "@koumatsumoto/miru-highlight";
 import { expect, it, vi } from "vite-plus/test";
 import { applyTokens } from "../src/web/reading/token-dom";
-
-const importWorkerClient = vi.hoisted(() => vi.fn());
-vi.mock("../src/web/reading/worker-client", () => {
-  importWorkerClient();
-  return { highlightBlocks: vi.fn() };
-});
 
 type TextPart = { textContent: string; className?: string };
 
@@ -39,7 +35,23 @@ function codeFixture(source: string) {
   };
 }
 
-it("renders supplied UTF-16 tokens without loading Worker orchestration or interpreting source markup", () => {
+it("does not import Worker orchestration or source eligibility in the DOM renderer", () => {
+  const file = new URL("../src/web/reading/token-dom.ts", import.meta.url);
+  const { program, errors } = parseSync(file.pathname, readFileSync(file, "utf8"));
+  expect(errors).toEqual([]);
+  const imports = program.body.flatMap((node) =>
+    node.type === "ImportDeclaration" ? [node.source.value] : [],
+  );
+  expect(
+    imports.filter(
+      (name) =>
+        typeof name === "string" &&
+        /(?:^|\/)(?:worker(?:-client)?|limits)(?:\.[jt]s)?$/u.test(name),
+    ),
+  ).toEqual([]);
+});
+
+it("renders supplied UTF-16 tokens as literal text without interpreting source markup", () => {
   const tag = "<em>🐈</em>";
   const source = "return 🐾\r\n" + tag + "&\r\n";
   const fixture = codeFixture(source);
@@ -52,7 +64,6 @@ it("renders supplied UTF-16 tokens without loading Worker orchestration or inter
     ],
   });
 
-  expect(importWorkerClient).not.toHaveBeenCalled();
   expect(fixture.children()).toEqual([
     { className: "token-keyword", textContent: "return" },
     { textContent: " 🐾\r\n" },
