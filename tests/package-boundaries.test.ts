@@ -81,6 +81,17 @@ it.each([
     'new Worker(new URL("../server/server.ts", import.meta.url));',
     "crosses layer boundary",
   ],
+  [
+    "src/web/view.ts",
+    'new SharedWorker(new URL("../server/server.ts", import.meta.url));',
+    "crosses layer boundary",
+  ],
+  [
+    "src/web/view.ts",
+    'const modules = import.meta.glob("../server/*.ts");',
+    "declares implicit module entries",
+  ],
+  ["src/cli.extra.ts", "export const extra = 0;", "has no application layer"],
   ["src/web/layer.js", 'const mod = require("path");', "imports a Node builtin outside CLI/Server"],
   [
     "src/web/view.ts",

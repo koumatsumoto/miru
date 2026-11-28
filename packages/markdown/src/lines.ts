@@ -1,4 +1,4 @@
-import type { Range, SourceSegment } from "./ast.ts";
+import type { CodeBlock, Range, SourceSegment } from "./ast.ts";
 
 export const trimIndent = (text: string) => text.replace(/^[ \t]+/u, "");
 export const trimLineEnd = (text: string) => text.replace(/[ \t]+$/u, "");
@@ -146,4 +146,19 @@ export function subsections(
 
 export function originalRanges(map: readonly SourceSegment[], from: number, to: number): Range[] {
   return subsections(map, from, to).flatMap(({ from, to }) => (from === to ? [] : [{ from, to }]));
+}
+
+/** Recover code from its source map without virtual EOF text or lost line endings. */
+export function originalCodeText(block: CodeBlock, source: string) {
+  return block.sourceMap
+    .map(({ from, to, valueFrom, valueTo }) => {
+      if (from === to) return "";
+      const value = block.value.slice(valueFrom, valueTo);
+      return /^ *$/u.test(value) && valueTo - valueFrom !== to - from
+        ? value
+        : value === " " && source[from] === "\t"
+          ? value
+          : source.slice(from, to);
+    })
+    .join("");
 }

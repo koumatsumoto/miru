@@ -77,6 +77,8 @@ const diagramTimeBudgetMs = 5_000;
 
 async function diagrams(nodes: HTMLPreElement[], theme: Theme, active: () => boolean) {
   const deadline = performance.now() + diagramTimeBudgetMs;
+  const { bg, canvas, fg, muted, accent, selected } = palette[theme];
+  const colors = { bg, canvas, fg, muted, accent, selected };
   for (const [index, pre] of nodes.entries()) {
     if (!active()) return;
     const doc = pre.ownerDocument;
@@ -87,7 +89,7 @@ async function diagrams(nodes: HTMLPreElement[], theme: Theme, active: () => boo
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
       if (!active()) return;
       if (performance.now() >= deadline) throw new Error("図を描画できる時間を超えました。");
-      const { kind, png } = renderDiagramPng(pre.textContent ?? "", palette[theme]);
+      const { kind, png } = renderDiagramPng(pre.textContent ?? "", colors);
       const figure = doc.createElement("figure");
       figure.className = "mermaid-figure";
       const image = doc.createElement("img");

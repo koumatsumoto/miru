@@ -1,11 +1,12 @@
 import {
   MarkdownLimitError,
+  originalCodeText,
   type Block,
   type Inline,
   type DocumentNode,
 } from "@koumatsumoto/miru-markdown";
 import type { Fence, HighlightBlock } from "../reading/worker";
-import { displayCode, fenceInfo } from "../reading/code-text";
+import { isDiagramFence } from "../reading/fence-policy";
 import { RawHtml } from "./raw-html";
 import type { ImageJob } from "./images";
 
@@ -188,10 +189,10 @@ export function markdownDom(doc: Document, ast: DocumentNode, source: string, fe
         case "codeBlock": {
           const pre = element(next, "pre");
           const code = element(pre, "code");
-          const value = displayCode(node, source);
+          const value = originalCodeText(node, source);
           text(code, value);
           const languageId = selected.get(node.range.from);
-          if (node.form === "fenced" && fenceInfo(node.info) === "mermaid") diagrams.push(pre);
+          if (node.form === "fenced" && isDiagramFence(node.info)) diagrams.push(pre);
           else if (languageId)
             highlights.push({ node: code, block: { source: value, hint: { languageId } } });
           break;

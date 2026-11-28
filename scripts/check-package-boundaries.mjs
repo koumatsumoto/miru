@@ -27,7 +27,7 @@ function within(parent, file) {
 function appLayer(file) {
   const [area, layer] = relative(file).split("/");
   if (area !== "src" || !layer) return;
-  return layer === "cli" || (layer.startsWith("cli.") && codeFile.test(layer))
+  return layer === "cli" || layer === "cli.ts"
     ? "cli"
     : Object.hasOwn(appDependencies, layer)
       ? layer
@@ -84,7 +84,7 @@ function checkWorkspace(name, ancestors = []) {
 }
 for (const name of workspaces.keys()) checkWorkspace(name);
 
-function* moduleReferences(program) {
+function* moduleReferences(program, fail) {
   const nodes = [program];
   while (nodes.length) {
     const node = nodes.pop();
@@ -99,10 +99,17 @@ function* moduleReferences(program) {
       yield node.source;
     if (node.type === "TSExternalModuleReference") yield node.expression;
     if (node.type === "CallExpression" && node.callee?.name === "require") yield node.arguments[0];
-    // Vite treats a local Worker URL as a separate module entry.
+    if (
+      node.type === "MemberExpression" &&
+      node.object?.type === "MetaProperty" &&
+      node.object.meta?.name === "import" &&
+      (node.computed ? node.property?.value === "glob" : node.property?.name === "glob")
+    )
+      fail("declares implicit module entries: import.meta.glob");
+    // Vite treats a local worker URL as a separate module entry.
     if (
       node.type === "NewExpression" &&
-      node.callee?.name === "Worker" &&
+      ["Worker", "SharedWorker"].includes(node.callee?.name) &&
       node.arguments[0]?.type === "NewExpression" &&
       node.arguments[0].callee?.name === "URL"
     )
@@ -122,11 +129,11 @@ function verify(file, workspace) {
   if (!workspace && !layer) fail("has no application layer");
   const { program, errors } = parseSync(file, readFileSync(file, "utf8"));
   if (errors.length) fail("could not parse imports");
-  for (const target of moduleReferences(program)) {
+  for (const target of moduleReferences(program, fail)) {
     const specifier = target?.value;
     if (typeof specifier !== "string") fail("requires a literal module specifier");
     if (specifier.startsWith("./") || specifier.startsWith("../")) {
-      const filename = path.resolve(path.dirname(file), specifier);
+      const filename = path.resolve(path.dirname(file), specifier.split(/[?#]/u, 1)[0]);
       const resolved = existsSync(filename) ? realpathSync(filename) : filename;
       if (
         workspace
@@ -157,6 +164,8 @@ for (const [base, workspace] of [
   [path.join(root, "src"), undefined],
   ...Array.from(workspaces.values(), (definition) => [definition.source, definition]),
 ])
-  for (const entry of readdirSync(base, { recursive: true, withFileTypes: true }))
-    if (entry.isFile() && codeFile.test(entry.name))
-      verify(path.join(entry.parentPath, entry.name), workspace);
+  for (const entry of readdirSync(base, { recursive: true, withFileTypes: true })) {
+    const file = path.join(entry.parentPath, entry.name);
+    if (entry.isSymbolicLink()) throw new Error(relative(file) + ": linked source is not supported");
+    if (entry.isFile() && codeFile.test(entry.name)) verify(file, workspace);
+  }
