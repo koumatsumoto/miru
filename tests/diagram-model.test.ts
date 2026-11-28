@@ -198,3 +198,18 @@ it("checks input, physical rows, named entities and expanded connections at thei
     parseDiagram("flowchart LR; " + group("start", 11) + " --> " + group("end", 14)),
   ).toThrow("150件");
 });
+
+it("does not swallow a later statement as an unfinished node label", () => {
+  for (const text of [
+    "A[確認中; B[承認] --> C[公開]",
+    "A(確認中; B(承認) --> C[公開]",
+    "A{確認中; B{承認} --> C[公開]",
+  ]) {
+    expect(() => parseDiagram("flowchart LR\n" + text)).toThrow("対応していない");
+  }
+  expect(parseDiagram('flowchart LR; A["注記 [本文]; OK"] --> B[見直し (済); 手動]')).toMatchObject(
+    {
+      nodes: [{ label: "注記 [本文]; OK" }, { label: "見直し (済); 手動" }],
+    },
+  );
+});

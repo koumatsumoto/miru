@@ -92,8 +92,9 @@ function row(text: string, number: number) {
     while (at < text.length && !delimiter()) at++;
     return text.slice(start, at).trim();
   }
-  function label(close: string) {
-    const content = peek() === '"' ? quoted() : plainUntil(() => text[at] === close);
+  function label(close: string, opener?: string) {
+    const content =
+      peek() === '"' ? quoted() : plainUntil(() => text[at] === close || text[at] === opener);
     if (!take(close)) invalid();
     return content;
   }
@@ -161,7 +162,7 @@ function flowStatement(input: Row, nodes: Map<string, Node>, edges: Edge[]) {
         if (["[", "(", "{", "/", "\\"].includes(input.peek() ?? "")) input.invalid();
         const shape = opener === "[" ? "box" : opener === "(" ? "round" : "decision";
         const close = opener === "[" ? "]" : opener === "(" ? ")" : "}";
-        remember(nodes, { id, shape, label: input.label(close) }, true);
+        remember(nodes, { id, shape, label: input.label(close, opener) }, true);
       } else remember(nodes, { id, shape: "box", label: id }, false);
       ids.add(id);
     } while (input.take("&"));
