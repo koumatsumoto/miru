@@ -150,13 +150,24 @@ async function markdown(
     return previewFallback(source);
   }
 }
-export async function renderCode(source: string, filename: string) {
+async function renderCode(source: string, filename: string) {
   const pre = plainCode(source);
-  if (filename && isHighlightable(source)) {
+  if (isHighlightable(source)) {
     const [result] = await highlightBlocks([{ source, hint: { filename } }]);
     applyTokens(pre, source, result);
   }
   return pre;
+}
+
+export function renderSource(content: Content, filename: string) {
+  if (content.mime === "image/svg+xml") {
+    // SVG is still delivered as image bytes; only the selected file's source is displayed.
+    const bytes = Uint8Array.from(atob(content.data), (char) => char.charCodeAt(0));
+    return renderCode(new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes), filename);
+  }
+  if (content.binary || content.data)
+    return plainCode("この画像・バイナリのソースは表示できません。");
+  return renderCode(content.text, filename);
 }
 
 export async function renderPreview(
@@ -172,11 +183,7 @@ export async function renderPreview(
     return notice;
   }
   if (content.mime === "text/markdown") return markdown(content.text, theme, resource);
-  if (content.mime === "image/svg+xml")
-    return plainCode(
-      "SVGは安全のためソースだけを表示します。\n\n" +
-        new TextDecoder().decode(Uint8Array.from(atob(content.data), (c) => c.charCodeAt(0))),
-    );
+  if (content.mime === "image/svg+xml") return renderSource(content, filename);
   if (content.mime.startsWith("image/")) {
     const wrapper = document.createElement("div");
     wrapper.className = "image-preview";
@@ -186,5 +193,5 @@ export async function renderPreview(
     wrapper.append(image);
     return wrapper;
   }
-  return renderCode(content.text, content.mime === "text/html" ? "" : filename);
+  return renderCode(content.text, filename);
 }
