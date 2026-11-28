@@ -157,14 +157,24 @@ do not navigate there expecting MIRU.
   and individual resource read limit is **2 MiB**.
 - Source files and Markdown code fences use offline syntax highlighting for
   TypeScript (`.ts .mts .cts`), JavaScript (`.js .mjs .cjs`), TSX, JSX,
-  Markdown, JSON, JSONC, Python 3 (`.py .pyi .pyw`), and YAML (`.yaml .yml`).
+  Markdown, JSON (including `.webmanifest`), JSONC, Python 3 (`.py .pyi .pyw`), and YAML (`.yaml .yml`).
   Fence labels include `python`/`py` and `yaml`/`yml`. Python includes interpolated
   strings and common declaration and pattern forms.
   YAML uses 1.2 scalar colors and recognizes comments, properties, and block/flow
   collections without resolving custom tags or aliases. Highlighting is lexical,
   not validation or execution. Incomplete strings and ambiguous YAML continuations
   can be colored conservatively; YAML folding never changes the displayed source.
-  Other languages and inputs above the highlight budgets display as plain text.
+  Git ignore and attributes, DotEnv (`.env`, `.env.*`, `.dev.vars.example`), and TOML
+  recognize file names as well as fence labels (`gitignore`, `gitattributes`,
+  `env`, `toml`). `uv.lock` is TOML but usually exceeds the highlighting budget.
+  Shell (`.sh .bash`, fences `sh`/`bash`/`shell`) and SQL (`.sql`, fence `sql`)
+  cover common Bash and SQLite syntax without expansion or execution.
+  HTML (`.html .htm`), XML (`.xml .xbrl .xsd .svg`), CSS, CSV, and TSV use
+  their corresponding fence labels (`html`, `xml`, `css`, `csv`, `tsv`).
+  Markup and CSS highlight source syntax, not DOM or layout. CSS Nesting is
+  not fully classified. HTML and SVG remain source-only. CSV marks only commas
+  between fields, and TSV marks every literal tab, even between quotes.
+  Unknown and over-budget text remains plain within the normal file read limit.
 - The isolated Markdown preview supports GFM, disabled links, and up to 40
   relative raster images from the visible top. Raw Markdown HTML supports
   `details[open]`, `summary`, `br`, `kbd`, and

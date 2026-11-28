@@ -1,0 +1,135 @@
+import type { Language, ScanContext } from "../types.ts";
+
+const space = /[\t\n\f\r ]/u;
+const nameStart = /(?:[_a-z\u0080-\u{10ffff}]|-(?=[-_a-z\u0080-\u{10ffff}\\])|\\[^\r\n\f])/iuy;
+const name =
+  /(?:[-_a-z0-9\u0080-\u{10ffff}]|\\(?:[0-9a-f]{1,6}(?:\r\n|[\t\n\f\r ])?|[^\r\n\f]))+/iuy;
+const number = /[+-]?(?:[0-9]*\.[0-9]+|[0-9]+)(?:[eE][+-]?[0-9]+)?/y;
+const hexColor = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/iu;
+const declarationAtRules = new Set(["font-face", "page", "counter-style", "property"]);
+
+function matchEnd(pattern: RegExp, source: string, from: number) {
+  pattern.lastIndex = from;
+  return pattern.test(source) ? pattern.lastIndex : from;
+}
+
+function identifierEnd(source: string, from: number) {
+  return matchEnd(nameStart, source, from) > from ? matchEnd(name, source, from) : from;
+}
+
+function stringEnd(source: string, from: number) {
+  const quote = source[from];
+  let i = from + 1;
+  while (i < source.length) {
+    const c = source[i++];
+    if (c === quote) return i;
+    if (c === "\r" || c === "\n" || c === "\f") return i - 1;
+    if (c === "\\" && i < source.length) i += source.startsWith("\r\n", i) ? 2 : 1;
+  }
+  return i;
+}
+
+function commentEnd(source: string, from: number) {
+  const end = source.indexOf("*/", from + 2);
+  return end < 0 ? source.length : end + 2;
+}
+
+function colonAfterTrivia(source: string, from: number) {
+  let at = from;
+  while (at < source.length) {
+    if (space.test(source[at])) at++;
+    else if (source.startsWith("/*", at)) at = commentEnd(source, at);
+    else return source[at] === ":" ? at : -1;
+  }
+  return -1;
+}
+
+function scan({ source, emit }: ScanContext) {
+  const blocks: ("declarations" | "rules")[] = [];
+  let brackets = 0;
+  let head = true;
+  let value = false;
+  let atRule = "";
+  let propertyColon = -1;
+  for (let i = Number(source.charCodeAt(0) === 0xfeff); i < source.length;) {
+    const c = source[i];
+    if (space.test(c)) {
+      i++;
+      continue;
+    }
+    if (source.startsWith("/*", i)) {
+      const end = commentEnd(source, i);
+      emit(i, end, "comment");
+      i = end;
+      continue;
+    }
+    if (i === propertyColon) {
+      emit(i, i + 1, "punctuation");
+      i++;
+      value = true;
+      continue;
+    }
+    const wordEnd =
+      c === "@" ? identifierEnd(source, i + 1) : c === "#" ? matchEnd(name, source, i + 1) : i;
+    if (c === '"' || c === "'") {
+      const end = stringEnd(source, i);
+      emit(i, end, "string");
+      i = end;
+    } else if (wordEnd > i + 1) {
+      if (c === "@") {
+        if (head && !brackets) atRule = source.slice(i + 1, wordEnd).toLowerCase();
+        emit(i, wordEnd, "keyword");
+      } else if (!value && !atRule) emit(i, wordEnd, "attribute");
+      else if (value && hexColor.test(source.slice(i, wordEnd))) emit(i, wordEnd, "literal");
+      i = wordEnd;
+    } else {
+      const numeric = matchEnd(number, source, i);
+      if (numeric > i) {
+        const end = source[numeric] === "%" ? numeric + 1 : identifierEnd(source, numeric);
+        emit(i, end, "number");
+        i = end;
+      } else {
+        const start = c === "." && !value ? i + 1 : i;
+        const end = identifierEnd(source, start);
+        if (end > start) {
+          if (head && !brackets && blocks.at(-1) === "declarations" && c !== ".") {
+            propertyColon = colonAfterTrivia(source, end);
+            if (propertyColon >= 0) {
+              emit(i, end, "property");
+              i = end;
+              head = false;
+              continue;
+            }
+          }
+          if (c === "." && !value) emit(i, end, "attribute");
+          else if (source[end] === "(") emit(i, end, "function");
+          else if (!value && !atRule) emit(i, end, "tag");
+          i = end;
+        } else {
+          if (c === "(" || c === "[") brackets++;
+          else if ((c === ")" || c === "]") && brackets > 0) brackets--;
+          else if (!brackets && c === "{") {
+            blocks.push(atRule && !declarationAtRules.has(atRule) ? "rules" : "declarations");
+          } else if (!brackets && c === "}") blocks.pop();
+          if (/[{}:;,()[\]=>+~]/u.test(c)) emit(i, i + 1, "punctuation");
+          if (!brackets && (c === "{" || c === "}" || c === ";")) {
+            head = true;
+            value = false;
+            atRule = "";
+            i++;
+            continue;
+          }
+          i++;
+        }
+      }
+    }
+    head = false;
+  }
+}
+
+export const css: Language = {
+  id: "css",
+  extensions: [".css"],
+  aliases: [],
+  scan,
+};

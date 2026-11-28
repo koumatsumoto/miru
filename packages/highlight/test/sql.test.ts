@@ -1,0 +1,115 @@
+import { expect, it } from "vite-plus/test";
+import { createRegistry, tokenize, validTokens } from "@koumatsumoto/miru-highlight";
+import { sql } from "../src/languages/sql.ts";
+
+const registry = createRegistry([sql]);
+const scan = (source: string, maxTokens = 3_000) =>
+  tokenize(registry, sql, source, { maxTokens, maxEmbeddedDepth: 1 });
+
+function ranges(source: string) {
+  const result = scan(source);
+  if (result.status !== "ok") throw new Error(result.reason);
+  expect(validTokens(source, result.tokens)).toBe(true);
+  return result.tokens.map(({ from, to, kind }) => [kind, source.slice(from, to)]);
+}
+
+it("uses the same SQL language for compound file names and fences", () => {
+  expect(registry.forFilename("migration/001.create.SQL")).toBe(sql);
+  expect(registry.forFence("SQL linenums")).toBe(sql);
+});
+
+it("marks whole SQLite-oriented words, numeric literals and binds without coloring adjacent identifiers", () => {
+  const source =
+    "SeLeCt select_1, table$select, ſelect, 選択🐈, -12.5e+2, .25, 0x2A, 1_000, 1SELECT, " +
+    "?10, ?, :binding, @naïve, $name, $1, value::text, NuLl, FalSE FROM t WHERE id<>?1;";
+  const marks = ranges(source);
+  expect(marks.filter(([kind]) => kind === "keyword")).toEqual([
+    ["keyword", "SeLeCt"],
+    ["keyword", "FROM"],
+    ["keyword", "WHERE"],
+  ]);
+  expect(marks.filter(([kind]) => kind === "number")).toEqual([
+    ["number", "12.5e+2"],
+    ["number", ".25"],
+    ["number", "0x2A"],
+    ["number", "1_000"],
+  ]);
+  expect(marks.filter(([kind]) => kind === "property")).toEqual([
+    ["property", "?10"],
+    ["property", "?"],
+    ["property", ":binding"],
+    ["property", "@naïve"],
+    ["property", "$name"],
+    ["property", "$1"],
+    ["property", "?1"],
+  ]);
+  expect(marks.filter(([kind]) => kind === "literal")).toEqual([
+    ["literal", "NuLl"],
+    ["literal", "FalSE"],
+  ]);
+  expect(marks).toContainEqual(["operator", "::"]);
+  expect(marks).toContainEqual(["operator", "<>"]);
+});
+
+it("handles the SQLite quoting rules without reading keywords, attributes or comments inside", () => {
+  const source =
+    "SELECT 'FROM'' --🐈' AS \"wh\"\"ere\", [group/*], `or``der`, X'40' FROM \"テーブル\";";
+  const marks = ranges(source);
+  expect(marks.filter(([kind]) => kind === "string" || kind === "property")).toEqual([
+    ["string", "'FROM'' --🐈'"],
+    ["property", '"wh""ere"'],
+    ["property", "[group/*]"],
+    ["property", "`or``der`"],
+    ["string", "X'40'"],
+    ["property", '"テーブル"'],
+  ]);
+  expect(marks.filter(([kind]) => kind === "keyword")).toEqual([
+    ["keyword", "SELECT"],
+    ["keyword", "AS"],
+    ["keyword", "FROM"],
+  ]);
+  expect(marks.some(([kind]) => kind === "comment")).toBe(false);
+});
+
+it("recovers at CRLF and at the first block-comment close, not from unclosed multiline quotes", () => {
+  const source =
+    "\ufeff-- fake /* 🐈\r\nSELECT /* not nested /* first */ 5;\r\nSeLeCt 'unfinished\nFROM";
+  const marks = ranges(source);
+  expect(marks.filter(([kind]) => kind === "comment")).toEqual([
+    ["comment", "-- fake /* 🐈"],
+    ["comment", "/* not nested /* first */"],
+  ]);
+  expect(marks.filter(([kind]) => kind === "keyword")).toEqual([
+    ["keyword", "SELECT"],
+    ["keyword", "SeLeCt"],
+  ]);
+  expect(marks).toContainEqual(["number", "5"]);
+  expect(marks).toContainEqual(["string", "'unfinished\nFROM"]);
+  expect(ranges("/* missing close\nSELECT '🐈'")).toEqual([
+    ["comment", "/* missing close\nSELECT '🐈'"],
+  ]);
+  expect(ranges('[missing\nSELECT "\u0301🐈"')).toEqual([
+    ["property", '[missing\nSELECT "\u0301🐈"'],
+  ]);
+});
+
+it("ends SQLite line comments at LF, not a lone carriage return", () => {
+  const marks = ranges("SELECT 1 -- note\r, 2;\r\nSELECT 3;");
+  expect(marks.filter(([kind]) => kind === "comment")).toEqual([["comment", "-- note\r, 2;"]]);
+  expect(marks.filter(([kind]) => kind === "number")).toEqual([
+    ["number", "1"],
+    ["number", "3"],
+  ]);
+  expect(ranges("-- unfinished\rSELECT 9;")).toEqual([["comment", "-- unfinished\rSELECT 9;"]]);
+});
+
+it("obeys shared display bounds and returns monotone offsets for ordinary large input", () => {
+  const row = "SELECT '🐈', :jp FROM t -- 読み取り\r\n";
+  const source = row.repeat(Math.floor(31_900 / row.length));
+  expect(source.length).toBeGreaterThan(31_000);
+  expect(scan(source, 7)).toEqual({ status: "plain", reason: "limit" });
+  const result = scan(source, 20_000);
+  if (result.status !== "ok") throw new Error(result.reason);
+  expect(validTokens(source, result.tokens)).toBe(true);
+  expect(result.tokens[0]).toEqual({ from: 0, to: 6, kind: "keyword" });
+});

@@ -4,7 +4,7 @@ import { availableModes, displayMode, externalKind } from "./file-modes";
 import { renderDiff } from "./diff";
 import { element } from "./dom";
 import { createLoadingSkeleton, skeletonDelay } from "./loading-skeleton";
-import { disposePreview, renderCode, renderPreview } from "./preview/document";
+import { disposePreview, renderPreview, renderSource } from "./preview/document";
 import type { Mode, TabView } from "./tab-view";
 import { currentTheme } from "./theme";
 
@@ -73,12 +73,7 @@ export function createFilePane(api: ViewerClient) {
         const file = await api("read", { id: entry.id }, context);
         if (current !== generation) return;
         if (mode === "code" || file.mime === "text/html") {
-          const source =
-            file.binary || file.data ? "この画像・バイナリのソースは表示できません。" : file.text;
-          view = await renderCode(
-            source,
-            file.binary || file.data || file.mime === "text/html" ? "" : entry.name,
-          );
+          view = await renderSource(file, entry.name);
         } else
           view = await renderPreview(file, currentTheme(), entry.name, (reference) =>
             api("resource", { id: entry.id, reference }, context),

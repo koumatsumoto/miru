@@ -1,0 +1,149 @@
+import { expect, it } from "vite-plus/test";
+import { createRegistry, tokenize, validTokens } from "@koumatsumoto/miru-highlight";
+import { shell } from "../src/languages/shell.ts";
+
+const registry = createRegistry([shell]);
+const scan = (source: string, maxTokens = 2_000) =>
+  tokenize(registry, shell, source, { maxTokens, maxEmbeddedDepth: 1 });
+
+function ranges(source: string) {
+  const result = scan(source);
+  if (result.status !== "ok") throw new Error(result.reason);
+  expect(validTokens(source, result.tokens)).toBe(true);
+  return result.tokens.map(({ from, to, kind }) => [kind, source.slice(from, to)]);
+}
+
+it("uses the same language for Bash files and Shell fences", () => {
+  expect(registry.forFilename("scripts/INPUT.SH")).toBe(shell);
+  expect(registry.forFilename("profile.bash")).toBe(shell);
+  for (const language of ["bash", "sh", "shell"]) expect(registry.forFence(language)).toBe(shell);
+});
+
+it("marks shebang and word-start comments without turning hashes inside shell words into comments", () => {
+  const source = [
+    "\ufeff#!/usr/bin/env bash",
+    "name=#not-a-comment",
+    "printf '%s # $literal' plain#hash \\# \\ ",
+    '  "${name#prefix} 👩‍💻 $_name:$1:$? \\$stillString" # memo 🐈',
+    "echo ab\\",
+    "#with-ab # second comment",
+    "echo |# comment after operator",
+  ].join("\r\n");
+  const marks = ranges(source);
+  expect(marks.filter(([kind]) => kind === "comment")).toEqual([
+    ["comment", "#!/usr/bin/env bash"],
+    ["comment", "# memo 🐈"],
+    ["comment", "# second comment"],
+    ["comment", "# comment after operator"],
+  ]);
+  expect(marks.filter(([kind]) => kind === "property")).toEqual([
+    ["property", "name"],
+    ["property", "${name#prefix}"],
+    ["property", "$_name"],
+    ["property", "$1"],
+    ["property", "$?"],
+  ]);
+  expect(marks).toContainEqual(["string", "'%s # $literal'"]);
+});
+
+it("keeps nested and escaped quotes inside substitution text without expanding it", () => {
+  const source = [
+    'printf "%s" "$(printf \'%s\' "${label:-\'}\'}" # ) belongs to the comment',
+    "printf '%s' other\\",
+    '#word)" "$after"',
+    "value=$'not \\' closed yet'",
+    "echo if # not a keyword",
+    'if check; then \n printf %s "trailing\\"',
+  ].join("\n");
+  const marks = ranges(source);
+  expect(marks.filter(([kind]) => kind === "property")).toEqual([
+    ["property", "$after"],
+    ["property", "value"],
+  ]);
+  expect(marks.filter(([kind]) => kind === "keyword")).toEqual([
+    ["keyword", "if"],
+    ["keyword", "then"],
+  ]);
+  expect(marks.filter(([kind]) => kind === "comment")).toEqual([["comment", "# not a keyword"]]);
+  expect(marks).toContainEqual(["string", "$'not \\' closed yet'"]);
+  expect(marks).toContainEqual(["string", '"trailing\\"']);
+});
+
+it("queues quoted heredocs, uses tabs only for <<-, and resumes outside their opaque bodies", () => {
+  const source = [
+    "cat <<'PY' <<-END 2>&1 | tee output # command comment",
+    "# whole body 🐈",
+    '\\${not_a_token} "still body"',
+    "PY",
+    " END",
+    "\t# indented body",
+    "\tEND",
+    'echo "$outside" # outside',
+    'printf %s <<< "$word"',
+    "(( value << 1 ))",
+    "echo after # still outside",
+  ].join("\r\n");
+  const marks = ranges(source);
+  expect(marks.filter(([kind]) => kind === "marker")).toEqual([
+    ["marker", "'PY'"],
+    ["marker", "END"],
+    ["marker", "PY"],
+    ["marker", "\tEND"],
+  ]);
+  expect(marks).toContainEqual(["string", '# whole body 🐈\r\n\\${not_a_token} "still body"\r\n']);
+  expect(marks).toContainEqual(["string", " END\r\n\t# indented body\r\n"]);
+  expect(marks.filter(([kind]) => kind === "property")).toEqual([
+    ["property", "$outside"],
+    ["property", "$word"],
+  ]);
+  expect(marks.filter(([kind]) => kind === "comment")).toEqual([
+    ["comment", "# command comment"],
+    ["comment", "# outside"],
+    ["comment", "# still outside"],
+  ]);
+  for (const operator of ["<<", "<<-", ">&", "|", "<<<", "((", "))"])
+    expect(marks).toContainEqual(["operator", operator]);
+});
+
+it("compares unquoted heredoc terminators after lexical joins and ignores joined-lookalikes", () => {
+  const source = [
+    "cat << \\",
+    "  EOF \\",
+    "  # before body",
+    "not-a-terminator\\",
+    "EOF",
+    "body continues",
+    "E\\",
+    "OF",
+    "echo $outside",
+    "cat <<\\TAIL",
+    "quoted delimiter leaves this backslash\\",
+    "TAIL",
+    "echo $later",
+  ].join("\n");
+  const marks = ranges(source);
+  expect(marks.filter(([kind]) => kind === "marker")).toEqual([
+    ["marker", "EOF"],
+    ["marker", "E\\\nOF"],
+    ["marker", "\\TAIL"],
+    ["marker", "TAIL"],
+  ]);
+  expect(marks).toContainEqual(["string", "not-a-terminator\\\nEOF\nbody continues\n"]);
+  expect(marks.filter(([kind]) => kind === "property")).toEqual([
+    ["property", "$outside"],
+    ["property", "$later"],
+  ]);
+});
+
+it("keeps unterminated heredocs opaque, respects the shared limit, and preserves UTF-16 ranges", () => {
+  const body = "🐈\t$var # literal\n".repeat(1_800);
+  const source = "cat <<END\n" + body;
+  expect(ranges(source)).toEqual([
+    ["operator", "<<"],
+    ["marker", "END"],
+    ["string", body],
+  ]);
+  expect(scan(source, 3)).toEqual({ status: "plain", reason: "limit" });
+  expect(scan("cat " + "<<'D' ".repeat(36) + "\n" + body).status).toBe("ok");
+  expect(scan('printf "%s" "$(' + "(".repeat(128) + "🐈").status).toBe("ok");
+});

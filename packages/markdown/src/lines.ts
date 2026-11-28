@@ -148,17 +148,34 @@ export function originalRanges(map: readonly SourceSegment[], from: number, to: 
   return subsections(map, from, to).flatMap(({ from, to }) => (from === to ? [] : [{ from, to }]));
 }
 
-/** Recover code from its source map without virtual EOF text or lost line endings. */
-export function originalCodeText(block: CodeBlock, source: string) {
+function joinOriginalCode(block: CodeBlock, source: string, projected?: SourceSegment[]) {
+  let offset = 0;
   return block.sourceMap
     .map(({ from, to, valueFrom, valueTo }) => {
       if (from === to) return "";
       const value = block.value.slice(valueFrom, valueTo);
-      return /^ *$/u.test(value) && valueTo - valueFrom !== to - from
-        ? value
-        : value === " " && source[from] === "\t"
+      const text =
+        (/^ *$/u.test(value) && valueTo - valueFrom !== to - from) ||
+        (value === " " && source[from] === "\t")
           ? value
           : source.slice(from, to);
+      if (projected) {
+        projected.push({ from, to, valueFrom: offset, valueTo: offset + text.length });
+        offset += text.length;
+      }
+      return text;
     })
     .join("");
+}
+
+/** Recover code from its source map without virtual EOF text or lost line endings. */
+export function originalCodeText(block: CodeBlock, source: string) {
+  return joinOriginalCode(block, source);
+}
+
+/** Recover code and map ranges in that original (not normalized) value. */
+export function originalCodeWithMap(block: CodeBlock, source: string) {
+  const sourceMap: SourceSegment[] = [];
+  const value = joinOriginalCode(block, source, sourceMap);
+  return { value, sourceMap };
 }

@@ -20,6 +20,8 @@ from browser_fixtures import (
     build_workspace, FLOW_DIAGRAM, FLOW_ALTERNATE, SEQUENCE_DIAGRAM,
     UNSUPPORTED_DIAGRAM, MALFORMED_DIAGRAM, LIMIT_DIAGRAM, DIFF_WORKTREE,
     PYTHON_SOURCE, YAML_SOURCE, INCOMPLETE_PYTHON_SOURCE, LANGUAGE_FENCES,
+    CSV_SOURCE, TSV_SOURCE, WIDE_TSV_SOURCE, HTML_SOURCE, SVG_FENCE_SOURCE,
+    EXTENDED_FENCES, EXTENDED_SOURCES,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,6 +39,98 @@ def check_yaml_tokens(code):
     expect(code.locator(".token-number").filter(has_text=re.compile("^3$"))).to_have_text("3")
     expect(code.locator(".token-string").filter(has_text="東京")).to_have_text('"東京 🐈"')
     expect(code.locator(".token-comment").filter(has_text="設定")).to_have_text("# 設定")
+
+
+def check_extended_highlighting(page, choose, fixture):
+    code = page.locator("#content pre.syntax-highlighted")
+    for filename, source in EXTENDED_SOURCES.items():
+        choose(filename)
+        expect(code).to_be_visible()
+        assert code.text_content() == source, filename
+        expect(code.locator("img, iframe, h2, script, style")).to_have_count(0)
+        if filename == ".env.sample":
+            assert page.evaluate("""() => !JSON.stringify([
+                {...localStorage}, {...sessionStorage}, location.href
+            ]).includes('KEEP_IN_MEMORY')""")
+        if filename == "source.htm":
+            expect(page.locator("[data-mode=preview]")).to_be_disabled()
+            expect(page.locator("#external")).to_be_visible()
+        if filename == "table.csv":
+            assert code.locator(".token-delimiter").all_text_contents() == [",,", ",", ","]
+        if filename == "table.tsv":
+            tabs = code.locator(".token-delimiter")
+            assert tabs.all_text_contents() == ["\t", "\t", "\t"]
+            expect(tabs.first).to_have_css("border-bottom-style", "solid")
+            assert tabs.first.evaluate("tab => tab.getBoundingClientRect().width > 0")
+
+    choose("source.svg")
+    for mode in ("preview", "code"):
+        page.locator(f"[data-mode={mode}]").click()
+        expect(code.locator(".token-tag").first).to_be_visible()
+        assert code.text_content() == fixture.svg_source
+        expect(page.locator("#content img, #content iframe, #content svg, #content script")).to_have_count(0)
+        expect(page.locator("#external")).to_be_hidden()
+
+    choose("extended-fences.md")
+    frame = page.frame_locator("iframe.document-preview")
+    blocks = frame.locator("pre.syntax-highlighted")
+    expect(blocks).to_have_count(4)
+    assert blocks.all_text_contents() == [CSV_SOURCE, TSV_SOURCE, HTML_SOURCE, SVG_FENCE_SOURCE]
+    assert blocks.first.locator(".token-delimiter").all_text_contents() == [",,", ",", ","]
+    assert blocks.nth(1).locator(".token-delimiter").all_text_contents() == ["\t", "\t", "\t"]
+    expect(blocks.nth(1).locator(".token-delimiter").first).to_have_css("border-bottom-style", "solid")
+    for index in (2, 3):
+        expect(blocks.nth(index).locator(".token-tag").first).to_be_visible()
+    expect(frame.locator("img, svg, h2, script")).to_have_count(0)
+    expect(frame.locator("body")).to_contain_text("SVG の原文（読み込めません）")
+
+    page.locator("[data-mode=code]").click()
+    expect(code).to_be_visible()
+    assert code.text_content() == EXTENDED_FENCES
+    assert code.locator(".token-delimiter").all_text_contents() == [",,", ",", ",", "\t", "\t", "\t"]
+    expect(code.locator(".token-tag").first).to_be_visible()
+    expect(code.locator("h2, img, svg, script")).to_have_count(0)
+
+    choose("wide-table.tsv")
+    plain = page.locator("#content pre.code")
+    expect(plain).to_be_visible()
+    assert plain.text_content() == WIDE_TSV_SOURCE
+    expect(plain.locator("span")).to_have_count(0)
+
+
+def check_pending_highlight(page, choose):
+    # Keep a real highlight request pending until the normal file switch cancels it.
+    page.evaluate("""() => {
+        const {postMessage, terminate} = Worker.prototype;
+        const held = window.heldHighlight = {worker: null};
+        Worker.prototype.postMessage = function(message, ...args) {
+            if (message.op === 'highlight' && message.blocks[0]?.hint.filename === 'table.tsv' && !held.worker) {
+                held.worker = this;
+                document.documentElement.dataset.heldHighlight = 'pending';
+                return;
+            }
+            return postMessage.call(this, message, ...args);
+        };
+        Worker.prototype.terminate = function() {
+            if (this === held.worker) document.documentElement.dataset.heldHighlight = 'terminated';
+            return terminate.call(this);
+        };
+        held.restore = () => {
+            delete document.documentElement.dataset.heldHighlight;
+            Object.assign(Worker.prototype, {postMessage, terminate});
+        };
+    }""")
+    try:
+        choose("table.tsv")
+        expect(page.locator("html")).to_have_attribute("data-held-highlight", "pending")
+        expect(page.locator("#content")).to_have_attribute("aria-busy", "true")
+        choose("table.csv")
+        new_code = page.locator("#content pre.syntax-highlighted")
+        expect(new_code.locator(".token-delimiter").first).to_be_visible()
+        assert new_code.text_content() == CSV_SOURCE
+        expect(page.locator("html")).to_have_attribute("data-held-highlight", "terminated")
+    finally:
+        page.evaluate("window.heldHighlight.restore(); delete window.heldHighlight")
 
 
 def check_mermaid_previews(page, choose, settings_action, url, requested_paths):
@@ -646,12 +740,14 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             expect(page.locator("#tree .tree-entry:not([aria-expanded]) + .tree-children")).to_have_count(0)
             def choose(name):
                 page.locator("#tree .tree-entry").filter(has=page.locator("span", has_text=re.compile(f"^{re.escape(name)}$"))).click()
+            assert not any("/assets/reading-worker-" in path for path in requested_paths)
             choose("page.html")
             expect(page.locator("#content pre.code")).to_contain_text("<h1>Isolated HTML</h1>")
+            expect(page.locator("#content pre.syntax-highlighted .token-tag").first).to_be_visible()
             expect(page.locator("#content iframe, #content img, #content script")).to_have_count(0)
             expect(page.locator("#external")).to_be_visible()
             expect(page.locator("[data-mode=preview]")).to_be_disabled()
-            assert not any("/assets/reading-worker-" in path for path in requested_paths)
+            assert any("/assets/reading-worker-" in path for path in requested_paths)
             html_reads = []
             html_opens = []
             def keep_html_loading(route):
@@ -807,6 +903,8 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             assert raw_fences.text_content() == LANGUAGE_FENCES
             check_python_tokens(raw_fences)
             check_yaml_tokens(raw_fences)
+            check_extended_highlighting(page, choose, fixture)
+            check_pending_highlight(page, choose)
             choose("sample.unknown")
             plain = page.locator("#content pre.code")
             expect(plain).to_be_visible()

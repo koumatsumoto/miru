@@ -53,3 +53,7 @@
 .token-strike {
   text-decoration: line-through;
 }
+.token-delimiter {
+  color: var(--syntax-tag);
+  border-bottom: 1px solid currentColor;
+}

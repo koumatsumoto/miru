@@ -47,6 +47,34 @@ LANGUAGE_FENCES = (
     + YAML_SOURCE
     + "\r\n~~~\r\n"
 )
+ENV_SOURCE = 'MIRU_DEMO_VALUE="合成値 🐈 # = KEEP_IN_MEMORY"\r\n'
+CSV_SOURCE = '名,,数\r\n"青,赤",🐈\r\n"複数\r\n行",\r\n'
+TSV_SOURCE = "\t名\t🐈\t\r\n"
+WIDE_TSV_SOURCE = "x" * 1001 + "\t末尾\r\n"
+HTML_SOURCE = '<h2 title="3 > 2">HTML の原文 🐈</h2>\r\n'
+SVG_FENCE_SOURCE = '<svg xmlns="http://www.w3.org/2000/svg"><title>原文 🐈</title></svg>\r\n'
+EXTENDED_SOURCES = {
+    ".gitignore": "*.skip\nignored-cache/*\nignored-deep/**\n",
+    ".gitattributes": "*.note text eol=lf\r\n",
+    ".env.sample": ENV_SOURCE,
+    "uv.lock": 'version = 1\r\n[[package]]\r\nname = "demo"\r\n',
+    "site.webmanifest": '{"name":"巡回 🐈","display":"standalone"}\r\n',
+    "daily.sh": '#!/usr/bin/env bash\r\nprintf "%s\\n" "$HOME"\r\n',
+    "query.sql": 'SeLeCt "名前" FROM samples WHERE id = 1;\r\n',
+    "theme.css": ":root { --tone: #cc7833; }\r\n",
+    "filing.xbrl": '<xbrl:unit id="JPY">円 🐈</xbrl:unit>\r\n',
+    "source.htm": HTML_SOURCE,
+    "table.csv": CSV_SOURCE,
+    "table.tsv": TSV_SOURCE,
+}
+EXTENDED_FENCES = (
+    "# 追加のソース形式\r\n\r\n"
+    "~~~csv\r\n" + CSV_SOURCE + "~~~\r\n\r\n"
+    "> ~~~TSV options\r\n> " + TSV_SOURCE + "> ~~~\r\n\r\n"
+    "~~~html\r\n" + HTML_SOURCE + "~~~\r\n\r\n"
+    "~~~xml\r\n" + SVG_FENCE_SOURCE + "~~~\r\n"
+    "\r\n![SVG の原文](source.svg)\r\n"
+)
 
 
 def _diagram_block(source: str) -> str:
@@ -58,6 +86,7 @@ class BrowserFixture:
     folder: Path
     long_name: str
     source_files: dict[str, str]
+    svg_source: str
     index_before: bytes
 
 
@@ -85,7 +114,6 @@ def build_workspace(home: Path, external: str, git_env: dict[str, str]) -> Brows
     (home / "loose").mkdir()
     (folder / "nested" / "child.txt").write_text("child file")
     (folder / "nested" / "deep" / "deep-preview.txt").write_text("deep preview")
-    (folder / ".gitignore").write_text("*.skip\nignored-cache/*\nignored-deep/**\n")
     (folder / "ignored.skip").write_text("untracked and ignored")
     (folder / "tracked.skip").write_text("tracked despite rule")
     (folder / "ignored-cache").mkdir()
@@ -121,6 +149,18 @@ def build_workspace(home: Path, external: str, git_env: dict[str, str]) -> Brows
     }
     for filename, source in source_fixtures.items():
         (folder / filename).write_bytes((source + "\r\n").encode())
+    for filename, source in EXTENDED_SOURCES.items():
+        (folder / filename).write_bytes(source.encode())
+    svg_source = (
+        '\ufeff<?xml version="1.0"?>\r\n'
+        '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20">\r\n'
+        '  <title>SVG の原文 🐈</title>\r\n'
+        f'  <image href="{external}/svg-image" width="1" height="1"/>\r\n'
+        '</svg>\r\n'
+    )
+    (folder / "source.svg").write_bytes(svg_source.encode())
+    (folder / "extended-fences.md").write_bytes(EXTENDED_FENCES.encode())
+    (folder / "wide-table.tsv").write_bytes(WIDE_TSV_SOURCE.encode())
     (folder / "sample.unknown").write_bytes((PYTHON_SOURCE + "\r\n").encode())
     (folder / "language-fences.md").write_bytes(LANGUAGE_FENCES.encode())
     (folder / "oversized.json").write_text('"' + ("a" * 1024) + '"')
@@ -205,4 +245,4 @@ def build_workspace(home: Path, external: str, git_env: dict[str, str]) -> Brows
     (folder / "diagram-diff.md").write_text(_diagram_block(DIFF_WORKTREE), encoding="utf-8")
     (folder / "nested" / "deep" / "modified-leaf.txt").write_text("new untracked child")
     index_before = (folder / ".git" / "index").read_bytes()
-    return BrowserFixture(folder, long_name, source_fixtures, index_before)
+    return BrowserFixture(folder, long_name, source_fixtures, svg_source, index_before)

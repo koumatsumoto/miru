@@ -1,6 +1,7 @@
 import {
   parseMarkdown,
   originalRanges,
+  originalCodeWithMap,
   MarkdownLimitError,
   type Block,
   type Inline,
@@ -75,8 +76,9 @@ function scan(context: ScanContext) {
         }
       } else if (node.kind === "codeBlock") {
         for (const part of node.sourceMap) add(part, "code", 400);
-        for (const token of embedded(node.info, node.value)) {
-          for (const part of originalRanges(node.sourceMap, token.from, token.to))
+        const code = originalCodeWithMap(node, source);
+        for (const token of embedded(node.info, code.value)) {
+          for (const part of originalRanges(code.sourceMap, token.from, token.to))
             add(part, token.kind, 800);
         }
       } else if (node.kind === "rawHtml") add(node.range, "tag", 5);
