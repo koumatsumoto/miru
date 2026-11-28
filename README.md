@@ -9,8 +9,7 @@ Run `miru` instead of opening an editor just to inspect a folder.
 - **Zero runtime npm dependencies.** Markdown, syntax highlighting, line
   diffs, and basic diagrams use MIRU's own code and standard Node/browser APIs.
   Fewer third-party code paths reduce supply-chain exposure and avoid loading
-  unnecessary bundles. This is a security and performance design choice,
-  not a guarantee that the program has no vulnerabilities.
+  unnecessary bundles.
 - **You choose when to go online.** The explicit `miru update` command fetches
   GitHub and installs locked build dependencies. An external app that you
   choose to open is outside MIRU's network policy. Node and Git are still
@@ -293,15 +292,18 @@ sequenceDiagram
   or lines, and simple edge labels. Chains and branches can reuse identifiers.
 - Sequence: explicit `participant` or `actor` (optional `as` display name),
   implicit participants, and solid `->>` or dashed `-->>` messages. Use plain
-  text labels and a message per line. Display names can contain Japanese text.
+  text labels and normally one message per line. Semicolons can separate
+  statements; quote a label or message to keep a literal semicolon. Display
+  names can contain Japanese text. IDs use ASCII letters, digits, underscores,
+  dots, or hyphens; start with a letter, digit, or underscore.
 - Other Mermaid diagram types, subgraphs, custom styles, loops/notes, links,
   HTML behavior, frontmatter, and initialization directives are not supported.
   Use the source or a local raster image for such diagrams.
 - Limits: 8 diagrams per document, 12,000 characters, 200 lines and 150 edges
   or messages per diagram. The PNG is capped at 4 million pixels, 4,096
-  pixels per side, and the image output size limit. The preview yields between
-  diagrams; the time budget is checked between them, not a way to interrupt
-  a synchronous Canvas operation.
+  pixels per side, and a 2 MiB PNG data URL. There are at most 200 nodes or
+  participants. The preview yields between diagrams and checks a five-second
+  budget between them, not during a synchronous Canvas operation.
 
 ## Layout and distribution
 

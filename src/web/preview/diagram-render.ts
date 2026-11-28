@@ -124,7 +124,7 @@ function layoutFlow(diagram: Flow, measure: Measure): Layout {
   ranks.forEach((rank, index) => groups[rank].push(index));
   const gap = Math.max(
     70,
-    ...captions.map((label) => (horizontal ? label.width : label.height) + 30),
+    ...captions.map((label) => 2 * (horizontal ? label.width : label.height) + 32),
   );
   const gutter = 34;
   const groupSizes = groups.map((group) =>
@@ -186,13 +186,18 @@ function layoutFlow(diagram: Flow, measure: Measure): Layout {
     } else {
       const middle = (out + into) / 2;
       route = [xy(aMain, aCross), xy(middle, aCross), xy(middle, bCross), xy(bMain, bCross)];
+      // Keep labels off the shared bend so two branches stay visibly connected.
       caption = horizontal
-        ? point(middle, (aCross + bCross) / 2 - label.height / 2 - 5)
-        : point((aCross + bCross) / 2, middle);
+        ? point(bMain - sign * (label.width / 2 + 8), bCross - label.height / 2 - 5)
+        : point(
+            aCross === bCross ? bCross + label.width / 2 + 8 : (aCross + bCross) / 2,
+            middle - label.height / 2 - 5,
+          );
     }
     return { points: route, arrow: style === "arrow", caption: { ...caption, label } };
   });
-  const size = xy(length, firstBox + span + padding + captionsAcross / 2);
+  const trailing = horizontal || !captionsAcross ? captionsAcross / 2 : captionsAcross + 8;
+  const size = xy(length, firstBox + span + padding + trailing);
   return { width: size.x, height: size.y, boxes, paths };
 }
 

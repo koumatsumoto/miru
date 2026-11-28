@@ -111,9 +111,12 @@ def check_mermaid_previews(page, choose, settings_action, url, requested_paths):
         assert len(held_images) == 1
         choose("test.txt")
         expect(page.locator("#content")).to_contain_text("unstaged")
-        with page.expect_response(lambda response: response.url == url + "/api"
-                                  and (response.request.post_data_json or {}).get("op") == "resource"):
+        with page.expect_request_finished(
+            lambda request: request.url == url + "/api"
+            and (request.post_data_json or {}).get("op") == "resource",
+        ):
             held_images.pop().continue_()
+        page.evaluate("async () => { await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); }")
         expect(page.locator("#file-name")).to_have_text("test.txt")
         expect(page.locator("#content")).to_contain_text("unstaged")
         expect(page.locator("#content iframe")).to_have_count(0)
@@ -150,10 +153,11 @@ def check_pending_diff(page, choose):
     expect(page.locator("#content")).to_contain_text("unstaged")
     page.evaluate("""() => {
       const {postMessage, terminate} = Worker.prototype;
-      const held = window.heldDiffProbe = {worker: null, terminated: false};
+      const held = window.heldDiffProbe = {worker: null, terminated: false, pendingAtSwitch: false};
       Worker.prototype.postMessage = function(message, ...args) {
         if (message?.op === 'diff' && !held.worker) {
           held.worker = this;
+          document.documentElement.dataset.heldDiff = 'pending';
           return;
         }
         return postMessage.call(this, message, ...args);
@@ -162,14 +166,23 @@ def check_pending_diff(page, choose):
         if (this === held.worker) held.terminated = true;
         return terminate.call(this);
       };
-      held.restore = () => Object.assign(Worker.prototype, {postMessage, terminate});
+      const checkSwitch = event => {
+        if (event.target.closest('.tree-entry')?.querySelector('.tree-label')?.textContent === 'sample.tsx')
+          held.pendingAtSwitch = !!held.worker && !held.terminated;
+      };
+      document.addEventListener('click', checkSwitch, true);
+      held.restore = () => {
+        document.removeEventListener('click', checkSwitch, true);
+        delete document.documentElement.dataset.heldDiff;
+        Object.assign(Worker.prototype, {postMessage, terminate});
+      };
     }""")
     try:
         page.locator("[data-mode=diff]").click()
-        page.wait_for_function("Boolean(window.heldDiffProbe.worker)")
+        expect(page.locator("html")).to_have_attribute("data-held-diff", "pending")
         choose("sample.tsx")
         expect(page.locator("#content pre.syntax-highlighted")).to_contain_text("const identity")
-        assert page.evaluate("window.heldDiffProbe.terminated")
+        assert page.evaluate("window.heldDiffProbe.pendingAtSwitch && window.heldDiffProbe.terminated")
         expect(page.locator("#content .diff-grid")).to_have_count(0)
     finally:
         page.evaluate("window.heldDiffProbe.restore(); delete window.heldDiffProbe")

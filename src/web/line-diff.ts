@@ -5,6 +5,7 @@ export interface DiffPart {
 }
 
 type Kind = "equal" | "added" | "removed";
+export const maxDiffLines = 30_000;
 const maxEdits = 10_000;
 const maxTime = 1_000;
 const maxTraceCells = 2_000_000; // At most 8 MB for recorded frontier coordinates.
@@ -15,7 +16,14 @@ function lines(text: string) {
   return text.match(/[^\n]*\n|[^\n]+$/gu) ?? [];
 }
 
+export function countDiffLines(text: string) {
+  let count = text.length && !text.endsWith("\n") ? 1 : 0;
+  for (let index = text.indexOf("\n"); index !== -1; index = text.indexOf("\n", index + 1)) count++;
+  return count;
+}
+
 export function diffLines(before: string, after: string): DiffPart[] | undefined {
+  if (countDiffLines(before) + countDiffLines(after) > maxDiffLines) return;
   if (before === after) return before ? [{ value: before }] : [];
   const deadline = performance.now() + maxTime;
   const expired = () => performance.now() >= deadline;
@@ -104,6 +112,27 @@ export function diffLines(before: string, after: string): DiffPart[] | undefined
 
   // Deleting or adding the entire middle needs no frontier.
   if (!oldLength || !newLength) return finish([]);
+  // Without a common line, there is no alignment to find. Use one edit block
+  // instead of filling a trace for a large rewrite.
+  function hasCommonLine() {
+    const [short, long] = oldLength <= newLength ? [left, right] : [right, left];
+    const shortEnd = prefix + Math.min(oldLength, newLength);
+    const longEnd = prefix + Math.max(oldLength, newLength);
+    const candidates = new Set<string>();
+    for (let i = prefix; i < shortEnd; i++) {
+      if (!spend()) return;
+      candidates.add(short[i]);
+    }
+    for (let i = prefix; i < longEnd; i++) {
+      if (!spend()) return;
+      if (candidates.has(long[i])) return true;
+    }
+    return false;
+  }
+  const common = hasCommonLine();
+  if (common === undefined || expired()) return;
+  if (!common) return oldLength + newLength <= maxEdits ? finish([]) : undefined;
+
   const trace = [Int32Array.of(0)];
   let cells = 1;
   for (let edits = 1; edits <= maxEdits; edits++) {

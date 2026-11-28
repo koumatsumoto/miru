@@ -29,7 +29,13 @@ it.each(["LR", "RL", "TB", "BT"] as const)("orders and branches a %s diagram", (
   expect(b[primary]).toBe(c[primary]);
   expect(b[cross]).toBeLessThan(c[cross]);
   expect(layout.paths.map((path) => path.arrow)).toEqual([true, false]);
-  expect(layout.paths[0].caption?.label.lines).toEqual(["はい"]);
+  const first = layout.paths[0];
+  expect(first.caption?.label.lines).toEqual(["はい"]);
+  const caption = first.caption!;
+  const pathY = horizontal ? first.points.at(-1)!.y : first.points[1].y;
+  expect(caption.y + caption.label.height / 2).toBeLessThan(pathY);
+  if (horizontal)
+    expect((caption.x - first.points[2].x) * sign - caption.label.width / 2).toBeGreaterThan(4);
 });
 
 it("routes feedback, self and skipped layers outside boxes without losing an edge", () => {

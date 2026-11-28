@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { renderDiff } from "../src/web/diff";
-import { diffLines } from "../src/web/line-diff";
+import { countDiffLines, diffLines, maxDiffLines } from "../src/web/line-diff";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -50,6 +50,33 @@ it("keeps deterministic alignment across duplicate lines and distant edits", () 
   ]);
 });
 
+it("counts real rows, accepts 30,000 across both inputs, and rejects 30,001", () => {
+  expect(["", "\n", "\r\n\n", "\r\nlast", "last", "cr\ronly"].map(countDiffLines)).toEqual([
+    0, 1, 2, 2, 1, 1,
+  ]);
+  const context = "same\r\n".repeat(14_999);
+  const before = context + "old\r\n";
+  const after = context + "new\r\n";
+  expect(countDiffLines(before) + countDiffLines(after)).toBe(maxDiffLines);
+  expect(diffLines(before, after)).toEqual([
+    { value: context },
+    { value: "old\r\n", removed: true },
+    { value: "new\r\n", added: true },
+  ]);
+  expect(diffLines(before, after + "\r\n")).toBeUndefined();
+  expect(diffLines(before + "\r\n", after)).toBeUndefined();
+});
+
+it("handles a large rewrite without a trace when no line can match", () => {
+  const before = "left\n".repeat(5_000);
+  const after = "right\n".repeat(5_000);
+  expect(diffLines(before, after)).toEqual([
+    { value: before, removed: true },
+    { value: after, added: true },
+  ]);
+  expect(diffLines(before + "extra\n", after)).toBeUndefined();
+});
+
 it("stops at edit, memory and elapsed-time limits without returning partial runs", () => {
   const atLimit = "new\n".repeat(10_000);
   expect(diffLines("", atLimit)).toEqual([{ value: atLimit, added: true }]);
@@ -59,7 +86,8 @@ it("stops at edit, memory and elapsed-time limits without returning partial runs
 
   // Even without an elapsed-time limit, the backtrace cannot grow unbounded.
   const clock = vi.spyOn(performance, "now").mockReturnValue(0);
-  expect(diffLines("left\n".repeat(1_100), "right\n".repeat(1_100))).toBeUndefined();
+  const middle = (line: string) => line.repeat(550) + "shared\n" + line.repeat(550);
+  expect(diffLines(middle("left\n"), middle("right\n"))).toBeUndefined();
   clock.mockReturnValueOnce(0).mockReturnValue(1_000);
   expect(diffLines("left\n", "right\n")).toBeUndefined();
 });
@@ -152,6 +180,7 @@ it("preserves pane numbering, blank lines, gap alignment, and refusal messages a
   }
   expect(left.children[2].children[0].textContent).toBe("4001");
   expect(right.children[3].children[0].textContent).toBe("4001");
-  expect((await render("a\n".repeat(15_000), "a\n".repeat(15_000))).textContent).toContain("3万行");
+  expect((await render("a\n".repeat(15_000), "a\n".repeat(15_000))).className).toBe("diff-grid");
+  expect((await render("a\n".repeat(15_000), "a\n".repeat(15_001))).textContent).toContain("3万行");
   expect((await render("", "a\n".repeat(10_001))).textContent).toContain("複雑すぎる");
 });

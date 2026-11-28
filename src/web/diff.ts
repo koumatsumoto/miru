@@ -1,3 +1,4 @@
+import { countDiffLines, maxDiffLines } from "./line-diff";
 import { compareLines } from "./reading/worker-client";
 
 export async function renderDiff(
@@ -34,7 +35,7 @@ export async function renderDiff(
     line.append(gutter, code);
     pane.append(line);
   }
-  if (before.split("\n").length + after.split("\n").length > 30000) {
+  if (countDiffLines(before) + countDiffLines(after) > maxDiffLines) {
     const message = document.createElement("p");
     message.className = "message";
     message.textContent =
