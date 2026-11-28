@@ -89,7 +89,20 @@ export const python: Language = {
     // to one logical header and does not try to validate its Python expression.
     function suite(start: number, blockOnly: boolean) {
       let i = spaces(start);
-      if (!at(i) || ":=#".includes(at(i)) || (i === start && !open.includes(at(i)))) return false;
+      const c = at(i);
+      if (!c || ":=#".includes(c)) return false;
+      // A soft keyword needs a token boundary, not whitespace: case-1 and
+      // match"x" are headers, while match.attr and case.name are not.
+      if (
+        i === start &&
+        !open.includes(c) &&
+        !quote(c) &&
+        c !== "-" &&
+        !(c === "." && /[0-9]/u.test(at(i + 1))) &&
+        !(c === "\\" && newline(at(i + 1))) &&
+        !(blockOnly && ("+~*".includes(c) || source.startsWith("...", i)))
+      )
+        return false;
       let nested = 0;
       while (i < source.length) {
         const c = at(i);

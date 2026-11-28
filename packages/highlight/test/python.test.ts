@@ -296,3 +296,20 @@ it("bounds pathological nesting and lets the shared token budget return plain te
     }),
   ).toEqual({ status: "plain", reason: "limit" });
 });
+
+it("recognizes compact match subjects and case literal patterns, not member annotations", () => {
+  for (const [subject, pattern] of [
+    ['"光🐈"', '"光🐈"'],
+    ["-1", "-1"],
+    [".75", ".75"],
+    ["...", " _"],
+    ["~1", " _"],
+    ["+1", " 1"],
+    ["*[3],", "[3]"],
+    ["\\\r\n    5", "\\\r\n      5"],
+  ]) {
+    const text = `match${subject}:\r\n    case${pattern}: pass`;
+    expect(texts(text, "keyword").filter((s) => s !== "_")).toEqual(["match", "case", "pass"]);
+  }
+  expect(texts("match.kind: int\ncase.caption: str", "keyword")).toEqual([]);
+});

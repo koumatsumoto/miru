@@ -19,7 +19,7 @@ const control = words("if while for with catch switch");
 const blockLead = words("catch do else finally try");
 const lineTerminator = /[\r\n\u2028\u2029]/u;
 const operator =
-  />>>=|===|!==|\*\*=|>>>|>>=|<<=|\?\?=|&&=|\|\|=|=>|\.\.\.|\?\.|==|!=|<=|>=|\+\+|--|\*\*|&&|\|\||\?\?|<<|>>|[-+*/%&|^]=|[=+*/%!~<>?:&|^-]/y;
+  />>>=|===|!==|\*\*=|>>>|>>=|<<=|\?\?=|&&=|\|\|=|=>|\.\.\.|\?\.(?![0-9])|==|!=|<=|>=|\+\+|--|\*\*|&&|\|\||\?\?|<<|>>|[-+*/%&|^]=|[=+*/%!~<>?:&|^-]/y;
 
 export function ecmascript(id: string, extensions: string[], aliases: string[]): Language {
   return {
@@ -254,7 +254,7 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
         expectsValue = statement = braces.pop() ?? false;
         previous = char;
         continue;
-      } else if (char === "]" || char === ".") expectsValue = false;
+      } else if (char === "]") expectsValue = false;
       else expectsValue = true;
       operators.lastIndex = at;
       const op = operators.exec(source);
@@ -273,6 +273,7 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
       } else {
         if (/[()[\]{},;.]/u.test(char)) emit(at, i, "punctuation");
         afterDot = char === ".";
+        if (afterDot) expectsValue = false;
         typeHint = false;
       }
       if (char === ";") {

@@ -431,3 +431,35 @@ it("keeps regex boundaries across escapes, character classes and physical lines"
     ).toEqual(["/a/i", "/[/]/", "/later/"]);
   }
 });
+
+it("starts an expression after spread, but keeps a member dot and division distinct", () => {
+  for (const id of ["js", "ts", "jsx", "tsx"]) {
+    const spans = colored(
+      "const hits = [.../雲/u.exec(text)]; const ratio = size / step / rows;",
+      id,
+    );
+    expect(spans).toMatchObject({
+      "...": "operator",
+      "/雲/u": "regexp",
+      exec: "property",
+      "/": "operator",
+    });
+  }
+  for (const id of ["jsx", "tsx"]) {
+    expect(colored("read(...<Shelf/>.items);", id)).toMatchObject({
+      Shelf: "tag",
+      items: "property",
+    });
+  }
+});
+
+it("does not take a conditional's leading decimal point as an optional chain", () => {
+  for (const id of ["js", "ts", "jsx", "tsx"]) {
+    expect(colored("const rate = ok?.35:0; const width = item?.width;", id)).toMatchObject({
+      "?": "operator",
+      ".35": "number",
+      "?.": "operator",
+      width: "property",
+    });
+  }
+});
