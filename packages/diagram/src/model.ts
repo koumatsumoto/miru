@@ -191,7 +191,7 @@ function flowStatement(input: Row, nodes: Map<string, Node>, edges: Edge[]) {
 
   let left = group(true);
   for (;;) {
-    let label = "";
+    let label: string | undefined;
     let style: Edge["style"];
     if (input.take("-->")) style = "arrow";
     else if (input.takeLine()) style = "line";
@@ -202,12 +202,13 @@ function flowStatement(input: Row, nodes: Map<string, Node>, edges: Edge[]) {
       else return input.invalid();
     } else return;
     if (input.take("|")) {
-      if (label) input.invalid();
+      if (label !== undefined) input.invalid();
       label = input.label("|");
     }
     const right = group();
     edgeBudget(edges.length + left.size * right.size);
-    for (const from of left) for (const to of right) edges.push({ from, to, label, style });
+    for (const from of left)
+      for (const to of right) edges.push({ from, to, label: label ?? "", style });
     left = right;
   }
 }

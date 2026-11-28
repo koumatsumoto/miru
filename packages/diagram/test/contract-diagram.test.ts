@@ -133,9 +133,18 @@ it("G04 distinguishes arrows and open lines while keeping either form of edge la
     ["C", "D", "keep", "arrow"],
     ["D", "onCall", "wait", "line"],
   ]);
-  for (const body of ["A---oB", "A---xB", "A -.-> B", "A ----> B", "A -- one -->|two| B"]) {
+  for (const body of [
+    "A---oB",
+    "A---xB",
+    "A -.-> B",
+    "A ----> B",
+    "A -- one -->|two| B",
+    'A -- "" -->|two| B',
+    'A -- "" ---|two| B',
+  ]) {
     expect(() => flow("flowchart LR\n" + body)).toThrow("2行目");
   }
+  expect(flow('flowchart LR\nA -- "" --> B').edges[0]?.label).toBe("");
 });
 
 it("G05 expands grouped chains and keeps explicit parallel edges without duplicating a group ID", () => {
