@@ -72,5 +72,8 @@ export async function highlightBlocks(blocks: HighlightBlock[]) {
 
 export async function compareLines(before: string, after: string) {
   const reply = await request({ op: "diff", before, after });
-  return reply?.op === "diff" && Array.isArray(reply.parts) ? reply.parts : undefined;
+  if (reply?.op !== "diff") return { status: "unavailable" } as const;
+  return Array.isArray(reply.parts)
+    ? ({ status: "ok", parts: reply.parts } as const)
+    : ({ status: "limit" } as const);
 }

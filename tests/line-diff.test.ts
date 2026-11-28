@@ -156,7 +156,10 @@ class ElementFixture {
 it("preserves pane numbering, blank lines, gap alignment, and refusal messages at the renderer", async () => {
   vi.stubGlobal("document", { createElement: () => new ElementFixture() });
   const render = async (before: string, after: string) =>
-    (await renderDiff(before, after, async (a, b) => diffLines(a, b))) as unknown as ElementFixture;
+    (await renderDiff(before, after, async (a, b) => {
+      const parts = diffLines(a, b);
+      return parts ? { status: "ok", parts } : { status: "limit" };
+    })) as unknown as ElementFixture;
   const context = "line\r\n\r\n".repeat(2_000);
   const grid = await render(context + "old", context + "new");
   expect(grid.className).toBe("diff-grid");
@@ -183,4 +186,8 @@ it("preserves pane numbering, blank lines, gap alignment, and refusal messages a
   expect((await render("a\n".repeat(15_000), "a\n".repeat(15_000))).className).toBe("diff-grid");
   expect((await render("a\n".repeat(15_000), "a\n".repeat(15_001))).textContent).toContain("3万行");
   expect((await render("", "a\n".repeat(10_001))).textContent).toContain("複雑すぎる");
+  const unavailable = (await renderDiff("a", "b", async () => ({
+    status: "unavailable",
+  }))) as unknown as ElementFixture;
+  expect(unavailable.textContent).toContain("ファイルを開き直してください");
 });

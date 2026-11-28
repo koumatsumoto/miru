@@ -42,15 +42,17 @@ export async function renderDiff(
       "行数が多すぎます（前後の合計3万行まで）。専用の差分ツールを使ってください。";
     return message;
   }
-  const parts = await compare(before, after);
-  if (!parts) {
+  const comparison = await compare(before, after);
+  if (comparison.status !== "ok") {
     const message = document.createElement("p");
     message.className = "message";
     message.textContent =
-      "この差分は複雑すぎるため表示できません。専用の差分ツールを使ってください。";
+      comparison.status === "limit"
+        ? "この差分は複雑すぎるため表示できません。専用の差分ツールを使ってください。"
+        : "差分を計算できませんでした。ファイルを開き直してください。";
     return message;
   }
-  for (const part of parts) {
+  for (const part of comparison.parts) {
     const lines = part.value.split(/\r?\n/u);
     if (lines.at(-1) === "") lines.pop();
     if (!lines.length) continue;
