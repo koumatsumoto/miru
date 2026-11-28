@@ -164,13 +164,15 @@ do not navigate there expecting MIRU.
   collections without resolving custom tags or aliases. Highlighting is lexical,
   not validation or execution. Incomplete strings and ambiguous YAML continuations
   can be colored conservatively; YAML folding never changes the displayed source.
-  Additional file and fence formats are Git ignore/attributes, DotEnv, TOML,
-  Shell, SQL, HTML, XML (including XBRL, XSD, and SVG), CSS, CSV, and TSV.
-  `uv.lock` uses the TOML grammar; typically it exceeds the highlight budget
-  and remains plain text. CSV colors only field-separating commas and TSV
-  colors only literal tabs. HTML and SVG remain source-only, and none of
-  these formats are executed. Unsupported languages and inputs above the
-  highlight budgets display as plain text within the normal file read limit.
+  Git ignore and attributes, DotEnv (`.env`, `.env.*`, `.dev.vars.example`), and TOML
+  recognize file names as well as fence labels (`gitignore`, `gitattributes`,
+  `env`, `toml`). `uv.lock` is TOML but usually exceeds the highlighting budget.
+  Further labels are `sh`/`bash`/`shell`, `sql`, `html`, `xml` (XBRL, XSD,
+  and SVG), `css`, `csv`, and `tsv`. Shell and SQL cover common Bash and SQLite
+  syntax; there is no expansion or execution. Markup and CSS are lexical, not
+  a DOM or layout model. HTML and SVG remain source-only. CSV marks only
+  commas between fields, and TSV marks every literal tab, even between quotes.
+  Unknown and over-budget text remains plain within the normal file read limit.
 - The isolated Markdown preview supports GFM, disabled links, and up to 40
   relative raster images from the visible top. Raw Markdown HTML supports
   `details[open]`, `summary`, `br`, `kbd`, and
