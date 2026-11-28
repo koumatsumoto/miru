@@ -36,7 +36,7 @@ packages/highlight-markdown ───────────→ packages/markdo
 
 | パッケージ                                           | 単体で提供するもの                                                                                                                | MIRU が決めること                                                                   |
 | ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| [Markdown](../packages/markdown)                     | CommonMark/GFM を原文範囲付きの構文木へ。文字参照・Unicode表の解釈。                                                              | どのタグ・画像を表示してよいか、ローカル資源の許可と隔離。                          |
+| [Markdown](../packages/markdown)                     | CommonMark/GFM を原文範囲付きの構文木へ。文字参照・Unicode表の解釈と、同じ原文からのコード復元。                                  | どのタグ・画像を表示してよいか、ローカル資源の許可と隔離。                          |
 | [Highlight](../packages/highlight)                   | 言語登録・字句走査・トークンと上限。定義の入口は `/languages`。                                                                   | ファイルで有効にする定義、配色、逐次処理・フォールバック。                          |
 | [Highlight-Markdown](../packages/highlight-markdown) | Markdownの原文範囲とサブ言語からハイライト区間を得る。                                                                            | Worker の起動と利用者が現在見ている内容への反映。                                   |
 | [Diff](../packages/diff)                             | 文字列2つから同じ行・追加・削除の区間を返す。改行の種別と原文を保持し、探索・メモリの上限や呼び出し元の停止判定で未完了を返せる。 | Git 比較元・ステージ、単調時計と処理の期限、Worker、左右の表示と待機・再試行。      |
@@ -49,7 +49,7 @@ packages/highlight-markdown ───────────→ packages/markdo
 1. **起動。** [CLI](../src/cli.ts) が閲覧先を選び、常駐時は [daemon-client](../src/server/daemon-client.ts) からユーザー専用ソケットを介して [daemon](../src/server/daemon.ts) を操作する。短寿命の一回限りの起動許可をブラウザーが API セッションと交換する。フォアグラウンドは同じ Server をその閲覧のために起動する。
 2. **正本の読み取り。** [HTTP Server](../src/server/server.ts) はループバックで受け、Host・Origin・認証・サイズを検査する。[Workspace](../src/server/workspace.ts) は要求ごとに閲覧トップ、選択ID、実パスを再確認する。ファイル・Git の実体を正本とし、トップ外のファイルや Git の別の作業ツリーへ無言で広げない。[Git](../src/server/git.ts) は比較対象や Git の状態を確定するが、行の整列はしない。
 3. **タブ内の表示。** [タブの状態](../src/web/tab-view.ts) がトップ・選択・表示モード・ステージ・絞り込みの希望を持つ。[保存処理](../src/web/tab-storage.ts) がタブの復元用情報を保持する。資源を利用できるかは Server が判断する。編集中・削除済みのファイルも可能な範囲で案内して表示する。
-4. **文書・コード・差分。** [ファイルペイン](../src/web/file-pane.ts) が現在の選択の寿命を決める。[読取Worker](../src/web/reading/worker-client.ts) は文書解析・色付け・差分を公開ライブラリへ渡し、選択が変わると古い仕事を止める。[文書プレビュー](../src/web/preview/document.ts) は許可された DOM と PNG だけを隔離フレームへ反映。HTML は原文表示、PDF は名前を表示し、明示操作だけで既定アプリに渡す。
+4. **文書・コード・差分。** [ファイルペイン](../src/web/file-pane.ts) が現在の選択の寿命を決める。[Workerクライアント](../src/web/reading/worker-client.ts) は要求と取消を管理し、[Worker本体](../src/web/reading/worker.ts) は文書解析・色付け・差分を公開ライブラリに委ねる。[文書プレビュー](../src/web/preview/document.ts) は許可された DOM と PNG だけを隔離フレームへ反映。HTML は原文表示、PDF は名前を表示し、明示操作だけで既定アプリに渡す。
 5. **配布と更新。** [更新処理](../src/server/local-update.ts) が実在資産と manifest を検査し、正常な配布世代だけを公開する。常駐のポートとタブの復元を維持し、不完全な更新候補で旧サーバーを止めない。npm の開発用ツールは明示したビルド・更新にだけ使う。
 
 | 状態                                             | 所有者・寿命                                                                         |
