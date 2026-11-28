@@ -261,3 +261,30 @@ it("recovers at dedents and document markers while editing malformed input", () 
     reason: "limit",
   });
 });
+
+it("folds empty lines into clearly continued plain scalars without swallowing siblings", () => {
+  const source = [
+    "label: false",
+    "",
+    "  published 🐈",
+    "list:",
+    "  - 5",
+    "   ",
+    "",
+    "    days",
+    "  - 9",
+    "",
+    "ready: true",
+    "",
+    "# comment ends the value",
+    "next: 4",
+  ].join("\r\n");
+  expect(spans(source, "string")).toEqual([
+    "false\r\n\r\n  published 🐈",
+    "5\r\n   \r\n\r\n    days",
+  ]);
+  expect(spans(source, "literal")).toEqual(["true"]);
+  expect(spans(source, "number")).toEqual(["9", "4"]);
+  expect(spans(source, "property")).toEqual(["label", "list", "ready", "next"]);
+  expect(spans(source, "comment")).toEqual(["# comment ends the value"]);
+});

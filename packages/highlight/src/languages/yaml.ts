@@ -51,7 +51,6 @@ function continuesPlain(source: string, line: Line, floor: number) {
   const { first, end, indent } = line;
   const c = source[first];
   if (
-    first === end ||
     indent <= floor ||
     documentMarker(source, line) ||
     "#[]{}&,|>*!'\"%@`".includes(c) ||
@@ -247,11 +246,16 @@ function scan({ source, emit }: ScanContext) {
       const next = skipSpace(source, i, line.end);
       const key = closed && colon(source, next, line.end, inFlow, quoted);
       const startRow = row;
-      // Do not expand a lone boolean or number into a different token when it
-      // was just the first word of clearly indented, adjacent plain text.
+      // Blank folding belongs to the scalar only when followed by its content.
       if (!key && !explicitKey && !inFlow && !quoted && i === line.end) {
-        while (lines[row + 1] && continuesPlain(source, lines[row + 1], nodeFloor))
-          i = (line = lines[++row]).end;
+        for (let candidate = row + 1; candidate < lines.length; candidate++) {
+          const nextLine = lines[candidate];
+          if (nextLine.first === nextLine.end) continue;
+          if (!continuesPlain(source, nextLine, nodeFloor)) break;
+          row = candidate;
+          line = nextLine;
+          i = line.end;
+        }
       }
       const end = quoted ? i : trimSpace(source, start, i);
       const value = source.slice(start, end);
