@@ -53,12 +53,18 @@ export async function readRegular(
       if (current.ino !== info.ino || current.dev !== info.dev)
         throw new UserError("ファイルが変わりました。更新して再度選んでください。");
     }
-    const bytes = Buffer.alloc(limit + 1);
+    let bytes = Buffer.alloc(info.size + 1);
     let length = 0;
     while (length < bytes.length) {
       const result = await handle.read(bytes, length, bytes.length - length, null);
       if (!result.bytesRead) break;
       length += result.bytesRead;
+      // Reserve the full bound only when a file grew after the initial stat.
+      if (length === bytes.length && length <= limit) {
+        const grown = Buffer.alloc(limit + 1);
+        bytes.copy(grown);
+        bytes = grown;
+      }
     }
     if (length > limit) throw new UserError("読み込み中にファイルが上限サイズを超えました。");
     return bytes.subarray(0, length);
@@ -123,7 +129,7 @@ export async function listDirectory(
           /* Broken links remain visible but cannot be followed. */
         }
       }
-      if (entries.size >= 10000)
+      if (entries.size > 10_000)
         throw new UserError(
           "1万件を超えるフォルダは表示できません。小さなフォルダを指定してください。",
         );
