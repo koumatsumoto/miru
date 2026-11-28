@@ -1,6 +1,53 @@
 import { expect, it } from "vite-plus/test";
 import { MarkdownLimitError, originalRanges, parseMarkdown, type CodeBlock } from "../src/index.ts";
 
+it("maps fence marks and code body past a partially expanded quote tab", () => {
+  const source = ">\t~~~js\r\n>\tconst id = 42;\r\n>\t~~~";
+  const quote = parseMarkdown(source, { dialect: "gfm" }).children[0];
+  if (quote.kind !== "blockQuote" || quote.children[0]?.kind !== "codeBlock")
+    throw new Error("quoted fence missing");
+  const block = quote.children[0];
+  expect(block.marks.map(({ range }) => source.slice(range.from, range.to))).toEqual([
+    "~~~",
+    "js",
+    "~~~",
+  ]);
+  expect(
+    originalRanges(block.sourceMap, 0, block.value.length)
+      .map(({ from, to }) => source.slice(from, to))
+      .join(""),
+  ).toBe("const id = 42;\r\n");
+});
+
+it("keeps a code line containing only an ideographic space and continues parsing", () => {
+  const source = "    \u3000\n\n# next\n\n\u3000本文\u3000";
+  for (const dialect of ["commonmark", "gfm"] as const) {
+    const doc = parseMarkdown(source, { dialect, limits: { maxNodes: 20, maxDepth: 4 } });
+    expect(doc.children).toMatchObject([
+      { kind: "codeBlock", value: "\u3000\n" },
+      { kind: "heading", level: 1 },
+      { kind: "paragraph", children: [{ kind: "text", value: "\u3000本文\u3000" }] },
+    ]);
+  }
+});
+
+it("records real table pipes and only the reference label across physical lines", () => {
+  const source =
+    '>\t| a \\| a | b |\r\n>\t| --- | --- |\r\n>\t| c | d |\r\n\r\n[参照\r\n 続き]: url "title"';
+  const [quote, definition] = parseMarkdown(source, { dialect: "gfm" }).children;
+  if (quote.kind !== "blockQuote" || quote.children[0]?.kind !== "table")
+    throw new Error("quoted table missing");
+  const table = quote.children[0];
+  const pipes = table.marks.filter((mark) => mark.role === "tablePipe");
+  expect(pipes).toHaveLength(9);
+  expect(pipes.every(({ range }) => source.slice(range.from, range.to) === "|")).toBe(true);
+  expect(pipes.some(({ range }) => range.from === source.indexOf("\\|") + 1)).toBe(false);
+  expect(definition).toMatchObject({ kind: "definition", label: "参照 続き" });
+  expect(definition.marks.map(({ range }) => source.slice(range.from, range.to)).join("")).toBe(
+    "参照\r\n 続き",
+  );
+});
+
 it("maps dedented and CRLF code to its original offsets", () => {
   const source = "> \x60\x60\x60ts\r\n> const x = '🐈'\r\n> \x60\x60\x60";
   const quote = parseMarkdown(source, { dialect: "gfm" }).children[0];

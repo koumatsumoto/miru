@@ -85,6 +85,8 @@ export function definitionAt(text: string) {
   if (text.slice(label.end + 1, at).split("\n").length > 2) return;
   const target = destinationAt(text, at, false);
   if (!target) return;
+  const labelFrom = start + 1;
+  const labelTo = label.end - 1;
   function endOfLine(index: number) {
     while (text[index] === " " || text[index] === "\t") index++;
     return text[index] === "\n" ? index + 1 : index === text.length ? index : undefined;
@@ -95,8 +97,22 @@ export function definitionAt(text: string) {
     const title = titleAt(text, firstTitle);
     const end = title && endOfLine(title.end);
     if (end !== undefined)
-      return { label: labelKey(label.value), destination: target.value, title: title!.value, end };
+      return {
+        label: labelKey(label.value),
+        labelFrom,
+        labelTo,
+        destination: target.value,
+        title: title!.value,
+        end,
+      };
   }
   if (targetEnd !== undefined)
-    return { label: labelKey(label.value), destination: target.value, title: null, end: targetEnd };
+    return {
+      label: labelKey(label.value),
+      labelFrom,
+      labelTo,
+      destination: target.value,
+      title: null,
+      end: targetEnd,
+    };
 }

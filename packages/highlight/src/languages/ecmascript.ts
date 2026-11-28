@@ -29,7 +29,7 @@ export function ecmascript(id: string, extensions: string[], aliases: string[]):
     },
   };
 }
-function scan(ctx: ScanContext, typed: boolean, jsx: boolean) {
+function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = false) {
   const { source, emit } = ctx;
   const identifier =
     /#?(?:[$_\p{ID_Start}]|\\u(?:[\da-fA-F]{4}|\{[\da-fA-F]+\}))(?:[$\u200c\u200d\p{ID_Continue}]|\\u(?:[\da-fA-F]{4}|\{[\da-fA-F]+\}))*/uy;
@@ -127,7 +127,24 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean) {
         }
       }
       if (jsx && char === "<" && expectsValue && depth < 128 && jsxOpening(source, at, typed)) {
-        i = scanJsx(ctx, at, (next) => code(next, true, depth + 1));
+        i = scanJsx(
+          ctx,
+          at,
+          (next) => code(next, true, depth + 1),
+          typed
+            ? (start, end) =>
+                scan(
+                  {
+                    ...ctx,
+                    source: source.slice(start, end),
+                    emit: (from, to, kind) => emit(start + from, start + to, kind),
+                  },
+                  true,
+                  false,
+                  true,
+                )
+            : undefined,
+        );
         expectsValue = false;
         continue;
       }
@@ -151,7 +168,8 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean) {
         else if (keywords.has(word) || (typed && types.has(word))) kind = "keyword";
         else if (
           typed &&
-          (typeHint ||
+          (inTypeArguments ||
+            typeHint ||
             builtinTypes.has(word) ||
             previous === "interface" ||
             previous === "type" ||
@@ -161,10 +179,14 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean) {
         else if (previous === "function" || following === "(") kind = "function";
         if (kind) emit(at, i, kind);
         afterDot = false;
-        expectsValue = beforeExpression.has(word);
+        expectsValue =
+          kind === "keyword" &&
+          (beforeExpression.has(word) || (word === "default" && previous === "export"));
         typeHint =
-          typed && ["as", "satisfies", "extends", "keyof", "infer", "implements"].includes(word);
-        previous = word;
+          typed &&
+          kind === "keyword" &&
+          ["as", "satisfies", "extends", "keyof", "infer", "implements"].includes(word);
+        previous = kind === "property" ? "" : word;
         continue;
       }
       if (char === "(") {

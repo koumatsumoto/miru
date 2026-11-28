@@ -4,12 +4,41 @@ export function jsxOpening(source: string, at: number, typed: boolean): boolean 
   if (!/^<(?:>|[$_\p{ID_Start}])/u.test(source.slice(at, at + 4))) return false;
   // TSX's disambiguating trailing comma, default, or constraint takes
   // precedence over JSX in an arrow's type parameter list.
-  return (
-    !typed ||
-    !/^<[$_\p{ID_Start}][$\p{ID_Continue}]*(?:[ \t]*,|[ \t]*=|[ \t]+extends\b[^>\r\n]{0,500}>[ \t]*\()/u.test(
-      source.slice(at, at + 512),
-    )
-  );
+  if (!typed) return true;
+  const head = source.slice(at, at + 512);
+  if (/^<[$_\p{ID_Start}][$\p{ID_Continue}]*\s*[,=]/u.test(head)) return false;
+  if (/^<[$_\p{ID_Start}][$\p{ID_Continue}]*\s+extends\b/u.test(head)) {
+    const end = typeArgumentEnd(source, at);
+    if (end !== undefined && /^\s*\(/u.test(source.slice(end, end + 512))) return false;
+  }
+  return true;
+}
+
+function typeArgumentEnd(source: string, from: number) {
+  if (source[from] !== "<") return;
+  const end = Math.min(source.length, from + 4096);
+  const grouped: string[] = [];
+  const close: Record<string, string> = { "(": ")", "[": "]", "{": "}" };
+  let angle = 1;
+  for (let at = from + 1; at < end; at++) {
+    const char = source[at];
+    if (char === "'" || char === '"' || char === "\x60") {
+      at++;
+      while (at < end && source[at] !== char) at += source[at] === "\\" ? 2 : 1;
+    } else if (source.startsWith("/*", at)) {
+      const stop = source.indexOf("*/", at + 2);
+      if (stop < 0 || stop >= end) return;
+      at = stop + 1;
+    } else if (source.startsWith("//", at)) {
+      while (at + 1 < end && !/[\r\n]/u.test(source[at + 1])) at++;
+    } else if (Object.hasOwn(close, char)) grouped.push(close[char]);
+    else if (char === grouped.at(-1)) grouped.pop();
+    else if (grouped.length === 0) {
+      if (char === "<") angle++;
+      else if (char === ">" && source[at - 1] !== "=" && --angle === 0) return at + 1;
+      else if (char === "/" || char === ";") return;
+    }
+  }
 }
 interface JSXContext {
   source: string;
@@ -19,6 +48,7 @@ export function scanJsx(
   context: JSXContext,
   start: number,
   expression: (start: number) => number,
+  typeArguments?: (start: number, end: number) => void,
 ): number {
   const { source, emit } = context;
   const tagName = /[$_\p{ID_Start}][$\p{ID_Continue}.:-]*/uy;
@@ -38,6 +68,15 @@ export function scanJsx(
       if (name) {
         emit(next, tagName.lastIndex, "tag");
         next = tagName.lastIndex;
+        if (!closing && typeArguments) {
+          let argument = next;
+          while (/[ \t\r\n]/u.test(source[argument] ?? "")) argument++;
+          const end = typeArgumentEnd(source, argument);
+          if (end !== undefined) {
+            typeArguments(argument, end);
+            next = end;
+          }
+        }
       }
       let selfClosed = false;
       while (next < source.length) {

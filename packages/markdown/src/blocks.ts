@@ -10,9 +10,21 @@ import {
   MarkdownLimitError,
 } from "./ast.ts";
 import { unescape } from "./characters.ts";
-import { cells, filterTags, tableAlignment } from "./gfm.ts";
+import { filterTags, tableAlignment, tableRow } from "./gfm.ts";
 import { parseInlines } from "./inlines.ts";
-import { indent, lineRange, linesOf, mapped, removeIndent, sliceLine, type Line } from "./lines.ts";
+import {
+  indent,
+  lineRange,
+  linesOf,
+  mapped,
+  originalRanges,
+  removeIndent,
+  sliceLine,
+  sourceOffset,
+  trimIndent,
+  trimLineEnd,
+  type Line,
+} from "./lines.ts";
 import { definitionAt } from "./references.ts";
 
 const blank = (line: Line) => /^[ \t]*$/u.test(line.text);
@@ -78,11 +90,11 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
       throw new MarkdownLimitError("Markdown limit exceeded");
   }
   function mark(line: Line, role: Mark["role"], from: number, to: number): Mark {
-    return { role, range: { from: line.start + from, to: line.start + to } };
+    return { role, range: { from: sourceOffset(line, from), to: sourceOffset(line, to) } };
   }
   const interrupts = (line: Line, allowList = true) => {
     if (indent(line) > 3) return false;
-    const text = line.text.trimStart();
+    const text = trimIndent(line.text);
     if (
       quote.test(line.text) ||
       heading.test(line.text) ||
@@ -100,7 +112,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
       const quoted = quote.exec(inner.text);
       const listed = infoForList(inner);
       if (quoted) inner = removeIndent(sliceLine(inner, quoted[0].length), 1);
-      else if (listed && !thematic.test(inner.text.trimStart())) inner = listed.content;
+      else if (listed && !thematic.test(trimIndent(inner.text))) inner = listed.content;
       else break;
     }
     return inner;
@@ -135,7 +147,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
     }
     function paragraphWithDefinitions(original: Line[]) {
       let start = 0;
-      while (start < original.length && original[start].text.trimStart().startsWith("[")) {
+      while (start < original.length && trimIndent(original[start].text).startsWith("[")) {
         const joined = original
           .slice(start)
           .map((l) => l.text)
@@ -144,13 +156,17 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
         if (!hit) break;
         const length = joined.slice(0, hit.end).replace(/\n$/u, "").split("\n").length;
         const selected = original.slice(start, start + length);
+        const { sourceMap } = mapped(selected);
         const node: Definition = {
           kind: "definition",
           label: hit.label,
           destination: hit.destination,
           title: hit.title,
           range: lineRange(selected),
-          marks: [{ role: "referenceLabel", range: lineRange(selected) }],
+          marks: originalRanges(sourceMap, hit.labelFrom, hit.labelTo).map((range) => ({
+            role: "referenceLabel",
+            range,
+          })),
         };
         if (!definitions.has(hit.label)) definitions.set(hit.label, node);
         add(node);
@@ -178,7 +194,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
           state = { kind: "fence", opener: fence[1] };
           return false;
         }
-        const raw = htmlBlock(last.text.trimStart(), gfm);
+        const raw = htmlBlock(trimIndent(last.text), gfm);
         if (raw) {
           if (!raw.end?.test(last.text)) state = { kind: "html", end: raw.end };
           return false;
@@ -195,14 +211,14 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
       }
       const start = i;
       const spaces = indent(line);
-      const text = line.text.trimStart();
+      const text = trimIndent(line.text);
       if (spaces >= 4) {
         const code: Line[] = [];
         let end = i;
         while (end < lines.length && (blank(lines[end]) || indent(lines[end]) >= 4)) {
           code.push(removeIndent(lines[end++], 4));
         }
-        while (code.length && !code.at(-1)!.text.trim()) {
+        while (code.length > 1 && blank(code.at(-1)!)) {
           code.pop();
           end--;
         }
@@ -215,8 +231,9 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
       if (f) {
         const sequence = f[1];
         const base = line.text.indexOf(sequence);
-        const info = f[2].trim();
-        const infoStart = base + sequence.length + f[2].length - f[2].trimStart().length;
+        const infoText = trimIndent(f[2]);
+        const info = trimLineEnd(infoText);
+        const infoStart = base + sequence.length + f[2].length - infoText.length;
         const marks = [mark(line, "fenceMarker", base, base + sequence.length)];
         if (info) marks.push(mark(line, "fenceInfo", infoStart, infoStart + info.length));
         const code: Line[] = [];
@@ -249,7 +266,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
         const startText = h[0].length;
         const withClosing = line.text.slice(startText);
         const closing = /(?:^|[ \t]+)(#+)[ \t]*$/u.exec(withClosing);
-        const content = withClosing.slice(0, closing?.index).trimEnd();
+        const content = trimLineEnd(withClosing.slice(0, closing?.index));
         const marks = [mark(line, "headingMarker", begin, begin + h[1].length)];
         if (closing) {
           const at = startText + closing.index + closing[0].indexOf("#");
@@ -310,7 +327,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
             !current ||
             current.marker !== first.marker ||
             current.ordered !== first.ordered ||
-            thematic.test(lines[i].text.trimStart())
+            thematic.test(trimIndent(lines[i].text))
           )
             break;
           const itemStart = i;
@@ -360,7 +377,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
             task = taskMatch[1] === " " ? "unchecked" : "checked";
             const entry = pending.findLast((x) => x.children === initial.children)!;
             entry.lines = [
-              sliceLine(entry.lines[0], taskMatch[0].trimStart().length),
+              sliceLine(entry.lines[0], trimIndent(taskMatch[0]).length),
               ...entry.lines.slice(1),
             ];
             const a = content[0].text.indexOf("[");
@@ -433,7 +450,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
           paragraph.length === 1 &&
           indent(candidate) < 4 &&
           (align = tableAlignment(candidate)) &&
-          cells(line).length === align.length
+          tableRow(line).cells.length === align.length
         )
           break;
         align = undefined;
@@ -443,8 +460,13 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
       }
       if (align) {
         const delimiter = lines[i++];
+        const marks: Mark[] = [];
+        const recordPipes = (value: Line, pipes: number[]) => {
+          for (const at of pipes) marks.push(mark(value, "tablePipe", at, at + 1));
+        };
         const makeCells = (value: Line) => {
-          const lineCells = cells(value);
+          const { cells: lineCells, pipes } = tableRow(value);
+          recordPipes(value, pipes);
           return Array.from({ length: align!.length }, (_, column) => {
             const cell = lineCells[column];
             use(depth + 1);
@@ -457,16 +479,17 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
             return node;
           });
         };
+        const header = makeCells(line);
+        recordPipes(delimiter, tableRow(delimiter).pipes);
+        marks.push(mark(delimiter, "tableDelimiter", 0, delimiter.text.length));
         const rows = [];
         while (
           i < lines.length &&
           !blank(lines[i]) &&
           !interrupts(lines[i]) &&
-          !htmlBlock(lines[i].text.trimStart(), gfm)
+          !htmlBlock(trimIndent(lines[i].text), gfm)
         )
           rows.push(makeCells(lines[i++]));
-        const header = makeCells(line);
-        const marks = [mark(delimiter, "tableDelimiter", 0, delimiter.text.length)];
         add({ kind: "table", align, header, rows, range: lineRange(lines.slice(start, i)), marks });
         continue;
       }
@@ -497,9 +520,9 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
   const children = blocks(linesOf(source), 0);
   for (const job of pending) {
     const trimmed = job.lines.map((line, index) => {
-      const start = line.text.length - line.text.trimStart().length;
+      const start = line.text.length - trimIndent(line.text).length;
       const l = sliceLine(line, start);
-      return index === job.lines.length - 1 ? { ...l, text: l.text.trimEnd() } : l;
+      return index === job.lines.length - 1 ? { ...l, text: trimLineEnd(l.text) } : l;
     });
     const input = mapped(trimmed);
     // A table's escaped pipe is literal even inside a code span.

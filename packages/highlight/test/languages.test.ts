@@ -35,6 +35,42 @@ it("recognizes TSX generics, JSX tags, and nested expressions", () => {
   });
   expect(colored("a < b", "jsx")).toMatchObject({ "<": "operator" });
 });
+it("colors TSX component type arguments and resumes JSX attributes and following statements", () => {
+  expect(
+    colored(
+      "const view = <Select<Option<List<T>>> value={item} />;\nexport const next = 42;",
+      "tsx",
+    ),
+  ).toMatchObject({
+    Select: "tag",
+    Option: "type",
+    List: "type",
+    T: "type",
+    value: "attribute",
+    export: "keyword",
+    "42": "number",
+  });
+  expect(colored("const view = <Select\n<() => boolean> value={item} />;", "tsx")).toMatchObject({
+    Select: "tag",
+    boolean: "type",
+    value: "attribute",
+  });
+  expect(colored("const fn = <T extends List<V>>(item: T) => item;", "tsx")).not.toHaveProperty(
+    "T",
+    "tag",
+  );
+});
+it("distinguishes JSX after default export and division after keyword-named properties", () => {
+  expect(colored("export default <Button disabled={true} />", "jsx")).toMatchObject({
+    Button: "tag",
+    disabled: "attribute",
+  });
+  for (const access of ["obj.return", "obj?.return"]) {
+    const tokens = colored("const ratio = " + access + " / a / b;", "js");
+    expect(tokens).toMatchObject({ return: "property", "/": "operator" });
+    expect(Object.values(tokens)).not.toContain("regexp");
+  }
+});
 it("distinguishes JSON keys, values and JSONC comments", () => {
   expect(colored('{"key":"value","arr":[true,/* comment */-3.1e+2]}', "jsonc")).toMatchObject({
     '"key"': "property",

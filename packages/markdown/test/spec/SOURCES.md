@@ -15,3 +15,14 @@ source tests.
 Run `python3 scripts/generate-markdown-data.py <source-directory>` with these
 files saved as `commonmark.json` and `gfm.html`, and the runtime tables' source
 files described in [the data notice](../../src/data/SOURCES.md).
+
+The full-dialect test runs every example with the same GFM options as Miru.
+The eight entries in [gfm-extension-interactions.json](gfm-extension-interactions.json)
+record exact outputs for core examples affected by the extensions. In examples
+140, 141, 142, 145 and 147, tag filtering escapes the opening angle bracket of
+`script` or `style` tags. Miru displays those tags as text. In examples 617,
+620 and 621, extended autolinks recognize a bare URL or email address. Miru
+displays the label without navigation. The tests also check each of these
+examples against its published output with only the affected extension disabled.
+These examples include three mandatory cases and use exact expectations in both
+configurations.

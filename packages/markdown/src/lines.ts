@@ -1,5 +1,8 @@
 import type { Range, SourceSegment } from "./ast.ts";
 
+export const trimIndent = (text: string) => text.replace(/^[ \t]+/u, "");
+export const trimLineEnd = (text: string) => text.replace(/[ \t]+$/u, "");
+
 export interface Line {
   text: string;
   start: number;
@@ -37,6 +40,11 @@ export function linesOf(source: string): Line[] {
   return result;
 }
 
+// While any virtual columns remain, their original position is the same tab.
+export function sourceOffset(line: Line, units: number) {
+  return line.start + (units < line.prefix ? 0 : units - line.prefix + Number(line.prefix > 0));
+}
+
 export function sliceLine(line: Line, units: number): Line {
   let column = line.column;
   for (const character of line.text.slice(0, units))
@@ -44,7 +52,7 @@ export function sliceLine(line: Line, units: number): Line {
   return {
     ...line,
     text: line.text.slice(units),
-    start: line.start + Math.max(0, units - line.prefix),
+    start: sourceOffset(line, units),
     prefix: Math.max(0, line.prefix - units),
     column,
   };
