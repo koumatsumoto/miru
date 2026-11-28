@@ -38,9 +38,9 @@ aside {
 .folder-actions {
   position: relative;
   display: flex;
+  gap: var(--space-compact);
 }
-#parent:hover:not(:disabled),
-#tree-filter-toggle:hover:not(:disabled),
+.folder-heading .icon-button:hover:not(:disabled),
 #tree-filter-toggle[aria-expanded="true"] {
   background: var(--state-hover);
 }

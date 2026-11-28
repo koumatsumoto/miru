@@ -52,6 +52,16 @@
   margin: 8px 0 0;
   color: var(--muted);
 }
+.settings-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-control);
+  margin-top: 18px;
+}
+.settings-row select {
+  margin: 0;
+}
 .viewer-bar {
   display: flex;
   flex-shrink: 0;

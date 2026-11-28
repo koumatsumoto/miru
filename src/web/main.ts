@@ -32,9 +32,26 @@ let currentState: State | null = null;
 let expanded = new Set<string>();
 let filterPreferences = tabView()?.filters;
 const content = element("content");
+const folderClickInterval = element<HTMLSelectElement>("folder-double-click-interval");
+const folderClickPreference = "miru.folderDoubleClickInterval";
+try {
+  const saved = localStorage.getItem(folderClickPreference);
+  if (saved && Array.from(folderClickInterval.options).some((option) => option.value === saved))
+    folderClickInterval.value = saved;
+} catch {
+  // The control remains usable for this tab when storage is unavailable.
+}
+folderClickInterval.onchange = () => {
+  try {
+    localStorage.setItem(folderClickPreference, folderClickInterval.value);
+  } catch {
+    // The selected value still applies in this tab.
+  }
+};
 const stage = element<HTMLSelectElement>("stage");
 stage.value = tabView()?.stage ?? "unstaged";
 const filterToggle = element<HTMLButtonElement>("tree-filter-toggle");
+const refreshButton = element<HTMLButtonElement>("refresh");
 const filterPanel = element("tree-filters");
 const treeQuery = element<HTMLInputElement>("tree-query");
 let filterTimer: ReturnType<typeof setTimeout> | undefined;
@@ -222,6 +239,7 @@ const tree = createTree(
   openFileAction,
   reloadWorkspace,
   rememberFolder,
+  () => Number(folderClickInterval.value),
   (state, warning) => {
     if (state !== currentState) return;
     state.gitMessage = warning;
@@ -270,6 +288,7 @@ function setBusy(value: boolean) {
   if (value) tree.cancelExpansion();
   document.body.setAttribute("aria-busy", String(value));
   element<HTMLButtonElement>("external").disabled = value;
+  refreshButton.disabled = value;
   headerSearch.setBusy(value);
   document.querySelector("main")!.inert = value;
   updateFileControls();
@@ -465,6 +484,7 @@ async function reloadWorkspace() {
     }
   }
 }
+refreshButton.onclick = () => void reloadWorkspace();
 for (const button of document.querySelectorAll<HTMLButtonElement>("[data-mode]"))
   button.onclick = () => {
     if (busy || !selected || !currentState) return;

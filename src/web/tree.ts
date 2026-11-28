@@ -61,6 +61,7 @@ export function createTree(
   fileAction: (op: FileAction, id: string) => Promise<void>,
   sync: () => Promise<void>,
   expansionChanged: (id: string, expanded: boolean) => void,
+  doubleClickInterval: () => number,
   gitWarning: (state: State, message: string) => void,
 ) {
   const tree = element("tree");
@@ -396,12 +397,23 @@ export function createTree(
           const recursive = folder.recursive ? () => expandAll([folder]) : undefined;
           button.oncontextmenu = (event) => menu(event, entry, false, recursive);
           button.onkeydown = (event) => keyboardMenu(event, entry, false, recursive);
-          button.ondblclick = () => {
-            if (active()) void navigate("top", entry.id);
-          };
         }
+        let firstClickAt: number | undefined;
         button.onclick = async (event) => {
-          if (loading || !active() || (folder && event.detail > 1)) return;
+          if (!active()) return;
+          if (folder) {
+            // Keep the browser's same-target click sequence and cap its interval.
+            const doubleClick =
+              event.detail === 2 &&
+              firstClickAt !== undefined &&
+              event.timeStamp - firstClickAt <= doubleClickInterval();
+            firstClickAt = event.detail === 1 ? event.timeStamp : undefined;
+            if (doubleClick) {
+              void navigate("top", entry.id);
+              return;
+            }
+          }
+          if (loading) return;
           loading = true;
           try {
             if (folder) {
