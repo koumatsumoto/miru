@@ -123,6 +123,21 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
     const item = allowList && infoForList(line);
     return !!item && !item.empty && (!item.ordered || item.start === 1);
   };
+  function tableEndsAtDefinition(line: Line, next?: Line) {
+    if (definitionAt(line.text, 0, gfm)) return true;
+    // A definition can put its destination on the next physical line.
+    // Leave explicit table rows and independent block openers alone.
+    if (
+      !next ||
+      next.lazy ||
+      !trimLineEnd(line.text).endsWith("]:") ||
+      next.text.includes("|") ||
+      matchBlock(next, setext) ||
+      interrupts(next)
+    )
+      return false;
+    return Boolean(definitionAt(line.text + "\n" + next.text, 0, gfm));
+  }
   function leaf(line: Line) {
     let inner = line;
     let quoteDepth = 0;
@@ -545,7 +560,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
           !list.test(lines[i].text) &&
           !interrupts(lines[i], false) &&
           !htmlBlock(trimIndent(lines[i].text), gfm) &&
-          !definitionAt(lines[i].text, 0, gfm) &&
+          !tableEndsAtDefinition(lines[i], lines[i + 1]) &&
           !tableStart(lines[i], lines[i + 1])
         )
           rows.push(makeCells(lines[i++]));

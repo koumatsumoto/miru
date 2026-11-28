@@ -436,6 +436,37 @@ it("resolves a GFM reference definition directly after a table without dropping 
   expect(defined.marks.map(({ range }) => source.slice(range.from, range.to))).toEqual(["setup"]);
 });
 
+it("recognizes a GFM definition destination on the next line, not another table row", () => {
+  const table = "| [案内][setup] |\r\n| --- |\r\n| [手順][setup] |\r\n";
+  for (const indent of ["", "  "]) {
+    const source = table + "[setup]:\r\n" + indent + "/guide\r\n";
+    expect(parseMarkdown(source, { dialect: "gfm" }).children).toMatchObject([
+      {
+        kind: "table",
+        range: { from: 0, to: table.length },
+        header: [{ children: [{ kind: "link", destination: "/guide" }] }],
+      },
+      {
+        kind: "definition",
+        destination: "/guide",
+        range: { from: table.length, to: source.length },
+      },
+    ]);
+  }
+  const source = "| 状況 |\n| --- |\n[literal]:\n| row |\n[second]:\n---\n";
+  expect(parseMarkdown(source, { dialect: "gfm" }).children).toMatchObject([
+    {
+      kind: "table",
+      rows: [
+        [{ children: [{ value: "[literal]:" }] }],
+        [{ children: [{ value: "row" }] }],
+        [{ children: [{ value: "[second]:" }] }],
+      ],
+    },
+    { kind: "thematicBreak" },
+  ]);
+});
+
 it("only closes tracked code at the owning quote depth before resuming laziness", () => {
   for (const dialect of ["commonmark", "gfm"] as const) {
     const source =
