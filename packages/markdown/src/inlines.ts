@@ -274,7 +274,7 @@ export function parseInlines(
           const next = labelAt(source, i + 1);
           const shortcut = next?.value ? undefined : labelAt(source, b.content - 1);
           const label = next?.value || (shortcut?.end === i + 1 ? shortcut.value : undefined);
-          const def = label === undefined ? undefined : definitions.get(labelKey(label));
+          const def = label === undefined ? undefined : definitions.get(labelKey(label, gfm));
           if (def) target = { ...def, end: next?.end ?? i + 1 };
         }
         if (target) {

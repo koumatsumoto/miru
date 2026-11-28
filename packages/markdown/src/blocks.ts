@@ -164,7 +164,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
       let start = 0;
       let offset = 0;
       while (start < original.length) {
-        const hit = definitionAt(value, offset);
+        const hit = definitionAt(value, offset, gfm);
         if (!hit) break;
         let end = start;
         do {
@@ -212,7 +212,8 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
           if (!raw.end?.test(last.text)) state = { kind: "html", end: raw.end };
           return (paragraph = false);
         }
-        paragraph = !interrupts(last) && !setext.test(last.text);
+        // An underline ends a paragraph only if there is a paragraph to underline.
+        paragraph = !interrupts(last) && !(paragraph && setext.test(last.text));
         return paragraph;
       };
     }
@@ -399,9 +400,9 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
           const taskMatch =
             gfm &&
             initial?.kind === "paragraph" &&
-            /^[ \t]*\[([ xX])\](?:[ \t]+|$)/u.exec(content[0].text);
+            /^[ \t]*\[([ \t\v\fxX])\](?:[ \t\v\f]+|$)/u.exec(content[0].text);
           if (taskMatch && initial?.kind === "paragraph") {
-            task = taskMatch[1] === " " ? "unchecked" : "checked";
+            task = /[xX]/u.test(taskMatch[1]) ? "checked" : "unchecked";
             const entry = pending.findLast((x) => x.children === initial.children)!;
             entry.lines = [
               sliceLine(entry.lines[0], trimIndent(taskMatch[0]).length),

@@ -8,8 +8,11 @@ export interface Destination {
   title: string | null;
   end: number;
 }
-export const labelKey = (value: string) =>
-  caseFold(value.replace(/^[ \t\n]+|[ \t\n]+$/gu, "").replace(/[ \t\n]+/gu, " "));
+export function labelKey(value: string, gfm: boolean) {
+  // GFM 0.29 uses ASCII whitespace; CommonMark 0.31.2 names only spaces, tabs and line endings.
+  const whitespace = gfm ? /[ \t\r\n\v\f]+/gu : /[ \t\r\n]+/gu;
+  return caseFold(value).replace(whitespace, " ").replace(/^ | $/gu, "");
+}
 
 export function labelAt(text: string, at: number) {
   if (text[at] !== "[") return;
@@ -85,12 +88,12 @@ export function inlineDestination(text: string, at: number): Destination | undef
   }
   if (text[end] === ")") return { destination: destination.value, title, end: end + 1 };
 }
-export function definitionAt(text: string, from: number) {
+export function definitionAt(text: string, from: number, gfm: boolean) {
   let start = from;
   while (text[start] === " " || text[start] === "\t") start++;
   const label = labelAt(text, start);
   if (!label || text[label.end] !== ":") return;
-  const key = labelKey(label.value);
+  const key = labelKey(label.value, gfm);
   if (!key) return;
   const at = space(text, label.end + 1);
   if (text.slice(label.end + 1, at).split("\n").length > 2) return;

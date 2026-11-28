@@ -303,3 +303,53 @@ it("ends block quotes and list items before unprefixed fenced code continuation"
     ]);
   }
 });
+
+it("keeps an equals-only opening line as a lazily continued paragraph", () => {
+  for (const dialect of ["commonmark", "gfm"] as const) {
+    const source = "> \t===\r\n🌱 beyond";
+    const doc = parseMarkdown(source, { dialect });
+    const [quote] = doc.children;
+    if (quote.kind !== "blockQuote" || quote.children[0]?.kind !== "paragraph")
+      throw new Error("quoted paragraph missing");
+    expect(renderSpecHtml(doc)).toBe("<blockquote>\n<p>===\n🌱 beyond</p>\n</blockquote>\n");
+    expect(quote.marks.map(({ range }) => source.slice(range.from, range.to))).toEqual([">"]);
+    expect(
+      quote.children[0].children.map(({ range }) => source.slice(range.from, range.to)),
+    ).toEqual(["===", "\r\n", "🌱 beyond"]);
+    expect(renderSpecHtml(parseMarkdown("- =\noutside\n", { dialect }))).toBe(
+      "<ul>\n<li>=\noutside</li>\n</ul>\n",
+    );
+    expect(renderSpecHtml(parseMarkdown("> real\r\n> \t===\r\noutside", { dialect }))).toBe(
+      "<blockquote>\n<h1>real</h1>\n</blockquote>\n<p>outside</p>\n",
+    );
+  }
+});
+
+it("normalizes GFM's additional ASCII whitespace without changing CommonMark labels or ranges", () => {
+  const source =
+    "[\vStraße\fCloud]: /gfm-first\r\n[STRASSE Cloud]: /commonmark\r\n\r\n" +
+    "[案内][strasse cloud]\r\n\r\n[Straße\vCloud][]";
+  const [first, second, full, collapsed] = parseMarkdown(source, { dialect: "gfm" }).children;
+  expect(first).toMatchObject({ kind: "definition", label: "strasse cloud" });
+  expect(first.marks.map(({ range }) => source.slice(range.from, range.to))).toEqual([
+    "\vStraße\fCloud",
+  ]);
+  expect(second).toMatchObject({ kind: "definition", label: "strasse cloud" });
+  expect(full).toMatchObject({ children: [{ kind: "link", destination: "/gfm-first" }] });
+  expect(collapsed).toMatchObject({ children: [{ kind: "link", destination: "/gfm-first" }] });
+  const commonmark = parseMarkdown(source, { dialect: "commonmark" }).children;
+  expect(commonmark[0]).toMatchObject({ kind: "definition", label: "\vstrasse\fcloud" });
+  expect(commonmark[2]).toMatchObject({ children: [{ kind: "link", destination: "/commonmark" }] });
+  expect(commonmark[3]).toMatchObject({ children: [{ kind: "text", value: "[Straße\vCloud][]" }] });
+});
+
+it("preserves the source range of a task marker with a GFM whitespace character", () => {
+  const source = "> \t- [\t]\f🌱 later\r\n";
+  const [quote] = parseMarkdown(source, { dialect: "gfm" }).children;
+  if (quote.kind !== "blockQuote" || quote.children[0]?.kind !== "list")
+    throw new Error("quoted task list missing");
+  const [item] = quote.children[0].children;
+  expect(item.task).toBe("unchecked");
+  expect(item.marks.map(({ range }) => source.slice(range.from, range.to))).toEqual(["-", "[\t]"]);
+  expect(item.children[0]).toMatchObject({ children: [{ value: "🌱 later" }] });
+});
