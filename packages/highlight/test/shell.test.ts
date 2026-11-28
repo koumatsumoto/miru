@@ -200,7 +200,7 @@ it("marks each leading environment assignment, but not subsequent command argume
   ]);
 });
 
-it("joins escaped physical lines inside heredoc operators without coloring their bodies", () => {
+it("joins continued heredoc operators without highlighting variables in their bodies", () => {
   const source = [
     "cat <\\",
     "<'END' <<\\",

@@ -24,7 +24,7 @@ describe("the reading pipeline", () => {
     expect(registry.forFence("unknown")).toBeUndefined();
   });
 
-  it("reports original UTF-16 intervals even when the input may not be valid syntax", () => {
+  it("reports original UTF-16 intervals in YAML with an astral string and CRLF", () => {
     const source = 'begin: "🐳"\r\nprogress: false\r\n kind';
     const result = tokenize(registry, yaml, source, budget);
     expect(result.status).toBe("ok");
