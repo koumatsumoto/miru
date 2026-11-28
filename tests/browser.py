@@ -225,9 +225,11 @@ external = f"http://127.0.0.1:{receiver.server_port}"
 with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
     home = Path(temp) / "home"
     home.mkdir(mode=0o700)
-    # The fixture and viewer use the same Git settings, not the user's signing or filters.
+    # Fixture setup and viewer share a disposable Git context, even when the
+    # test command was launched by Git with a repository or index in its env.
     env = {
-        **os.environ, "HOME": str(home), "EV_NO_OPEN": "1",
+        **{key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")},
+        "HOME": str(home), "EV_NO_OPEN": "1",
         "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_COUNT": "0",
     }
     fixture = build_workspace(home, external, env)
