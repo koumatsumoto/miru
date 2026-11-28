@@ -43,6 +43,18 @@ try {
     for (const notice of ["WHATWG", "Unicode", "diff", "Mermaid"]) {
       if (!licenses.includes(notice)) throw new Error("Bundled attribution missing: " + notice);
     }
+    for (const filename of [
+      "marked-16.3.0.txt",
+      "dompurify-3.4.17-apache-2.0.txt",
+      "dompurify-3.4.17-mpl-2.0.txt",
+    ]) {
+      const license = await readFile(
+        new URL("../licenses/mermaid-tiny/" + filename, import.meta.url),
+        "utf8",
+      );
+      if (!licenses.includes(license))
+        throw new Error("Embedded Mermaid license missing: " + filename);
+    }
     const removed = new Set([
       "@shikijs/engine-javascript",
       "@shikijs/langs",
