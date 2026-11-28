@@ -166,6 +166,7 @@ for (const [base, workspace] of [
 ])
   for (const entry of readdirSync(base, { recursive: true, withFileTypes: true })) {
     const file = path.join(entry.parentPath, entry.name);
-    if (entry.isSymbolicLink()) throw new Error(relative(file) + ": linked source is not supported");
+    if (entry.isSymbolicLink())
+      throw new Error(relative(file) + ": linked source is not supported");
     if (entry.isFile() && codeFile.test(entry.name)) verify(file, workspace);
   }
