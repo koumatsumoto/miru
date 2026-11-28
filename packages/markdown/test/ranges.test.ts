@@ -353,3 +353,64 @@ it("preserves the source range of a task marker with a GFM whitespace character"
   expect(item.marks.map(({ range }) => source.slice(range.from, range.to))).toEqual(["-", "[\t]"]);
   expect(item.children[0]).toMatchObject({ children: [{ value: "🌱 later" }] });
 });
+
+it("ends a GFM table at a lone structural pipe without consuming the next paragraph", () => {
+  const header = "| A | B |\r\n| --- | --- |\r\n";
+  const rows = "| |\r\n\\|\r\n";
+  const source = header + rows + "  |  \r\nNotes.";
+  const doc = parseMarkdown(source, { dialect: "gfm" });
+  const [table, paragraph] = doc.children;
+  if (table.kind !== "table" || paragraph?.kind !== "paragraph")
+    throw new Error("expected a table followed by a paragraph");
+  expect(table.rows).toHaveLength(2);
+  expect(table.rows[0].map((cell) => cell.children)).toEqual([[], []]);
+  expect(table.rows[1][0].children).toMatchObject([{ kind: "text", value: "|" }]);
+  expect(table.range.to).toBe(header.length + rows.length);
+  expect(paragraph.children.map(({ range }) => source.slice(range.from, range.to))).toEqual([
+    "|",
+    "  \r\n",
+    "Notes.",
+  ]);
+  expect(renderSpecHtml(parseMarkdown(header + "|\r\nNext", { dialect: "gfm" }))).toBe(
+    "<table>\n<thead>\n<tr>\n<th>A</th>\n<th>B</th>\n</tr>\n</thead>\n</table>\n<p>|\nNext</p>\n",
+  );
+});
+
+it("only closes tracked code at the owning quote depth before resuming laziness", () => {
+  for (const dialect of ["commonmark", "gfm"] as const) {
+    const source =
+      "> > ~~~js\r\n> > const x = 1;\r\n> > > ~~~\r\n> > ~~~\r\n> > First\r\nSecond\r\n";
+    const doc = parseMarkdown(source, { dialect });
+    expect(renderSpecHtml(doc)).toBe(
+      '<blockquote>\n<blockquote>\n<pre><code class="language-js">const x = 1;\n&gt; ~~~\n' +
+        "</code></pre>\n<p>First\nSecond</p>\n</blockquote>\n</blockquote>\n",
+    );
+    const [outer] = doc.children;
+    if (outer.kind !== "blockQuote" || outer.children[0]?.kind !== "blockQuote")
+      throw new Error("expected two quote levels");
+    const [code, paragraph] = outer.children[0].children;
+    expect(code.marks.map(({ range }) => source.slice(range.from, range.to))).toEqual([
+      "~~~",
+      "js",
+      "~~~",
+    ]);
+    expect(paragraph.range.to).toBe(source.length);
+    expect(
+      renderSpecHtml(parseMarkdown("> > ~~~\n> > Inside\n> Outside\nLater\n", { dialect })),
+    ).toBe(
+      "<blockquote>\n<blockquote>\n<pre><code>Inside\n</code></pre>\n</blockquote>\n" +
+        "<p>Outside\nLater</p>\n</blockquote>\n",
+    );
+    expect(
+      renderSpecHtml(parseMarkdown("> > ~~~\n> > Inside\n> ~~~\n> Code\nOutside\n", { dialect })),
+    ).toBe(
+      "<blockquote>\n<blockquote>\n<pre><code>Inside\n</code></pre>\n</blockquote>\n" +
+        "<pre><code>Code\n</code></pre>\n</blockquote>\n<p>Outside</p>\n",
+    );
+    expect(
+      renderSpecHtml(parseMarkdown("> - ~~~\n>   Code\n>   ~~~\n>   First\nSecond\n", { dialect })),
+    ).toBe(
+      "<blockquote>\n<ul>\n<li>\n<pre><code>Code\n</code></pre>\nFirst\nSecond</li>\n</ul>\n</blockquote>\n",
+    );
+  }
+});

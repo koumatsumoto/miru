@@ -120,14 +120,21 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
   };
   function leaf(line: Line) {
     let inner = line;
+    let quoteDepth = 0;
+    let includesList = false;
     for (let nested = 0; nested < 128; nested++) {
       const quoted = matchBlock(inner, quote);
-      const listed = infoForList(inner);
-      if (quoted) inner = removeIndent(sliceLine(inner, quoted[0].length), 1);
-      else if (listed && !thematic.test(trimIndent(inner.text))) inner = listed.content;
-      else break;
+      if (quoted) {
+        inner = removeIndent(sliceLine(inner, quoted[0].length), 1);
+        quoteDepth++;
+      } else {
+        const listed = infoForList(inner);
+        if (!listed || thematic.test(trimIndent(inner.text))) break;
+        inner = listed.content;
+        includesList = true;
+      }
     }
-    return inner;
+    return { inner, quoteDepth: includesList ? 0 : quoteDepth };
   }
   function blocks(lines: Line[], depth: number): { children: Block[]; consumed: number } {
     if (options.limits && depth > options.limits.maxDepth)
@@ -188,23 +195,38 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
       return original.slice(start);
     }
     function trackParagraph() {
-      let state: { kind: "fence"; opener: string } | { kind: "html"; end?: RegExp } | undefined;
+      let state:
+        | { kind: "fence"; opener: string; quoteDepth: number }
+        | { kind: "html"; end?: RegExp }
+        | undefined;
       let paragraph = false;
       return (line: Line) => {
         if (state?.kind === "fence") {
-          if (fenceCloseAt(line, state.opener)) state = undefined;
-          return false;
+          // A closer belongs to the exact quote depth where its fence opened.
+          let content = line;
+          let depth = 0;
+          for (; depth < state.quoteDepth; depth++) {
+            const marker = matchBlock(content, quote);
+            if (!marker) break;
+            content = removeIndent(sliceLine(content, marker[0].length), 1);
+          }
+          if (depth === state.quoteDepth) {
+            if (fenceCloseAt(content, state.opener)) state = undefined;
+            return false;
+          }
+          // A missing marker ends that quoted code, not the outer paragraph tracker.
+          state = undefined;
         }
         if (state?.kind === "html") {
           if (state.end ? state.end.test(line.text) : blank(line)) state = undefined;
           return false;
         }
-        const last = leaf(line);
+        const { inner: last, quoteDepth } = leaf(line);
         if (blank(last)) return (paragraph = false);
         if (indent(last) >= 4) return paragraph;
         const fence = fenceAt(last);
         if (fence) {
-          state = { kind: "fence", opener: fence[1] };
+          state = { kind: "fence", opener: fence[1], quoteDepth };
           return (paragraph = false);
         }
         const raw = htmlBlock(trimIndent(last.text), gfm);
@@ -516,10 +538,12 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
         const rows = [];
         // A table is not a paragraph: even an empty list item, a non-1
         // ordered marker, or indented code can start the following block.
+        // A lone optional pipe has no cell and ends the table too.
         while (
           i < lines.length &&
           !lines[i].lazy &&
           !blank(lines[i]) &&
+          !/^[ \t]*\|[ \t\v\f]*$/u.test(lines[i].text) &&
           indent(lines[i]) < 4 &&
           !list.test(lines[i].text) &&
           !interrupts(lines[i], false) &&
