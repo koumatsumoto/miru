@@ -64,13 +64,16 @@ tree with its installed dependencies, without fetching or installing anything.
 Run `npm ci` yourself when changing that local checkout's build dependencies.
 The prebuilt npm tarball has no source checkout and cannot self-update.
 
-**One-time migration from the previous local-only `update` command:** in the
-linked, clean official checkout on `main`, run the following once. The old
-command builds the newly pulled sources; subsequent updates need only
-`miru update` (no `npm link` again).
+**One-time migration from a launcher that shipped PDF.js:** in the clean linked
+official checkout on `main`, rebuild the launcher and explicitly update the
+local build. The same link and browser tabs can then use the new generation.
+Subsequent updates use `miru update`.
 
 ```sh
-git pull --ff-only origin main && npm ci && miru update
+git pull --ff-only origin main
+npm ci
+npm run build
+node ./dist/cli.mjs update --local
 ```
 
 Use `miru --foreground <path>` to run a single view until Ctrl+C. Direct
@@ -81,13 +84,12 @@ launch link grants the browser access once, expires, and should not be shared.
 `miru --help` lists the commands.
 
 In WSL, the CLI/server/Git and HOME are all Linux-side. The launcher uses Windows
-PowerShell to open the loopback address in the Windows default browser. Explicit external
-HTML opening converts the path with `wslpath -w`; failure is shown in the UI.
+PowerShell to open the loopback address in the Windows default browser. Opening an
+HTML or PDF file in its default app converts the path with `wslpath -w`.
 In WSL, CLI file arguments use Linux paths such as `/home/...` or `/mnt/c/...`;
 native Windows drive paths are not automatically guessed or converted by the CLI.
-WSL external-HTML paths are converted to Windows drive/UNC file URLs with quoted
-PowerShell arguments. Command-construction tests cover Unicode, spaces and URL
-metacharacters; they do not replace a real Windows/WSL launch test.
+The Windows launcher receives the converted drive or UNC path as data. The
+command-construction tests cover Unicode, spaces, and punctuation.
 The viewer binds **127.0.0.1 only**. Use the printed address: the resident viewer
 expects `127.0.0.1`; the standalone foreground viewer expects `localhost`. Both
 reject other Host headers. If MIRU reports that another program owns the port,
@@ -137,21 +139,22 @@ do not navigate there expecting MIRU.
   changes the browsing scope.
 - Drag the Explorer divider to resize the sidebar (desktop, 200px minimum). Focus the divider
   and use the arrow keys to resize or Home to go to the minimum. The preview stays blank until
-  you select a file. Click a file for Preview, then choose Code or Diff. Markdown (GFM), isolated HTML,
-  raster images, and PDF pages are supported. SVG is source-only. Text Code view
-  is plain text, not an editor. Maximum individual file/resource/Git output size
-  is **2 MiB**. Unsupported binaries and unavailable files show an explanation.
-- Source files and Markdown code fences use offline syntax highlighting in the current
-  light/dark theme. Supported languages include JSON, JavaScript, TypeScript, HTML/CSS,
-  Python, Shell, YAML/TOML and SQL. Unknown or oversized source stays plain text.
-- HTML/Markdown cannot run scripts, submit forms, navigate, or load external
-  resources. Relative raster images and local CSS within the visible top work.
-  CSS imports, URL-valued CSS, fonts, SVG resources, and active media are omitted.
-  At most 40 image/stylesheet resources are considered per document. Preview links
-  are disabled. To deliberately run an HTML file, use **Open HTML in external
-  browser**. That external browser is outside MIRU's preview restrictions.
-- PDF.js, its worker, CMaps, standard fonts, and WASM decoders are bundled. Pages are canvas-only, without annotation
-  links, actions, JavaScript, XFA, or attachments. Enormous pages are rejected.
+  you select a file. Choose Preview, Code, or Diff when available. Markdown
+  and raster images have previews. SVG and HTML display their source. The text
+  and individual resource read limit is **2 MiB**.
+- Source files and Markdown code fences use offline syntax highlighting for
+  TypeScript (`.ts .mts .cts`), JavaScript (`.js .mjs .cjs`), TSX, JSX,
+  Markdown, JSON, and JSONC. Other languages and inputs above the highlight
+  budgets display as plain text.
+- The isolated Markdown preview supports GFM, disabled links, and up to 40
+  relative raster images from the visible top. Raw Markdown HTML supports
+  `details[open]`, `summary`, `br`, `kbd`, and
+  `img[src,alt,title,width,height]`. Other tags display as text. Document
+  scripts, user CSS, and network requests are disabled.
+- Click **既定のアプリで開く** from an HTML or PDF selection to hand the
+  original file to the OS. PDF selections show the file name and open action
+  without reading the document. The open action also works above the text
+  limit. The OS chooses the associated app and window.
 - Git changes, new files, deleted paths, and containing folders share one accent
   color. `miru diff` filters the same tree to changed paths. A top inside a repository detects the
   parent repository, but marks only paths below the visible top.
@@ -251,18 +254,20 @@ light/dark, both right-click actions, refresh, and
 Ctrl+C. Run two viewers and confirm the same port and separate tab state;
 update and reload both existing tabs. Select staged/unstaged,
 untracked/deleted/rename, Japanese/space names, a partial repository subtree, and
-Git-free folders. Try Markdown/HTML local images and CSS, blocked remote content,
-PDF pages, symlinks outside the top, and an explicit external HTML open. Native
-macOS/Windows launching and full OS-specific path behavior are not claimed verified.
+Git-free folders. Verify Markdown local raster images, blocked remote resources,
+and explicit HTML and PDF opens with the OS file associations on each platform.
 
 ## Layout and distribution
 
-`src/cli.ts` handles startup; `src/server/` owns the filesystem, Git, preview asset
-boundary and HTTP server. `src/web/` contains framework-free TypeScript/CSS/HTML.
-`tests/` covers scope/HTTP/Git and browser flows. `scripts/` verifies packaging and
-retains licenses. `dist/` is generated and ignored by Git.
+`packages/markdown` parses CommonMark and GFM, `packages/highlight`
+tokenizes source, and `packages/highlight-markdown` connects the two.
+They expose TypeScript entry points and have package-local tests, including
+all 1,329 published specification examples. The npm workspaces build from a
+single root lockfile. Miru's browser code owns workers, rendering, and theme;
+the server owns filesystem and Git access and OS opening.
 
-The tarball contains `dist/cli.mjs`, built web assets, the PDF.js worker/CMaps/fonts/WASM, and full
-third-party licenses. There are **no runtime npm dependencies** and no CDN use.
+The tarball contains `dist/cli.mjs`, a versioned asset manifest, the web
+viewer and reading worker, Mermaid Tiny, and third-party licenses.
+There are **no runtime npm dependencies** and no CDN use.
 The viewer does not edit files in place or expose them for remote access. The
 local resident service is supported; automatic filename guessing is not. Requirements: [issue #1](https://github.com/koumatsumoto/miru/issues/1), [viewer workflow #3](https://github.com/koumatsumoto/miru/issues/3).
