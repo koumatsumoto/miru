@@ -56,12 +56,12 @@ function fileIcon(entry: Entry): Icon {
   if (entry.symlink) return "link";
   const ext = entry.name.split(".").pop()?.toLowerCase();
   if (
-    /^(?:ts|tsx|js|jsx|mjs|cjs|py|rb|rs|go|java|sh|html|htm|css|json|ya?ml|toml|xml|sql)$/.test(
+    /^(?:ts|tsx|mts|cts|js|jsx|mjs|cjs|py[iw]?|rb|rs|go|java|sh|html|htm|css|jsonc?|ya?ml|toml|xml|sql)$/.test(
       ext ?? "",
     )
   )
     return "code";
-  if (/^(?:md|markdown|txt|pdf|csv|tsv|rst)$/.test(ext ?? "")) return "document";
+  if (/^(?:md|markdown|mdown|txt|pdf|csv|tsv|rst)$/.test(ext ?? "")) return "document";
   if (/^(?:png|jpe?g|gif|svg|webp|avif|bmp|ico)$/.test(ext ?? "")) return "media";
   return "file";
 }

@@ -756,6 +756,9 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             settings_action("#theme")
             expect(page.frame_locator("iframe.document-preview").locator("body")).to_have_css("color", "rgb(31, 35, 40)")
             for filename, source in fixture.source_files.items():
+                file_row = page.locator("#tree .tree-entry").filter(has=page.get_by_text(filename, exact=True))
+                icon_kind = "document" if filename.endswith((".md", ".mdown")) else "code"
+                expect(file_row.locator(".tree-icon-" + icon_kind)).to_have_count(1)
                 choose(filename)
                 highlighted = page.locator("#content pre.syntax-highlighted")
                 is_python = filename.endswith((".py", ".pyi", ".pyw"))
