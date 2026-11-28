@@ -657,6 +657,41 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             expect(page.locator("#status")).to_contain_text("既定のアプリ")
             assert [op.get("expectedKind") for op in pdf_ops if op.get("op") == "external"] == ["pdf"]
             page.unroute(url + "/api", intercept_pdf)
+            # A slow HTML opener must not disable another file's opener or
+            # announce its failure when the PDF is selected.
+            pending_opens = {}
+            def delay_external(route):
+                payload = route.request.post_data_json
+                if payload.get("op") == "external":
+                    kind = payload["expectedKind"]
+                    assert kind not in pending_opens
+                    pending_opens[kind] = route
+                else:
+                    route.continue_()
+            page.route(url + "/api", delay_external)
+            opener = page.locator("#external")
+            choose("page.html")
+            with page.expect_request(lambda request: (request.post_data_json or {}).get("expectedKind") == "html"):
+                opener.press("Enter")
+            expect(opener).to_be_disabled()
+            choose("doc.pdf")
+            expect(opener).to_be_enabled()
+            choose("page.html")
+            expect(opener).to_be_disabled()
+            choose("doc.pdf")
+            with page.expect_request(lambda request: (request.post_data_json or {}).get("expectedKind") == "pdf"):
+                opener.press("Enter")
+            expect(opener).to_be_disabled()
+            old_error = "The previous file's default application is unavailable."
+            with page.expect_response(lambda response: (response.request.post_data_json or {}).get("expectedKind") == "html"):
+                pending_opens["html"].fulfill(status=503, json={"error": old_error})
+            expect(opener).to_be_disabled()
+            expect(page.locator("#status")).not_to_contain_text(old_error)
+            pending_opens["pdf"].fulfill(status=200, json={"ok": True})
+            expect(opener).to_be_enabled()
+            expect(page.locator("#status")).to_have_text("既定のアプリに開くよう依頼しました。")
+            assert set(pending_opens) == {"html", "pdf"}
+            page.unroute(url + "/api", delay_external)
             choose("test.txt")
             selected_row = page.locator("#tree .tree-entry.selected")
             expect(selected_row).to_have_attribute("aria-current", "true")

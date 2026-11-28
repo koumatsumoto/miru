@@ -277,27 +277,40 @@ stage.onchange = () => {
   tab.update({ stage: diffStage(stage.value) });
   void show();
 };
-let externalOpening = false;
+const openingExternals = new Set<string>();
 const externalButton = element<HTMLButtonElement>("external");
+function externalSelection() {
+  const entry = selected;
+  const context = tab.current()?.context;
+  const expectedKind = externalKind(entry);
+  if (entry && context && expectedKind)
+    return {
+      entry,
+      context,
+      expectedKind,
+      key: JSON.stringify([context.root, entry.id, expectedKind]),
+    };
+}
 function setExternalBusy() {
-  externalButton.disabled = selecting || externalOpening;
+  const selection = externalSelection();
+  externalButton.disabled = selecting || (!!selection && openingExternals.has(selection.key));
 }
 externalButton.onclick = async () => {
-  const entry = selected;
-  const expectedKind = externalKind(entry);
-  const context = tab.current()?.context;
-  if (!entry || !expectedKind || !context || selecting || externalOpening) return;
-  externalOpening = true;
+  const selection = externalSelection();
+  if (!selection || selecting || openingExternals.has(selection.key)) return;
+  const { entry, context, expectedKind, key } = selection;
+  const isCurrent = () => !selecting && selected === entry && externalSelection()?.key === key;
+  openingExternals.add(key);
   setExternalBusy();
   try {
     await api("external", { id: entry.id, expectedKind }, context);
-    if (entry === selected) notify("既定のアプリに開くよう依頼しました。");
+    if (isCurrent()) notify("既定のアプリに開くよう依頼しました。");
   } catch (error) {
-    if (entry === selected) notify((error as Error).message);
+    if (isCurrent()) notify((error as Error).message);
   } finally {
-    externalOpening = false;
+    openingExternals.delete(key);
     setExternalBusy();
-    if (entry === selected && document.activeElement === document.body && !externalButton.disabled)
+    if (isCurrent() && document.activeElement === document.body && !externalButton.disabled)
       externalButton.focus();
   }
 };
