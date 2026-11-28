@@ -1,0 +1,407 @@
+import { describe, expect, it } from "vite-plus/test";
+import {
+  createRegistry,
+  displayIntervals,
+  tokenize,
+  validTokens,
+  type TokenKind,
+} from "../src/index.ts";
+import { javascript, jsx, python, tsx, typescript } from "../src/languages/index.ts";
+
+const registry = createRegistry([javascript, jsx, python, tsx, typescript]);
+const options = { maxTokens: 4_000, maxEmbeddedDepth: 0 };
+type Excerpt = readonly [text: string, kind: TokenKind | "plain", occurrence?: number];
+type HighlightExample = {
+  behavior: string;
+  filename: string;
+  fence: string;
+  source: string;
+  excerpts: readonly Excerpt[];
+};
+
+function offset(source: string, text: string, occurrence = 1): number {
+  let from = -text.length;
+  for (let n = 0; n < occurrence; n++) {
+    from = source.indexOf(text, from + text.length);
+    expect(from, "fixture excerpt: " + text).toBeGreaterThanOrEqual(0);
+  }
+  return from;
+}
+
+function expectHighlights({ filename, fence, source, excerpts }: HighlightExample) {
+  const chosen = registry.forFilename(filename);
+  expect(chosen).toBeDefined();
+  expect(registry.forFence(fence)).toBe(chosen);
+  const result = tokenize(registry, chosen, source, options);
+  expect(tokenize(registry, registry.forFence(fence), source, options)).toEqual(result);
+  if (result.status !== "ok") throw Error(result.reason);
+  expect(validTokens(source, result.tokens)).toBe(true);
+  let after = 0;
+  const rebuilt =
+    result.tokens
+      .map(({ from, to }) => {
+        const content = source.slice(after, from) + source.slice(from, to);
+        after = to;
+        return content;
+      })
+      .join("") + source.slice(after);
+  expect(rebuilt).toBe(source);
+  for (const [text, kind, occurrence] of excerpts) {
+    const from = offset(source, text, occurrence);
+    const to = from + text.length;
+    if (kind === "plain")
+      expect(
+        result.tokens.filter((t) => t.from < to && t.to > from),
+        text,
+      ).toEqual([]);
+    else expect(result.tokens, text).toContainEqual({ from, to, kind });
+  }
+}
+
+function examples(cases: readonly HighlightExample[]) {
+  it.each(cases)("$behavior", expectHighlights);
+}
+
+describe("Selection and display limits", () => {
+  it("selects an explicit file or fence hint and declines unsupported formats", () => {
+    for (const [filename, info, language] of [
+      ["dir/source.MJS", "JAVASCRIPT", javascript],
+      ["dir/source.MTS", "TS title", typescript],
+      ["dir/source.JSX", "jsx", jsx],
+      ["dir/source.TSX", "tsx", tsx],
+      ["dir/types.PYI", "python linenos", python],
+    ] as const) {
+      expect(registry.forFilename(filename)).toBe(language);
+      expect(registry.forFence(info)).toBe(language);
+    }
+    expect(registry.forFilename("opaque.pyc")).toBeUndefined();
+    expect(tokenize(registry, registry.forFence("python2"), "const mark = 1;", options)).toEqual({
+      status: "plain",
+      reason: "unknown-language",
+    });
+  });
+
+  it("counts display intervals, including uncolored gaps, and falls back atomically", () => {
+    for (const [hint, source, count] of [
+      ["js", "const n = 5", 5],
+      ["py", "if True:\r\n    pass", 6],
+    ] as const) {
+      const language = registry.forFence(hint);
+      const result = tokenize(registry, language, source, { ...options, maxTokens: count });
+      if (result.status !== "ok") throw Error(result.reason);
+      expect(validTokens(source, result.tokens)).toBe(true);
+      expect(displayIntervals(source, result.tokens)).toBe(count);
+      expect(tokenize(registry, language, source, { ...options, maxTokens: count - 1 })).toEqual({
+        status: "plain",
+        reason: "limit",
+      });
+    }
+  });
+
+  it("preserves valid ranges around deep interpolation without requiring full nesting", () => {
+    for (const [hint, open, close] of [
+      ["tsx", "`${", "}`"],
+      ["py", 'f"{', '}"'],
+    ] as const) {
+      const source = open.repeat(150) + "8" + close.repeat(150);
+      const result = tokenize(registry, registry.forFence(hint), source, options);
+      if (result.status === "ok") {
+        expect(result.tokens.length).toBeGreaterThan(0);
+        expect(validTokens(source, result.tokens)).toBe(true);
+      } else expect(result.reason).toBe("limit");
+    }
+  });
+});
+
+describe("JavaScript lexical context", () => {
+  examples([
+    {
+      behavior:
+        "preserves an escaped property spelling and leaves the ordinary Unicode name uncolored",
+      filename: "module.CJS",
+      fence: "js",
+      source: "const 𐐀name = item.\\u0064efault; /* 原文🐈 */",
+      excerpts: [
+        ["𐐀name", "plain"],
+        ["\\u0064efault", "property"],
+        ["/* 原文🐈 */", "comment"],
+      ],
+    },
+    {
+      behavior: "reads a regexp in operand position without treating division as a regexp",
+      filename: "calculation.mjs",
+      fence: "mjs",
+      source: "const scale = batch / size; const expr = /[/]🐾/u;",
+      excerpts: [
+        ["/", "operator"],
+        ["/[/]🐾/u", "regexp"],
+      ],
+    },
+    {
+      behavior: "reads a regexp after a labeled jump and treats a member named break as a property",
+      filename: "loop.js",
+      fence: "javascript",
+      source:
+        "walk: while (ready) { continue walk /* done\r\n */ /狐/u.test(text); }\r\nconst q = obj.break / gap;",
+      excerpts: [
+        ["continue", "keyword"],
+        ["/* done\r\n */", "comment"],
+        ["/狐/u", "regexp"],
+        ["break", "property"],
+      ],
+    },
+    {
+      behavior: "reads expressions both inside a template and inside a nested template",
+      filename: "layout.js",
+      fence: "js",
+      source: "const view = `先🐈 ${item.name} ${`中 ${2}`} 後`;",
+      excerpts: [
+        ["name", "property"],
+        ["2", "number"],
+      ],
+    },
+  ]);
+});
+
+describe("TypeScript expressions and declarations", () => {
+  examples([
+    {
+      behavior:
+        "keeps same-line postfix division separate from a prefix update after a line terminator",
+      filename: "cursor.ts",
+      fence: "ts title",
+      source: "const slope = index++ / limit; stage\u2028--/市/u.lastIndex;",
+      excerpts: [
+        ["/", "operator"],
+        ["/市/u", "regexp"],
+        ["lastIndex", "property"],
+      ],
+    },
+    {
+      behavior:
+        "marks ordinary optional chaining and separates a conditional question mark from a decimal",
+      filename: "size.ts",
+      fence: "typescript",
+      source: "const a = source?.[name]?.(3); const amount = enabled?.25:4;",
+      excerpts: [
+        ["?.", "operator"],
+        ["?.", "operator", 2],
+        ["?", "operator", 3],
+        [".25", "number"],
+        ["4", "number"],
+      ],
+    },
+    {
+      behavior: "marks type names and keeps division after a postfix non-null assertion",
+      filename: "model.cts",
+      fence: "cts",
+      source: "type Unit = number; const f = (old: Stock) => old! / divisor;",
+      excerpts: [
+        ["type", "keyword"],
+        ["Unit", "type"],
+        ["number", "type"],
+        ["Stock", "type"],
+        ["!", "operator"],
+        ["/", "operator"],
+      ],
+    },
+    {
+      behavior:
+        "keeps definite spans around a return type without promising how an ambiguous slash is read",
+      filename: "typed.ts",
+      fence: "ts",
+      source: "function make(): {readonly n: number} { return {n: 1}; }\r\n/後/u.test(raw);",
+      // Do not lock in a particular choice for the ambiguous slash.
+      excerpts: [
+        ["readonly", "keyword"],
+        ["1", "number"],
+        ["test", "property"],
+      ],
+    },
+  ]);
+});
+
+describe("JSX and TSX", () => {
+  examples([
+    {
+      behavior: "distinguishes a constrained generic arrow from a JSX tag with type arguments",
+      filename: "cover.tsx",
+      fence: "tsx",
+      source:
+        "const page = <const T extends Readonly<unknown>,>(data: T) => <Panel<Map<string, T>> item={data} />;",
+      excerpts: [
+        ["extends", "keyword"],
+        ["Panel", "tag"],
+        ["Map", "type"],
+        ["item", "attribute"],
+      ],
+    },
+    {
+      behavior: "marks fragments and namespaced tags without decoding JSX child text",
+      filename: "body.jsx",
+      fence: "jsx",
+      source: 'const card = <><ui:badge note="top">A&amp;B 🐈{state?.ready ? 9 : 2}</ui:badge></>;',
+      excerpts: [
+        ["<><", "punctuation"],
+        ["></>;", "punctuation"],
+        ["ui:badge", "tag"],
+        ["ui:badge", "tag", 2],
+        ["note", "attribute"],
+        ["A&amp;B 🐈", "plain"],
+        ["9", "number"],
+      ],
+    },
+    {
+      behavior: "reads JSX immediately after spread and resumes ordinary member access",
+      filename: "layout.tsx",
+      fence: "tsx",
+      source: "const row = {...<Shelf count={1}/>}; const price = store.current;",
+      excerpts: [
+        ["...", "operator"],
+        ["Shelf", "tag"],
+        ["count", "attribute"],
+        ["current", "property"],
+      ],
+    },
+    {
+      behavior: "keeps an unfinished JSX attribute visible without validating the source",
+      filename: "reading.tsx",
+      fence: "tsx",
+      source: 'const view = <labeled title="unfinished🐈',
+      excerpts: [
+        ["labeled", "tag"],
+        ['"unfinished🐈', "string"],
+      ],
+    },
+  ]);
+});
+
+describe("Python literals and interpolation", () => {
+  examples([
+    {
+      behavior:
+        "reads raw bytes and triple-quoted CRLF text without treating internal hashes as comments",
+      filename: "display.pyw",
+      fence: "python",
+      source: 'data = rb\'\\x2a#\'; note = """春🐈\r\n# source"""\r\n# remark',
+      excerpts: [
+        ["rb'\\x2a#'", "string"],
+        ['"""春🐈\r\n# source"""', "string"],
+        ["# remark", "comment"],
+      ],
+    },
+    {
+      behavior: "keeps a named Unicode escape separate from nested f-string format fields",
+      filename: "formatting.py",
+      fence: "py linenos",
+      source: 'shown = f"\\N{SNOWMAN} {5:{2}.{1}}"',
+      excerpts: [
+        ['f"\\N{SNOWMAN} ', "string"],
+        ["5", "number"],
+        ["2", "number"],
+        ["1", "number"],
+      ],
+    },
+    {
+      behavior:
+        "recognizes re-used quotes and a physical-line comment inside an f-string expression",
+      filename: "shape.py",
+      fence: "py",
+      source: 'name = f"{"優🐈"} {3 # 中身\r\n}"\r\nnext_name = 6',
+      excerpts: [
+        ['"優🐈"', "string"],
+        ["# 中身", "comment"],
+        ["3", "number"],
+        ["6", "number"],
+      ],
+    },
+    {
+      behavior: "marks raw t-string interpolation and conversion without evaluating expressions",
+      filename: "template.py",
+      fence: "python",
+      source: 'value = tr"look {user!r:{8}}"; after = 6',
+      excerpts: [
+        ['tr"look ', "string"],
+        ["user", "plain"],
+        ["!r", "operator"],
+        ["8", "number"],
+        ["6", "number"],
+      ],
+    },
+    {
+      behavior: "preserves an escaped line break but resumes after each unfinished short string",
+      filename: "edit.py",
+      fence: "py",
+      source: "good = '続\\\r\nく'\r\nbad1 = '未完🐈\r\nbad2 = \"未完\r\nresult = 8 # still here",
+      excerpts: [
+        ["'続\\\r\nく'", "string"],
+        ["'未完🐈", "string"],
+        ['"未完', "string"],
+        ["8", "number"],
+        ["# still here", "comment"],
+      ],
+    },
+  ]);
+});
+
+describe("Python contextual keywords and expressions", () => {
+  examples([
+    {
+      behavior:
+        "recognizes match and case across lambda parameters and guards without coloring an ordinary attribute",
+      filename: "matching.py",
+      fence: "py",
+      source:
+        "match lambda n=1: n:\r\n    case [item, *_] if lambda rule=2: rule: pass\r\nmatch.title: str",
+      excerpts: [
+        ["match", "keyword"],
+        ["case", "keyword"],
+        ["_", "keyword"],
+        ["lambda", "keyword", 2],
+        ["match", "plain", 2],
+      ],
+    },
+    {
+      behavior: "recognizes compact match subjects and decimal or negative case patterns",
+      filename: "compact.py",
+      fence: "python",
+      source: 'match"海🐈":\r\n    case.25: pass\r\n    case-2: pass',
+      excerpts: [
+        ["match", "keyword"],
+        ['"海🐈"', "string"],
+        ["case", "keyword"],
+        [".25", "number"],
+        ["case", "keyword", 2],
+        ["-", "operator"],
+        ["2", "number", 2],
+      ],
+    },
+    {
+      behavior:
+        "distinguishes expression decorators and dotted decorators from infix matrix multiplication",
+      filename: "pipeline.py",
+      fence: "python",
+      source: "@(build()[7])\r\n@tools.keep\r\ndef combine(x):\r\n    return x @ raw",
+      excerpts: [
+        ["@", "attribute"],
+        ["@tools.keep", "attribute"],
+        ["combine", "function"],
+        ["@", "operator", 3],
+      ],
+    },
+    {
+      behavior: "marks type aliases and numeric forms while leaving ordinary identifiers uncolored",
+      filename: "index.pyi",
+      fence: "py",
+      source: "type Ring[T] = tuple[T, T]\r\nitems = (3_000.0_5e+1, 2.1e-2j)\r\nmatch = 8",
+      excerpts: [
+        ["type", "keyword"],
+        ["Ring", "type"],
+        ["items", "plain"],
+        ["3_000.0_5e+1", "number"],
+        ["2.1e-2j", "number"],
+        ["match", "plain"],
+      ],
+    },
+  ]);
+});

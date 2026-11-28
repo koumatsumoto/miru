@@ -241,7 +241,7 @@ Do not expose or reverse-proxy the service.
 
 ## Development and verification
 
-Start with the [architecture guide](docs/architecture.md) for component responsibilities, state ownership and testing boundaries. The [reading specification](docs/reading-spec.md) defines the supported syntax, deliberate differences, and executable test IDs. The [design system](docs/design-system.md) covers the web viewer’s styles and interaction patterns. See [AGENTS.md](AGENTS.md) for repository working conventions.
+Start with the [architecture guide](docs/architecture.md) for component responsibilities, state ownership and testing boundaries. The [reading test guide](docs/reading-spec.md) points to the executable tests that define supported behavior and fallback. The [design system](docs/design-system.md) covers the web viewer’s styles and interaction patterns. See [AGENTS.md](AGENTS.md) for repository working conventions.
 
 The npm-local Vite+ CLI runs Vite, Vitest, Oxlint, Oxfmt, and tsdown (`vp pack`).
 The `vite` npm alias is required by Vite+'s Vitest integration. TypeScript is
