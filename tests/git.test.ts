@@ -123,6 +123,14 @@ it("uses metadata for PDF renames and only reports changes in the selected stage
     after: "",
   });
   expect(await diff("untracked.pdf", "staged")).toEqual({ binary: false, before: "", after: "" });
+  const edited = pdf + "Review complete.\n";
+  await writeFile(path.join(root, "renamed.txt"), edited);
+  const updated = await getStatus(root, root);
+  expect(await readDiff(root, path.join(root, "renamed.txt"), "unstaged", updated, root)).toEqual({
+    binary: false,
+    before: pdf,
+    after: edited,
+  });
 });
 it("honors Git's nested, negated, repository and global exclusions without hiding tracked descendants", async () => {
   const root = await repo();

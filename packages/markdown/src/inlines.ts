@@ -19,6 +19,7 @@ interface Delimiter {
 }
 interface Piece {
   node: Inline;
+  plain?: boolean;
   delimiter?: Delimiter;
   previous?: Piece;
   next?: Piece;
@@ -39,13 +40,13 @@ export function parseInlines(
   gfm: boolean,
   extendedAutolinks: boolean,
   tagFilter: boolean,
-  use: (depth?: number) => void,
 ): Inline[] {
   const sentinel = {} as Piece;
   let last = sentinel;
   const delimiters: Piece[] = [];
   const brackets: Bracket[] = [];
   let activeLink = -1;
+  let lastProvisionalAutolink = -1;
   const span = (from: number, to: number): Range => {
     const parts = originalRanges(map, from, to);
     return {
@@ -62,12 +63,22 @@ export function parseInlines(
     marks: [],
   });
   function append(node: Inline, delimiter?: Delimiter) {
-    use();
     const piece = { node, delimiter, previous: last };
     last.next = piece;
     last = piece;
     if (delimiter) delimiters.push(piece);
     return piece;
+  }
+  function appendText(from: number, to: number, value?: string) {
+    value ??= source.slice(from, to);
+    const node = literal(from, to, value);
+    if (last.plain && last.node.kind === "text" && last.node.range.to === node.range.from) {
+      last.node.value += value;
+      last.node.range.to = node.range.to;
+    } else {
+      const piece: Piece = append(node);
+      piece.plain = true;
+    }
   }
   function nodesBetween(first: Piece | undefined, stop?: Piece) {
     const out: Inline[] = [];
@@ -131,7 +142,6 @@ export function parseInlines(
           ...marker("emphasisDelimiter", close.start, to),
         ],
       };
-      use();
       const piece: Piece = { node, previous: opener, next: closer };
       opener.next = piece;
       closer.previous = piece;
@@ -153,13 +163,17 @@ export function parseInlines(
     const len = run[0].length;
     const next = tickNext.get(len);
     if (next !== undefined) tickEnds.set(run.index, next);
+    // An escape can consume the first character of an opening run. Inside a
+    // code span the closing run still has its full length.
+    const afterEscape = tickNext.get(len - 1);
+    if (afterEscape !== undefined) tickEnds.set(run.index + 1, afterEscape);
     tickNext.set(len, run.index);
   }
   let i = 0;
   while (i < source.length) {
     const c = source[i];
     if (c === "\\" && escapeable.test(source[i + 1] ?? "")) {
-      append(literal(i, i + 2, source[i + 1]));
+      appendText(i, i + 2, source[i + 1]);
       i += 2;
       continue;
     }
@@ -168,7 +182,7 @@ export function parseInlines(
         source.slice(i),
       )?.[0];
       if (entity) {
-        append(literal(i, i + entity.length, decodeCharacterReferences(entity)));
+        appendText(i, i + entity.length, decodeCharacterReferences(entity));
         i += entity.length;
         continue;
       }
@@ -191,7 +205,7 @@ export function parseInlines(
         i = next;
         continue;
       }
-      append(literal(i, end));
+      appendText(i, end);
       i = end;
       continue;
     }
@@ -274,7 +288,19 @@ export function parseInlines(
         }
         if (target) {
           emphasis(b.delimiterIndex);
-          const children = nodesBetween(b.piece.next);
+          // Keep autolinks after literal brackets. A resolved link's label
+          // uses the original inline syntax with extended autolinks disabled.
+          const children =
+            !b.image && lastProvisionalAutolink >= b.content
+              ? parseInlines(
+                  source.slice(b.content, i),
+                  subsections(map, b.content, i),
+                  definitions,
+                  gfm,
+                  false,
+                  tagFilter,
+                )
+              : nodesBetween(b.piece.next);
           const marks = [
             ...marker("linkDelimiter", b.at, b.content),
             ...marker("linkLabel", b.content, i),
@@ -319,7 +345,7 @@ export function parseInlines(
           open: left && (c !== "_" || !right || punctuation.test(before)),
           close: right && (c !== "_" || !left || punctuation.test(after)),
         });
-      } else append(literal(i, end));
+      } else appendText(i, end);
       i = end;
       continue;
     }
@@ -339,15 +365,16 @@ export function parseInlines(
         continue;
       }
       if (end > i) {
-        append(literal(i, end));
+        appendText(i, end);
         i = end;
         continue;
       }
     }
-    if (gfm && extendedAutolinks && activeLink < 0) {
-      const ext = extendedLink(source, i);
+    if (gfm && extendedAutolinks) {
+      const ext = extendedLink(source, i, activeLink >= 0);
       if (ext) {
         const end = i + ext.text.length;
+        if (activeLink >= 0) lastProvisionalAutolink = i;
         append({
           kind: "link",
           children: [literal(i, end)],
@@ -367,7 +394,7 @@ export function parseInlines(
       (!gfm || !/[\s*_~([]/u.test(source[end - 1]))
     )
       end++;
-    append(literal(i, end));
+    appendText(i, end);
     i = end;
   }
   emphasis(0);

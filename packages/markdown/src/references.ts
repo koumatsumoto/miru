@@ -1,5 +1,8 @@
 import { caseFold, unescape } from "./characters.ts";
 
+const angleDestination = /<((?:\\[<>\\]|[^<>\n\\]|\\(?![<>\\]))*)>/y;
+const blankLine = /\n[ \t]*\n/y;
+
 export interface Destination {
   destination: string;
   title: string | null;
@@ -22,7 +25,8 @@ export function labelAt(text: string, at: number) {
 }
 export function destinationAt(text: string, at: number, empty: boolean) {
   if (text[at] === "<") {
-    const match = /^<((?:\\[<>\\]|[^<>\n\\]|\\(?![<>\\]))*)>/u.exec(text.slice(at));
+    angleDestination.lastIndex = at;
+    const match = angleDestination.exec(text);
     if (match) return { value: unescape(match[1]), end: at + match[0].length };
     return;
   }
@@ -56,8 +60,11 @@ function titleAt(text: string, at: number) {
       continue;
     }
     if (char === close) return { value: unescape(text.slice(at + 1, i)), end: i + 1 };
-    if ((char === "(" && open === "(") || (char === "\n" && /^\n[ \t]*\n/u.test(text.slice(i))))
-      return;
+    if (char === "(" && open === "(") return;
+    if (char === "\n") {
+      blankLine.lastIndex = i;
+      if (blankLine.test(text)) return;
+    }
   }
 }
 export function inlineDestination(text: string, at: number): Destination | undefined {
@@ -77,10 +84,13 @@ export function inlineDestination(text: string, at: number): Destination | undef
   }
   if (text[end] === ")") return { destination: destination.value, title, end: end + 1 };
 }
-export function definitionAt(text: string) {
-  const start = /^[ \t]*/u.exec(text)![0].length;
+export function definitionAt(text: string, from: number) {
+  let start = from;
+  while (text[start] === " " || text[start] === "\t") start++;
   const label = labelAt(text, start);
-  if (!label || text[label.end] !== ":" || !labelKey(label.value)) return;
+  if (!label || text[label.end] !== ":") return;
+  const key = labelKey(label.value);
+  if (!key) return;
   const at = space(text, label.end + 1);
   if (text.slice(label.end + 1, at).split("\n").length > 2) return;
   const target = destinationAt(text, at, false);
@@ -98,7 +108,7 @@ export function definitionAt(text: string) {
     const end = title && endOfLine(title.end);
     if (end !== undefined)
       return {
-        label: labelKey(label.value),
+        label: key,
         labelFrom,
         labelTo,
         destination: target.value,
@@ -108,7 +118,7 @@ export function definitionAt(text: string) {
   }
   if (targetEnd !== undefined)
     return {
-      label: labelKey(label.value),
+      label: key,
       labelFrom,
       labelTo,
       destination: target.value,

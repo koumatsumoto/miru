@@ -16,6 +16,7 @@ const beforeExpression = words(
   "await case delete do else in instanceof new of return throw typeof void yield",
 );
 const control = words("if while for with catch switch");
+const blockLead = words("catch do else finally try");
 const operator =
   />>>=|===|!==|\*\*=|>>>|>>=|<<=|\?\?=|&&=|\|\|=|=>|\.\.\.|\?\.|==|!=|<=|>=|\+\+|--|\*\*|&&|\|\||\?\?|<<|>>|[-+*/%&|^]=|[=+*/%!~<>?:&|^-]/y;
 
@@ -82,12 +83,13 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
   }
   function code(start: number, expression: boolean, depth: number): number {
     let i = start;
-    let braces = 0;
     let expectsValue = true;
+    let statement = !expression && !inTypeArguments;
     let afterDot = false;
     let previous = "";
     let typeHint = false;
     const parens: boolean[] = [];
+    const braces: boolean[] = [];
     while (i < source.length) {
       const at = i;
       const char = source[i++];
@@ -104,6 +106,8 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
         emit(at, i, "comment");
         continue;
       }
+      const startsStatement = statement;
+      statement = false;
       if (char === "'" || char === '"') {
         i = quoted(at, char);
         emit(at, i, "string");
@@ -182,6 +186,7 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
         expectsValue =
           kind === "keyword" &&
           (beforeExpression.has(word) || (word === "default" && previous === "export"));
+        statement = kind === "keyword" && blockLead.has(word);
         typeHint =
           typed &&
           kind === "keyword" &&
@@ -192,15 +197,15 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
       if (char === "(") {
         parens.push(control.has(previous));
         expectsValue = true;
-      } else if (char === ")") expectsValue = parens.pop() ?? false;
+      } else if (char === ")") expectsValue = statement = parens.pop() ?? false;
       else if (char === "{") {
-        braces++;
+        braces.push(startsStatement);
+        statement = startsStatement || previous === "=>";
         expectsValue = true;
       } else if (char === "}") {
         emit(at, i, "punctuation");
-        if (expression && braces === 0) return i;
-        braces = Math.max(0, braces - 1);
-        expectsValue = false;
+        if (expression && braces.length === 0) return i;
+        expectsValue = statement = braces.pop() ?? false;
         previous = char;
         continue;
       } else if (char === "]" || char === ".") expectsValue = false;
@@ -218,7 +223,8 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
         afterDot = char === ".";
         typeHint = false;
       }
-      previous = char;
+      if (char === ";" && !parens.length) statement = true;
+      previous = op?.[0] ?? char;
     }
     return i;
   }

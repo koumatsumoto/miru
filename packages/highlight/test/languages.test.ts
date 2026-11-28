@@ -22,6 +22,15 @@ it("distinguishes regexes, division, and nested templates", () => {
     colored("if (x) /[/]/i.test(x); a / b; return \x60outer ${x+ \x60inner ${42}\x60}\x60", "js"),
   ).toMatchObject({ "/[/]/i": "regexp", "/": "operator", "42": "number", "\x60outer ": "string" });
 });
+it("distinguishes a regexp after a statement block from division after an object", () => {
+  expect(
+    colored("if (ready) {} /ok/.test(text); const ratio = { value: 12 } / a / b;", "js"),
+  ).toMatchObject({ "/ok/": "regexp", "/": "operator", "12": "number" });
+  expect(colored("const use = () => { if (ready) {} /ok/.test(text); };", "js")).toHaveProperty(
+    "/ok/",
+    "regexp",
+  );
+});
 it("recognizes TSX generics, JSX tags, and nested expressions", () => {
   expect(
     colored("const render = <T,>(value: T) => <Tag count={42}><b>{value}</b></Tag>", "tsx"),
@@ -59,6 +68,14 @@ it("colors TSX component type arguments and resumes JSX attributes and following
     "T",
     "tag",
   );
+});
+it("keeps scanning after const type parameters in TSX", () => {
+  const tokens = colored(
+    "const identity = <const T,>(x: T) => x;\nexport const after = 42;",
+    "tsx",
+  );
+  expect(tokens).toMatchObject({ const: "keyword", T: "type", export: "keyword", "42": "number" });
+  expect(Object.values(tokens)).not.toContain("tag");
 });
 it("distinguishes JSX after default export and division after keyword-named properties", () => {
   expect(colored("export default <Button disabled={true} />", "jsx")).toMatchObject({

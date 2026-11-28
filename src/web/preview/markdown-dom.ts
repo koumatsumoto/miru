@@ -71,7 +71,8 @@ export function markdownDom(doc: Document, ast: DocumentNode, source: string, fe
       .join("");
   }
   function inline(parent: HTMLElement, nodes: Inline[]) {
-    const raw = new RawHtml(parent, render, true);
+    // Table cells and tight list items can contain flow content directly.
+    const raw = new RawHtml(parent, render, !["th", "td", "li"].includes(parent.localName));
     for (const node of nodes) {
       const next = raw.parent;
       switch (node.kind) {

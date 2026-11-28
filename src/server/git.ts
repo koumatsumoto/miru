@@ -320,12 +320,16 @@ export async function readDiff(
       message: "競合が未解決です。MIRUの外で解決してください。",
     };
   const staged = stage === "staged";
-  const source = change?.originalPath ?? file;
-  if (externalKind(file) === "pdf" || externalKind(source) === "pdf") {
-    const status = staged ? change?.indexStatus : change?.worktreeStatus;
-    const changed = Boolean(
-      status && status !== " " && status !== "." && !(staged && status === "?"),
-    );
+  const source = staged ? (change?.originalPath ?? file) : file;
+  const status = staged ? change?.indexStatus : change?.worktreeStatus;
+  const changed = Boolean(
+    status && status !== " " && status !== "." && !(staged && status === "?"),
+  );
+  if (
+    externalKind(file) === "pdf" ||
+    externalKind(source) === "pdf" ||
+    (!changed && change?.originalPath && externalKind(change.originalPath) === "pdf")
+  ) {
     return changed
       ? { before: "", after: "", binary: true, message: "バイナリの差分はテキスト表示できません。" }
       : { before: "", after: "", binary: false };

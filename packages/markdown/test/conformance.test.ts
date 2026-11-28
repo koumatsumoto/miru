@@ -71,6 +71,11 @@ it("contains every published example and only valid, individually documented opt
 
 it("records exact combined-mode outputs only for examples of the two affected core rules", () => {
   expect(fullGfm.size).toBe(interactions.length);
+  expect(
+    interactions
+      .filter(({ example }) => mandatory(example, suites[1].ranges))
+      .map((item) => item.example),
+  ).toEqual([617, 620, 621]);
   for (const { example, section, extension, combinedHtml } of interactions) {
     const published = gfm[example - 1];
     expect(published?.section).toBe(section);

@@ -38,9 +38,18 @@ folderClickInterval.onchange = () => {
 const stage = element<HTMLSelectElement>("stage");
 stage.value = tab.current()?.stage ?? "unstaged";
 const refreshButton = element<HTMLButtonElement>("refresh");
+const workspaceControls = [
+  "explorer",
+  "explorer-resize",
+  "diff-options",
+  "content",
+  "settings-panel",
+];
+let selecting = false;
 
 function updateFileControls() {
   filePane.updateControls(selected, tab.current()?.mode, busy);
+  setExternalBusy();
 }
 function show(keepContent = false) {
   const view = tab.current();
@@ -86,20 +95,21 @@ async function apply(state: State, keepMode = false) {
   const { sameFolder, keepContent } = tab.apply(state, keepMode);
   currentState = state;
   selected = state.selected;
+  selecting = false;
   updateFileControls();
   filters.reset(sameFolder);
   notify("");
   // A Git/list error must not prevent an already selected file from being opened.
   await Promise.all([renderTree(), show(keepContent)]);
 }
-function setBusy(value: boolean) {
+function setBusy(value: boolean, selectingFile = false) {
   busy = value;
+  selecting = selectingFile;
   if (value) tree.cancelExpansion();
   document.body.setAttribute("aria-busy", String(value));
-  setExternalBusy();
   refreshButton.disabled = value;
   headerSearch.setBusy(value);
-  document.querySelector("main")!.inert = value;
+  for (const id of workspaceControls) element(id).inert = value;
   updateFileControls();
   filters.update(tab.current()?.filters);
 }
@@ -126,7 +136,7 @@ async function changeFilter(key: keyof TreeFilters, input: HTMLInputElement) {
 async function navigate(...[op, id]: NavigateArgs) {
   if (busy) return;
   setSettings(false);
-  setBusy(true);
+  setBusy(true, true);
   headerSearch.clear();
   notify("");
   let applied = false;
@@ -233,7 +243,7 @@ element("parent").onclick = () => {
 async function reloadWorkspace() {
   if (busy) return;
   const trigger = document.activeElement;
-  setBusy(true);
+  setBusy(true, true);
   headerSearch.clear();
   try {
     const state = currentState
@@ -270,13 +280,13 @@ stage.onchange = () => {
 let externalOpening = false;
 const externalButton = element<HTMLButtonElement>("external");
 function setExternalBusy() {
-  externalButton.disabled = busy || externalOpening;
+  externalButton.disabled = selecting || externalOpening;
 }
 externalButton.onclick = async () => {
   const entry = selected;
   const expectedKind = externalKind(entry);
   const context = tab.current()?.context;
-  if (!entry || !expectedKind || busy || externalOpening) return;
+  if (!entry || !expectedKind || !context || selecting || externalOpening) return;
   externalOpening = true;
   setExternalBusy();
   try {
@@ -305,7 +315,7 @@ element("tree").addEventListener("tree-error", (event) =>
   notify(((event as CustomEvent).detail as Error).message),
 );
 async function initialize() {
-  setBusy(true);
+  setBusy(true, true);
   try {
     const [state] = await Promise.all([initialState(), loadTheme()]);
     await apply(state, true);

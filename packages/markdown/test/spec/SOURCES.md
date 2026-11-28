@@ -24,5 +24,8 @@ record exact outputs for core examples affected by the extensions. In examples
 620 and 621, extended autolinks recognize a bare URL or email address. Miru
 displays the label without navigation. The tests also check each of these
 examples against its published output with only the affected extension disabled.
-These examples include three mandatory cases and use exact expectations in both
-configurations.
+For mandatory examples 617, 620 and 621, acceptance requires both exact
+comparisons. The published HTML verifies the core autolink rule with that one
+extension disabled. The separately recorded HTML verifies how the extension
+changes the same input with Miru's full GFM settings. All other mandatory
+examples must match the published HTML under the full dialect.

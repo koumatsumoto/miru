@@ -32,21 +32,27 @@ export function tableAlignment(line: Line): Alignment[] | undefined {
   );
 }
 
-export function extendedLink(source: string, at: number) {
+const web = /(https?:\/\/|www\.)([a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*)([^\s<]*)/y;
+const webInLabel = /(https?:\/\/|www\.)([a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*)([^\s<[\]]*)/y;
+const email = /(mailto:|xmpp:)?([a-zA-Z0-9._+-]+@[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)+)/y;
+const resource = /\/[a-zA-Z0-9_@.-]+/y;
+
+export function extendedLink(source: string, at: number, inLabel: boolean) {
   if (at && !/[\s*_~([]/u.test(source[at - 1])) return;
   const first = source[at];
   if (!/[a-zA-Z0-9._+-]/u.test(first)) return;
-  const text = source.slice(at);
-  const web = /^(https?:\/\/|www\.)([a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*)([^\s<]*)/u.exec(text);
+  const urlPattern = inLabel ? webInLabel : web;
+  urlPattern.lastIndex = at;
+  const url = urlPattern.exec(source);
   if (
-    web &&
-    web[2].split(".").length >= 2 &&
-    web[2]
+    url &&
+    url[2].split(".").length >= 2 &&
+    url[2]
       .split(".")
       .slice(-2)
       .every((s) => !s.includes("_"))
   ) {
-    let value = web[0];
+    let value = url[0];
     const parens = Array.from(value).reduce(
       (count, c) => count + Number(c === "(") - Number(c === ")"),
       0,
@@ -60,16 +66,13 @@ export function extendedLink(source: string, at: number) {
         surplus--;
       } else break;
     }
-    return { text: value, destination: web[1] === "www." ? "http://" + value : value };
+    return { text: value, destination: url[1] === "www." ? "http://" + value : value };
   }
-  const mail = /^(mailto:|xmpp:)?([a-zA-Z0-9._+-]+@[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)+)/u.exec(
-    text,
-  );
+  email.lastIndex = at;
+  const mail = email.exec(source);
   if (mail && /[a-zA-Z0-9]$/u.test(mail[2])) {
-    const path =
-      mail[1] === "xmpp:"
-        ? (/^\/[a-zA-Z0-9_@.-]+/u.exec(text.slice(mail[0].length))?.[0] ?? "")
-        : "";
+    resource.lastIndex = at + mail[0].length;
+    const path = mail[1] === "xmpp:" ? (resource.exec(source)?.[0] ?? "") : "";
     return { text: mail[0] + path, destination: mail[1] ? mail[0] + path : "mailto:" + mail[2] };
   }
 }

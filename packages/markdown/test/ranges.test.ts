@@ -1,5 +1,6 @@
 import { expect, it } from "vite-plus/test";
 import { MarkdownLimitError, originalRanges, parseMarkdown, type CodeBlock } from "../src/index.ts";
+import { renderSpecHtml } from "./spec/render.ts";
 
 it("maps fence marks and code body past a partially expanded quote tab", () => {
   const source = ">\t~~~js\r\n>\tconst id = 42;\r\n>\t~~~";
@@ -76,6 +77,59 @@ it("bounds excessive nesting and node counts", () => {
     expect(() =>
       parseMarkdown(source, { dialect: "gfm", limits: { maxNodes: 20, maxDepth: 4 } }),
     ).toThrow(MarkdownLimitError);
+});
+
+it("counts actual nodes including the document and merged text", () => {
+  const text = "word ".repeat(52_000).trimEnd();
+  const options = { dialect: "gfm", limits: { maxNodes: 3, maxDepth: 2 } } as const;
+  expect(parseMarkdown(text, options).children).toMatchObject([
+    { kind: "paragraph", children: [{ kind: "text", value: text }] },
+  ]);
+  expect(() => parseMarkdown(text, { ...options, limits: { maxNodes: 2, maxDepth: 2 } })).toThrow(
+    MarkdownLimitError,
+  );
+});
+
+it("keeps hanging indents inside an ongoing paragraph in quotes and list items", () => {
+  const options = { dialect: "commonmark" } as const;
+  expect(renderSpecHtml(parseMarkdown("> first\n>     second\nlast", options))).toBe(
+    "<blockquote>\n<p>first\nsecond\nlast</p>\n</blockquote>\n",
+  );
+  expect(renderSpecHtml(parseMarkdown("- first\n      second\nlast", options))).toBe(
+    "<ul>\n<li>first\nsecond\nlast</li>\n</ul>\n",
+  );
+});
+
+it("uses the remaining backticks after an escape as a code span opener", () => {
+  const source = "\\\x60\x60cmd\x60";
+  const tree = parseMarkdown(source, { dialect: "commonmark" });
+  expect(renderSpecHtml(tree)).toBe("<p>\x60<code>cmd</code></p>\n");
+  expect(tree.children).toMatchObject([
+    {
+      kind: "paragraph",
+      children: [
+        { kind: "text", range: { from: 0, to: 2 } },
+        { kind: "codeSpan", range: { from: 2, to: 7 } },
+      ],
+    },
+  ]);
+});
+
+it("keeps GFM autolinks inside literal brackets and avoids nesting within links", () => {
+  const options = { dialect: "gfm" } as const;
+  expect(
+    renderSpecHtml(
+      parseMarkdown("The [ character is documented at https://docs.example.org", options),
+    ),
+  ).toBe(
+    '<p>The [ character is documented at <a href="https://docs.example.org">https://docs.example.org</a></p>\n',
+  );
+  expect(renderSpecHtml(parseMarkdown("[visit https://docs.example.org](/docs)", options))).toBe(
+    '<p><a href="/docs">visit https://docs.example.org</a></p>\n',
+  );
+  expect(
+    renderSpecHtml(parseMarkdown("[https://docs.example.org/**bold** label](/docs)", options)),
+  ).toBe('<p><a href="/docs">https://docs.example.org/<strong>bold</strong> label</a></p>\n');
 });
 
 it("ends block quotes and list items before unprefixed fenced code continuation", () => {

@@ -6,8 +6,13 @@ export function jsxOpening(source: string, at: number, typed: boolean): boolean 
   // precedence over JSX in an arrow's type parameter list.
   if (!typed) return true;
   const head = source.slice(at, at + 512);
-  if (/^<[$_\p{ID_Start}][$\p{ID_Continue}]*\s*[,=]/u.test(head)) return false;
-  if (/^<[$_\p{ID_Start}][$\p{ID_Continue}]*\s+extends\b/u.test(head)) {
+  const parameter = /^<((?:(?:const|in|out)\s+)*)[$_\p{ID_Start}][$\p{ID_Continue}]*\s*/u.exec(
+    head,
+  );
+  if (!parameter) return true;
+  const next = head.slice(parameter[0].length);
+  if (/^[,=]/u.test(next)) return false;
+  if (parameter[1] || /^extends\b/u.test(next)) {
     const end = typeArgumentEnd(source, at);
     if (end !== undefined && /^\s*\(/u.test(source.slice(end, end + 512))) return false;
   }

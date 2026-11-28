@@ -463,6 +463,27 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             expect(page.locator("#external")).to_be_visible()
             expect(page.locator("[data-mode=preview]")).to_be_disabled()
             assert not any("/assets/reading-worker-" in path for path in requested_paths)
+            html_reads = []
+            html_opens = []
+            def keep_html_loading(route):
+                payload = route.request.post_data_json
+                if payload.get("op") == "read":
+                    html_reads.append(route)
+                elif payload.get("op") == "external":
+                    html_opens.append(payload)
+                    route.fulfill(status=200, content_type="application/json", body='{"ok":true}')
+                else:
+                    route.continue_()
+            page.route(url + "/api", keep_html_loading)
+            page.reload()
+            expect(page.locator("#content .loading-skeleton")).to_be_visible()
+            expect(page.locator("#external")).to_be_enabled()
+            page.locator("#external").press("Enter")
+            expect(page.locator("#status")).to_have_text("既定のアプリで開きました。")
+            assert [item["expectedKind"] for item in html_opens] == ["html"]
+            html_reads.pop().continue_()
+            page.unroute(url + "/api", keep_html_loading)
+            expect(page.locator("#content pre.code")).to_contain_text("<h1>Isolated HTML</h1>")
             choose("hostile.html")
             expect(page.locator("#content pre.code")).to_contain_text("Hostile fixture")
             expect(page.locator("#content iframe, #content script, #content a")).to_have_count(0)
@@ -513,6 +534,11 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             expect(skeleton).to_have_count(0)
             expect(preview).not_to_have_attribute("aria-busy", "true")
             expect(md.locator("table")).to_contain_text("GFM")
+            expect(md.locator("td details[open]")).to_contain_text("Ready")
+            md.locator("td summary").press("Enter")
+            expect(md.locator("td details")).not_to_have_attribute("open", "")
+            md.locator("td summary").press("Space")
+            expect(md.locator("td details[open]")).to_contain_text("Ready")
             expect(md.locator(".task-check")).to_have_count(2)
             expect(md.locator("input")).to_have_count(0)
             expect(md.locator("pre code")).to_contain_text("const readOnly")
@@ -542,7 +568,7 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
                 assert highlighted.locator("span").count() > 1
                 assert highlighted.locator("script, img").count() == 0
                 if filename == "sample.tsx":
-                    expect(highlighted.locator(".token-type")).to_have_text("Option")
+                    expect(highlighted.locator(".token-type")).to_have_text(["T", "Option"])
                     expect(highlighted.locator(".token-attribute")).to_have_text("value")
                     expect(highlighted.locator(".token-number")).to_have_text("42")
                 if filename == "sample.jsx":
@@ -550,6 +576,10 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             choose("sample.py")
             expect(page.locator("#content pre.code")).to_contain_text("def greet")
             expect(page.locator("#content .syntax-highlighted")).to_have_count(0)
+            choose("reference-index.md")
+            reference_index = page.frame_locator("iframe.document-preview")
+            expect(reference_index.locator("h1")).to_have_text("Reference index")
+            expect(reference_index.locator("p span")).to_have_text("doc-16999")
             choose("oversized.json")
             expect(page.locator("#content pre.code")).to_be_visible()
             expect(page.locator("#content .syntax-highlighted")).to_have_count(0)

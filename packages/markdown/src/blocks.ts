@@ -84,8 +84,8 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
   const tagFilter = gfm && options.tagFilter !== false;
   const definitions = new Map<string, Definition>();
   const pending: Array<{ lines: Line[]; children: Inline[]; table?: boolean }> = [];
-  let count = 0;
-  function use(depth = 0) {
+  let count = 1;
+  function use(depth: number) {
     if (options.limits && (++count > options.limits.maxNodes || depth > options.limits.maxDepth))
       throw new MarkdownLimitError("Markdown limit exceeded");
   }
@@ -118,7 +118,8 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
     return inner;
   }
   function blocks(lines: Line[], depth: number): Block[] {
-    use(depth);
+    if (options.limits && depth > options.limits.maxDepth)
+      throw new MarkdownLimitError("Markdown depth exceeded");
     const out: Block[] = [];
     function add<T extends Block>(node: T) {
       use(depth);
@@ -146,23 +147,23 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
       });
     }
     function paragraphWithDefinitions(original: Line[]) {
+      if (!trimIndent(original[0].text).startsWith("[")) return original;
+      const { value, sourceMap } = mapped(original);
       let start = 0;
-      while (start < original.length && trimIndent(original[start].text).startsWith("[")) {
-        const joined = original
-          .slice(start)
-          .map((l) => l.text)
-          .join("\n");
-        const hit = definitionAt(joined);
+      let offset = 0;
+      while (start < original.length) {
+        const hit = definitionAt(value, offset);
         if (!hit) break;
-        const length = joined.slice(0, hit.end).replace(/\n$/u, "").split("\n").length;
-        const selected = original.slice(start, start + length);
-        const { sourceMap } = mapped(selected);
+        let end = start;
+        do {
+          offset += original[end++].text.length + 1;
+        } while (offset < hit.end);
         const node: Definition = {
           kind: "definition",
           label: hit.label,
           destination: hit.destination,
           title: hit.title,
-          range: lineRange(selected),
+          range: { from: original[start].start, to: original[end - 1].after },
           marks: originalRanges(sourceMap, hit.labelFrom, hit.labelTo).map((range) => ({
             role: "referenceLabel",
             range,
@@ -170,12 +171,13 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
         };
         if (!definitions.has(hit.label)) definitions.set(hit.label, node);
         add(node);
-        start += length;
+        start = end;
       }
       return original.slice(start);
     }
     function trackParagraph() {
       let state: { kind: "fence"; opener: string } | { kind: "html"; end?: RegExp } | undefined;
+      let paragraph = false;
       return (line: Line) => {
         if (state?.kind === "fence") {
           const match = /^ {0,3}(\x60+|~+)[ \t]*$/u.exec(line.text);
@@ -188,18 +190,20 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
           return false;
         }
         const last = leaf(line);
-        if (blank(last) || indent(last) >= 4) return false;
+        if (blank(last)) return (paragraph = false);
+        if (indent(last) >= 4) return paragraph;
         const fence = fenceAt(last);
         if (fence) {
           state = { kind: "fence", opener: fence[1] };
-          return false;
+          return (paragraph = false);
         }
         const raw = htmlBlock(trimIndent(last.text), gfm);
-        if (raw) {
+        if (raw && (!paragraph || raw.paragraph)) {
           if (!raw.end?.test(last.text)) state = { kind: "html", end: raw.end };
-          return false;
+          return (paragraph = false);
         }
-        return !interrupts(last) && !setext.test(last.text);
+        paragraph = !interrupts(last) && !setext.test(last.text);
+        return paragraph;
       };
     }
     let i = 0;
@@ -533,16 +537,15 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
       gfm,
       options.extendedAutolinks !== false,
       tagFilter,
-      use,
     );
     if (job.table) {
-      const walk = (nodes: Inline[]) => {
-        for (const node of nodes) {
+      const stack = [parsed];
+      while (stack.length) {
+        for (const node of stack.pop()!) {
           if (node.kind === "codeSpan") node.value = node.value.replace(/\\\|/gu, "|");
-          if ("children" in node) walk(node.children);
+          if ("children" in node) stack.push(node.children);
         }
-      };
-      walk(parsed);
+      }
     }
     for (const child of parsed) job.children.push(child);
   }
@@ -553,9 +556,12 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
     children,
   };
   if (options.limits) {
+    let nodes = 0;
     const stack: Array<{ node: Node; depth: number }> = [{ node: doc, depth: 0 }];
     while (stack.length) {
       const { node, depth } = stack.pop()!;
+      if (++nodes > options.limits.maxNodes)
+        throw new MarkdownLimitError("Markdown node limit exceeded");
       if (depth > options.limits.maxDepth) throw new MarkdownLimitError("Markdown depth exceeded");
       if ("children" in node)
         for (const n of node.children as Node[]) stack.push({ node: n, depth: depth + 1 });
