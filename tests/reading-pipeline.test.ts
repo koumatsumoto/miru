@@ -41,6 +41,21 @@ describe("the reading pipeline", () => {
     expect(recovered + source.slice(cursor)).toBe(source);
   });
 
+  it("colors only YAML keys, separators, and values, leaving CRLF and spaces untouched", () => {
+    const source = 'fish: "🐟"\r\nready: false\r\n';
+    expect(tokenize(registry, yaml, source, budget)).toEqual({
+      status: "ok",
+      tokens: [
+        { kind: "property", from: 0, to: 4 },
+        { kind: "punctuation", from: 4, to: 5 },
+        { kind: "string", from: 6, to: 10 },
+        { kind: "property", from: 12, to: 17 },
+        { kind: "punctuation", from: 17, to: 18 },
+        { kind: "literal", from: 19, to: 24 },
+      ],
+    });
+  });
+
   it("returns the whole source plain instead of partly coloring an over-budget file", () => {
     const source = "SELECT  123  FROM records";
     const result = tokenize(registry, sql, source, budget);

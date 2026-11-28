@@ -60,7 +60,7 @@ HTML と XML 系は原文の字句を色付けするだけで、タグやスタ�
 
 ## 4. アプリの処理と状態の所有者
 
-1. **起動。** [CLI](../src/cli.ts) が閲覧先を選び、常駐時は [daemon-client](../src/server/daemon-client.ts) からユーザー専用ソケットを介して [daemon](../src/server/daemon.ts) を操作する。短寿命の一回限りの起動許可をブラウザーが API セッションと交換する。フォアグラウンドはその閲覧専用の Server を起動し、起動リンクから直接セッションを設定する。
+1. **起動。** [CLI](../src/cli.ts) が閲覧先を選び、常駐時は [daemon-client](../src/server/daemon-client.ts) からユーザー専用ソケットを介して [daemon](../src/server/daemon.ts) を操作する。短寿命の一回限りの起動許可をブラウザーが API セッションと交換する。フォアグラウンドはその閲覧専用の Server を起動し、配信する HTML の初期セッションを使う。
 2. **正本の読み取り。** [HTTP Server](../src/server/server.ts) はループバックで受け、Host・Origin・認証・サイズを検査する。[Workspace](../src/server/workspace.ts) は要求ごとに閲覧トップ、選択ID、実パスを再確認する。ファイル・Git の実体を正本とし、トップ外のファイルや Git の別の作業ツリーへ無言で広げない。[Git](../src/server/git.ts) は比較対象や Git の状態を確定するが、行の整列はしない。
 3. **タブ内の表示。** [タブの状態](../src/web/tab-view.ts) がトップ・選択・表示モード・ステージ・絞り込みの希望を持つ。[保存処理](../src/web/tab-storage.ts) がタブの復元用情報を保持する。資源を利用できるかは Server が判断する。編集中・削除済みのファイルも可能な範囲で案内して表示する。
 4. **文書・コード・差分。** [ファイルペイン](../src/web/file-pane.ts) が現在の選択の寿命を決める。[Workerクライアント](../src/web/reading/worker-client.ts) は要求と取消を管理し、[Worker本体](../src/web/reading/worker.ts) は文書解析・色付け・差分を公開ライブラリに委ねる。[文書プレビュー](../src/web/preview/document.ts) は許可された DOM、検証済みのローカル画像、図の PNG を隔離フレームへ反映。HTML は原文表示、PDF は名前を表示し、明示操作だけで既定アプリに渡す。
