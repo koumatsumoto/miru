@@ -102,29 +102,33 @@ def check_pending_highlight(page, choose):
     # Keep a real highlight request pending until the normal file switch cancels it.
     page.evaluate("""() => {
         const {postMessage, terminate} = Worker.prototype;
-        const held = window.heldHighlight = {worker: null, terminated: false};
+        const held = window.heldHighlight = {worker: null};
         Worker.prototype.postMessage = function(message, ...args) {
             if (message.op === 'highlight' && message.blocks[0]?.hint.filename === 'table.tsv' && !held.worker) {
                 held.worker = this;
+                document.documentElement.dataset.heldHighlight = 'pending';
                 return;
             }
             return postMessage.call(this, message, ...args);
         };
         Worker.prototype.terminate = function() {
-            if (this === held.worker) held.terminated = true;
+            if (this === held.worker) document.documentElement.dataset.heldHighlight = 'terminated';
             return terminate.call(this);
         };
-        held.restore = () => Object.assign(Worker.prototype, {postMessage, terminate});
+        held.restore = () => {
+            delete document.documentElement.dataset.heldHighlight;
+            Object.assign(Worker.prototype, {postMessage, terminate});
+        };
     }""")
     try:
         choose("table.tsv")
-        page.wait_for_function("window.heldHighlight.worker && !window.heldHighlight.terminated")
+        expect(page.locator("html")).to_have_attribute("data-held-highlight", "pending")
         expect(page.locator("#content")).to_have_attribute("aria-busy", "true")
         choose("table.csv")
         new_code = page.locator("#content pre.syntax-highlighted")
         expect(new_code.locator(".token-delimiter").first).to_be_visible()
         assert new_code.text_content() == CSV_SOURCE
-        assert page.evaluate("window.heldHighlight.terminated")
+        expect(page.locator("html")).to_have_attribute("data-held-highlight", "terminated")
     finally:
         page.evaluate("window.heldHighlight.restore(); delete window.heldHighlight")
 
