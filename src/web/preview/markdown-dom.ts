@@ -30,14 +30,18 @@ export function markdownDom(doc: Document, ast: DocumentNode, source: string, fe
   const diagrams: HTMLPreElement[] = [];
   const highlights: Array<{ node: HTMLElement; block: HighlightBlock }> = [];
   const selected = new Map(fences.map((fence) => [fence.from, fence.languageId]));
+  const depths = new WeakMap<HTMLElement, number>([[root, 0]]);
   let count = 0;
   function append(node: Node, parent: HTMLElement) {
     if (++count > maxNodes) throw new MarkdownLimitError("Document node limit");
     parent.append(node);
   }
   function element<K extends keyof HTMLElementTagNameMap>(parent: HTMLElement, name: K) {
+    const depth = depths.get(parent)! + 1;
+    if (depth > maxDepth) throw new MarkdownLimitError("Document nesting limit");
     const node = doc.createElement(name);
     append(node, parent);
+    depths.set(node, depth);
     return node;
   }
   function text(parent: HTMLElement, value: string) {
@@ -196,6 +200,5 @@ export function markdownDom(doc: Document, ast: DocumentNode, source: string, fe
     }
   }
   blocks(root, ast.children);
-  checkDocumentLimits(root);
   return { root, images, diagrams, highlights };
 }

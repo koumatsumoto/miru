@@ -291,7 +291,7 @@ externalButton.onclick = async () => {
   setExternalBusy();
   try {
     await api("external", { id: entry.id, expectedKind }, context);
-    if (entry === selected) notify("既定のアプリで開きました。");
+    if (entry === selected) notify("既定のアプリに開くよう依頼しました。");
   } catch (error) {
     if (entry === selected) notify((error as Error).message);
   } finally {

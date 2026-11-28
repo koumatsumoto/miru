@@ -479,7 +479,7 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             expect(page.locator("#content .loading-skeleton")).to_be_visible()
             expect(page.locator("#external")).to_be_enabled()
             page.locator("#external").press("Enter")
-            expect(page.locator("#status")).to_have_text("既定のアプリで開きました。")
+            expect(page.locator("#status")).to_have_text("既定のアプリに開くよう依頼しました。")
             assert [item["expectedKind"] for item in html_opens] == ["html"]
             html_reads.pop().continue_()
             page.unroute(url + "/api", keep_html_loading)
