@@ -1,5 +1,7 @@
 import type { TokenKind } from "../index.ts";
 
+const lineTerminator = /[\r\n\u2028\u2029]/u;
+
 function commentEnd(source: string, start: number) {
   if (source.startsWith("/*", start)) {
     const end = source.indexOf("*/", start + 2);
@@ -7,18 +9,23 @@ function commentEnd(source: string, start: number) {
   }
   if (source.startsWith("//", start)) {
     let at = start + 2;
-    while (at < source.length && !/[\r\n\u2028\u2029]/u.test(source[at])) at++;
+    while (at < source.length && !lineTerminator.test(source[at])) at++;
     return at;
   }
 }
 
-function skipTypeTrivia(source: string, start: number): number {
+function skipTrivia(
+  source: string,
+  start: number,
+  onComment?: (from: number, to: number) => void,
+): number {
   let at = start;
   while (at < source.length) {
     if (/\s/u.test(source[at])) at++;
     else {
       const end = commentEnd(source, at);
       if (end === undefined) break;
+      onComment?.(at, end);
       at = end;
     }
   }
@@ -26,35 +33,37 @@ function skipTypeTrivia(source: string, start: number): number {
 }
 
 export function jsxOpening(source: string, at: number, typed: boolean): boolean {
-  if (!/^<(?:>|[$_\p{ID_Start}])/u.test(source.slice(at, at + 4))) return false;
+  if (source[at] !== "<") return false;
+  const head = source.slice(at, at + 512);
+  const start = skipTrivia(head, 1);
+  if (!/^(?:>|[$_\p{ID_Start}])/u.test(head.slice(start, start + 2))) return false;
   // TSX's disambiguating trailing comma, default, or constraint takes
   // precedence over JSX in an arrow's type parameter list.
   if (!typed) return true;
-  const head = source.slice(at, at + 512);
   const name = /[$_\p{ID_Start}][$\p{ID_Continue}]*/uy;
-  name.lastIndex = 1;
+  name.lastIndex = start;
   let parameter = name.exec(head);
   if (!parameter) return true;
-  let after = skipTypeTrivia(head, name.lastIndex);
+  let after = skipTrivia(head, name.lastIndex);
   let hasModifier = false;
   while (["const", "in", "out"].includes(parameter[0]) && after > name.lastIndex) {
     name.lastIndex = after;
     const next = name.exec(head);
     if (!next) break;
     parameter = next;
-    after = skipTypeTrivia(head, name.lastIndex);
+    after = skipTrivia(head, name.lastIndex);
     hasModifier = true;
   }
   const next = head.slice(after);
   if (/^[,=]/u.test(next)) return false;
   const constraint = /^extends\b/u.test(next);
   // "extends" is also a legal JSX attribute; do not read its value as a type.
-  if (constraint && /^[=>/]/u.test(next.slice(skipTypeTrivia(next, 7)))) return true;
+  if (constraint && /^[=>/]/u.test(next.slice(skipTrivia(next, 7)))) return true;
   if (hasModifier || constraint) {
     const end = typeArgumentEnd(source, at);
     if (end !== undefined) {
       const tail = source.slice(end, end + 512);
-      if (tail[skipTypeTrivia(tail, 0)] === "(") return false;
+      if (tail[skipTrivia(tail, 0)] === "(") return false;
     }
   }
   return true;
@@ -76,7 +85,7 @@ function typeArgumentEnd(source: string, from: number) {
       if (stop < 0 || stop >= end) return;
       at = stop + 1;
     } else if (source.startsWith("//", at)) {
-      while (at + 1 < end && !/[\r\n]/u.test(source[at + 1])) at++;
+      while (at + 1 < end && !lineTerminator.test(source[at + 1])) at++;
     } else if (Object.hasOwn(close, char)) grouped.push(close[char]);
     else if (char === grouped.at(-1)) grouped.pop();
     else if (grouped.length === 0) {
@@ -102,15 +111,17 @@ export function scanJsx(
   let elements = 0;
   while (i < source.length) {
     if (source[i] === "<") {
-      const closing = source[i + 1] === "/";
-      let next = i + (closing ? 2 : 1);
+      const closing = source[i + 1] === "/" && source[i + 2] !== "*" && source[i + 2] !== "/";
+      const openerEnd = i + (closing ? 2 : 1);
+      let next = skipTrivia(source, openerEnd);
       tagName.lastIndex = next;
       const name = tagName.exec(source);
       if (!name && source[next] !== ">") {
         i++;
         continue;
       }
-      emit(i, next, "punctuation");
+      emit(i, openerEnd, "punctuation");
+      if (next > openerEnd) skipTrivia(source, openerEnd, (from, to) => emit(from, to, "comment"));
       if (name) {
         emit(next, tagName.lastIndex, "tag");
         next = tagName.lastIndex;
@@ -137,12 +148,15 @@ export function scanJsx(
             continue;
           }
         }
-        if (char === ">" || (char === "/" && source[next] === ">")) {
-          selfClosed = char === "/";
-          if (selfClosed) next++;
+        if (char === ">" || char === "/") {
           emit(at, next, "punctuation");
-          break;
+          if (char === ">") break;
+          // Only a slash immediately before the closing bracket, ignoring
+          // trivia in the tag, makes this a self-closing element.
+          selfClosed = true;
+          continue;
         }
+        selfClosed = false;
         if (char === "{") {
           emit(at, next, "punctuation");
           next = expression(next);

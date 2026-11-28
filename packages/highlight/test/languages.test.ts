@@ -246,3 +246,113 @@ it("does not treat a line-leading negation as a typed postfix non-null assertion
     }
   }
 });
+
+it("resumes code after trivia in JSX closing tag delimiters", () => {
+  const cases = [
+    ["<Select label='a > b' / /* note > */ >", "/* note > */", 1],
+    ["<Select / \r\n >", "", 1],
+    ["<Select>plain /* not a comment */</ /* note > 🐈 */ Select>", "/* note > 🐈 */", 2],
+    ["<Select></ // name >\u2028Select>", "// name >", 2],
+  ] as const;
+  for (const language of ["jsx", "tsx"]) {
+    for (const [element, comment, tags] of cases) {
+      const source =
+        "const view = " + element + ";\r\nexport const after = 42; const ratio = 36 / 6 / 2;";
+      const result = tokenize(registry, registry.forFence(language), source, {
+        maxTokens: 200,
+        maxEmbeddedDepth: 1,
+      });
+      if (result.status !== "ok") throw new Error(result.reason);
+      if (comment) {
+        const from = source.indexOf(comment);
+        expect(result.tokens).toContainEqual({ from, to: from + comment.length, kind: "comment" });
+      }
+      for (const [lexeme, kind] of [
+        ["export", "keyword"],
+        ["42", "number"],
+      ]) {
+        const from = source.indexOf(lexeme);
+        expect(result.tokens).toContainEqual({ from, to: from + lexeme.length, kind });
+      }
+      expect(result.tokens.filter(({ kind }) => kind === "tag")).toHaveLength(tags);
+      expect(result.tokens.filter(({ kind }) => kind === "comment")).toHaveLength(
+        Number(!!comment),
+      );
+      expect(
+        result.tokens.filter(
+          ({ from, to, kind }) => kind === "operator" && source.slice(from, to) === "/",
+        ),
+      ).toHaveLength(2);
+    }
+  }
+});
+
+it("ends TSX line comments inside tag type arguments at all JS line terminators", () => {
+  for (const end of ["\r\n", "\u2028", "\u2029"]) {
+    const source =
+      "const view = <Select <Option // note >" +
+      end +
+      "> flag={true} />;\r\nexport const after = 42;";
+    const result = tokenize(registry, registry.forFence("tsx"), source, {
+      maxTokens: 200,
+      maxEmbeddedDepth: 1,
+    });
+    if (result.status !== "ok") throw new Error(result.reason);
+    for (const [lexeme, kind] of [
+      ["Option", "type"],
+      ["// note >", "comment"],
+      ["flag", "attribute"],
+      ["export", "keyword"],
+      ["42", "number"],
+    ]) {
+      const from = source.indexOf(lexeme);
+      expect(result.tokens).toContainEqual({ from, to: from + lexeme.length, kind });
+    }
+  }
+});
+
+it("uses JSX opening-name trivia without mistaking a TSX generic or comparison for a tag", () => {
+  const source =
+    "const view = </* first > 🐈 */ Select/>\r\n" +
+    "const other = < /* second > */ Select>text</Select>;\r\n" +
+    "const fragment = < /* fragment > */ >plain</>;\r\n" +
+    "const ratio = 6 < /* comparison */ 7 ? 42 : 0;";
+  for (const language of ["jsx", "tsx"]) {
+    const result = tokenize(registry, registry.forFence(language), source, {
+      maxTokens: 200,
+      maxEmbeddedDepth: 1,
+    });
+    if (result.status !== "ok") throw new Error(result.reason);
+    expect(
+      result.tokens
+        .filter(({ kind }) => kind === "tag")
+        .map(({ from, to }) => source.slice(from, to)),
+    ).toEqual(["Select", "Select", "Select"]);
+    for (const comment of [
+      "/* first > 🐈 */",
+      "/* second > */",
+      "/* fragment > */",
+      "/* comparison */",
+    ]) {
+      const from = source.indexOf(comment);
+      expect(result.tokens).toContainEqual({ from, to: from + comment.length, kind: "comment" });
+    }
+    const compare = source.indexOf("< /* comparison");
+    expect(result.tokens).toContainEqual({ from: compare, to: compare + 1, kind: "operator" });
+    const after = source.indexOf("42");
+    expect(result.tokens).toContainEqual({ from: after, to: after + 2, kind: "number" });
+  }
+
+  expect(
+    colored(
+      "const id = < /* first */ T /* next */ ,>(value: T) => value; export const result = 42;",
+      "tsx",
+    ),
+  ).toMatchObject({
+    "/* first */": "comment",
+    "/* next */": "comment",
+    "<": "operator",
+    export: "keyword",
+    "42": "number",
+  });
+});
