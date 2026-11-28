@@ -49,6 +49,83 @@ it("records real table pipes and only the reference label across physical lines"
   );
 });
 
+it("ends a GFM table before a list or indented code, without losing ordinary rows", () => {
+  const prefix = "| A | B |\r\n| --- | --- |\r\n| known | row |\r\nshort\r\n";
+  for (const [opener, kind] of [
+    ["2. Next item", "list"],
+    ["-", "list"],
+    ["    a = b", "codeBlock"],
+    ["\ta = b", "codeBlock"],
+  ]) {
+    const source = prefix + opener + "\r\n";
+    const [table, next] = parseMarkdown(source, { dialect: "gfm" }).children;
+    if (table.kind !== "table") throw new Error("table missing");
+    expect(table.range).toEqual({ from: 0, to: prefix.length });
+    expect(table.rows).toMatchObject([
+      [{ children: [{ value: "known" }] }, { children: [{ value: "row" }] }],
+      [{ children: [{ value: "short" }] }, { children: [] }],
+    ]);
+    expect(next).toMatchObject({ kind, range: { from: prefix.length, to: source.length } });
+    if (opener.startsWith("2.")) expect(next).toMatchObject({ start: 2 });
+    if (kind === "codeBlock") expect(next).toMatchObject({ form: "indented", value: "a = b\n" });
+  }
+});
+
+it("decodes the table's pipe escapes before inline parsing and preserves source marks", () => {
+  const escapeTwice = "\\".repeat(2) + "|";
+  const code = "`a" + escapeTwice + "b`";
+  const raw = '<span title="a\\|b">';
+  const source = [
+    ">\t| Code | Plain | HTML | Final |",
+    ">\t| --- | --- | --- | --- |",
+    `>\t| ${code} | text${escapeTwice}value | ${raw}x</span> | after |`,
+  ].join("\r\n");
+  const quote = parseMarkdown(source, { dialect: "gfm" }).children[0];
+  if (quote.kind !== "blockQuote" || quote.children[0]?.kind !== "table")
+    throw new Error("quoted table missing");
+  const table = quote.children[0];
+  const [codeCell, textCell, htmlCell, lastCell] = table.rows[0];
+  const codeNode = codeCell.children[0];
+  expect(codeNode).toMatchObject({ kind: "codeSpan", value: "a\\|b" });
+  expect(source.slice(codeNode.range.from, codeNode.range.to)).toBe(code);
+  expect(codeNode.marks.map(({ range }) => source.slice(range.from, range.to))).toEqual(["`", "`"]);
+  expect(textCell.children).toMatchObject([{ kind: "text", value: "text|value" }]);
+  expect(lastCell.children).toMatchObject([{ kind: "text", value: "after" }]);
+  const rawNode = htmlCell.children[0];
+  if (rawNode.kind !== "rawHtml") throw new Error("inline HTML missing");
+  expect(rawNode.value).toBe('<span title="a|b">');
+  const pipe = rawNode.value.indexOf("|");
+  expect(
+    originalRanges(rawNode.sourceMap, pipe, pipe + 1)
+      .map(({ from, to }) => source.slice(from, to))
+      .join(""),
+  ).toBe("\\|");
+  expect(table.marks.filter(({ role }) => role === "tablePipe")).toHaveLength(15);
+});
+
+it("limits the original reference label to 999 Unicode code points before case folding", () => {
+  for (const dialect of ["commonmark", "gfm"] as const) {
+    for (const label of ["🐈".repeat(999), "ß".repeat(999)]) {
+      const definition = `[${label}]: /details`;
+      const source = `${definition}\n\n[${label}] [${label}][] [details][${label}]`;
+      const [def, paragraph] = parseMarkdown(source, { dialect }).children;
+      expect(def.kind).toBe("definition");
+      expect(def.marks.map(({ range }) => source.slice(range.from, range.to)).join("")).toBe(label);
+      if (paragraph.kind !== "paragraph") throw new Error("reference paragraph missing");
+      expect(paragraph.children.filter(({ kind }) => kind === "link")).toMatchObject([
+        { destination: "/details" },
+        { destination: "/details" },
+        { destination: "/details" },
+      ]);
+    }
+    for (const label of ["🐈".repeat(1000), "a".repeat(998) + "\\]"]) {
+      const source = `[${label}]: /details\n\n[${label}]`;
+      const doc = parseMarkdown(source, { dialect });
+      expect(doc.children.map(({ kind }) => kind)).toEqual(["paragraph", "paragraph"]);
+    }
+  }
+});
+
 it("maps dedented and CRLF code to its original offsets", () => {
   const source = "> \x60\x60\x60ts\r\n> const x = '🐈'\r\n> \x60\x60\x60";
   const quote = parseMarkdown(source, { dialect: "gfm" }).children[0];

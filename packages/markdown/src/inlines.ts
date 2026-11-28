@@ -272,19 +272,10 @@ export function parseInlines(
         let target = inlineDestination(source, i + 1);
         if (!target) {
           const next = labelAt(source, i + 1);
-          const defaultKey = labelKey(source.slice(b.content, i));
-          const key = next?.value ? labelKey(next.value) : defaultKey;
-          const def = definitions.get(key);
-          const explicit = !!next;
-          const validShortcut =
-            defaultKey.length <= 999 && labelAt(source, b.content - 1)?.end === i + 1;
-          if (
-            def &&
-            ((explicit && !!next?.value) || validShortcut) &&
-            (explicit || source[i + 1] !== "[" || !labelAt(source, i + 1))
-          ) {
-            target = { ...def, end: next?.end ?? i + 1 };
-          }
+          const shortcut = next?.value ? undefined : labelAt(source, b.content - 1);
+          const label = next?.value || (shortcut?.end === i + 1 ? shortcut.value : undefined);
+          const def = label === undefined ? undefined : definitions.get(labelKey(label));
+          if (def) target = { ...def, end: next?.end ?? i + 1 };
         }
         if (target) {
           emphasis(b.delimiterIndex);

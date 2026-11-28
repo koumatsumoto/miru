@@ -1,13 +1,11 @@
-import type { Alignment } from "./ast.ts";
-import { sliceLine, sourceOffset, trimIndent, trimLineEnd, type Line } from "./lines.ts";
+import type { Alignment, SourceSegment } from "./ast.ts";
+import { mapped, sliceLine, sourceOffset, trimIndent, trimLineEnd, type Line } from "./lines.ts";
 
 export function tableRow(line: Line) {
   const text = line.text;
   const cuts: number[] = [];
-  let escaped = false;
   for (let i = 0; i < text.length; i++) {
-    if (text[i] === "|" && !escaped) cuts.push(i);
-    escaped = text[i] === "\\" && !escaped;
+    if (text[i] === "|" && text[i - 1] !== "\\") cuts.push(i);
   }
   let start = 0;
   const out: Line[] = [];
@@ -22,6 +20,35 @@ export function tableRow(line: Line) {
   if (cuts.length && !out[0].text) out.shift();
   if (cuts.length && !out.at(-1)?.text) out.pop();
   return { cells: out, pipes: cuts };
+}
+
+// Strip one layer of table escaping before any inline syntax is interpreted.
+// Each decoded pipe still maps to its full two-character source span.
+export function tableCellInline(line: Line) {
+  const { text } = line;
+  if (!text.includes("\\|")) return mapped([line]);
+  const parts: string[] = [];
+  const sourceMap: SourceSegment[] = [];
+  let cursor = 0;
+  let offset = 0;
+  function add(start: number, end: number, value: string) {
+    if (!value) return;
+    sourceMap.push({
+      from: sourceOffset(line, start),
+      to: sourceOffset(line, end),
+      valueFrom: cursor,
+      valueTo: cursor + value.length,
+    });
+    parts.push(value);
+    cursor += value.length;
+  }
+  for (const { index } of text.matchAll(/\\\|/gu)) {
+    add(offset, index, text.slice(offset, index));
+    offset = index + 2;
+    add(index, offset, "|");
+  }
+  add(offset, text.length, text.slice(offset));
+  return { value: parts.join(""), sourceMap };
 }
 export function tableAlignment(line: Line): Alignment[] | undefined {
   if (!/^[ \t:|-]+$/u.test(line.text)) return;

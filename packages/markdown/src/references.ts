@@ -13,14 +13,15 @@ export const labelKey = (value: string) =>
 
 export function labelAt(text: string, at: number) {
   if (text[at] !== "[") return;
-  let i = at + 1;
-  for (; i < text.length && i - at <= 1000; i++) {
+  for (let i = at + 1, count = 0; i < text.length && count <= 999; count++) {
     if (text[i] === "\\" && /[[\]\\]/u.test(text[i + 1] ?? "")) {
-      i++;
+      i += 2;
+      count++;
       continue;
     }
     if (text[i] === "[") return;
     if (text[i] === "]") return { value: text.slice(at + 1, i), end: i + 1 };
+    i += text.codePointAt(i)! > 0xffff ? 2 : 1;
   }
 }
 export function destinationAt(text: string, at: number, empty: boolean) {

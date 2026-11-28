@@ -10,7 +10,7 @@ import {
   MarkdownLimitError,
 } from "./ast.ts";
 import { unescape } from "./characters.ts";
-import { filterTags, tableAlignment, tableRow } from "./gfm.ts";
+import { filterTags, tableAlignment, tableCellInline, tableRow } from "./gfm.ts";
 import { parseInlines } from "./inlines.ts";
 import {
   indent,
@@ -487,10 +487,14 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
         recordPipes(delimiter, tableRow(delimiter).pipes);
         marks.push(mark(delimiter, "tableDelimiter", 0, delimiter.text.length));
         const rows = [];
+        // A table is not a paragraph: even an empty list item, a non-1
+        // ordered marker, or indented code can start the following block.
         while (
           i < lines.length &&
           !blank(lines[i]) &&
-          !interrupts(lines[i]) &&
+          indent(lines[i]) < 4 &&
+          !list.test(lines[i].text) &&
+          !interrupts(lines[i], false) &&
           !htmlBlock(trimIndent(lines[i].text), gfm)
         )
           rows.push(makeCells(lines[i++]));
@@ -528,8 +532,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
       const l = sliceLine(line, start);
       return index === job.lines.length - 1 ? { ...l, text: trimLineEnd(l.text) } : l;
     });
-    const input = mapped(trimmed);
-    // A table's escaped pipe is literal even inside a code span.
+    const input = job.table ? tableCellInline(trimmed[0]) : mapped(trimmed);
     const parsed = parseInlines(
       input.value,
       input.sourceMap,
@@ -538,15 +541,6 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
       options.extendedAutolinks !== false,
       tagFilter,
     );
-    if (job.table) {
-      const stack = [parsed];
-      while (stack.length) {
-        for (const node of stack.pop()!) {
-          if (node.kind === "codeSpan") node.value = node.value.replace(/\\\|/gu, "|");
-          if ("children" in node) stack.push(node.children);
-        }
-      }
-    }
     for (const child of parsed) job.children.push(child);
   }
   const doc: DocumentNode = {
