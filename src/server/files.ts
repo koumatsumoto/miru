@@ -164,9 +164,10 @@ export async function listDirectory(
 export async function searchInRoot(workspace: Workspace, query: string): Promise<HeaderSearch> {
   const root = workspace.root;
   if (!root) throw new UserError("先にフォルダを開いてください。");
-  const needle = query.trim().toLocaleLowerCase().replaceAll("\\", "/");
+  const needle = query.trim().toLocaleLowerCase();
   if (needle.length < 2) return { results: [], truncated: false };
   if (needle.length > 256) throw new UserError("検索文字列が長すぎます。");
+  const portableNeedle = needle.replaceAll("\\", "/");
   const pending = [root];
   const results: HeaderSearch["results"] = [];
   const deadline = Date.now() + 1800;
@@ -189,7 +190,11 @@ export async function searchInRoot(workspace: Workspace, query: string): Promise
         }
         const target = path.join(directory, entry.name);
         const relative = path.relative(root, target);
-        if (relative.toLocaleLowerCase().split(path.sep).join("/").includes(needle)) {
+        const value = relative.toLocaleLowerCase().split(path.sep).join("/");
+        if (
+          value.includes(needle) ||
+          (portableNeedle !== needle && value.includes(portableNeedle))
+        ) {
           const id = workspace.searchId(root, target);
           results.push({
             id,
