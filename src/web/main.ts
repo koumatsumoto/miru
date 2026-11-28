@@ -20,7 +20,7 @@ import { renderDiff } from "./diff";
 import { currentTheme, setTheme } from "./theme";
 import type { Theme } from "./colors";
 import { bindExplorerResize } from "./explorer-resize";
-import { bindHomeSearch } from "./home-search";
+import { bindHeaderSearch } from "./header-search";
 bindExplorerResize(element("explorer-resize"));
 let selected: Pick<Entry, "id" | "name"> | null = null,
   mode: Mode = "preview",
@@ -262,7 +262,7 @@ function setBusy(value: boolean) {
   if (value) tree.cancelExpansion();
   document.body.setAttribute("aria-busy", String(value));
   element<HTMLButtonElement>("external").disabled = value;
-  homeSearch.setBusy(value);
+  headerSearch.setBusy(value);
   document.querySelector("main")!.inert = value;
   updateFileControls();
   updateFilterControls();
@@ -340,7 +340,7 @@ async function navigate(op: string, id?: string) {
   if (busy) return;
   setSettings(false);
   setBusy(true);
-  homeSearch.clear();
+  headerSearch.clear();
   notify("");
   let applied = false;
   try {
@@ -440,7 +440,7 @@ async function reloadWorkspace() {
   if (busy) return;
   const trigger = document.activeElement;
   setBusy(true);
-  homeSearch.clear();
+  headerSearch.clear();
   try {
     const state = currentState ? await api<State>("refresh") : await initialState();
     if (!currentState) await loadTheme();
@@ -481,7 +481,7 @@ element("external").onclick = async () => {
     setBusy(false);
   }
 };
-const homeSearch = bindHomeSearch({
+const headerSearch = bindHeaderSearch({
   form: element("search-form"),
   query: element("query"),
   results: element("results"),

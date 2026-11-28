@@ -136,12 +136,13 @@ export async function listDirectory(workspace: Workspace, target: string, change
       return { ...entry, id: workspace.id(entryPath), path: entryPath };
     });
 }
-export async function searchHome(workspace: Workspace, query: string) {
+export async function searchInRoot(workspace: Workspace, query: string) {
+  const root = workspace.root;
+  if (!root) throw new UserError("先にフォルダを開いてください。");
   const needle = query.trim().toLocaleLowerCase().replaceAll("\\", "/");
   if (needle.length < 2) return { results: [], truncated: false };
   if (needle.length > 256) throw new UserError("検索文字列が長すぎます。");
-  const home = await realpath(workspace.home);
-  const pending = [home];
+  const pending = [root];
   const results: { id: string; name: string; displayPath: string; directory: boolean }[] = [];
   const deadline = Date.now() + 1800;
   let visited = 0;
@@ -162,9 +163,9 @@ export async function searchHome(workspace: Workspace, query: string) {
           continue;
         }
         const target = path.join(directory, entry.name);
-        const relative = path.relative(home, target);
+        const relative = path.relative(root, target);
         if (relative.toLocaleLowerCase().split(path.sep).join("/").includes(needle)) {
-          const id = workspace.searchId(home, target);
+          const id = workspace.searchId(root, target);
           results.push({
             id,
             name: entry.name,
@@ -179,7 +180,7 @@ export async function searchHome(workspace: Workspace, query: string) {
         }
       }
     } catch {
-      /* Permission errors do not stop a HOME search. */
+      /* Permission errors in one folder do not stop the search. */
     }
   }
   return {
@@ -188,10 +189,11 @@ export async function searchHome(workspace: Workspace, query: string) {
   };
 }
 export async function openSearchResult(workspace: Workspace, id: unknown) {
-  const home = await realpath(workspace.home);
-  const candidate = workspace.searchPath(home, id);
+  const root = workspace.root;
+  if (!root) throw new UserError("先にフォルダを開いてください。");
+  const candidate = workspace.searchPath(root, id);
   const actual = await realpath(candidate);
-  if (!inside(home, actual) || (await lstat(candidate)).isSymbolicLink())
-    throw new UserError("検索結果がHOMEの範囲外です。");
-  await workspace.open(actual, home);
+  if (path.relative(candidate, actual) !== "" || (await lstat(candidate)).isSymbolicLink())
+    throw new UserError("検索結果のパスが変わりました。もう一度検索してください。");
+  await workspace.open(actual, root);
 }

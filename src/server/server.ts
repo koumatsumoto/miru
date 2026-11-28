@@ -92,7 +92,7 @@ export async function startServer(options: ServerOptions = {}) {
       if (!authenticated && !options.redeemGrant) return reject(403);
       if (pending >= 32) return reject(429);
       pending++;
-      // Scopes and selections are request-local. A slow HOME search in one tab
+      // Scopes and selections are request-local. A slow search in one tab
       // need not queue a read/selection in another tab.
       void (async () => {
         try {

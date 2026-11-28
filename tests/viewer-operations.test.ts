@@ -24,14 +24,12 @@ async function fixture() {
   return { home, folder, file, opener, operation };
 }
 
-it("keeps HOME operations available after a tab directory vanishes, without skipping payload validation", async () => {
+it("keeps preferences and HOME navigation available after a tab directory vanishes", async () => {
   const { home, operation } = await fixture();
   const context = { root: path.join(home, "removed"), selected: null, diffMode: true };
   await expect(operation({ op: "refresh", context })).rejects.toThrow();
   await expect(operation({ op: "preferences", context })).resolves.toEqual({});
-  await expect(operation({ op: "search", query: "page", context })).resolves.toMatchObject({
-    results: [{ name: "page.html" }],
-  });
+  await expect(operation({ op: "search", query: "page", context })).rejects.toThrow();
   await expect(operation({ op: "home", context })).resolves.toMatchObject({
     root: { displayPath: home },
     diffMode: false,
