@@ -86,8 +86,7 @@ export function createFilePane(api: ViewerClient) {
       }
       if (current === generation) content.replaceChildren(view);
     } catch (error) {
-      if (current === generation)
-        message(`${(error as Error).message} 削除済みファイルは差分を選んでください。`);
+      if (current === generation) message((error as Error).message);
     } finally {
       clearTimeout(loadingTimer);
       if (current === generation) content.removeAttribute("aria-busy");

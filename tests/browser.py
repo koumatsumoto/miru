@@ -677,7 +677,7 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             expect(page.locator("#content pre.code")).to_contain_text("Hostile fixture")
             expect(page.locator("#content iframe, #content script, #content a")).to_have_count(0)
             choose("large.html")
-            expect(page.locator("#content .message")).to_contain_text("大きすぎる")
+            expect(page.locator("#content .message")).to_have_text("大きすぎるため表示できません（上限 2 MiB）。")
             expect(page.locator("#external")).to_be_visible()
             choose("allowed.md")
             frame = page.frame_locator("iframe.document-preview")
