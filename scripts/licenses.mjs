@@ -21,13 +21,17 @@ const mermaid = JSON.parse(await readFile("node_modules/@mermaid-js/tiny/package
 // The Tiny npm package does not declare the libraries already in its bundle.
 // Match these notices to the lockfile for the Mermaid release being distributed.
 if (mermaid.version !== "12.3.0")
-  throw new Error("Refresh the embedded Markdown and sanitizer notices for this Mermaid release.");
+  throw new Error("Refresh the embedded dependency notices for this Mermaid release.");
 notices += "\n## Marked 16.3.0 (embedded in Mermaid Tiny, MIT)\n\n";
 notices += await readFile(mermaidLicenses + "/marked-16.3.0.txt", "utf8");
 notices += "\n## DOMPurify 3.4.17 (embedded in Mermaid Tiny, Apache-2.0 or MPL-2.0)\n\n";
 for (const license of ["apache-2.0", "mpl-2.0"])
   notices +=
     "\n" + (await readFile(mermaidLicenses + "/dompurify-3.4.17-" + license + ".txt", "utf8"));
+notices += "\n## lodash-es 4.18.1 (embedded in Mermaid Tiny, MIT)\n\n";
+notices += await readFile(mermaidLicenses + "/lodash-4.18.1.txt", "utf8");
+notices += "\n## Babel regenerator-runtime helper (embedded via DOMPurify, MIT)\n\n";
+notices += await readFile(mermaidLicenses + "/babel-helpers-7.29.10.txt", "utf8");
 notices += "\n" + (await readFile("packages/markdown/src/data/SOURCES.md", "utf8"));
 notices += "\n" + (await readFile("packages/markdown/src/data/UNICODE-LICENSE.txt", "utf8"));
 await mkdir(output, { recursive: true });

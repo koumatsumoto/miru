@@ -47,6 +47,8 @@ try {
       "marked-16.3.0.txt",
       "dompurify-3.4.17-apache-2.0.txt",
       "dompurify-3.4.17-mpl-2.0.txt",
+      "lodash-4.18.1.txt",
+      "babel-helpers-7.29.10.txt",
     ]) {
       const license = await readFile(
         new URL("../licenses/mermaid-tiny/" + filename, import.meta.url),
