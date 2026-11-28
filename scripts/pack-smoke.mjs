@@ -4,13 +4,18 @@ import os from "node:os";
 import path from "node:path";
 import { once } from "node:events";
 const directory = await mkdtemp(path.join(os.tmpdir(), "ev-package-"));
+const npmCache = path.join(directory, "npm-cache");
 const npm = process.platform === "win32" ? "npm.cmd" : "npm";
 let child;
 try {
   const info = JSON.parse(
-    execFileSync(npm, ["pack", "--json", "--ignore-scripts"], { encoding: "utf8" }),
+    execFileSync(
+      npm,
+      ["pack", "--json", "--ignore-scripts", "--pack-destination", directory, "--cache", npmCache],
+      { encoding: "utf8" },
+    ),
   )[0];
-  const tarball = path.resolve(info.filename);
+  const tarball = path.join(directory, info.filename);
   try {
     const install = path.join(directory, "install");
     execFileSync(
@@ -21,6 +26,8 @@ try {
         install,
         "--omit=dev",
         "--offline",
+        "--cache",
+        npmCache,
         "--ignore-scripts",
         "--no-audit",
         "--no-fund",

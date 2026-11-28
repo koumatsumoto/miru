@@ -1,6 +1,7 @@
 import { renderDiagramPng } from "@koumatsumoto/miru-diagram/browser";
+import type { Theme } from "../../shared/theme";
 import type { Content, Resource } from "../../shared/viewer-api";
-import { palette, themeVariables, type Theme } from "../colors";
+import { palette, themeVariables } from "../colors";
 import documentCss from "../document.css?inline";
 import syntaxCss from "../reading/syntax.css?inline";
 import { cancelReading, highlightBlocks, parseDocument } from "../reading/worker-client";

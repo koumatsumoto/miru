@@ -89,12 +89,19 @@
   border: 0;
   background: transparent;
   font-size: var(--text-caption);
+  line-height: 1.25;
   padding: 5px 11px;
 }
 .modes .active {
   background: var(--bg);
   box-shadow: 0 1px 4px #0001;
   color: var(--accent);
+}
+@media (forced-colors: active) {
+  .modes .active:not(:focus-visible) {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
 }
 #content {
   flex: 1;

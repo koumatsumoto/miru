@@ -33,6 +33,8 @@ class ExpansionLimit extends Error {}
 interface Folder {
   id: string;
   recursive: boolean;
+  readonly expanded: boolean;
+  collapse(): void;
   needsListing(): boolean;
   open(wanted: () => boolean, budget?: { rows: number }, batch?: TreeBatch): Promise<Folder[]>;
 }
@@ -54,12 +56,12 @@ function fileIcon(entry: Entry): Icon {
   if (entry.symlink) return "link";
   const ext = entry.name.split(".").pop()?.toLowerCase();
   if (
-    /^(?:ts|tsx|js|jsx|mjs|cjs|py|rb|rs|go|java|sh|html|htm|css|json|ya?ml|toml|xml|sql)$/.test(
+    /^(?:ts|tsx|mts|cts|js|jsx|mjs|cjs|py[iw]?|rb|rs|go|java|sh|html|htm|css|jsonc?|ya?ml|toml|xml|sql)$/.test(
       ext ?? "",
     )
   )
     return "code";
-  if (/^(?:md|markdown|txt|pdf|csv|tsv|rst)$/.test(ext ?? "")) return "document";
+  if (/^(?:md|markdown|mdown|txt|pdf|csv|tsv|rst)$/.test(ext ?? "")) return "document";
   if (/^(?:png|jpe?g|gif|svg|webp|avif|bmp|ico)$/.test(ext ?? "")) return "media";
   return "file";
 }
@@ -387,57 +389,60 @@ export function createTree(
         }
         group.append(button);
         container.append(group);
-        let expanded = false;
-        let loading = false;
-        let listed: Folder[] | undefined;
-        let pending: Promise<Entry[]> | undefined;
-        const nested = document.createElement("div");
-        nested.className = "tree-children";
-        nested.id = `children-${entry.id}`;
-        nested.style.setProperty("--tree-depth", String(depth));
-        if (entry.directory) button.setAttribute("aria-controls", nested.id);
-        nested.hidden = true;
-        group.append(nested);
-        function setExpanded(open: boolean) {
-          expanded = open;
-          nested.hidden = !open;
-          icon
-            .querySelector("path")
-            ?.setAttribute("d", open ? iconPaths.folderOpen : iconPaths.folder);
-          button.setAttribute("aria-expanded", String(open));
-        }
-        const folder: Folder | undefined = entry.directory
-          ? {
-              id: entry.id,
-              recursive: !entry.symlink && !entry.deleted,
-              needsListing: () => !listed && !pending,
-              async open(wanted, budget, batch) {
+        function createFolder(): Folder {
+          const nested = document.createElement("div");
+          nested.className = "tree-children";
+          nested.id = `children-${entry.id}`;
+          nested.style.setProperty("--tree-depth", String(depth));
+          nested.hidden = true;
+          button.setAttribute("aria-controls", nested.id);
+          group.append(nested);
+          let listed: Folder[] | undefined;
+          let pending: Promise<Entry[]> | undefined;
+          function setExpanded(open: boolean) {
+            nested.hidden = !open;
+            icon
+              .querySelector("path")
+              ?.setAttribute("d", open ? iconPaths.folderOpen : iconPaths.folder);
+            button.setAttribute("aria-expanded", String(open));
+          }
+          return {
+            id: entry.id,
+            recursive: !entry.symlink && !entry.deleted,
+            get expanded() {
+              return !nested.hidden;
+            },
+            collapse: () => setExpanded(false),
+            needsListing: () => !listed && !pending,
+            async open(wanted, budget, batch) {
+              if (!active() || !wanted()) return [];
+              if (!listed) {
+                pending ??= list(entry.id, wanted, Boolean(budget), batch).finally(() => {
+                  pending = undefined;
+                });
+                const next = await pending;
                 if (!active() || !wanted()) return [];
                 if (!listed) {
-                  pending ??= list(entry.id, wanted, Boolean(budget), batch).finally(() => {
-                    pending = undefined;
-                  });
-                  const next = await pending;
-                  if (!active() || !wanted()) return [];
-                  if (!listed) {
-                    if (budget) {
-                      if (next.length > budget.rows) throw new ExpansionLimit();
-                      budget.rows -= next.length;
-                    }
-                    listed = draw(next, nested, depth + 1);
+                  if (budget) {
+                    if (next.length > budget.rows) throw new ExpansionLimit();
+                    budget.rows -= next.length;
                   }
+                  listed = draw(next, nested, depth + 1);
                 }
-                setExpanded(true);
-                return listed;
-              },
-            }
-          : undefined;
+              }
+              setExpanded(true);
+              return listed;
+            },
+          };
+        }
+        const folder = entry.directory ? createFolder() : undefined;
         if (folder) {
           folders.push(folder);
           const recursive = folder.recursive ? () => expandAll([folder]) : undefined;
           button.oncontextmenu = (event) => menu(event, entry, false, recursive);
           button.onkeydown = (event) => keyboardMenu(event, entry, false, recursive);
         }
+        let loading = false;
         let firstClickAt: number | undefined;
         button.onclick = async (event) => {
           if (!active()) return;
@@ -458,14 +463,14 @@ export function createTree(
           try {
             if (folder) {
               cancelExpansion();
-              if (expanded) {
-                setExpanded(false);
+              if (folder.expanded) {
+                folder.collapse();
                 expansionChanged(entry.id, false);
               } else {
                 const descendants = await folder.open(active);
                 if (!active()) return;
                 expansionChanged(entry.id, true);
-                await walk(descendants, () => expanded);
+                await walk(descendants, () => folder.expanded);
               }
             } else {
               const previous = tree.querySelector(".selected");

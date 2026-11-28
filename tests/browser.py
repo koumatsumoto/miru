@@ -225,9 +225,15 @@ external = f"http://127.0.0.1:{receiver.server_port}"
 with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
     home = Path(temp) / "home"
     home.mkdir(mode=0o700)
-    fixture = build_workspace(home, external)
+    # Fixture setup and viewer share a disposable Git context, even when the
+    # test command was launched by Git with a repository or index in its env.
+    env = {
+        **{key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")},
+        "HOME": str(home), "EV_NO_OPEN": "1",
+        "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_COUNT": "0",
+    }
+    fixture = build_workspace(home, external, env)
     folder = fixture.folder
-    env = {**os.environ, "HOME": str(home), "EV_NO_OPEN": "1", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
     # The separate daemon smoke covers default detachment and update. Keep these
     # long-running Playwright checks scoped to the child this test owns.
     # Use the build under test even if this checkout has an activated local generation.
@@ -637,6 +643,7 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             expect(filter_toggle).to_be_focused()
             expect(page.locator("#tree")).to_contain_text("ignored.skip")
             expect(page.locator("#tree")).to_contain_text("readme.md")
+            expect(page.locator("#tree .tree-entry:not([aria-expanded]) + .tree-children")).to_have_count(0)
             def choose(name):
                 page.locator("#tree .tree-entry").filter(has=page.locator("span", has_text=re.compile(f"^{re.escape(name)}$"))).click()
             choose("page.html")
@@ -670,7 +677,7 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             expect(page.locator("#content pre.code")).to_contain_text("Hostile fixture")
             expect(page.locator("#content iframe, #content script, #content a")).to_have_count(0)
             choose("large.html")
-            expect(page.locator("#content .message")).to_contain_text("大きすぎる")
+            expect(page.locator("#content .message")).to_have_text("大きすぎるため表示できません（上限 2 MiB）。")
             expect(page.locator("#external")).to_be_visible()
             choose("allowed.md")
             frame = page.frame_locator("iframe.document-preview")
@@ -749,6 +756,9 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             settings_action("#theme")
             expect(page.frame_locator("iframe.document-preview").locator("body")).to_have_css("color", "rgb(31, 35, 40)")
             for filename, source in fixture.source_files.items():
+                file_row = page.locator("#tree .tree-entry").filter(has=page.get_by_text(filename, exact=True))
+                icon_kind = "document" if filename.endswith((".md", ".mdown")) else "code"
+                expect(file_row.locator(".tree-icon-" + icon_kind)).to_have_count(1)
                 choose(filename)
                 highlighted = page.locator("#content pre.syntax-highlighted")
                 is_python = filename.endswith((".py", ".pyi", ".pyw"))
@@ -770,6 +780,17 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
                     check_python_tokens(highlighted)
                 if is_yaml:
                     check_yaml_tokens(highlighted)
+            choose("sample.py")
+            page.emulate_media(forced_colors="active")
+            preview_mode = page.locator("[data-mode=preview]")
+            code_mode = page.locator("[data-mode=code]")
+            expect(preview_mode).to_have_attribute("aria-pressed", "true")
+            expect(preview_mode).to_have_css("outline-width", "1px")
+            expect(code_mode).to_have_css("outline-style", "none")
+            code_mode.press("Shift+Tab")
+            expect(preview_mode).to_be_focused()
+            expect(preview_mode).to_have_css("outline-width", "2px")
+            page.emulate_media(forced_colors="none")
             choose("language-fences.md")
             language_fences = page.frame_locator("iframe.document-preview")
             expect(language_fences.locator("h1")).to_have_text("Python と YAML")

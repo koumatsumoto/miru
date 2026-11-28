@@ -1,4 +1,5 @@
-import { palette, type Theme } from "./colors";
+import type { Theme } from "../shared/theme";
+import { palette } from "./colors";
 let theme: Theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 export const currentTheme = () => theme;
 export function setTheme(value: Theme) {

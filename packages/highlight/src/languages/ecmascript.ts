@@ -70,13 +70,16 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
     return i;
   }
   function regexp(at: number) {
-    const end = lineEnd(at);
     let set = false;
-    for (let i = at + 1; i < end; i++) {
-      if (source[i] === "\\") i++;
-      else if (source[i] === "[") set = true;
-      else if (source[i] === "]") set = false;
-      else if (source[i] === "/" && !set) {
+    for (let i = at + 1; i < source.length; i++) {
+      const c = source[i];
+      if (lineTerminator.test(c)) break;
+      if (c === "\\") {
+        if (lineTerminator.test(source[i + 1] ?? "")) break;
+        i++;
+      } else if (c === "[") set = true;
+      else if (c === "]") set = false;
+      else if (c === "/" && !set) {
         i++;
         while (/[a-z]/iu.test(source[i] ?? "")) i++;
         return i;

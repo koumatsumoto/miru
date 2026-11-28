@@ -1,9 +1,8 @@
 import { writeSync } from "node:fs";
 import { afterAll, describe, expect, it } from "vite-plus/test";
-import { parseMarkdown, type Dialect } from "../src/index.ts";
+import { parseMarkdown } from "../src/index.ts";
 import commonmark from "./spec/commonmark.json";
 import gfm from "./spec/gfm.json";
-import differences from "./spec/known-differences.json";
 import interactions from "./spec/gfm-extension-interactions.json";
 import { renderSpecHtml } from "./spec/render.ts";
 
@@ -36,29 +35,10 @@ const suites = [
     ],
   },
 ] as const;
-const exceptions = differences as {
-  suite: Dialect;
-  version: string;
-  example: number;
-  section: string;
-  reason: string;
-  userImpact: string;
-}[];
 const mandatory = (example: number, ranges: readonly (readonly [number, number])[]) =>
   ranges.some(([a, b]) => a <= example && example <= b);
 const fullGfm = new Map(interactions.map((item) => [item.example, item]));
-it("contains every published example and only valid, individually documented optional exceptions", () => {
-  const used = new Set<string>();
-  for (const entry of exceptions) {
-    const suite = suites.find((x) => x.dialect === entry.suite && x.version === entry.version);
-    expect(suite?.examples.find((x) => x.example === entry.example)?.section).toBe(entry.section);
-    expect(suite && !mandatory(entry.example, suite.ranges)).toBe(true);
-    expect(entry.reason.trim()).not.toBe("");
-    expect(entry.userImpact.trim()).not.toBe("");
-    const key = entry.suite + ":" + entry.example;
-    expect(used.has(key)).toBe(false);
-    used.add(key);
-  }
+it("contains every published example and the required coverage for each dialect", () => {
   for (const suite of suites) {
     expect(suite.examples.map((x) => x.example)).toEqual(
       Array.from({ length: suite.total }, (_, i) => i + 1),
@@ -106,14 +86,10 @@ for (const { dialect, version, examples, total, mandatory: required, ranges } of
         it("#" + example + " " + section, () => {
           const combined = renderSpecHtml(parseMarkdown(markdown, { dialect }));
           const interaction = dialect === "gfm" ? fullGfm.get(example) : undefined;
-          const except = exceptions.find(
-            (x) => x.suite === dialect && x.version === version && x.example === example,
-          );
           if (interaction) {
             expect(combined).toBe(interaction.combinedHtml);
             interactionsPassed++;
-          } else if (except) expect(combined, except.reason).not.toBe(html);
-          else expect(combined).toBe(html);
+          } else expect(combined).toBe(html);
           if (combined === html) {
             fullDialectMatches++;
             if (mandatory(example, ranges)) fullDialectMandatory++;
@@ -124,12 +100,9 @@ for (const { dialect, version, examples, total, mandatory: required, ranges } of
           const observed = interaction
             ? renderSpecHtml(parseMarkdown(markdown, { dialect, [interaction.extension]: false }))
             : combined;
-          if (except) expect(observed, except.reason).not.toBe(html);
-          else {
-            expect(observed).toBe(html);
-            rulesPassed++;
-            if (mandatory(example, ranges)) mandatoryPassed++;
-          }
+          expect(observed).toBe(html);
+          rulesPassed++;
+          if (mandatory(example, ranges)) mandatoryPassed++;
         });
       }
     },

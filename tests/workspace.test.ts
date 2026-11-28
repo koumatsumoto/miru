@@ -69,6 +69,27 @@ describe("explicit scope and bounded files", () => {
     await expect(readRegular(path.join(root, "visible", "leak"), 100, ws.root!)).rejects.toThrow();
     expect(await readFile(path.join(root, "outside", "secret"), "utf8")).toBe("private");
   });
+  it("does not keep the whole read limit allocated for a small file", async () => {
+    const { ws } = await fixture();
+    const target = path.join(ws.root!, "file.md");
+    const data = await readRegular(target, undefined, ws.root!);
+    expect(data.toString("utf8")).toBe("hello");
+    expect(data.buffer.byteLength).toBeLessThan(16 * 1024);
+  });
+  it("lists exactly ten thousand entries but refuses a larger directory", async () => {
+    const { ws } = await fixture();
+    const top = ws.root!;
+    // file.md already exists in the fixture; keep concurrent open files bounded.
+    for (let start = 0; start < 9_999; start += 128) {
+      const count = Math.min(128, 9_999 - start);
+      await Promise.all(
+        Array.from({ length: count }, (_, i) => writeFile(path.join(top, `file-${start + i}`), "")),
+      );
+    }
+    expect(await listDirectory(ws, top, [])).toHaveLength(10_000);
+    await writeFile(path.join(top, "last.txt"), "");
+    await expect(listDirectory(ws, top, [])).rejects.toThrow("1万件を超える");
+  });
   it("resolves local raster only inside scope, never external URLs or SVG", async () => {
     const { root, ws } = await fixture();
     await writeFile(path.join(root, "visible", "style.css"), "body {color:red}");

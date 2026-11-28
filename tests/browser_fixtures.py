@@ -75,7 +75,7 @@ def _pdf_bytes():
     return result + f"trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
 
 
-def build_workspace(home: Path, external: str) -> BrowserFixture:
+def build_workspace(home: Path, external: str, git_env: dict[str, str]) -> BrowserFixture:
     folder = home / "workspace"
     folder.mkdir()
     (folder / "nested").mkdir()
@@ -106,10 +106,13 @@ def build_workspace(home: Path, external: str) -> BrowserFixture:
         "sample.json": '{"value": true, "text": "<script>not markup</script>"}',
         "sample.js": 'export const message = "hello";',
         "sample.ts": "type Key = string;",
+        "sample.mts": "export type Key = string;",
+        "sample.cts": "type Key = string;",
         "sample.tsx": "const identity = <const T,>(x: T) => x;\nconst component = <Select<Option> value={item} />;\nexport const next = 42;",
         "sample.jsx": "export default <Button disabled={true} />;",
         "sample.jsonc": '{"value": /* comment */ true,}',
         "sample.md": "# Header **strong**",
+        "sample.mdown": "# Header **strong**",
         "sample.py": PYTHON_SOURCE,
         "sample.pyi": PYTHON_SOURCE,
         "sample.pyw": PYTHON_SOURCE,
@@ -188,7 +191,9 @@ def build_workspace(home: Path, external: str) -> BrowserFixture:
     (folder / "node_modules" / "hidden-search.txt").write_text("excluded")
     (folder / "test.txt").write_text("before\n")
     def git(*args):
-        return subprocess.check_output(["git", "-C", str(folder), *args], stderr=subprocess.DEVNULL)
+        return subprocess.check_output(
+            ["git", "-C", str(folder), *args], env=git_env, stderr=subprocess.DEVNULL,
+        )
     git("init", "-q")
     git("-c", "user.name=EV", "-c", "user.email=ev@example.test", "add", ".")
     git("add", "-f", "tracked.skip")
