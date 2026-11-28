@@ -7,3 +7,6 @@ export const jsx = ecmascript("jsx", [".jsx"], []);
 export const tsx = ecmascript("tsx", [".tsx"], []);
 export const json = jsonLanguage(false);
 export const jsonc = jsonLanguage(true);
+
+export { python } from "./python.ts";
+export { yaml } from "./yaml.ts";

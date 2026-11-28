@@ -19,10 +19,24 @@ from playwright.sync_api import sync_playwright, expect
 from browser_fixtures import (
     build_workspace, FLOW_DIAGRAM, FLOW_ALTERNATE, SEQUENCE_DIAGRAM,
     UNSUPPORTED_DIAGRAM, MALFORMED_DIAGRAM, LIMIT_DIAGRAM, DIFF_WORKTREE,
+    PYTHON_SOURCE, YAML_SOURCE, INCOMPLETE_PYTHON_SOURCE, LANGUAGE_FENCES,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
 (ROOT / ".cache").mkdir(exist_ok=True)
+
+
+def check_python_tokens(code):
+    expect(code.locator(".token-keyword").filter(has_text=re.compile("^(def|return)$"))).to_have_text(["def", "return"])
+    expect(code.locator(".token-comment").filter(has_text="あいさつ")).to_have_text("# あいさつ")
+    expect(code.locator(".token-string").filter(has_text="🐈").first).to_contain_text("🐈")
+
+
+def check_yaml_tokens(code):
+    expect(code.locator(".token-property").filter(has_text=re.compile("^(name|enabled|retries)$"))).to_have_text(["name", "enabled", "retries"])
+    expect(code.locator(".token-number").filter(has_text=re.compile("^3$"))).to_have_text("3")
+    expect(code.locator(".token-string").filter(has_text="東京")).to_have_text('"東京 🐈"')
+    expect(code.locator(".token-comment").filter(has_text="設定")).to_have_text("# 設定")
 
 
 def check_mermaid_previews(page, choose, settings_action, url, requested_paths):
@@ -736,8 +750,12 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             expect(page.frame_locator("iframe.document-preview").locator("body")).to_have_css("color", "rgb(31, 35, 40)")
             for filename, source in fixture.source_files.items():
                 choose(filename)
-                page.locator("[data-mode=code]").click()
                 highlighted = page.locator("#content pre.syntax-highlighted")
+                is_python = filename.endswith((".py", ".pyi", ".pyw"))
+                is_yaml = filename.endswith((".yaml", ".yml"))
+                if is_python or is_yaml:
+                    expect(highlighted).to_be_visible()
+                page.locator("[data-mode=code]").click()
                 expect(highlighted).to_be_visible()
                 assert highlighted.evaluate("element => element.textContent") == source + "\r\n"
                 assert highlighted.locator("span").count() > 1
@@ -748,9 +766,31 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
                     expect(highlighted.locator(".token-number")).to_have_text("42")
                 if filename == "sample.jsx":
                     expect(highlighted.locator(".token-tag")).to_have_text("Button")
-            choose("sample.py")
-            expect(page.locator("#content pre.code")).to_contain_text("def greet")
-            expect(page.locator("#content .syntax-highlighted")).to_have_count(0)
+                if is_python:
+                    check_python_tokens(highlighted)
+                if is_yaml:
+                    check_yaml_tokens(highlighted)
+            choose("language-fences.md")
+            language_fences = page.frame_locator("iframe.document-preview")
+            expect(language_fences.locator("h1")).to_have_text("Python と YAML")
+            fences = language_fences.locator("pre")
+            expect(fences).to_have_count(3)
+            assert fences.all_text_contents() == [
+                PYTHON_SOURCE + "\r\n", INCOMPLETE_PYTHON_SOURCE + "\r\n", YAML_SOURCE + "\r\n",
+            ]
+            check_python_tokens(fences.first)
+            check_yaml_tokens(fences.last)
+            page.locator("[data-mode=code]").click()
+            raw_fences = page.locator("#content pre.syntax-highlighted")
+            expect(raw_fences).to_be_visible()
+            assert raw_fences.text_content() == LANGUAGE_FENCES
+            check_python_tokens(raw_fences)
+            check_yaml_tokens(raw_fences)
+            choose("sample.unknown")
+            plain = page.locator("#content pre.code")
+            expect(plain).to_be_visible()
+            assert plain.text_content() == PYTHON_SOURCE + "\r\n"
+            expect(plain.locator("span")).to_have_count(0)
             choose("reference-index.md")
             reference_index = page.frame_locator("iframe.document-preview")
             expect(reference_index.locator("h1")).to_have_text("Reference index")

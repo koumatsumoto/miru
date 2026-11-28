@@ -153,8 +153,9 @@ do not navigate there expecting MIRU.
   and individual resource read limit is **2 MiB**.
 - Source files and Markdown code fences use offline syntax highlighting for
   TypeScript (`.ts .mts .cts`), JavaScript (`.js .mjs .cjs`), TSX, JSX,
-  Markdown, JSON, and JSONC. Other languages and inputs above the highlight
-  budgets display as plain text.
+  Markdown, JSON, JSONC, Python 3 (`.py .pyi .pyw`), and YAML (`.yaml .yml`).
+  Python and YAML are highlighted lexically, not validated, evaluated, or executed.
+  Other languages and inputs above the highlight budgets display as plain text.
 - The isolated Markdown preview supports GFM, disabled links, and up to 40
   relative raster images from the visible top. Raw Markdown HTML supports
   `details[open]`, `summary`, `br`, `kbd`, and

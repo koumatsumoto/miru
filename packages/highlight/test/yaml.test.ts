@@ -1,0 +1,211 @@
+import { expect, it } from "vite-plus/test";
+import { createRegistry, tokenize, validTokens, type TokenKind } from "../src/index.ts";
+import { yaml } from "../src/languages/yaml.ts";
+
+const registry = createRegistry([yaml]);
+const options = { maxTokens: 500, maxEmbeddedDepth: 1 };
+
+function spans(source: string, kind: TokenKind) {
+  const result = tokenize(registry, yaml, source, options);
+  if (result.status !== "ok") throw new Error(result.reason);
+  expect(validTokens(source, result.tokens)).toBe(true);
+  return result.tokens
+    .filter((token) => token.kind === kind)
+    .map((token) => source.slice(token.from, token.to));
+}
+
+it("registers YAML and YML files and fences with the same scanner", () => {
+  expect(registry.forFilename("deploy.YML")).toBe(yaml);
+  expect(registry.forFilename("settings.yaml")).toBe(yaml);
+  expect(registry.forFence("YAML linenums")).toBe(yaml);
+  expect(registry.forFence("yml")).toBe(yaml);
+});
+
+// Cases are original; YAML 1.2.2 §§ 6–8 and the YAML Test Suite inform which
+// presentation boundaries to cover, not the spelling of the fixtures.
+it("distinguishes block keys, sequence indicators, URLs, and separated comments", () => {
+  const source = [
+    "準備:",
+    "  - 名前: job#2",
+    "    '状況': \"入稿#済み\" # 追記",
+    "    website: https://example.test/a#section",
+    "    savings: -12",
+    "? explicit key",
+    ": published",
+  ].join("\r\n");
+  expect(spans(source, "property")).toEqual([
+    "準備",
+    "名前",
+    "'状況'",
+    "website",
+    "savings",
+    "explicit key",
+  ]);
+  expect(spans(source, "punctuation")).toEqual([":", "-", ":", ":", ":", ":", "?", ":"]);
+  expect(spans(source, "string")).toEqual([
+    "job#2",
+    '"入稿#済み"',
+    "https://example.test/a#section",
+    "published",
+  ]);
+  expect(spans(source, "number")).toEqual(["-12"]);
+  expect(spans(source, "comment")).toEqual(["# 追記"]);
+});
+
+it("keeps flow mapping, nested flow values, and quoted adjacent colons distinct", () => {
+  const source = [
+    'data: {"分類":"a:b#c", entries: [true, {task: start, n: 0x2A}, {a:b}]}',
+    "more: [name: first,",
+    "  {value: ~, 'checked':False},",
+    "  https://example.test/check#now]",
+  ].join("\n");
+  expect(spans(source, "property")).toEqual([
+    "data",
+    '"分類"',
+    "entries",
+    "task",
+    "n",
+    "more",
+    "name",
+    "value",
+    "'checked'",
+  ]);
+  expect(spans(source, "literal")).toEqual(["true", "~", "False"]);
+  expect(spans(source, "number")).toEqual(["0x2A"]);
+  expect(spans(source, "string")).toContain("a:b");
+  expect(spans(source, "string")).toContain("https://example.test/check#now");
+});
+
+it("recognizes exact untagged YAML 1.2 core spellings without 1.1 or timestamp coercion", () => {
+  const literals = ["null", "Null", "NULL", "~", "true", "True", "TRUE", "false", "False", "FALSE"];
+  const numbers = ["001", "-3", "+4", "0o52", "0x2a", ".5", "3.", "-2E+5", "+.INF", ".NaN"];
+  const strings = ["yes", "on", "Off", "fAlSe", "0b11", "1_000", "+0x12", "2026-11-28", "2m"];
+  const source = "[" + [...literals, ...numbers, ...strings].join(", ") + "]";
+  expect(spans(source, "literal")).toEqual(literals);
+  expect(spans(source, "number")).toEqual(numbers);
+  expect(spans(source, "string")).toEqual(strings);
+});
+
+it("preserves quoted escape spellings, multiline CRLF, and Unicode scalar ranges", () => {
+  const one = "'it''s\r\n  作業 #中'";
+  const two = '"draft\\\r\n  続き\\" 🐈#"';
+  const source = "stage: " + one + " # review\r\nnote: " + two + "\r\ncount: 3";
+  expect(spans(source, "property")).toEqual(["stage", "note", "count"]);
+  expect(spans(source, "string")).toEqual([one, two]);
+  expect(spans(source, "comment")).toEqual(["# review"]);
+  const result = tokenize(registry, yaml, source, options);
+  if (result.status !== "ok") throw new Error(result.reason);
+  expect(result.tokens).toContainEqual({
+    from: source.indexOf(two),
+    to: source.indexOf(two) + two.length,
+    kind: "string",
+  });
+});
+
+it("treats block scalar contents as strings until the real dedent", () => {
+  const source = [
+    "messages:",
+    "  - excerpt: |2- # header only",
+    "      - visible: false # still data",
+    "      !inert tag",
+    "    preview: >+2",
+    "      昼の予定",
+    "      next item",
+    "  - story: |",
+    "      first",
+    "",
+    "      # literal hash",
+    "    ready: true",
+    "standalone:",
+    "  |2",
+    "  independently indented",
+    "tail: 3",
+  ].join("\n");
+  expect(spans(source, "marker")).toEqual(["|2-", ">+2", "|", "|2"]);
+  expect(spans(source, "property")).toEqual([
+    "messages",
+    "excerpt",
+    "preview",
+    "story",
+    "ready",
+    "standalone",
+    "tail",
+  ]);
+  expect(spans(source, "string")).toEqual([
+    "- visible: false # still data",
+    "!inert tag",
+    "昼の予定",
+    "next item",
+    "first",
+    "# literal hash",
+    "independently indented",
+  ]);
+  expect(spans(source, "comment")).toEqual(["# header only"]);
+  expect(spans(source, "literal")).toEqual(["true"]);
+});
+
+it("allows a root block scalar at column zero without consuming the next document marker", () => {
+  const source = [
+    "|",
+    "caption: open # literal",
+    "... # end of first document",
+    "--- |2",
+    "  # explicit indentation is still scalar",
+    "...",
+    "--- >-",
+    "- literal",
+    "# no final newline",
+  ].join("\r\n");
+  expect(spans(source, "marker")).toEqual(["|", "...", "---", "|2", "...", "---", ">-"]);
+  expect(spans(source, "string")).toEqual([
+    "caption: open # literal",
+    "# explicit indentation is still scalar",
+    "- literal",
+    "# no final newline",
+  ]);
+  expect(spans(source, "property")).toEqual([]);
+  expect(spans(source, "comment")).toEqual(["# end of first document"]);
+});
+
+it("colors directives, document markers, anchors, aliases and inert tags", () => {
+  const source = [
+    "\uFEFF%YAML 1.2 # version",
+    "%TAG !ex! tag:example.test,2026:",
+    "---",
+    "items: &list !ex!inventory {a: true}",
+    "copy: *list",
+    "converted: !!str 12",
+    "global: !<tag:example.test,2026:note> false",
+    "... # done",
+    "---",
+    "fresh: ~",
+  ].join("\r");
+  expect(spans(source, "keyword")).toEqual(["%YAML", "%TAG"]);
+  expect(spans(source, "marker")).toEqual(["---", "...", "---"]);
+  expect(spans(source, "attribute")).toEqual(["&list", "*list"]);
+  expect(spans(source, "tag")).toEqual(["!ex!inventory", "!!str", "!<tag:example.test,2026:note>"]);
+  expect(spans(source, "literal")).toEqual(["true", "~"]);
+  expect(spans(source, "string")).toEqual(["!ex! tag:example.test,2026:", "12", "false"]);
+});
+
+it("recovers at dedents and document markers while editing malformed input", () => {
+  const source = [
+    'broken: "not closed',
+    "  still # string",
+    "ready: 5",
+    "flow: [not closed,",
+    "next: |0",
+    "---",
+    "valid: true",
+  ].join("\n");
+  expect(spans(source, "string")).toContain('"not closed\n  still # string');
+  expect(spans(source, "comment")).toEqual([]);
+  expect(spans(source, "property")).toEqual(["broken", "ready", "flow", "next", "valid"]);
+  expect(spans(source, "number")).toEqual(["5"]);
+  expect(spans(source, "literal")).toEqual(["true"]);
+  expect(spans(source, "marker")).toEqual(["---"]);
+  expect(tokenize(registry, yaml, source, { ...options, maxTokens: 3 })).toEqual({
+    status: "plain",
+    reason: "limit",
+  });
+});
