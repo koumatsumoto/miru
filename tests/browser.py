@@ -643,6 +643,7 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             expect(filter_toggle).to_be_focused()
             expect(page.locator("#tree")).to_contain_text("ignored.skip")
             expect(page.locator("#tree")).to_contain_text("readme.md")
+            expect(page.locator("#tree .tree-entry:not([aria-expanded]) + .tree-children")).to_have_count(0)
             def choose(name):
                 page.locator("#tree .tree-entry").filter(has=page.locator("span", has_text=re.compile(f"^{re.escape(name)}$"))).click()
             choose("page.html")
