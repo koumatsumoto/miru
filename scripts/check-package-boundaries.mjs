@@ -73,6 +73,6 @@ for (const location of ["src", ...[...modules.keys()].map((dir) => "packages/" +
   const base = path.join(root, location);
   const owner = modules.get(location.split("/")[1]);
   for (const file of readdirSync(base, { recursive: true })) {
-    if (file.endsWith(".ts")) verify(path.join(base, file), owner);
+    if (/\.(?:ts|tsx|mts|cts)$/u.test(file)) verify(path.join(base, file), owner);
   }
 }
