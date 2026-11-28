@@ -7,7 +7,13 @@ import { readContent, openSearchResult, searchInRoot, mediaType, readRegular } f
 import { readDiff, repositoryState } from "./git.js";
 import { localResource } from "./preview.js";
 import { listTree, filterTree } from "./tree-operations.js";
-import type { State, ViewContext, ViewerOperation, ViewerOutput } from "../shared/viewer-api.js";
+import {
+  readViewContext,
+  type State,
+  type ViewContext,
+  type ViewerOperation,
+  type ViewerOutput,
+} from "../shared/viewer-api.js";
 import { readPreferences, setThemePreference } from "./preferences.js";
 import { editFile, EditorError, openBrowser, openDirectory, revealFile } from "./browser.js";
 
@@ -23,22 +29,10 @@ export interface ViewerOptions {
 
 function tabContext(value: unknown): ViewContext | null {
   if (value == null) return null;
-  if (
-    typeof value !== "object" ||
-    Array.isArray(value) ||
-    !("root" in value) ||
-    !(value.root === null || typeof value.root === "string") ||
-    !("selected" in value) ||
-    !(value.selected === null || typeof value.selected === "string") ||
-    !("diffMode" in value) ||
-    typeof value.diffMode !== "boolean"
-  )
+  const context = readViewContext(value);
+  if (!context)
     throw new UserError("表示情報が不正です。ターミナルから miru <path> で開き直してください。");
-  return {
-    root: value.root,
-    selected: value.selected,
-    diffMode: value.diffMode,
-  };
+  return context;
 }
 async function state(
   workspace: Workspace,
@@ -108,6 +102,29 @@ async function editablePath(workspace: Workspace, id: unknown): Promise<string> 
     throw new UserError("ファイルが変わりました。更新して再度選んでください。");
   return fresh;
 }
+async function regularFile(workspace: Workspace, id: unknown) {
+  const target = await workspace.resolve(id);
+  if (!(await lstat(target)).isFile()) throw new UserError("通常のファイルを選んでください。");
+  return target;
+}
+
+interface OperationRequest {
+  workspace: Workspace;
+  context: ViewContext | null;
+  diffMode: boolean;
+  body: Record<string, unknown>;
+}
+
+type Handlers = {
+  [K in Exclude<ViewerOperation, "connect">]: (
+    request: OperationRequest,
+  ) => Promise<ViewerOutput<K>>;
+};
+
+function hasOperation<T extends object>(handlers: T, op: unknown): op is keyof T {
+  return typeof op === "string" && Object.hasOwn(handlers, op);
+}
+
 // HTTP authenticates the caller before dispatch. Every operation then
 // restores and validates its own workspace rather than sharing tab state.
 export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
@@ -116,120 +133,122 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
   const openFolder = options.directoryOpener ?? openDirectory;
   const reveal = options.revealer ?? revealFile;
   const edit = options.editor ?? editFile;
-  return async function operation(
-    body: Record<string, unknown>,
-  ): Promise<ViewerOutput<Exclude<ViewerOperation, "connect">>> {
+  // These operations can establish a root or run after a saved root disappears.
+  const independent = {
+    preferences: () => readPreferences(home),
+    "set-theme": ({ body }) => setThemePreference(home, body.theme),
+    home: async ({ workspace }) => {
+      await workspace.openHome();
+      return state(workspace, false);
+    },
+    state: async ({ body, context, workspace, diffMode }) => {
+      if (body.target !== undefined || !context?.root) {
+        const target = body.target !== undefined ? absolutePath(body.target) : options.target;
+        if (target !== undefined) await workspace.open(target);
+        else await workspace.openHome();
+        return state(workspace, diffMode);
+      }
+      await workspace.restoreRoot(context.root);
+      return state(workspace, diffMode, context.selected);
+    },
+  } satisfies Partial<Handlers>;
+
+  const scoped = {
+    search: ({ workspace, body }) =>
+      searchInRoot(workspace, typeof body.query === "string" ? body.query : ""),
+    openSearch: async ({ workspace, body }) => {
+      await openSearchResult(workspace, body.id);
+      return state(workspace, false);
+    },
+    refresh: ({ workspace, context, diffMode }) => state(workspace, diffMode, context?.selected),
+    openEntry: async ({ workspace, body, diffMode }) => {
+      await workspace.open(await workspace.resolve(body.id), workspace.root!);
+      return state(workspace, diffMode);
+    },
+    list: ({ workspace, body }) => listTree(workspace, body),
+    "tree-search": ({ workspace, body }) => filterTree(workspace, body),
+    parent: async ({ workspace, diffMode }) => {
+      await workspace.parent();
+      return state(workspace, diffMode);
+    },
+    top: async ({ workspace, body, diffMode }) => {
+      await workspace.top(body.id);
+      return state(workspace, diffMode);
+    },
+    read: async ({ workspace, body }) =>
+      readContent(await workspace.resolve(body.id), workspace.root!),
+    resource: ({ workspace, body }) => localResource(workspace, body.id, body.reference),
+    diff: async ({ workspace, body }) => {
+      if (body.stage !== "staged" && body.stage !== "unstaged")
+        throw new UserError("比較対象を選んでください。");
+      const target = await workspace.resolve(body.id, true);
+      const { repo, changes, gitMessage } = await repositoryState(workspace.root!);
+      if (!repo || gitMessage)
+        return {
+          before: "",
+          after: "",
+          binary: false,
+          message: gitMessage ?? "表示中のフォルダはGit管理外です。",
+        };
+      return readDiff(repo, target, body.stage, changes, workspace.root!);
+    },
+    edit: async ({ workspace, body }) => {
+      const target = await editablePath(workspace, body.id);
+      try {
+        await edit(target);
+      } catch (error) {
+        throw new UserError(
+          error instanceof EditorError
+            ? error.message
+            : "テキストエディターを起動できません。OSの設定を確認してください。",
+        );
+      }
+      return { ok: true };
+    },
+    "open-folder": async ({ workspace, body }) => {
+      const target = await workspace.resolve(body.id);
+      if (!(await lstat(target)).isDirectory()) throw new UserError("フォルダを選んでください。");
+      try {
+        await openFolder(target);
+      } catch {
+        throw new UserError(
+          "フォルダを開けません。ファイルマネージャーが利用できるか確認してください。",
+        );
+      }
+      return { ok: true };
+    },
+    reveal: async ({ workspace, body }) => {
+      const target = await regularFile(workspace, body.id);
+      try {
+        await reveal(target);
+      } catch {
+        throw new UserError(
+          "ファイルの場所を開けません。ファイルマネージャーが利用できるか確認してください。",
+        );
+      }
+      return { ok: true };
+    },
+    external: async ({ workspace, body }) => {
+      const target = await regularFile(workspace, body.id);
+      if (mediaType(target) !== "text/html")
+        throw new UserError("外部ブラウザで開けるのは通常のHTMLファイルだけです。");
+      await opener(target, true);
+      return { ok: true };
+    },
+  } satisfies Omit<Handlers, keyof typeof independent>;
+
+  return async function operation(body: Record<string, unknown>) {
     const workspace = new Workspace(home, idKey);
     const context = tabContext(body.context);
     if (body.diffMode !== undefined && typeof body.diffMode !== "boolean")
       throw new UserError("表示モードが不正です。");
     const diffMode = context?.diffMode ?? body.diffMode ?? options.diff ?? false;
-    // Preferences and HOME navigation also work if the tab's former root vanished.
-    switch (body.op) {
-      case "preferences":
-        return readPreferences(home);
-      case "set-theme":
-        return setThemePreference(home, body.theme);
-      case "home":
-        await workspace.openHome();
-        return state(workspace, false);
-    }
-    if (body.op === "state" && (body.target !== undefined || !context?.root)) {
-      // Only an authenticated explicit launch can establish a new arbitrary root.
-      const target = body.target !== undefined ? absolutePath(body.target) : options.target;
-      if (target !== undefined) await workspace.open(target);
-      else await workspace.openHome();
-      return state(workspace, diffMode);
-    }
+    const request = { body, workspace, context, diffMode };
+    const op = body.op;
+    if (hasOperation(independent, op)) return independent[op](request);
+    if (!hasOperation(scoped, op)) throw new UserError("不明な操作です。");
     if (!context?.root) throw new UserError("先にフォルダを開いてください。");
     await workspace.restoreRoot(context.root);
-    switch (body.op) {
-      case "search":
-        return searchInRoot(workspace, typeof body.query === "string" ? body.query : "");
-      case "openSearch":
-        await openSearchResult(workspace, body.id);
-        return state(workspace, false);
-      case "state":
-      case "refresh":
-        return state(workspace, diffMode, context.selected);
-      case "openEntry":
-        await workspace.open(await workspace.resolve(body.id), workspace.root!);
-        return state(workspace, diffMode);
-      case "list":
-        return listTree(workspace, body);
-      case "tree-search":
-        return filterTree(workspace, body);
-      case "parent":
-        await workspace.parent();
-        return state(workspace, diffMode);
-      case "top":
-        await workspace.top(body.id);
-        return state(workspace, diffMode);
-      case "read":
-        return readContent(await workspace.resolve(body.id), workspace.root!);
-      case "resource":
-        return localResource(workspace, body.id, body.reference);
-      case "diff": {
-        if (body.stage !== "staged" && body.stage !== "unstaged")
-          throw new UserError("比較対象を選んでください。");
-        const target = await workspace.resolve(body.id, true);
-        const { repo, changes, gitMessage } = await repositoryState(workspace.root!);
-        if (!repo || gitMessage)
-          return {
-            before: "",
-            after: "",
-            binary: false,
-            message: gitMessage ?? "表示中のフォルダはGit管理外です。",
-          };
-        return readDiff(repo, target, body.stage, changes, workspace.root!);
-      }
-      case "edit": {
-        const target = await editablePath(workspace, body.id);
-        try {
-          await edit(target);
-        } catch (error) {
-          throw new UserError(
-            error instanceof EditorError
-              ? error.message
-              : "テキストエディターを起動できません。OSの設定を確認してください。",
-          );
-        }
-        return { ok: true };
-      }
-      case "open-folder": {
-        const target = await workspace.resolve(body.id);
-        if (!(await lstat(target)).isDirectory()) throw new UserError("フォルダを選んでください。");
-        try {
-          await openFolder(target);
-        } catch {
-          throw new UserError(
-            "フォルダを開けません。ファイルマネージャーが利用できるか確認してください。",
-          );
-        }
-        return { ok: true };
-      }
-      case "external":
-      case "reveal": {
-        const target = await workspace.resolve(body.id);
-        if (!(await lstat(target)).isFile())
-          throw new UserError("通常のファイルを選んでください。");
-        if (body.op === "reveal") {
-          try {
-            await reveal(target);
-          } catch {
-            throw new UserError(
-              "ファイルの場所を開けません。ファイルマネージャーが利用できるか確認してください。",
-            );
-          }
-        } else {
-          if (mediaType(target) !== "text/html")
-            throw new UserError("外部ブラウザで開けるのは通常のHTMLファイルだけです。");
-          await opener(target, true);
-        }
-        return { ok: true };
-      }
-      default:
-        throw new UserError("不明な操作です。");
-    }
+    return scoped[op](request);
   };
 }

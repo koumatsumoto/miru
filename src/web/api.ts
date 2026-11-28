@@ -1,7 +1,11 @@
-import type { ViewerInput, ViewerOperation, ViewerOutput, ViewContext } from "../shared/viewer-api";
+import {
+  isRecord,
+  type ViewerInput,
+  type ViewerOperation,
+  type ViewerOutput,
+  type ViewContext,
+} from "../shared/viewer-api";
 
-const record = (value: unknown): value is Record<string, unknown> =>
-  Boolean(value) && typeof value === "object" && !Array.isArray(value);
 export const reconnect =
   "ターミナルから miru <path> をもう一度実行し、表示されたURLを開いてください。";
 export class ApiError extends Error {
@@ -42,11 +46,11 @@ export async function request<K extends ViewerOperation>(
     throw new ApiError(
       response.status === 403
         ? reconnect
-        : record(result) && typeof result.error === "string"
+        : isRecord(result) && typeof result.error === "string"
           ? result.error
           : "読み込みに失敗しました。フォルダを更新してください。",
       response.status,
     );
-  if (!record(result)) throw new Error("MIRUから有効な応答がありませんでした。");
+  if (!isRecord(result)) throw new Error("MIRUから有効な応答がありませんでした。");
   return result as ViewerOutput<K>;
 }

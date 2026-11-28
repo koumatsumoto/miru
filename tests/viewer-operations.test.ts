@@ -64,3 +64,12 @@ it("keeps the launch default, entry validation and opener dispatch request-local
   expect(opener).toHaveBeenCalledExactlyOnceWith(file, true);
   expect(await operation({ op: "refresh", context })).toEqual(initial);
 });
+
+it("dispatches only declared viewer operations", async () => {
+  const { opener, folder, operation } = await fixture();
+  const context = { root: folder, selected: null, diffMode: false };
+  for (const op of ["toString", "constructor", "connect", 0]) {
+    await expect(operation({ op, context })).rejects.toThrow("不明な操作");
+  }
+  expect(opener).not.toHaveBeenCalled();
+});

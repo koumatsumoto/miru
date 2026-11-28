@@ -6,14 +6,24 @@ export interface ViewContext {
   diffMode: boolean;
 }
 
+export const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+export function readViewContext(value: unknown): ViewContext | undefined {
+  if (
+    isRecord(value) &&
+    (value.root === null || typeof value.root === "string") &&
+    (value.selected === null || typeof value.selected === "string") &&
+    typeof value.diffMode === "boolean"
+  )
+    return { root: value.root, selected: value.selected, diffMode: value.diffMode };
+}
+
 export type Stage = "unstaged" | "staged";
 export type FileAction = "reveal" | "edit" | "open-folder";
 
-export interface TreeFilters {
-  excludeGit: boolean;
-  excludeIgnored: boolean;
-  changedOnly: boolean;
-}
+export const treeFilterKeys = ["excludeGit", "excludeIgnored", "changedOnly"] as const;
+export type TreeFilters = Record<(typeof treeFilterKeys)[number], boolean>;
 
 export interface TreeFilterState {
   applied: TreeFilters;
