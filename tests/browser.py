@@ -540,6 +540,13 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             md.locator("td summary").press("Space")
             expect(md.locator("td details[open]")).to_contain_text("Ready")
             expect(md.locator(".task-check")).to_have_count(2)
+            expect(md.get_by_role("list")).to_have_count(1)
+            expect(md.get_by_role("listitem")).to_have_count(3)
+            expect(md.get_by_role("img", name="完了", exact=True)).to_have_count(1)
+            expect(md.get_by_role("img", name="未完了", exact=True)).to_have_count(1)
+            assert md.locator("ul > li").evaluate_all(
+                "items => items.map(item => getComputedStyle(item).listStyleType)"
+            ) == ["none", "none", "disc"]
             expect(md.locator("input")).to_have_count(0)
             expect(md.locator("pre code")).to_contain_text("const readOnly")
             light_code = md.locator("pre.syntax-highlighted")

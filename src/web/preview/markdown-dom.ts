@@ -157,8 +157,13 @@ export function markdownDom(doc: Document, ast: DocumentNode, source: string, fe
         case "list": {
           const list = element(next, node.ordered ? "ol" : "ul");
           if (node.ordered && node.start !== 1) list.setAttribute("start", String(node.start));
-          for (const item of node.children)
-            blocks(element(list, "li"), item.children, node.tight, item.task);
+          // Keep list semantics when an entire list uses custom task markers.
+          if (node.children.some((item) => item.task)) list.setAttribute("role", "list");
+          for (const item of node.children) {
+            const li = element(list, "li");
+            if (item.task) li.className = "task-list-item";
+            blocks(li, item.children, node.tight, item.task);
+          }
           break;
         }
         case "table": {
