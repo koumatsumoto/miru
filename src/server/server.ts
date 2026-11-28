@@ -1,3 +1,4 @@
+import { viewerRequestByteLimit, type ViewerOutput } from "../shared/viewer-api.js";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
@@ -100,7 +101,12 @@ export async function startServer(options: ServerOptions = {}) {
           if (body.op === "connect") {
             const launch = options.authToken && options.redeemGrant?.(supplied);
             if (!launch) return reject(403);
-            return json(response, 200, { token, target: launch.target, diff: launch.diff });
+            const result: ViewerOutput<"connect"> = {
+              token,
+              target: launch.target,
+              diff: launch.diff,
+            };
+            return json(response, 200, result);
           }
           if (!authenticated) return reject(403);
           options.onActivity?.();
@@ -183,7 +189,7 @@ async function readBody(request: IncomingMessage): Promise<Record<string, unknow
   let bytes = 0;
   for await (const chunk of request) {
     bytes += chunk.length;
-    if (bytes > 16384) throw new UserError("リクエストが大きすぎます。");
+    if (bytes > viewerRequestByteLimit) throw new UserError("リクエストが大きすぎます。");
     chunks.push(chunk);
   }
   let value: unknown;

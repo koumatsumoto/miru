@@ -1,10 +1,10 @@
+import type { Theme } from "../shared/theme.js";
 import { randomBytes } from "node:crypto";
 import { constants, type Stats } from "node:fs";
 import { lstat, mkdir, open, realpath, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import { UserError } from "./workspace.js";
 
-type Theme = "light" | "dark";
 const sizeLimit = 8 * 1024;
 const settingsFile = "settings.json";
 const noFollow = (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);

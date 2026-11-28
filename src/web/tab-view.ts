@@ -1,0 +1,66 @@
+import type { Stage, State, TreeFilters, ViewContext } from "../shared/viewer-api";
+
+export type Mode = "preview" | "code" | "diff";
+
+export interface TabView {
+  context: ViewContext;
+  mode: Mode;
+  stage: Stage;
+  expanded: string[];
+  filters?: TreeFilters;
+}
+
+export const rememberedFolders = 32;
+export const diffStage = (value: unknown): Stage => (value === "staged" ? "staged" : "unstaged");
+
+export function createTabView(initial: TabView | undefined, persist: (view: TabView) => void) {
+  let current = initial;
+  let expanded = new Set(initial?.expanded);
+  function save(view: TabView) {
+    current = { ...view, expanded: [...expanded].slice(0, rememberedFolders) };
+    persist(current);
+    return current;
+  }
+  return {
+    current: () => current,
+    expanded: (): ReadonlySet<string> => expanded,
+    apply(state: State, keepMode: boolean) {
+      const previous = current;
+      const context = {
+        root: state.root?.displayPath ?? null,
+        selected: state.selected?.id ?? null,
+        diffMode: state.diffMode,
+      };
+      const sameFolder =
+        previous?.context.root === context.root && previous.context.diffMode === context.diffMode;
+      const previousMode =
+        keepMode && sameFolder && state.selected?.id === previous?.context.selected
+          ? previous.mode
+          : undefined;
+      if (!sameFolder) expanded = new Set();
+      const view = save({
+        context,
+        mode: previousMode ?? (state.diffMode ? "diff" : "preview"),
+        stage: previous?.stage ?? "unstaged",
+        expanded: [],
+        filters: previous?.filters ?? {
+          excludeGit: true,
+          excludeIgnored: false,
+          changedOnly: state.diffMode,
+        },
+      });
+      return { view, sameFolder, keepContent: previousMode !== undefined };
+    },
+    update(patch: Partial<Omit<TabView, "expanded">>) {
+      if (current) save({ ...current, ...patch });
+    },
+    rememberFolder(id: string, open: boolean) {
+      if (!current) return;
+      if (open) {
+        if (expanded.has(id) || expanded.size >= 384) return;
+        expanded.add(id);
+      } else if (!expanded.delete(id)) return;
+      save(current);
+    },
+  };
+}

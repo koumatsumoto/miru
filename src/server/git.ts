@@ -1,3 +1,4 @@
+import type { GitDiff } from "../shared/viewer-api.js";
 import { execFile } from "node:child_process";
 import path from "node:path";
 import { isUtf8 } from "node:buffer";
@@ -8,13 +9,6 @@ export interface GitChange {
   originalPath?: string;
   indexStatus: string;
   worktreeStatus: string;
-}
-export interface GitDiff {
-  before: string;
-  after: string;
-  binary: boolean;
-  message?: string;
-  notice?: string;
 }
 const LIMIT = 2 * 1024 * 1024;
 import { checkoutEnvironment } from "./git-environment.js";
@@ -288,6 +282,21 @@ async function blob(repo: string, rev: string, target: string): Promise<Buffer> 
     throw error;
   }
 }
+export async function repositoryState(root: string) {
+  const repo = await detectRepository(root);
+  let changes: GitChange[] = [];
+  let gitMessage: string | null = null;
+  try {
+    if (repo) changes = await getStatus(repo, root);
+  } catch (error) {
+    gitMessage =
+      error instanceof UserError
+        ? error.message
+        : "Git状態を取得できません。ファイル閲覧は利用できます。";
+  }
+  return { repo, changes, gitMessage };
+}
+
 export async function readDiff(
   repo: string,
   file: string,

@@ -1,3 +1,4 @@
+import type { HeaderSearch } from "../shared/viewer-api";
 import { createLoadingSkeleton, skeletonDelay } from "./loading-skeleton";
 
 interface HeaderSearchOptions {
@@ -6,10 +7,7 @@ interface HeaderSearchOptions {
   results: HTMLElement;
   loading: HTMLElement;
   isBusy: () => boolean;
-  search: (value: string) => Promise<{
-    results: { id: string; displayPath: string; directory: boolean }[];
-    truncated: boolean;
-  }>;
+  search: (value: string) => Promise<HeaderSearch>;
   open: (id: string) => Promise<void>;
   notify: (message: string) => void;
 }

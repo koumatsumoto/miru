@@ -103,7 +103,7 @@ do not navigate there expecting MIRU.
   Detecting a parent repository never silently widens the visible top.
   Both views are read-only, not an editor or a Git client.
 - Light and dark GitHub-style colors follow the browser preference initially, with
-  a manual toggle for this session. Document, code and diff colors change together.
+  a manual choice saved in `~/.miru/settings.json`. Document, code and diff colors change together.
   GFM tables, task lists (static checkmarks), strikethrough and fenced code are
   supported. Document links stay disabled to preserve the local safety boundary.
 - Mermaid fences are rendered using bundled Mermaid Tiny into static PNG images.
@@ -202,7 +202,7 @@ Do not expose or reverse-proxy the service.
 
 ## Development and verification
 
-[Miru design system](docs/design-system.md) is the reference for the web viewer’s styles and interaction patterns. The [refactoring plan](docs/refactoring-plan.md) records module boundaries and compatibility checks.
+Start with the [architecture guide](docs/architecture.md) for component responsibilities, state ownership and testing boundaries. The [design system](docs/design-system.md) covers the web viewer’s styles and interaction patterns. See [AGENTS.md](AGENTS.md) for repository working conventions.
 
 The npm-local Vite+ CLI runs Vite, Vitest, Oxlint, Oxfmt, and tsdown (`vp pack`).
 The `vite` npm alias is required by Vite+'s Vitest integration. TypeScript is

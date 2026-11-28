@@ -1,8 +1,13 @@
+import type { Resource } from "../shared/viewer-api.js";
 import path from "node:path";
 import { realpath } from "node:fs/promises";
 import { mediaType, readRegular } from "./files.js";
 import { inside, UserError, Workspace } from "./workspace.js";
-export async function localResource(workspace: Workspace, id: unknown, reference: unknown) {
+export async function localResource(
+  workspace: Workspace,
+  id: unknown,
+  reference: unknown,
+): Promise<Resource> {
   if (
     typeof reference !== "string" ||
     reference.length > 4096 ||

@@ -32,6 +32,8 @@ def build_workspace(home: Path, external: str) -> BrowserFixture:
     folder.mkdir()
     (folder / "nested").mkdir()
     (folder / "nested" / "deep").mkdir()
+    (folder / "nested" / "sibling").mkdir()
+    (folder / "nested" / "sibling" / "sibling-note.txt").write_text("another directory")
     (home / "loose").mkdir()
     (folder / "nested" / "child.txt").write_text("child file")
     (folder / "nested" / "deep" / "deep-preview.txt").write_text("deep preview")

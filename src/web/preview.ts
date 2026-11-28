@@ -2,7 +2,7 @@ import DOMPurify from "dompurify";
 import { renderMarkdown } from "./markdown";
 import { getDocument, GlobalWorkerOptions, type PDFDocumentLoadingTask } from "pdfjs-dist";
 import pdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import { api, type ViewContext } from "./api";
+import type { Content, Resource } from "../shared/viewer-api";
 import { themeVariables, type Theme } from "./colors";
 import documentCss from "./document.css?inline";
 import { disposeMermaid, renderMermaid } from "./mermaid";
@@ -19,18 +19,6 @@ export function disposePreview() {
     void activePdf.destroy().catch(() => {});
     activePdf = null;
   }
-}
-export interface Content {
-  mime: string;
-  binary: boolean;
-  text: string;
-  data: string;
-}
-interface Resource {
-  id: string;
-  mime: string;
-  data: string;
-  text: string;
 }
 const bytes = (data: string) => Uint8Array.from(atob(data), (character) => character.charCodeAt(0));
 function safeDeclaration(style: CSSStyleDeclaration): string {
@@ -70,9 +58,8 @@ export function safeCss(css: string): string {
 }
 async function isolatedMarkup(
   html: string,
-  id: string,
   theme: Theme,
-  context: ViewContext | null,
+  resource: (reference: string) => Promise<Resource>,
   highlight = false,
 ): Promise<HTMLIFrameElement> {
   const epoch = previewEpoch;
@@ -115,7 +102,6 @@ async function isolatedMarkup(
     ALLOW_DATA_ATTR: false,
   });
   const doc = new DOMParser().parseFromString(clean, "text/html");
-  const resource = (reference: string) => api<Resource>("resource", { id, reference }, context);
   let budget = 0;
   for (const image of doc.querySelectorAll("img")) {
     assertActive();
@@ -214,10 +200,9 @@ async function isolatedMarkup(
 
 export async function renderPreview(
   content: Content,
-  id: string,
   theme: Theme,
   filename: string,
-  context: ViewContext | null,
+  resource: (reference: string) => Promise<Resource>,
 ): Promise<HTMLElement> {
   if (content.binary) {
     const message = document.createElement("p");
@@ -225,9 +210,9 @@ export async function renderPreview(
     message.textContent = "このバイナリ形式は表示できません。";
     return message;
   }
-  if (content.mime === "text/html") return isolatedMarkup(content.text, id, theme, context);
+  if (content.mime === "text/html") return isolatedMarkup(content.text, theme, resource);
   if (content.mime === "text/markdown")
-    return isolatedMarkup(renderMarkdown(content.text), id, theme, context, true);
+    return isolatedMarkup(renderMarkdown(content.text), theme, resource, true);
   if (content.mime.startsWith("image/") && content.mime !== "image/svg+xml") {
     const wrapper = document.createElement("div");
     wrapper.className = "image-preview";
