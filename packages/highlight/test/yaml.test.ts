@@ -340,3 +340,26 @@ it("separates folded flow scalars from the next delimiter or comment, not at the
     ":",
   ]);
 });
+
+it("does not restart a plain scalar just because a folded line starts with an indicator", () => {
+  const source = [
+    "first: false",
+    "  @night # an actual comment",
+    "second: 7",
+    '  "days" [review]',
+    "third: [null",
+    "  &marker, ~",
+    "  , true]",
+    "standalone: &real 1",
+  ].join("\r\n");
+  expect(spans(source, "string")).toEqual([
+    "false\r\n  @night",
+    '7\r\n  "days" [review]',
+    "null\r\n  &marker",
+  ]);
+  expect(spans(source, "attribute")).toEqual(["&real"]);
+  expect(spans(source, "literal")).toEqual(["~", "true"]);
+  expect(spans(source, "number")).toEqual(["1"]);
+  expect(spans(source, "comment")).toEqual(["# an actual comment"]);
+  expect(spans(source, "property")).toEqual(["first", "second", "third", "standalone"]);
+});

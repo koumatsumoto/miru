@@ -50,12 +50,8 @@ function colon(source: string, at: number, end: number, inFlow: boolean, adjacen
 function plainContinuationEnd(source: string, line: Line, floor: number, inFlow: boolean) {
   const { first, end, indent } = line;
   const c = source[first];
-  if (
-    indent <= floor ||
-    documentMarker(source, line) ||
-    "#[]{}&,|>*!'\"%@`".includes(c) ||
-    ((c === "-" || c === "?" || c === ":") && separated(source, first + 1, end))
-  )
+  // After a plain scalar has begun, the grammar is plain-char, not plain-first.
+  if (indent <= floor || documentMarker(source, line) || c === "#" || (inFlow && flowMarks.has(c)))
     return undefined;
   for (let at = first; at < end; at++) {
     if ((inFlow && flowMarks.has(source[at])) || (source[at] === "#" && space(source[at - 1])))

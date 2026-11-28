@@ -167,7 +167,13 @@ it("keeps command position after a bare negation or an opening group, not in arg
     "fi",
   ]);
   expect(marks.filter(([kind]) => kind === "property")).toEqual([["property", "ACT"]]);
+  expect(ranges("!(true); !(false)").filter(([kind]) => kind === "keyword")).toEqual([
+    ["keyword", "!"],
+    ["keyword", "!"],
+  ]);
   expect(
-    ranges("!ready; !(ignored); {literal}; \\!; '{}'").some(([kind]) => kind === "keyword"),
+    ranges("!ready; printf %s !(ignored); {literal}; \\!; '{}'").some(
+      ([kind]) => kind === "keyword",
+    ),
   ).toBe(false);
 });

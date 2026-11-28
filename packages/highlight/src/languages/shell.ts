@@ -260,13 +260,7 @@ export const shell: Language = {
         if (at > start) emit(start, at, "property");
         else at++;
         wordStart = commandStart = false;
-      } else if (
-        wordStart &&
-        commandStart &&
-        "!{}".includes(c) &&
-        isBoundary(next) &&
-        !(c === "!" && next === "(")
-      ) {
+      } else if (wordStart && commandStart && "!{}".includes(c) && isBoundary(next)) {
         // These reserved words are ordinary text inside an argument or a larger word.
         emit(start, ++at, "keyword");
         wordStart = false;

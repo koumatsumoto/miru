@@ -171,8 +171,9 @@ do not navigate there expecting MIRU.
   cover common Bash and SQLite syntax without expansion or execution.
   HTML (`.html .htm`), XML (`.xml .xbrl .xsd .svg`), CSS, CSV, and TSV use
   their corresponding fence labels (`html`, `xml`, `css`, `csv`, `tsv`).
-  Markup and CSS highlight source syntax, not DOM or layout. CSS Nesting is
-  not fully classified. HTML and SVG remain source-only. CSV marks only commas
+  Markup and CSS highlight source syntax, not DOM or layout. Malformed HTML is
+  not repaired into a browser DOM, and CSS Nesting is not fully classified. HTML
+  and SVG remain source-only. CSV marks only commas
   between fields, and TSV marks every literal tab, even between quotes.
   Unknown and over-budget text remains plain within the normal file read limit.
 - The isolated Markdown preview supports GFM, disabled links, and up to 40
