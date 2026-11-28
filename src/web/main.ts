@@ -35,6 +35,7 @@ const content = element("content");
 const stage = element<HTMLSelectElement>("stage");
 stage.value = tabView()?.stage ?? "unstaged";
 const filterToggle = element<HTMLButtonElement>("tree-filter-toggle");
+const refreshButton = element<HTMLButtonElement>("refresh");
 const filterPanel = element("tree-filters");
 const treeQuery = element<HTMLInputElement>("tree-query");
 let filterTimer: ReturnType<typeof setTimeout> | undefined;
@@ -270,6 +271,7 @@ function setBusy(value: boolean) {
   if (value) tree.cancelExpansion();
   document.body.setAttribute("aria-busy", String(value));
   element<HTMLButtonElement>("external").disabled = value;
+  refreshButton.disabled = value;
   headerSearch.setBusy(value);
   document.querySelector("main")!.inert = value;
   updateFileControls();
@@ -465,6 +467,7 @@ async function reloadWorkspace() {
     }
   }
 }
+refreshButton.onclick = () => void reloadWorkspace();
 for (const button of document.querySelectorAll<HTMLButtonElement>("[data-mode]"))
   button.onclick = () => {
     if (busy || !selected || !currentState) return;

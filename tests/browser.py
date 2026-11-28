@@ -101,7 +101,7 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
                 page.locator("#folder-name").click(button="right")
                 page.get_by_role("menuitem", name="最新に同期", exact=True).click()
 
-            # A failed bootstrap must recover through the heading’s context menu.
+            # The toolbar can retry a failed bootstrap.
             page.route(url + "/api", lambda route: route.fulfill(status=503, content_type="application/json", body='{"error":"synthetic initial state unavailable"}'))
             page.goto(url)
             expect(page.locator("#status")).to_contain_text("synthetic initial state unavailable")
@@ -112,7 +112,8 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             page.unroute(url + "/api")
             expect(panel).to_be_hidden()
             expect(page.locator("header #settings-toggle")).to_have_count(0)
-            expect(page.locator(".folder-heading #refresh")).to_have_count(0)
+            refresh_button = page.get_by_role("button", name="最新に同期", exact=True)
+            expect(refresh_button.locator("svg")).to_have_attribute("aria-hidden", "true")
             expect(page.locator("#parent svg")).to_have_attribute("aria-hidden", "true")
             expect(page.locator("#tree-filter-toggle svg")).to_have_attribute("aria-hidden", "true")
             def glyph_center_y(button_id):
@@ -122,6 +123,7 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
                   return center.matrixTransform(path.getScreenCTM()).y;
                 }""")
             assert abs(glyph_center_y("parent") - glyph_center_y("tree-filter-toggle")) < 0.1
+            assert abs(glyph_center_y("refresh") - glyph_center_y("tree-filter-toggle")) < 0.1
             expect(page.locator("footer #version-value")).to_be_visible()
             gear = settings.bounding_box()
             parent_button = page.locator("#parent").bounding_box()
@@ -130,7 +132,7 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             version_rect = page.locator("footer #version-value").bounding_box()
             assert abs(1440 - version_rect["x"] - version_rect["width"]) <= 10
             assert version_rect["y"] >= 970
-            sync_from_heading()
+            refresh_button.click()
             expect(page.locator("#folder-name")).to_have_text(home.name)
             expect(page.locator(".launcher")).to_have_count(0)
             expect(page).to_have_title("Miru")
@@ -729,13 +731,14 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
                 "button", name=re.compile(rf"^{re.escape(edited_file.name)}(?:$| · )")
             )
             edited_file.write_text("first version", encoding="utf-8")
-            sync_from_heading()
+            refresh_button.click()
             expect(edited_row).to_be_visible()
             edited_row.click()
             expect(page.locator("#content")).to_contain_text("first version")
             edited_file.write_text("second version", encoding="utf-8")
-            sync_from_heading()
+            refresh_button.press("Enter")
             expect(page.locator("#content")).to_contain_text("second version")
+            expect(refresh_button).to_be_focused()
             expect(edited_row).to_have_attribute("aria-current", "true")
             expect(page.locator("#status")).to_have_text("")
             edited_file.unlink()
@@ -797,7 +800,9 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
                     assert one.url == two.url == fixed
                     row = one.locator(".folder-heading").bounding_box()
                     filter_toggle_bounds = one.locator(".folder-heading #tree-filter-toggle").bounding_box()
-                    assert abs(filter_toggle_bounds["x"] + filter_toggle_bounds["width"] - row["x"] - row["width"]) <= 8
+                    refresh_bounds = one.locator(".folder-heading #refresh").bounding_box()
+                    assert filter_toggle_bounds["x"] + filter_toggle_bounds["width"] <= refresh_bounds["x"]
+                    assert abs(refresh_bounds["x"] + refresh_bounds["width"] - row["x"] - row["width"]) <= 8
                     one.locator("#tree .tree-entry").filter(has_text="test.txt").click()
                     expect(one.locator("#content")).to_contain_text("unstaged")
                     one.get_by_role("button", name="絞り込み", exact=True).click()
