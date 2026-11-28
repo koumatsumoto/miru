@@ -42,9 +42,10 @@ export const sql: Language = {
       const c = source[at++];
       const next = source[at];
       if (c === "-" && next === "-") {
-        at++;
-        while (at < source.length && source[at] !== "\r" && source[at] !== "\n") at++;
-        emit(start, at, "comment");
+        // In SQLite a lone CR is still part of the comment.
+        const lf = source.indexOf("\n", at + 1);
+        at = lf < 0 ? source.length : lf;
+        emit(start, lf >= 0 && source[lf - 1] === "\r" ? lf - 1 : at, "comment");
       } else if (c === "/" && next === "*") {
         const end = source.indexOf("*/", at + 1);
         at = end < 0 ? source.length : end + 2;

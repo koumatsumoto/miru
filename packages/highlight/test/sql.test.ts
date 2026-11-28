@@ -93,6 +93,16 @@ it("recovers at CRLF and at the first block-comment close, not from unclosed mul
   ]);
 });
 
+it("ends SQLite line comments at LF, not a lone carriage return", () => {
+  const marks = ranges("SELECT 1 -- note\r, 2;\r\nSELECT 3;");
+  expect(marks.filter(([kind]) => kind === "comment")).toEqual([["comment", "-- note\r, 2;"]]);
+  expect(marks.filter(([kind]) => kind === "number")).toEqual([
+    ["number", "1"],
+    ["number", "3"],
+  ]);
+  expect(ranges("-- unfinished\rSELECT 9;")).toEqual([["comment", "-- unfinished\rSELECT 9;"]]);
+});
+
 it("obeys shared display bounds and returns monotone offsets for ordinary large input", () => {
   const row = "SELECT '🐈', :jp FROM t -- 読み取り\r\n";
   const source = row.repeat(Math.floor(31_900 / row.length));
