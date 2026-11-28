@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import type { Diagram } from "../src/web/preview/diagram-model";
+import { parseDiagram, type Diagram } from "../src/web/preview/diagram-model";
 import { diagramBitmapSize, layoutDiagram } from "../src/web/preview/diagram-render";
 
 const measure = (text: string) => Array.from(text).length * 12;
@@ -162,6 +162,28 @@ it("places long captions on a three-way vertical split", () => {
   );
   expect(layout.paths.filter(({ caption }) => caption)).toHaveLength(3);
 });
+
+it.each(["LR", "RL", "TB", "BT"] as const)(
+  "makes room for the middle refund branch and short parallel labels in %s",
+  (direction) => {
+    for (const rows of [
+      [
+        "A{返金のご依頼} -->|商品と領収書を準備して窓口へ| B[来店可能]",
+        "A -->|注文番号を添えてメールで連絡| C[オンライン購入]",
+        "A -->|発送済みなら到着までお待ちください| D[配送中]",
+      ],
+      ["A[注文] -->|OK| B[発送]", "A -->|NG| B"],
+    ]) {
+      const diagram = parseDiagram(["flowchart " + direction, ...rows].join("\n"));
+      const layout = layoutDiagram(diagram, (text) =>
+        Array.from(text, (char) => (/^[A-Z]$/u.test(char) ? 9 : 14)).reduce((a, b) => a + b, 0),
+      );
+      expect(layout.paths.map(({ caption }) => caption?.label.lines.join(""))).toEqual(
+        rows.map((row) => /\|([^|]+)\|/u.exec(row)?.[1]),
+      );
+    }
+  },
+);
 
 it("includes both ends of a long caption on an isolated self loop", () => {
   const label = "処理結果の反映をもう一度確認する";

@@ -28,6 +28,7 @@ const font = "14px system-ui, sans-serif";
 const lineHeight = 20;
 const padding = 26;
 const captionPadding = 4;
+const captionLane = 28;
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const point = (x: number, y: number): Point => ({ x, y });
 
@@ -140,7 +141,7 @@ function* captionPositions(arms: Arm[], label: Label) {
   }
 }
 
-function frameFlow(boxes: Box[], paths: Path[], labels: Label[]): Layout {
+function frameFlow(boxes: Box[], paths: Path[], labels: Label[]): Layout | undefined {
   const occupied = boxes.map((box) => rectangle(box, box.width + 4, box.height + 4));
   const arms = paths.map(({ points }) =>
     points
@@ -170,7 +171,7 @@ function frameFlow(boxes: Box[], paths: Path[], labels: Label[]): Layout {
   const placed: Rect[] = [];
   for (const { path, options } of pending.sort((a, b) => a.options.length - b.options.length)) {
     const choice = options.find(({ bounds }) => !placed.some((rect) => overlaps(rect, bounds)));
-    if (!choice) throw new Error("図のラベルを重ねずに配置できません。");
+    if (!choice) return;
     path.caption = choice.caption;
     const { label } = choice.caption;
     placed.push(rectangle(choice.caption, label.width + 2 * captionPadding, label.height));
@@ -193,7 +194,7 @@ function frameFlow(boxes: Box[], paths: Path[], labels: Label[]): Layout {
   };
 }
 
-function layoutFlow(diagram: Flow, measure: Measure): Layout {
+function layoutFlow(diagram: Flow, measure: Measure, spacious = false): Layout | undefined {
   const connections = endpoints(
     diagram.nodes.map(({ id }) => id),
     diagram.edges,
@@ -218,9 +219,18 @@ function layoutFlow(diagram: Flow, measure: Measure): Layout {
   ranks.forEach((rank, index) => groups[rank].push(index));
   const gap = Math.max(
     70,
-    ...captions.map((label) => 2 * (horizontal ? label.width : label.height) + 32),
+    ...captions.map(
+      (label) => 2 * (horizontal ? label.width : label.height) + 32 + (spacious ? captionLane : 0),
+    ),
   );
-  const gutter = 34;
+  const captionsAcross = Math.max(
+    0,
+    ...captions.map((label) => (horizontal ? label.height : label.width)),
+  );
+  // Allow one full caption between neighboring branches in the roomier layout.
+  const gutter = spacious
+    ? Math.max(34, captionsAcross + captionLane - Math.min(...boxes.map(crossSize)))
+    : 34;
   const groupSizes = groups.map((group) =>
     group.reduce((size, i) => Math.max(size, mainSize(boxes[i])), 0),
   );
@@ -239,11 +249,7 @@ function layoutFlow(diagram: Flow, measure: Measure): Layout {
     seen.add(pair);
     return parallel || ranks[end] !== ranks[start] + 1;
   });
-  const captionsAcross = Math.max(
-    0,
-    ...captions.map((label) => (horizontal ? label.height : label.width)),
-  );
-  const railGap = captionsAcross + 28;
+  const railGap = captionsAcross + captionLane;
   let axis = 0;
   groups.forEach((group, rank) => {
     const middle = axis + groupSizes[rank] / 2;
@@ -373,7 +379,10 @@ export function layoutDiagram(diagram: Diagram, measure: Measure): Layout {
   const connections = diagram.kind === "flow" ? diagram.edges : diagram.messages;
   if (!count) throw new Error("描画する図の内容がありません。");
   if (connections.length > diagramLimits.edges) throw new Error("図の接続数が上限を超えました。");
-  return diagram.kind === "flow" ? layoutFlow(diagram, measure) : layoutSequence(diagram, measure);
+  if (diagram.kind === "sequence") return layoutSequence(diagram, measure);
+  const layout = layoutFlow(diagram, measure) ?? layoutFlow(diagram, measure, true);
+  if (!layout) throw new Error("図のラベルを重ねずに配置できません。");
+  return layout;
 }
 
 export function diagramBitmapSize(width: number, height: number) {
