@@ -4,7 +4,7 @@ export function jsonLanguage(comments: boolean): Language {
   const id = comments ? "jsonc" : "json";
   return {
     id,
-    extensions: ["." + id],
+    extensions: comments ? [".jsonc"] : [".json", ".webmanifest"],
     aliases: [],
     scan({ source, emit }) {
       const stack: Array<{ object: boolean; key: boolean }> = [];

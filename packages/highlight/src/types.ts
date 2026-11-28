@@ -37,6 +37,10 @@ export interface Language {
   id: string;
   extensions: readonly string[];
   aliases: readonly string[];
+  /** Literal basenames, matched before filename families and extensions. */
+  filenames?: readonly string[];
+  /** Literal dot-terminated prefixes, followed by one or more nonempty dot-separated parts. */
+  filenamePrefixes?: readonly string[];
   scan(context: ScanContext): void;
 }
 export interface Registry {
