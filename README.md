@@ -146,6 +146,7 @@ do not navigate there expecting MIRU.
   relative path (not file contents), hides Git-ignored entries, or keeps only
   changes, including folders with changed descendants. Right-click a folder
   to open it in Explorer, use it as the top, or expand the visible nested folders.
+  Double-clicking the same folder also makes it the top.
   Right-click the top name to open it in Explorer or show one parent level (↑). Keyboard users can focus a folder
   and press Shift+F10 (or the Menu key), then Enter. Escape closes the menu and
   returns focus. Tab reaches files and the scrollable preview/diff panes; a skip
@@ -197,7 +198,8 @@ do not navigate there expecting MIRU.
   is never read; it is displayed as an addition if that source is reported by Git. The viewer never stages,
   commits, saves, or updates the Git index. The displayed diff compares stored
   text without applying Git filters or normalizing line endings. A CRLF
-  working file can therefore show line-ending changes against an LF index.
+  working file can therefore show line-ending changes against an LF index, even
+  when Git does not report an unstaged content change.
   The pane headings identify differing final line endings when both sides
   have text; individual interior line endings are not annotated.
 - The lower-left gear opens Settings in the viewer. Light/dark is stored in
