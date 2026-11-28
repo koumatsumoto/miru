@@ -188,6 +188,58 @@ it("colors directives, document markers, anchors, aliases and inert tags", () =>
   expect(spans(source, "string")).toEqual(["!ex! tag:example.test,2026:", "12", "false"]);
 });
 
+it("retains standalone tag and anchor context until the value, then resets on the next node", () => {
+  const source = [
+    "label: !!str",
+    "  12",
+    "enabled: true",
+    "block:",
+    "  !record",
+    "  |2",
+    "  entry: draft # literal",
+    "folded:",
+    "  &draft",
+    "  >2-",
+    "  next: true # also literal",
+    "bare: !!str",
+    "plain: 7",
+    "---",
+    "!example",
+    "--- 2",
+  ].join("\n");
+  expect(spans(source, "tag")).toEqual(["!!str", "!record", "!!str", "!example"]);
+  expect(spans(source, "attribute")).toEqual(["&draft"]);
+  expect(spans(source, "string")).toEqual([
+    "12",
+    "entry: draft # literal",
+    "next: true # also literal",
+  ]);
+  expect(spans(source, "comment")).toEqual([]);
+  expect(spans(source, "literal")).toEqual(["true"]);
+  expect(spans(source, "number")).toEqual(["7", "2"]);
+});
+
+it("recognizes clear adjacent plain-scalar continuations without swallowing properties", () => {
+  const source = [
+    "root: true",
+    "  continuation 🐈",
+    "  24",
+    "list:",
+    "  - 4",
+    "    days remaining",
+    "  - 3",
+    "next: false",
+    "  candidate: 5",
+  ].join("\r\n");
+  expect(spans(source, "string")).toEqual([
+    "true\r\n  continuation 🐈\r\n  24",
+    "4\r\n    days remaining",
+  ]);
+  expect(spans(source, "literal")).toEqual(["false"]);
+  expect(spans(source, "number")).toEqual(["3", "5"]);
+  expect(spans(source, "property")).toEqual(["root", "list", "next", "candidate"]);
+});
+
 it("recovers at dedents and document markers while editing malformed input", () => {
   const source = [
     'broken: "not closed',

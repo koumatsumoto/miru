@@ -34,13 +34,15 @@ it("uses the Python 3 file and fence names through the standard registry", () =>
 });
 
 it("distinguishes declarations, a decorator, constants, comments and in-expression @", () => {
-  const source = [
-    "@計測 . 記録(1)",
-    "async def 𐐀集計(行列):",
-    "    return await 行列 @ 相手  # 🐾 結果",
-    "class 設定:",
-    "    値 = (None, True, False, ...)",
-  ].join("\r\n");
+  const source =
+    "\uFEFF" +
+    [
+      "@計測 . 記録(1)",
+      "async def 𐐀集計(行列):",
+      "    return await 行列 @ 相手  # 🐾 結果",
+      "class 設定:",
+      "    値 = (None, True, False, ...)",
+    ].join("\r\n");
   const items = scan(source);
   expect(items.filter(({ kind }) => kind === "keyword").map(({ text }) => text)).toEqual([
     "async",
@@ -57,6 +59,7 @@ it("distinguishes declarations, a decorator, constants, comments and in-expressi
   });
   expect(texts(source, "type")).toEqual(["設定"]);
   expect(texts(source, "attribute")).toEqual(["@計測 . 記録"]);
+  expect(items.find(({ kind }) => kind === "attribute")?.from).toBe(1);
   expect(texts(source, "operator")).toEqual(["@", "="]);
   expect(texts(source, "literal")).toEqual(["None", "True", "False", "..."]);
   expect(texts(source, "comment")).toEqual(["# 🐾 結果"]);
@@ -147,6 +150,17 @@ it("handles t-strings, doubled braces, the named Unicode escape and raw backslas
   expect(texts(source, "comment")).toEqual(["# note"]);
 });
 
+it("preserves a named Unicode escape and backslash parity in replacement formats", () => {
+  const escape = String.raw`f"{3:\N{THIN SPACE}>6}"`;
+  const literalBackslash = String.raw`f"{3:\\N{5}>6}"`;
+  const template = String.raw`t"{3:\N{EM SPACE}>6}"`;
+  expect(texts(escape, "string")).toEqual([`f"`, String.raw`\N{THIN SPACE}>6`, `"`]);
+  expect(texts(escape, "number")).toEqual(["3"]);
+  expect(texts(literalBackslash, "string")).toEqual([`f"`, String.raw`\\N`, ">6", `"`]);
+  expect(texts(literalBackslash, "number")).toEqual(["3", "5"]);
+  expect(texts(template, "string")).toEqual([`t"`, String.raw`\N{EM SPACE}>6`, `"`]);
+});
+
 it("keeps contextual names as names unless a real statement shape calls for them", () => {
   const source = [
     "match = 0",
@@ -185,6 +199,35 @@ it("keeps contextual names as names unless a real statement shape calls for them
   expect(texts(source, "type")).toEqual(["結果", "組"]);
 });
 
+it("does not confuse compact or interpolated match headers with annotation, comments or walrus", () => {
+  const source = [
+    `\uFEFFmatch(値):`,
+    " case(_): pass",
+    "match[0]: int",
+    'match f"{choices["#"]}":',
+    " case _: pass",
+    "match result := collect():",
+    " case _: pass",
+  ].join("\n");
+  expect(texts(source, "keyword")).toEqual([
+    "match",
+    "case",
+    "_",
+    "pass",
+    "match",
+    "case",
+    "_",
+    "pass",
+    "match",
+    "case",
+    "_",
+    "pass",
+  ]);
+  expect(texts(source, "comment")).toEqual([]);
+  expect(texts(source, "operator")).toEqual([":="]);
+  expect(scan(source).find(({ kind }) => kind === "keyword")?.from).toBe(1);
+});
+
 it("tolerates edited input without coloring unrelated following rows as an ordinary string", () => {
   const source = `value = "未完成😸\r\nreturn 42\rvalue = f"語{7`;
   expect(texts(source, "string")).toEqual([`"未完成😸`, `f"語`]);
@@ -203,6 +246,27 @@ it("only resynchronizes an unfinished single-quoted field at a distinguishable a
   expect(texts(valid, "number")).toEqual(["3", "5", "8"]);
   expect(texts(valid, "operator")).toEqual(["=", "=", "=="]);
   expect(texts(valid, "string")).toEqual([`f"`, `"`, `f"`, ">", `"`, `f"`, `"`]);
+});
+
+it.each([
+  ["def 記録():", "function"],
+  ["class 記録:", "type"],
+  ["async def 記録():", "function"],
+] as const)(
+  "recovers an unfinished short field before the distinct declaration %s",
+  (head, kind) => {
+    const edited = `f"{partial\r\n${head}\r\n    pass\r\n@次`;
+    expect(texts(edited, kind)).toEqual(["記録"]);
+    expect(texts(edited, "attribute")).toEqual(["@次"]);
+  },
+);
+
+it("keeps valid format newlines but resumes after a short format's stray quote and assignment", () => {
+  const valid = `f"{3:03\r\n}"\r\nf"{3:{width\r\n}}"`;
+  expect(texts(valid, "string")).toEqual([`f"`, `03\r\n`, `"`, `f"`, `"`]);
+  const edited = `f"{pending:03" # broken\r\nnow = "完成🐈"\r\n@記録`;
+  expect(texts(edited, "string")).toEqual([`f"`, `03"`, `"完成🐈"`]);
+  expect(texts(edited, "attribute")).toEqual(["@記録"]);
 });
 
 it("never consumes a second named-escape opener as part of a malformed Unicode name", () => {

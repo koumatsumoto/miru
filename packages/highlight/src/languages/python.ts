@@ -15,12 +15,15 @@ const open = "([{",
   close = ")]}",
   punctuation = "()[]{}:,.;";
 const digits = "[0-9](?:_?[0-9])*";
+type Field = { raw: boolean; recoverAtQuote?: string };
+type Boundary = number | { resume: number };
 
 export const python: Language = {
   id: "python",
   extensions: [".py", ".pyw", ".pyi"],
   aliases: ["py"],
   scan({ source, emit }) {
+    let output = emit;
     const name = /[_\p{XID_Start}]\p{XID_Continue}*/uy;
     const number = new RegExp(
       `0(?:[xX](?:_?[0-9a-fA-F])+|[oO](?:_?[0-7])+|[bB](?:_?[01])+)|` +
@@ -56,6 +59,23 @@ export const python: Language = {
     const afterEscape = (i: number) =>
       i + 1 >= source.length ? i + 1 : newline(at(i + 1)) ? nextLine(i + 1) : step(i + 1);
 
+    function interpolatedEscape(i: number, raw: boolean) {
+      // Backslashes don't escape replacement braces. Named Unicode escapes are
+      // the exception, both in interpolated text and in a format specifier.
+      if (!raw && source.startsWith("\\N{", i)) {
+        let end = i + 3;
+        while (
+          end < source.length &&
+          !newline(at(end)) &&
+          !quote(at(end)) &&
+          !"\\{}".includes(at(end))
+        )
+          end++;
+        if (at(end) === "}") return end + 1;
+      }
+      return at(i + 1) === "{" || at(i + 1) === "}" ? i + 1 : afterEscape(i);
+    }
+
     function plainEnd(i: number, q: string) {
       while (i < source.length) {
         if (source.startsWith(q, i)) return i + q.length;
@@ -69,13 +89,30 @@ export const python: Language = {
     // to one logical header and does not try to validate its Python expression.
     function suite(start: number, blockOnly: boolean) {
       let i = spaces(start);
-      if (i === start || !at(i) || ":=#".includes(at(i))) return false;
+      if (!at(i) || ":=#".includes(at(i)) || (i === start && !open.includes(at(i)))) return false;
       let nested = 0;
       while (i < source.length) {
         const c = at(i);
         if (quote(c)) {
           const q = delimiter(i);
           i = plainEnd(i + q.length, q);
+          continue;
+        }
+        const id = word(i);
+        if (id) {
+          const prefix = id.toLowerCase();
+          const head = i + id.length;
+          if (prefixes.has(prefix) && quote(at(head))) {
+            // Reuse the real bounded scanner instead of guessing where a
+            // nested replacement (and possibly the same quote) ends.
+            const previous = output;
+            output = () => undefined;
+            try {
+              i = string(i, head, prefix, 0);
+            } finally {
+              output = previous;
+            }
+          } else i = head;
           continue;
         }
         if (c === "\\" && newline(at(i + 1))) {
@@ -89,6 +126,10 @@ export const python: Language = {
         }
         if (!nested) {
           if (newline(c) || c === ";") return false;
+          if (c === ":" && at(i + 1) === "=") {
+            i += 2;
+            continue;
+          }
           if (c === ":") {
             const after = at(spaces(i + 1));
             return !blockOnly || !after || newline(after) || after === "#";
@@ -117,14 +158,21 @@ export const python: Language = {
     }
 
     function literalText(from: number, to: number) {
-      if (from < to) emit(from, to, "string");
+      if (from < to) output(from, to, "string");
     }
 
-    function startsAssignment(i: number) {
+    function startsStatement(i: number) {
       const id = word(i);
-      const equals = spaces(i + id.length);
-      if (!id || at(equals) !== "=" || at(equals + 1) === "=") return false;
-      const value = at(spaces(equals + 1));
+      if (!id) return false;
+      const end = i + id.length;
+      const next = spaces(end);
+      if (id === "def" || id === "class") return next > end && Boolean(word(next));
+      if (id === "async" && next > end && word(next) === "def") {
+        const declare = spaces(next + 3);
+        return declare > next + 3 && Boolean(word(declare));
+      }
+      if (at(next) !== "=" || at(next + 1) === "=") return false;
+      const value = at(spaces(next + 1));
       // A debug '=' followed by the closing, conversion or format marker is
       // valid in a replacement. Guess only on a separate assignment with a value.
       return value !== "" && !newline(value) && !"!:#}".includes(value);
@@ -135,9 +183,13 @@ export const python: Language = {
       let i = head + q.length;
       if (!prefix.includes("f") && !prefix.includes("t")) {
         i = plainEnd(i, q);
-        emit(start, i, "string");
+        output(start, i, "string");
         return i;
       }
+      const field = {
+        raw: prefix.includes("r"),
+        recoverAtQuote: depth === 0 && q.length === 1 ? q : undefined,
+      };
       let literal = start;
       while (i < source.length) {
         const c = at(i);
@@ -146,30 +198,13 @@ export const python: Language = {
           break;
         }
         if (q.length === 1 && newline(c)) break;
-        if (c === "\\") {
-          // A backslash is not an escape for a replacement brace. A named
-          // Unicode escape in a non-raw literal is an exception to that rule.
-          if (!prefix.includes("r") && source.startsWith("\\N{", i)) {
-            let end = i + 3;
-            while (
-              end < source.length &&
-              !newline(at(end)) &&
-              !quote(at(end)) &&
-              !"\\{}".includes(at(end))
-            )
-              end++;
-            if (at(end) === "}") {
-              i = end + 1;
-              continue;
-            }
-          }
-          i = at(i + 1) === "{" || at(i + 1) === "}" ? i + 1 : afterEscape(i);
-        } else if ((c === "{" || c === "}") && at(i + 1) === c) i += 2;
+        if (c === "\\") i = interpolatedEscape(i, field.raw);
+        else if ((c === "{" || c === "}") && at(i + 1) === c) i += 2;
         else if (c === "{") {
           literalText(literal, i);
           if (depth >= maxFields) return source.length;
-          emit(i, ++i, "punctuation");
-          const end = code(i, depth + 1, depth === 0 && q.length === 1);
+          output(i, ++i, "punctuation");
+          const end = code(i, depth + 1, field);
           if (typeof end !== "number") return end.resume;
           literal = i = end;
         } else i = step(i);
@@ -178,34 +213,43 @@ export const python: Language = {
       return i;
     }
 
-    function format(start: number, depth: number): number {
+    function format(start: number, depth: number, field: Field): Boundary {
       let i = start;
       let literal = start;
       while (i < source.length) {
         const c = at(i);
         if (c === "}") {
           literalText(literal, i);
-          emit(i, i + 1, "punctuation");
+          output(i, i + 1, "punctuation");
           return i + 1;
+        }
+        // A newline alone can be legal in a format specifier. Resynchronize
+        // only on an apparent closing short quote before a new statement.
+        if (c === field.recoverAtQuote) {
+          let line = spaces(i + 1);
+          if (at(line) === "#") line = lineEnd(line);
+          if (newline(at(line))) {
+            const next = spaces(nextLine(line));
+            if (startsStatement(next)) {
+              literalText(literal, i + 1);
+              return { resume: next };
+            }
+          }
         }
         if (c === "{") {
           literalText(literal, i);
           if (depth >= maxFields) return source.length;
-          emit(i, ++i, "punctuation");
-          const end = code(i, depth + 1);
-          literal = i = typeof end === "number" ? end : end.resume;
-        } else i = step(i);
+          output(i, ++i, "punctuation");
+          const end = code(i, depth + 1, { raw: field.raw });
+          if (typeof end !== "number") return end;
+          literal = i = end;
+        } else i = c === "\\" ? interpolatedEscape(i, field.raw) : step(i);
       }
       literalText(literal, i);
       return i;
     }
 
-    function code(
-      start: number,
-      depth: number,
-      recoverAssignment = false,
-    ): number | { resume: number } {
-      const field = depth > 0;
+    function code(start: number, depth: number, field?: Field): Boundary {
       const matches: { indent: number; caseIndent?: number }[] = [];
       let first = !field;
       let simple = first;
@@ -225,7 +269,7 @@ export const python: Language = {
           continue;
         }
         if (newline(c)) {
-          lineStart = recoverAssignment;
+          lineStart = Boolean(field?.recoverAtQuote);
           if (!field && !nested) {
             first = simple = true;
             indent = 0;
@@ -237,7 +281,7 @@ export const python: Language = {
         }
         if (c === "#") {
           i = lineEnd(i);
-          emit(from, i, "comment");
+          output(from, i, "comment");
           continue;
         }
         if (c === "\\" && newline(at(i + 1))) {
@@ -245,19 +289,19 @@ export const python: Language = {
           i = nextLine(i + 1);
           continue;
         }
-        if (lineStart && !nested && startsAssignment(i)) return { resume: i };
+        if (lineStart && !nested && startsStatement(i)) return { resume: i };
         lineStart = false;
         if (field && !nested) {
           if (c === "}") {
-            emit(i, i + 1, "punctuation");
+            output(i, i + 1, "punctuation");
             return i + 1;
           }
           if (c === ":") {
-            emit(i, i + 1, "punctuation");
-            return format(i + 1, depth);
+            output(i, i + 1, "punctuation");
+            return format(i + 1, depth, field);
           }
           if (c === "!" && at(i + 1) && "rsa".includes(at(i + 1))) {
-            emit(i, i + 2, "operator");
+            output(i, i + 2, "operator");
             i += 2;
             continue;
           }
@@ -272,7 +316,7 @@ export const python: Language = {
           const end = decoratorEnd(i);
           if (end > i) {
             i = end;
-            emit(from, i, "attribute");
+            output(from, i, "attribute");
             continue;
           }
         }
@@ -285,12 +329,12 @@ export const python: Language = {
           const result = number.exec(source);
           if (result) {
             i = number.lastIndex;
-            emit(from, i, "number");
+            output(from, i, "number");
             continue;
           }
           if (source.startsWith("...", i)) {
             i += 3;
-            emit(from, i, "literal");
+            output(from, i, "literal");
             continue;
           }
         }
@@ -299,22 +343,22 @@ export const python: Language = {
           i += id.length;
           const prefix = id.toLowerCase();
           if (prefixes.has(prefix) && quote(at(i))) i = string(from, i, prefix, depth);
-          else if (literals.has(id)) emit(from, i, "literal");
+          else if (literals.has(id)) output(from, i, "literal");
           else if (keywords.has(id)) {
-            emit(from, i, "keyword");
+            output(from, i, "keyword");
             if (id === "class" || id === "def") definition = id === "class" ? "type" : "function";
             if (id === "if" && !nested) pattern = false;
-          } else if (declared) emit(from, i, declared);
-          else if (pattern && id === "_" && previous(from) !== ".") emit(from, i, "keyword");
+          } else if (declared) output(from, i, declared);
+          else if (pattern && id === "_" && previous(from) !== ".") output(from, i, "keyword");
           else if (head && id === "match" && suite(i, true)) {
             matches.push({ indent });
-            emit(from, i, "keyword");
+            output(from, i, "keyword");
           } else if (head && id === "case") {
             const active = matches.at(-1);
             if (active && (active.caseIndent ?? indent) === indent && suite(i, false)) {
               active.caseIndent = indent;
               pattern = true;
-              emit(from, i, "keyword");
+              output(from, i, "keyword");
             }
           } else if (simpleHead && (id === "type" || id === "lazy")) {
             const next = spaces(i);
@@ -326,7 +370,7 @@ export const python: Language = {
                 ? ["[", "="].includes(at(spaces(next + subject.length)))
                 : subject === "import" || subject === "from")
             ) {
-              emit(from, i, "keyword");
+              output(from, i, "keyword");
               if (id === "type") definition = "type";
             }
           }
@@ -336,17 +380,17 @@ export const python: Language = {
         const op = operator.exec(source);
         if (op) {
           i = operator.lastIndex;
-          emit(from, i, "operator");
+          output(from, i, "operator");
         } else if (punctuation.includes(c)) {
           if (open.includes(c)) nested++;
           if (close.includes(c)) nested = Math.max(0, nested - 1);
           if (c === ":" && !nested) pattern = false;
           if (c === ";" && !field && !nested) simple = true;
-          emit(from, ++i, "punctuation");
+          output(from, ++i, "punctuation");
         } else i = step(i);
       }
       return i;
     }
-    code(0, 0);
+    code(Number(at(0) === "\uFEFF"), 0);
   },
 };
