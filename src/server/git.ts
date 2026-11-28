@@ -311,9 +311,8 @@ export async function readDiff(
   const hasChange = (status: string) =>
     status !== " " && status !== "." && !(staged && status === "?");
   // A staged removal and untracked recreation can have separate rows for one path.
-  const change =
-    changes.find((item) => item.path === file && hasChange(statusAt(item))) ??
-    changes.find((item) => item.path === file);
+  const selectedChange = changes.find((item) => item.path === file && hasChange(statusAt(item)));
+  const change = selectedChange ?? changes.find((item) => item.path === file);
   if (
     change &&
     (change.indexStatus === "U" ||
@@ -326,7 +325,11 @@ export async function readDiff(
       binary: false,
       message: "競合が未解決です。MIRUの外で解決してください。",
     };
-  const status = statusAt(change);
+  // Git records a rename at the destination. Its source can still be
+  // selectable, for example when the working copy was recreated.
+  const sourceRemoved =
+    !selectedChange && changes.some((item) => item.originalPath === file && statusAt(item) === "R");
+  const status = sourceRemoved ? "D" : statusAt(change);
   const source = status === "R" || status === "C" ? (change?.originalPath ?? file) : file;
   const changed = hasChange(status);
   if (
