@@ -306,7 +306,14 @@ export async function readDiff(
 ): Promise<GitDiff> {
   const boundary = root ?? repo;
   if (!inside(boundary, file)) throw new UserError("比較対象が表示範囲外です。");
-  const change = changes.find((item) => item.path === file);
+  const staged = stage === "staged";
+  const statusAt = (item?: GitChange) => (staged ? item?.indexStatus : item?.worktreeStatus) ?? " ";
+  const hasChange = (status: string) =>
+    status !== " " && status !== "." && !(staged && status === "?");
+  // A staged removal and untracked recreation can have separate rows for one path.
+  const change =
+    changes.find((item) => item.path === file && hasChange(statusAt(item))) ??
+    changes.find((item) => item.path === file);
   if (
     change &&
     (change.indexStatus === "U" ||
@@ -319,12 +326,9 @@ export async function readDiff(
       binary: false,
       message: "競合が未解決です。MIRUの外で解決してください。",
     };
-  const staged = stage === "staged";
-  const source = staged ? (change?.originalPath ?? file) : file;
-  const status = staged ? change?.indexStatus : change?.worktreeStatus;
-  const changed = Boolean(
-    status && status !== " " && status !== "." && !(staged && status === "?"),
-  );
+  const status = statusAt(change);
+  const source = status === "R" || status === "C" ? (change?.originalPath ?? file) : file;
+  const changed = hasChange(status);
   if (
     externalKind(file) === "pdf" ||
     externalKind(source) === "pdf" ||
@@ -336,14 +340,13 @@ export async function readDiff(
   }
   let before: Buffer, after: Buffer;
   let notice: string | undefined;
-  if (staged) {
-    if (!inside(boundary, source)) {
-      before = Buffer.alloc(0);
-      notice = "移動元が表示範囲外のため、変更前は読み込まず追加として表示します。";
-    } else before = await blob(repo, "HEAD", source);
-    after = await blob(repo, "", file);
-  } else {
-    before = change?.indexStatus === "?" ? Buffer.alloc(0) : await blob(repo, "", file);
+  if (!inside(boundary, source)) {
+    before = Buffer.alloc(0);
+    notice = "移動元が表示範囲外のため、変更前は読み込まず追加として表示します。";
+  } else if (!staged && change?.indexStatus === "?") before = Buffer.alloc(0);
+  else before = await blob(repo, staged ? "HEAD" : "", source);
+  if (staged) after = await blob(repo, "", file);
+  else {
     try {
       after = await readRegular(file, LIMIT, root);
     } catch (error) {

@@ -132,6 +132,56 @@ it("uses metadata for PDF renames and only reports changes in the selected stage
     after: edited,
   });
 });
+it.each(["R", "C"] as const)("uses PDF metadata for unstaged %s", async (status) => {
+  const root = await repo();
+  git(root, "config", "status.renames", status === "R" ? "true" : "copies");
+  const original = path.join(root, "original.pdf");
+  const destination = path.join(root, "destination.txt");
+  const pdf = "%PDF-1.4\n% ASCII-only PDF fixture\n%%EOF\n";
+  await writeFile(original, pdf);
+  git(root, "add", "original.pdf");
+  git(root, "commit", "-qm", "PDF");
+  if (status === "R") await rename(original, destination);
+  else {
+    await writeFile(destination, pdf);
+    await writeFile(original, pdf + "Edited original.\n");
+  }
+  git(root, "add", "-N", "destination.txt");
+  const changes = await getStatus(root, root);
+  expect(changes.find((change) => change.path === destination)).toMatchObject({
+    indexStatus: " ",
+    worktreeStatus: status,
+    originalPath: original,
+  });
+  expect(await readDiff(root, destination, "staged", changes, root)).toEqual({
+    binary: false,
+    before: "",
+    after: "",
+  });
+  expect(await readDiff(root, destination, "unstaged", changes, root)).toEqual({
+    binary: true,
+    before: "",
+    after: "",
+    message: "バイナリの差分はテキスト表示できません。",
+  });
+});
+it("reports both sides of a staged PDF removal with an untracked recreation", async () => {
+  const root = await repo();
+  const file = path.join(root, "document.pdf");
+  await writeFile(file, "%PDF-1.4\n% Original version\n%%EOF\n");
+  git(root, "add", "document.pdf");
+  git(root, "commit", "-qm", "PDF");
+  git(root, "rm", "document.pdf");
+  await writeFile(file, "%PDF-1.4\n% Recreated version\n%%EOF\n");
+  const changes = await getStatus(root, root);
+  for (const stage of ["staged", "unstaged"] as const)
+    expect(await readDiff(root, file, stage, changes, root)).toEqual({
+      binary: true,
+      before: "",
+      after: "",
+      message: "バイナリの差分はテキスト表示できません。",
+    });
+});
 it("honors Git's nested, negated, repository and global exclusions without hiding tracked descendants", async () => {
   const root = await repo();
   const nested = path.join(root, "日本 語");
