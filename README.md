@@ -1,7 +1,20 @@
 # MIRU
 
-A read-only local file and Git viewer. Run `miru` instead of opening an editor just
-to inspect a folder. Viewed files stay on the machine, and no telemetry is used.
+A **zero-runtime-dependency, local file and Git viewer** for desktop browsers.
+Run `miru` instead of opening an editor just to inspect a folder.
+
+- **Zero external requests while viewing.** The browser talks only to MIRU's
+  local loopback server. No CDN, telemetry, external images, or online service.
+  Viewed files stay on your machine.
+- **Zero runtime npm dependencies.** Markdown, syntax highlighting, line
+  diffs, and basic diagrams use MIRU's own code and standard Node/browser APIs.
+  Fewer third-party code paths reduce supply-chain exposure and avoid loading
+  unnecessary bundles. This is a security and performance design choice,
+  not a guarantee that the program has no vulnerabilities.
+- **You choose when to go online.** The explicit `miru update` command fetches
+  GitHub and installs locked build dependencies. An external app that you
+  choose to open is outside MIRU's network policy. Node and Git are still
+  needed for the corresponding local operations.
 
 ## Quick start: browser viewer
 
