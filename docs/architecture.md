@@ -46,7 +46,9 @@ packages/highlight-markdown ───────────→ packages/markdo
 | [Diff](../packages/diff)                             | 文字列2つから同じ行・追加・削除の区間を返す。改行と原文を保持し、探索・メモリの上限または停止判定で未完了を返せる。                                              | Git 比較元・ステージ、時計と処理期限、左右の表示・待機・再試行。                    |
 | [Diagram](../packages/diagram)                       | 対応するフローチャート・シーケンス図の解析。ブラウザー入口は汎用配置、指定色での Canvas／PNG 描画と1図の資源上限。                                               | フェンスの選択、テーマ、1文書あたりの件数・時間、原文の開閉、非対応・失敗時の表示。 |
 
-言語を追加するときは `packages/highlight/src/languages/` に定義を置き、`/languages` の公開入口と共通の `Language` 契約を使う。ファイル名と Markdown フェンスは同じ登録を引く。Python や YAML を実行したり、データを解決したりしない。
+言語を追加するときは `packages/highlight/src/languages/` に定義を置き、`/languages` の公開入口と共通の `Language` 契約を使う。ファイル名と Markdown フェンスは同じ言語定義を引く。ファイル名は完全一致、限定した名前の系列、拡張子の順に判定し、本文から言語を推測しない。
+
+HTML と XML 系は原文の字句を色付けするだけで、タグやスタイルを実行しない。Shell・SQL・設定は解決や評価をせず、CSV/TSV は区切り位置だけを返す。いずれも既存の区間契約で足りるため、言語別の公開パッケージや表レンダラーは作らない。
 
 - `src/web/reading/token-dom.ts` は渡された原文と区間を同期的に描画する。いつ解析を頼むか、解析結果をどう表示に渡すかは `src/web/preview/document.ts`、Workerとのやり取りと待ち時間は `src/web/reading/worker-client.ts` が持つ。
 - パーサーの構文木上限と、ブラウザーの実DOM上限は独立。HTML断片や色の付いた範囲は構文木にないDOMを増やす。プレビューの構築時と装飾後で実DOMを確認し、上限時には原文に戻す。
