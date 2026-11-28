@@ -27,7 +27,7 @@ export const dotenv: Language = {
         while (horizontal(source[at])) at++;
         const start = at;
         const quote = source[at];
-        if (quote === "'" || quote === '"') {
+        if (quote === "'" || quote === '"' || quote === "`") {
           // Same quote closes a Node-style dotenv value; this isn't shell quoting.
           const end = source.indexOf(quote, at + 1);
           at = end < 0 ? source.length : end + 1;

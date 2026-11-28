@@ -47,7 +47,7 @@ function colon(source: string, at: number, end: number, inFlow: boolean, adjacen
     (separated(source, at + 1, end) || (inFlow && (adjacent || flowMarks.has(source[at + 1]))))
   );
 }
-function continuesPlain(source: string, line: Line, floor: number) {
+function plainContinuationEnd(source: string, line: Line, floor: number, inFlow: boolean) {
   const { first, end, indent } = line;
   const c = source[first];
   if (
@@ -56,12 +56,13 @@ function continuesPlain(source: string, line: Line, floor: number) {
     "#[]{}&,|>*!'\"%@`".includes(c) ||
     ((c === "-" || c === "?" || c === ":") && separated(source, first + 1, end))
   )
-    return false;
+    return undefined;
   for (let at = first; at < end; at++) {
-    if ((source[at] === "#" && space(source[at - 1])) || colon(source, at, end, false))
-      return false;
+    if ((inFlow && flowMarks.has(source[at])) || (source[at] === "#" && space(source[at - 1])))
+      return at;
+    if (colon(source, at, end, inFlow)) return undefined;
   }
-  return true;
+  return end;
 }
 function quoteEnd(source: string, lines: Line[], row: number, at: number, floor: number) {
   const quote = source[at++];
@@ -247,14 +248,21 @@ function scan({ source, emit }: ScanContext) {
       const key = closed && colon(source, next, line.end, inFlow, quoted);
       const startRow = row;
       // Blank folding belongs to the scalar only when followed by its content.
-      if (!key && !explicitKey && !inFlow && !quoted && i === line.end) {
+      if (!key && !explicitKey && !quoted && i === line.end) {
         for (let candidate = row + 1; candidate < lines.length; candidate++) {
           const nextLine = lines[candidate];
           if (nextLine.first === nextLine.end) continue;
-          if (!continuesPlain(source, nextLine, nodeFloor)) break;
+          const continuation = plainContinuationEnd(
+            source,
+            nextLine,
+            inFlow ? flowFloor : nodeFloor,
+            inFlow,
+          );
+          if (continuation === undefined) break;
           row = candidate;
           line = nextLine;
-          i = line.end;
+          i = continuation;
+          if (i < line.end) break; // Leave the closing delimiter or comment for the next token.
         }
       }
       const end = quoted ? i : trimSpace(source, start, i);

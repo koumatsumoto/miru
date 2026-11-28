@@ -3,7 +3,7 @@ import type { Language } from "../index.ts";
 const newline = (char: string | undefined) => char === "\r" || char === "\n";
 const valueDelimiters = " \t\r\n#,={}[]\"'";
 const localDate = /^\d{4}-\d{2}-\d{2}$/u;
-const clock = "\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?";
+const clock = "\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d+)?)?";
 const offset = "(?:[Zz]|[+-]\\d{2}:\\d{2})?";
 const localTime = new RegExp(`^${clock}$`, "u");
 const dateTime = new RegExp(`^\\d{4}-\\d{2}-\\d{2}[Tt]${clock}${offset}$`, "u");

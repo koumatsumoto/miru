@@ -288,3 +288,55 @@ it("folds empty lines into clearly continued plain scalars without swallowing si
   expect(spans(source, "property")).toEqual(["label", "list", "ready", "next"]);
   expect(spans(source, "comment")).toEqual(["# comment ends the value"]);
 });
+
+it("keeps a continued plain scalar together before a separated end-of-line comment", () => {
+  const source = [
+    "status: false",
+    "",
+    "  alarm#1 🐈   # memo: not a property",
+    "next: 2",
+    "  # a comment-only line does not turn the number into a string",
+    "last: true",
+  ].join("\r\n");
+  expect(spans(source, "string")).toEqual(["false\r\n\r\n  alarm#1 🐈"]);
+  expect(spans(source, "comment")).toEqual([
+    "# memo: not a property",
+    "# a comment-only line does not turn the number into a string",
+  ]);
+  expect(spans(source, "literal")).toEqual(["true"]);
+  expect(spans(source, "number")).toEqual(["2"]);
+  expect(spans(source, "property")).toEqual(["status", "next", "last"]);
+});
+
+it("separates folded flow scalars from the next delimiter or comment, not at the line break", () => {
+  const source = [
+    "items: [false",
+    "  alarm, 1",
+    "  unit#1 # retained",
+    "  , 2",
+    "  , {nested: [null",
+    "    value]}]",
+    "ready: true",
+  ].join("\r\n");
+  expect(spans(source, "string")).toEqual([
+    "false\r\n  alarm",
+    "1\r\n  unit#1",
+    "null\r\n    value",
+  ]);
+  expect(spans(source, "number")).toEqual(["2"]);
+  expect(spans(source, "literal")).toEqual(["true"]);
+  expect(spans(source, "comment")).toEqual(["# retained"]);
+  expect(spans(source, "property")).toEqual(["items", "nested", "ready"]);
+  expect(spans(source, "punctuation")).toEqual([
+    ":",
+    "[",
+    ",",
+    ",",
+    ",",
+    "{",
+    ":",
+    "[",
+    "]}]",
+    ":",
+  ]);
+});

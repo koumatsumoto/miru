@@ -237,3 +237,35 @@ it.each([gitignore, gitattributes, dotenv, toml])(
     });
   },
 );
+
+it("keeps backtick-quoted dotenv text opaque across CRLF, including apparent assignments", () => {
+  const value = "`batch # journal\r\nALSO_TEXT=🐈\r\n`";
+  const source = "export NOTE=" + value + " # end\r\nACTUAL=2";
+  expect(ranges(dotenv, source)).toEqual([
+    ["keyword", "export"],
+    ["property", "NOTE"],
+    ["operator", "="],
+    ["string", value],
+    ["comment", "# end"],
+    ["property", "ACTUAL"],
+    ["operator", "="],
+    ["string", "2"],
+  ]);
+});
+
+it("recognizes TOML minute-precision local times and date-times but not fractional minutes", () => {
+  const source = [
+    "local = 09:25",
+    "start = 2026-11-28T09:25",
+    "close = 2026-11-28 16:05-05:00",
+    "utc = 2026-11-28t15:20z",
+    "partial = 09:25.5",
+    "zone_only = 09:25Z",
+  ].join("\r\n");
+  expect(ranges(toml, source).filter(([kind]) => kind === "literal")).toEqual([
+    ["literal", "09:25"],
+    ["literal", "2026-11-28T09:25"],
+    ["literal", "2026-11-28 16:05-05:00"],
+    ["literal", "2026-11-28t15:20z"],
+  ]);
+});
