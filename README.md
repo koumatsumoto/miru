@@ -1,7 +1,11 @@
 # MIRU
 
-A **zero-runtime-dependency, local file and Git viewer** for desktop browsers.
-Run `miru` instead of opening an editor just to inspect a folder.
+When AI agents write code, people still need to read it, understand what changed,
+and decide whether it is right. You do not need an editor just to do that.
+
+MIRU is a **local, read-only file and Git viewer** for desktop browsers.
+Run `miru` to open a folder, read the source, or review a diff. It is built to
+make that review quick and keep the viewing process on your machine.
 
 - **Zero external requests while viewing.** MIRU's pages contact only its local
   loopback server. No CDN, telemetry, external images, or online service.
