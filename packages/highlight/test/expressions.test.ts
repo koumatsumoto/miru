@@ -114,6 +114,18 @@ describe("Selection and display limits", () => {
 });
 
 describe("JavaScript lexical context", () => {
+  it("colors the whole sparse result of a regexp statement after a debugger line", () => {
+    const source = "debugger\r\n/雨/u;";
+    const result = tokenize(registry, registry.forFilename("inspect.js"), source, options);
+    expect(result).toEqual({
+      status: "ok",
+      tokens: [
+        { from: 0, to: 8, kind: "keyword" },
+        { from: 10, to: 14, kind: "regexp" },
+        { from: 14, to: 15, kind: "punctuation" },
+      ],
+    });
+  });
   examples([
     {
       behavior:
@@ -148,6 +160,29 @@ describe("JavaScript lexical context", () => {
         ["/* done\r\n */", "comment"],
         ["/狐/u", "regexp"],
         ["break", "property"],
+      ],
+    },
+    {
+      behavior: "reads a regexp statement after a debugger comment containing a line break",
+      filename: "review.js",
+      fence: "js",
+      source: "if (ready) debugger /* done\r\n */ /晴/u.test(text);",
+      excerpts: [
+        ["debugger", "keyword"],
+        ["/* done\r\n */", "comment"],
+        ["/晴/u", "regexp"],
+        ["test", "property"],
+      ],
+    },
+    {
+      behavior: "keeps division after a property named debugger followed by a line break",
+      filename: "quotient.js",
+      fence: "js",
+      source: "const rate = sample?.debugger\u2028 / gap / total;",
+      excerpts: [
+        ["debugger", "property"],
+        ["/", "operator"],
+        ["/", "operator", 2],
       ],
     },
     {
@@ -387,6 +422,64 @@ describe("Python contextual keywords and expressions", () => {
         ["@tools.keep", "attribute"],
         ["combine", "function"],
         ["@", "operator", 3],
+      ],
+    },
+    {
+      behavior: "marks type aliases in inline if and else suites",
+      filename: "branches.py",
+      fence: "py",
+      source: "if enabled: type Scalar = tuple[int, str]\r\nelse: type Result[T] = tuple[T, ...]",
+      excerpts: [
+        ["type", "keyword"],
+        ["Scalar", "type"],
+        ["type", "keyword", 2],
+        ["Result", "type"],
+        ["...", "literal"],
+      ],
+    },
+    {
+      behavior:
+        "finds suite delimiters after grouped conditions and after a lambda in a case guard",
+      filename: "conditions.py",
+      fence: "py",
+      source:
+        "if (\r\n    ready\r\n): type Pair = tuple[int, int]\r\nmatch row:\r\n    case _ if lambda check: check: type Entry = str",
+      excerpts: [
+        ["type", "keyword"],
+        ["Pair", "type"],
+        ["case", "keyword"],
+        ["lambda", "keyword"],
+        ["type", "keyword", 2],
+        ["Entry", "type"],
+      ],
+    },
+    {
+      behavior: "marks an inline type alias after async with or except*",
+      filename: "session.py",
+      fence: "python",
+      source:
+        "async def profile():\r\n    async with session(): type Payload = bytes\r\n    try: await read()\r\n    except* ValueError: type Failure = str",
+      excerpts: [
+        ["type", "keyword"],
+        ["Payload", "type"],
+        ["except", "keyword"],
+        ["*", "operator"],
+        ["type", "keyword", 2],
+        ["Failure", "type"],
+      ],
+    },
+    {
+      behavior:
+        "does not treat an ordinary type name after an annotation, lambda, mapping or suite as an alias",
+      filename: "annotations.py",
+      fence: "py",
+      source:
+        'reading: type = int\r\nchecker = lambda: type(check)\r\nrecord = {"name": type(item)}\r\nif ready: type(fallback)',
+      excerpts: [
+        ["type", "plain"],
+        ["type", "plain", 2],
+        ["type", "plain", 3],
+        ["type", "plain", 4],
       ],
     },
     {
