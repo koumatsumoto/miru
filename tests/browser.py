@@ -225,9 +225,13 @@ external = f"http://127.0.0.1:{receiver.server_port}"
 with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
     home = Path(temp) / "home"
     home.mkdir(mode=0o700)
-    fixture = build_workspace(home, external)
+    # The fixture and viewer use the same Git settings, not the user's signing or filters.
+    env = {
+        **os.environ, "HOME": str(home), "EV_NO_OPEN": "1",
+        "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_COUNT": "0",
+    }
+    fixture = build_workspace(home, external, env)
     folder = fixture.folder
-    env = {**os.environ, "HOME": str(home), "EV_NO_OPEN": "1", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
     # The separate daemon smoke covers default detachment and update. Keep these
     # long-running Playwright checks scoped to the child this test owns.
     # Use the build under test even if this checkout has an activated local generation.
