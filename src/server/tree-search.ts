@@ -14,6 +14,7 @@ interface SearchOptions {
 interface SearchEntry {
   id: string;
   name: string;
+  path: string;
   displayPath: string;
   directory: false;
   deleted: boolean;
@@ -88,6 +89,7 @@ export async function searchTree(workspace: Workspace, query: string, options: S
     entries.push({
       id: workspace.id(target),
       name: path.basename(target),
+      path: target,
       displayPath: format(target),
       directory: false,
       deleted,

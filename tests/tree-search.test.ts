@@ -56,6 +56,7 @@ it("matches file names and relative paths recursively without reading content or
       {
         id: workspace.id(path.join(root, "src", "NESTED", "資料.md")),
         name: "資料.md",
+        path: path.join(root, "src", "NESTED", "資料.md"),
         displayPath: "src/NESTED/資料.md",
         directory: false,
         deleted: false,
