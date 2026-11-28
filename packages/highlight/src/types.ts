@@ -21,6 +21,7 @@ export const tokenKinds = [
   "marker",
 ] as const;
 export type TokenKind = (typeof tokenKinds)[number];
+/** A display annotation over a half-open UTF-16 source range, not a complete lexer token stream. */
 export interface Token {
   from: number;
   to: number;
@@ -41,6 +42,7 @@ export interface Registry {
   forFilename(name: string): Language | undefined;
   forFence(info: string): Language | undefined;
 }
+/** "ok" checks annotation bounds and budget, not whether the source is valid syntax. */
 export type TokenResult =
   | { status: "ok"; tokens: readonly Token[] }
   | { status: "plain"; reason: "unknown-language" | "limit" | "invalid-tokens" };

@@ -5,7 +5,6 @@ export const syntaxLimits = {
   line: 1_000,
   blocks: 24,
   tokens: 12_000,
-  timeout: 4_000,
 };
 export function isHighlightable(source: string) {
   if (!source || source.length > syntaxLimits.block) return false;

@@ -1,17 +1,15 @@
 import {
-  MarkdownLimitError,
   originalCodeText,
   type Block,
   type Inline,
   type DocumentNode,
 } from "@koumatsumoto/miru-markdown";
-import type { Fence, HighlightBlock } from "../reading/worker";
 import { isDiagramFence } from "../reading/fence-policy";
 import { RawHtml } from "./raw-html";
 import type { ImageJob } from "./images";
 
-const maxNodes = 100_000;
-const maxDepth = 128;
+const maxDomNodes = 100_000;
+const maxDomDepth = 128;
 
 export function checkDocumentLimits(root: HTMLElement) {
   const stack = [{ parent: root as Element, depth: 0 }];
@@ -19,27 +17,31 @@ export function checkDocumentLimits(root: HTMLElement) {
   while (stack.length) {
     const { parent, depth } = stack.pop()!;
     count += parent.childNodes.length;
-    if (count > maxNodes) throw new MarkdownLimitError("Document node limit");
-    if (depth > maxDepth) throw new MarkdownLimitError("Document nesting limit");
+    if (count > maxDomNodes) throw new Error("Preview DOM node limit");
+    if (depth > maxDomDepth) throw new Error("Preview DOM nesting limit");
     for (const child of parent.children) stack.push({ parent: child, depth: depth + 1 });
   }
 }
 
-export function markdownDom(doc: Document, ast: DocumentNode, source: string, fences: Fence[]) {
+export function markdownDom(
+  doc: Document,
+  ast: DocumentNode,
+  source: string,
+  selected: ReadonlyMap<number, string>,
+) {
   const root = doc.body;
   const images: ImageJob[] = [];
   const diagrams: HTMLPreElement[] = [];
-  const highlights: Array<{ node: HTMLElement; block: HighlightBlock }> = [];
-  const selected = new Map(fences.map((fence) => [fence.from, fence.languageId]));
+  const highlights: Array<{ node: HTMLElement; source: string; languageId: string }> = [];
   const depths = new WeakMap<HTMLElement, number>([[root, 0]]);
   let count = 0;
   function append(node: Node, parent: HTMLElement) {
-    if (++count > maxNodes) throw new MarkdownLimitError("Document node limit");
+    if (++count > maxDomNodes) throw new Error("Preview DOM node limit");
     parent.append(node);
   }
   function element<K extends keyof HTMLElementTagNameMap>(parent: HTMLElement, name: K) {
     const depth = depths.get(parent)! + 1;
-    if (depth > maxDepth) throw new MarkdownLimitError("Document nesting limit");
+    if (depth > maxDomDepth) throw new Error("Preview DOM nesting limit");
     const node = doc.createElement(name);
     append(node, parent);
     depths.set(node, depth);
@@ -193,8 +195,7 @@ export function markdownDom(doc: Document, ast: DocumentNode, source: string, fe
           text(code, value);
           const languageId = selected.get(node.range.from);
           if (node.form === "fenced" && isDiagramFence(node.info)) diagrams.push(pre);
-          else if (languageId)
-            highlights.push({ node: code, block: { source: value, hint: { languageId } } });
+          else if (languageId) highlights.push({ node: code, source: value, languageId });
           break;
         }
         case "rawHtml":

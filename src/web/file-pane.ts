@@ -4,8 +4,7 @@ import { availableModes, displayMode, externalKind } from "./file-modes";
 import { renderDiff } from "./diff";
 import { element } from "./dom";
 import { createLoadingSkeleton, skeletonDelay } from "./loading-skeleton";
-import { disposePreview, renderPreview } from "./preview/document";
-import { renderCode } from "./reading/token-dom";
+import { disposePreview, renderCode, renderPreview } from "./preview/document";
 import type { Mode, TabView } from "./tab-view";
 import { currentTheme } from "./theme";
 
