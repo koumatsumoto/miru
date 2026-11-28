@@ -192,8 +192,9 @@ changes remain explicit; a symlink escaping the top is not followed as a resourc
 A trusted UI can explicitly choose to browse a different accessible directory.
 
 The API requires the exact Host/port, same Origin, and a random session header.
-There is no CORS access, and the main UI rejects framing. HTML/Markdown previews
-use a script-free opaque-origin sandbox and a restrictive CSP. Local preview
+There is no CORS access, and the main UI rejects framing. Markdown previews
+use a script-free opaque-origin sandbox and a restrictive CSP. HTML is displayed
+as source. Local preview
 assets are validated and embedded as data, without the API session value. Git is
 spawned without a shell; external diff/textconv are never invoked, fsmonitor is
 disabled, and optional locks are disabled. Lazy fetching and all Git remote protocols

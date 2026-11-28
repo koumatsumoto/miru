@@ -85,11 +85,14 @@ async function diagrams(nodes: HTMLPreElement[], theme: Theme, active: () => boo
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
       if (!active()) return;
       if (performance.now() >= deadline) throw new Error("図を描画できる時間を超えました。");
-      const png = renderDiagramPng(parseDiagram(pre.textContent ?? ""), theme);
+      const diagram = parseDiagram(pre.textContent ?? "");
+      const png = renderDiagramPng(diagram, theme);
       const figure = doc.createElement("figure");
       figure.className = "mermaid-figure";
       const image = doc.createElement("img");
-      image.alt = "Mermaidの図（ソースを展開して内容を確認できます）";
+      image.alt =
+        (diagram.kind === "flow" ? "フローチャート" : "シーケンス図") +
+        "（ソースを展開して内容を確認できます）";
       image.src = png;
       const details = doc.createElement("details");
       const summary = doc.createElement("summary");
