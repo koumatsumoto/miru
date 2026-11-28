@@ -32,7 +32,13 @@
           aria-description="ファイル名やパスを2文字以上入力すると検索します。"
           aria-controls="results"
         />
-        <div id="results" class="popover-surface" hidden></div>
+        <div
+          id="search-loading"
+          class="search-popup popover-surface"
+          aria-hidden="true"
+          hidden
+        ></div>
+        <div id="results" class="search-popup popover-surface" hidden></div>
       </form>
     </header>
     <main>

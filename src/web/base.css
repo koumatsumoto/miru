@@ -60,3 +60,26 @@ select:focus-visible {
   border: 0;
   background: transparent;
 }
+.loading-skeleton {
+  display: grid;
+  gap: 10px;
+  pointer-events: none;
+}
+.loading-skeleton > span {
+  width: 85%;
+  height: 10px;
+  border-radius: var(--radius-item);
+  background: color-mix(in srgb, var(--fg) 10%, var(--bg));
+}
+.loading-skeleton > span:first-child {
+  width: 42%;
+}
+.loading-skeleton > span:last-child {
+  width: 64%;
+}
+@media (forced-colors: active) {
+  .loading-skeleton > span {
+    forced-color-adjust: none;
+    background: GrayText;
+  }
+}

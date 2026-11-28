@@ -73,7 +73,7 @@ header {
   color: var(--muted);
   opacity: 1;
 }
-#results {
+.search-popup {
   position: absolute;
   top: calc(100% + 6px);
   left: 50%;
@@ -84,6 +84,12 @@ header {
   overflow: auto;
   padding: 6px;
   box-shadow: 0 8px 20px rgb(0 0 0 / 15%);
+}
+#search-loading {
+  pointer-events: none;
+}
+#search-loading > .loading-skeleton {
+  padding: 8px 10px;
 }
 .result {
   display: block;

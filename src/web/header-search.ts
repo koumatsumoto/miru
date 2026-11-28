@@ -1,7 +1,10 @@
+import { createLoadingSkeleton, skeletonDelay } from "./loading-skeleton";
+
 interface HeaderSearchOptions {
   form: HTMLFormElement;
   query: HTMLInputElement;
   results: HTMLElement;
+  loading: HTMLElement;
   isBusy: () => boolean;
   search: (value: string) => Promise<{
     results: { id: string; displayPath: string; directory: boolean }[];
@@ -15,23 +18,31 @@ export function bindHeaderSearch({
   form,
   query,
   results,
+  loading,
   isBusy,
   search,
   open,
   notify,
 }: HeaderSearchOptions) {
   const document = form.ownerDocument;
+  loading.append(createLoadingSkeleton());
   let timer: ReturnType<typeof setTimeout> | undefined;
   let generation = 0;
   let composing = false;
   let active = false;
   let pending: { value: string; generation: number } | undefined;
 
+  function hideLoading() {
+    loading.hidden = true;
+    form.removeAttribute("aria-busy");
+  }
+
   function dismissResults() {
     clearTimeout(timer);
     pending = undefined;
     results.hidden = true;
     results.replaceChildren();
+    hideLoading();
     return ++generation;
   }
 
@@ -56,7 +67,11 @@ export function bindHeaderSearch({
       return;
     }
     active = true;
-    notify("表示中のフォルダを検索中…");
+    notify("");
+    form.setAttribute("aria-busy", "true");
+    const loadingTimer = setTimeout(() => {
+      if (current === generation) loading.hidden = false;
+    }, skeletonDelay);
     try {
       const result = await search(value);
       if (current !== generation) return;
@@ -79,6 +94,8 @@ export function bindHeaderSearch({
     } catch (error) {
       if (current === generation) notify((error as Error).message);
     } finally {
+      clearTimeout(loadingTimer);
+      if (current === generation) hideLoading();
       active = false;
       const next = pending;
       pending = undefined;
