@@ -4,7 +4,8 @@ import { palette, themeVariables, type Theme } from "../colors";
 import documentCss from "../document.css?inline";
 import syntaxCss from "../reading/syntax.css?inline";
 import { cancelReading, highlightBlocks, parseDocument } from "../reading/worker-client";
-import { applyTokens, plainCode, renderCode } from "../reading/token-dom";
+import { isHighlightable } from "../reading/limits";
+import { applyTokens, plainCode } from "../reading/token-dom";
 import { checkDocumentLimits, markdownDom } from "./markdown-dom";
 import { resolveImages } from "./images";
 
@@ -126,13 +127,15 @@ async function markdown(
       document.implementation.createHTMLDocument(),
       parsed.document,
       source,
-      parsed.fences,
+      new Map(parsed.fences.map(({ from, languageId }) => [from, languageId])),
     );
     const color = async () => {
-      const results = await highlightBlocks(dom.highlights.map((item) => item.block));
+      const results = await highlightBlocks(
+        dom.highlights.map(({ source, languageId }) => ({ source, hint: { languageId } })),
+      );
       if (active())
-        for (const [i, item] of dom.highlights.entries())
-          applyTokens(item.node, item.block.source, results[i]);
+        for (const [i, { node, source }] of dom.highlights.entries())
+          applyTokens(node, source, results[i]);
     };
     await Promise.all([
       color(),
@@ -146,6 +149,15 @@ async function markdown(
     return previewFallback(source);
   }
 }
+export async function renderCode(source: string, filename: string) {
+  const pre = plainCode(source);
+  if (filename && isHighlightable(source)) {
+    const [result] = await highlightBlocks([{ source, hint: { filename } }]);
+    applyTokens(pre, source, result);
+  }
+  return pre;
+}
+
 export async function renderPreview(
   content: Content,
   theme: Theme,

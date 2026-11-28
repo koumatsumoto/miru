@@ -1,6 +1,4 @@
 import { validTokens, type TokenResult } from "@koumatsumoto/miru-highlight";
-import { isHighlightable } from "./limits";
-import { highlightBlocks } from "./worker-client";
 
 export function applyTokens(node: HTMLElement, source: string, result: TokenResult | undefined) {
   if (
@@ -29,13 +27,5 @@ export function plainCode(source: string) {
   const pre = document.createElement("pre");
   pre.className = "code";
   pre.textContent = source;
-  return pre;
-}
-export async function renderCode(source: string, filename: string) {
-  const pre = plainCode(source);
-  if (filename && isHighlightable(source)) {
-    const [result] = await highlightBlocks([{ source, hint: { filename } }]);
-    applyTokens(pre, source, result);
-  }
   return pre;
 }

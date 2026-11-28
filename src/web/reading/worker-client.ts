@@ -1,5 +1,5 @@
 import type { HighlightBlock, Reply, Request } from "./worker";
-import { syntaxLimits } from "./limits";
+const requestTimeoutMs = 4_000;
 
 let sequence = 0;
 let worker: Worker | undefined;
@@ -33,7 +33,7 @@ function request(
       }
       resolve(reply);
     }
-    const timeout = setTimeout(() => finish(), syntaxLimits.timeout);
+    const timeout = setTimeout(() => finish(), requestTimeoutMs);
     cancel = () => finish();
     active.onmessage = (event: MessageEvent<Reply>) => {
       if (event.data?.id !== id || event.data.op !== input.op) finish();
