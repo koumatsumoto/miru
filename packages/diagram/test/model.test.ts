@@ -138,6 +138,22 @@ it("reads encoded separators as sequence message text, not statement boundaries"
   });
 });
 
+it("falls back for advanced shapes without losing ordinary quoted or negative labels", () => {
+  for (const shape of ["A(-待機-)", "A[|img:icon|表示]", "A( (nested))"]) {
+    expect(() => parseDiagram("flowchart LR\n" + shape + " --> B")).toThrow("2行目");
+  }
+  expect(
+    parseDiagram('flowchart LR\nA("-待機-") --> B["|img:icon|表示"]; C(-3); D( -横-)'),
+  ).toMatchObject({
+    nodes: [
+      { id: "A", label: "-待機-", shape: "round" },
+      { id: "B", label: "|img:icon|表示", shape: "box" },
+      { id: "C", label: "-3", shape: "round" },
+      { id: "D", label: "-横-", shape: "round" },
+    ],
+  });
+});
+
 it("does not partially accept unsupported structures or configuration", () => {
   for (const [source, error] of [
     ["", "内容が空"],

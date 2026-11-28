@@ -91,9 +91,20 @@ function row(text: string, number: number) {
     return text.slice(start, at).trim();
   }
   function label(close: string, opener?: string) {
+    const start = at;
+    const first = peek();
+    // Rich shapes should fall back to source instead of becoming a basic node.
+    // A quoted label can still contain these characters.
+    if (
+      opener &&
+      (["[", "(", "{", "/", "\\"].includes(first ?? "") || (opener === "[" && text[start] === "|"))
+    )
+      return invalid();
     const content =
-      peek() === '"' ? quoted() : plainUntil(() => text[at] === close || text[at] === opener);
-    if (!take(close)) invalid();
+      first === '"' ? quoted() : plainUntil(() => text[at] === close || text[at] === opener);
+    // Mermaid reserves the adjacent delimiters (-…-) for an elliptical node.
+    const ellipse = opener === "(" && text[start] === "-" && at > start + 2 && text[at - 1] === "-";
+    if (ellipse || !take(close)) return invalid();
     return content;
   }
   function rejectAttachedMarker() {
@@ -166,9 +177,6 @@ function flowStatement(input: Row, nodes: Map<string, Node>, edges: Edge[]) {
       const opener = input.peek();
       if (opener === "[" || opener === "(" || opener === "{") {
         input.take(opener);
-        // Rich shape syntaxes are not a box/round/decision with a plain label.
-        // An explicit quoted label may still contain any of these characters.
-        if (["[", "(", "{", "/", "\\"].includes(input.peek() ?? "")) input.invalid();
         const shape = opener === "[" ? "box" : opener === "(" ? "round" : "decision";
         const close = opener === "[" ? "]" : opener === "(" ? ")" : "}";
         remember(nodes, { id, shape, label: input.label(close, opener) }, true);

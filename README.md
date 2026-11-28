@@ -194,7 +194,11 @@ do not navigate there expecting MIRU.
   on the unstaged side. Deleted files, rename sources, unborn HEAD, binary content,
   and unmerged files are handled explicitly. A rename source outside the visible top
   is never read; it is displayed as an addition if that source is reported by Git. The viewer never stages,
-  commits, saves, or updates the Git index.
+  commits, saves, or updates the Git index. The displayed diff compares stored
+  text without applying Git filters or normalizing line endings. A CRLF
+  working file can therefore show line-ending changes against an LF index.
+  The pane headings identify differing final line endings when both sides
+  have text; individual interior line endings are not annotated.
 - The lower-left gear opens Settings in the viewer. Light/dark is stored in
   `~/.miru/settings.json`, outside the viewed files. The lower right shows the app version and
   build revision when available. **最新に同期** in the Explorer context menu
@@ -315,7 +319,8 @@ sequenceDiagram
   `BT`. Use plain identifiers, square/rounded/decision nodes, ordinary arrows
   or lines, and simple edge labels. Chains and branches can reuse identifiers.
 - Sequence: explicit `participant` or `actor` (optional `as` display name),
-  implicit participants, and solid `->>` or dashed `-->>` messages. Use plain
+  implicit participants, and solid `->>` or dashed `-->>` messages. Actors
+  and participants both use boxes. Use plain
   text labels and normally one message per line. Semicolons can separate
   statements; quote a label or message to keep a literal semicolon. In unquoted
   messages, `#59;` denotes a semicolon and `#35;` denotes a hash. Display names
