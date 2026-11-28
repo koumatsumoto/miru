@@ -74,7 +74,10 @@ function scanAttributes({ source, emit }: ScanContext) {
     // Quoting the pattern does not escape its literal leading exclamation mark.
     if (source[start] === "!" || (source[start] === '"' && source[start + 1] === "!")) return;
     const pattern = patternEnd(source, start, end);
-    const macro = source.slice(start, pattern).startsWith("[attr]");
+    const raw = source.slice(start, pattern);
+    const name = raw.startsWith('"') && raw.endsWith('"') ? raw.slice(1, -1) : raw;
+    // A bare [attr] is an ordinary bracket pattern, not a macro definition.
+    const macro = /^\[attr\][ \t]*[A-Za-z0-9_.]/u.test(name);
     emit(start, pattern, macro ? "keyword" : "string");
     if (pattern < end && !horizontal(source[pattern])) return;
 

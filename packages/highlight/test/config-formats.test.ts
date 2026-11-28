@@ -269,3 +269,17 @@ it("recognizes TOML minute-precision local times and date-times but not fraction
     ["literal", "2026-11-28t15:20z"],
   ]);
 });
+
+it("colors a quoted attribute macro but leaves a bare [attr] wildcard pattern a string", () => {
+  const tokens = ranges(
+    gitattributes,
+    ['"[attr]draft" text', "*.note draft", "[attr] eol=lf", '"[attr]" -diff'].join("\r\n"),
+  );
+  expect(tokens.filter(([kind]) => kind === "keyword")).toEqual([["keyword", '"[attr]draft"']]);
+  expect(tokens.filter(([kind]) => kind === "string")).toEqual([
+    ["string", "*.note"],
+    ["string", "[attr]"],
+    ["string", "lf"],
+    ["string", '"[attr]"'],
+  ]);
+});
