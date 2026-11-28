@@ -347,7 +347,7 @@ export function parseInlines(
       if (escaped || source[end] === "\n") {
         const next = (escaped ? i + 1 : end) + 1;
         append({
-          kind: escaped || /^ {2,}$/u.test(source.slice(i, end)) ? "hardBreak" : "softBreak",
+          kind: escaped || source.endsWith("  ", end) ? "hardBreak" : "softBreak",
           range: span(i, next),
           marks: [],
         });

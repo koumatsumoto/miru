@@ -108,6 +108,33 @@ it("marks XML prefixes, declaration boundaries, Unicode names and CDATA as liter
   expect(tokens.some(({ text }) => text === "child")).toBe(false);
 });
 
+it("leaves HTML fallback text opaque but keeps the same element names as ordinary XML", () => {
+  for (const tag of ["iframe", "xmp", "noembed", "noframes"]) {
+    const endTag = tag.toUpperCase();
+    const source = `<${tag}>🌿 <card/> &amp; </${tag}-other>\r\n</${endTag}><p/>`;
+    const tokens = marked(source, html);
+    expect(tokens.filter((t) => t.kind === "tag").map((t) => t.text)).toEqual([tag, endTag, "p"]);
+    expect(tokens.some((t) => t.kind === "literal")).toBe(false);
+    const xmlSource = `<${tag}><card/> &amp;</${tag}>`;
+    expect(
+      marked(xmlSource, xml)
+        .filter((t) => t.kind === "tag")
+        .map((t) => t.text),
+    ).toEqual([tag, "card", tag]);
+  }
+});
+
+it("keeps XML names and entity references whole across non-letter NameChar characters", () => {
+  const name = "x:額·期\u203f1";
+  const attribute = "\u200c名";
+  const reference = "&率·年;";
+  const source = `<${name} ${attribute}='${reference}'/>`;
+  const tokens = marked(source, xml);
+  expect(tokens.filter((t) => t.kind === "tag").map((t) => t.text)).toEqual([name]);
+  expect(tokens.filter((t) => t.kind === "attribute").map((t) => t.text)).toEqual([attribute]);
+  expect(tokens.filter((t) => t.kind === "literal").map((t) => t.text)).toEqual([reference]);
+});
+
 it("reads CSS declarations, units and selectors without decorating strings as structure", () => {
   const source =
     "\uFEFF@media (width >= 640px) { #abc, .b:hover, main:focus {\r\n" +
@@ -147,6 +174,24 @@ it("keeps CSS escapes in the string and resumes after an unescaped newline", () 
   for (const text of [continued, "'途中"])
     expect(tokens).toContainEqual(expect.objectContaining({ text, kind: "string" }));
   expect(tokens).toContainEqual(expect.objectContaining({ text: "padding", kind: "property" }));
+});
+
+it("does not read an unquoted CSS URL as a comment or as declaration structure", () => {
+  const value = String.raw`icons/🌿/*spring\)cover.png`;
+  for (const fn of ["url", "URL", String.raw`u\72l`]) {
+    const source = `.card { background: image-set(${fn}(${value}) 2x); /* note */ color: #fff }`;
+    const tokens = marked(source, css);
+    expect(tokens.filter((t) => t.kind === "comment").map((t) => t.text)).toEqual(["/* note */"]);
+    expect(tokens.filter((t) => t.kind === "property").map((t) => t.text)).toEqual([
+      "background",
+      "color",
+    ]);
+    expect(tokens).toContainEqual(expect.objectContaining({ kind: "string", text: value }));
+  }
+  const quoted = marked(".c { background: url(  'a/*b'  ); color: #fff }", css);
+  expect(quoted).toContainEqual(expect.objectContaining({ kind: "string", text: "'a/*b'" }));
+  const short = marked(".c { background: url(images/*🌿", css);
+  expect(short.at(-1)).toMatchObject({ kind: "string", text: "images/*🌿" });
 });
 
 it("on truncated sources never uses an embedded scanner, emits invalid ranges or hides text", () => {

@@ -9,6 +9,26 @@ import {
 } from "../src/index.ts";
 import { renderSpecHtml } from "./spec/render.ts";
 
+it("decides a hard break from the two characters directly before the line ending", () => {
+  const source = "> 葉\t  \r\n> 草  \t\r\n> 花\t \r\n> 木";
+  for (const dialect of ["commonmark", "gfm"] as const) {
+    const document = parseMarkdown(source, { dialect });
+    const quote = document.children[0];
+    if (quote.kind !== "blockQuote" || quote.children[0]?.kind !== "paragraph")
+      throw new Error("quoted paragraph missing");
+    const breaks = quote.children[0].children.filter(
+      (n) => n.kind === "hardBreak" || n.kind === "softBreak",
+    );
+    expect(breaks.map((n) => n.kind)).toEqual(["hardBreak", "softBreak", "softBreak"]);
+    expect(breaks.map((n) => source.slice(n.range.from, n.range.to))).toEqual([
+      "\t  \r\n",
+      "  \t\r\n",
+      "\t \r\n",
+    ]);
+    expect(renderSpecHtml(document)).toContain("葉<br />\n草\n花\n木");
+  }
+});
+
 it("maps fence marks and code body past a partially expanded quote tab", () => {
   const source = ">\t~~~js\r\n>\tconst id = 42;\r\n>\t~~~";
   const quote = parseMarkdown(source, { dialect: "gfm" }).children[0];
