@@ -110,7 +110,7 @@ function overlaps(a: Rect, b: Rect) {
   return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 }
 
-function placeCaption(arms: Arm[], label: Label, occupied: Rect[]): Caption {
+function* captionPositions(arms: Arm[], label: Label) {
   const width = label.width + 2 * captionPadding;
   const height = label.height;
   // Prefer a readable horizontal arm, then a vertical arm with enough room.
@@ -134,12 +134,10 @@ function placeCaption(arms: Arm[], label: Label, occupied: Rect[]): Caption {
         const p = horizontal
           ? point(middle.x + shift, middle.y + side * normal)
           : point(middle.x + side * normal, middle.y + shift);
-        const bounds = rectangle(p, width + 4, height + 4);
-        if (!occupied.some((rect) => overlaps(rect, bounds))) return { ...p, label };
+        yield { caption: { ...p, label }, bounds: rectangle(p, width + 4, height + 4) };
       }
     }
   }
-  throw new Error("図のラベルを重ねずに配置できません。");
 }
 
 function frameFlow(boxes: Box[], paths: Path[], labels: Label[]): Layout {
@@ -160,12 +158,24 @@ function frameFlow(boxes: Box[], paths: Path[], labels: Label[]): Layout {
           Math.abs(to.y - from.y) + 10,
         ),
       );
-  paths.forEach((path, i) => {
+  const pending = paths.flatMap((path, i) => {
     const label = labels[i];
-    if (!label.lines.length) return;
-    path.caption = placeCaption(arms[i], label, occupied);
-    occupied.push(rectangle(path.caption, label.width + 2 * captionPadding, label.height));
+    if (!label.lines.length) return [];
+    const options = [...captionPositions(arms[i], label)].filter(
+      ({ bounds }) => !occupied.some((rect) => overlaps(rect, bounds)),
+    );
+    return [{ path, options }];
   });
+  // Do not use the middle branch's only free position for a more flexible branch.
+  const placed: Rect[] = [];
+  for (const { path, options } of pending.sort((a, b) => a.options.length - b.options.length)) {
+    const choice = options.find(({ bounds }) => !placed.some((rect) => overlaps(rect, bounds)));
+    if (!choice) throw new Error("図のラベルを重ねずに配置できません。");
+    path.caption = choice.caption;
+    const { label } = choice.caption;
+    placed.push(rectangle(choice.caption, label.width + 2 * captionPadding, label.height));
+  }
+  occupied.push(...placed);
   const left = Math.min(...occupied.map((r) => r.left));
   const top = Math.min(...occupied.map((r) => r.top));
   for (const p of [

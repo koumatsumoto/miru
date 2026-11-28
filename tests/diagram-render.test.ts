@@ -146,6 +146,23 @@ it.each(["LR", "RL", "TB", "BT"] as const)(
   },
 );
 
+it("places long captions on a three-way vertical split", () => {
+  const layout = layoutDiagram(
+    {
+      kind: "flow",
+      direction: "TB",
+      nodes: [...nodes, { id: "d", label: "別の方法", shape: "box" }],
+      edges: [
+        { from: "a", to: "b", label: "処理結果を先にもう一度確認する", style: "arrow" },
+        { from: "a", to: "c", label: "次の処理のための準備を始める", style: "arrow" },
+        { from: "a", to: "d", label: "作業を中断して供給状況を確認する", style: "arrow" },
+      ],
+    },
+    (text) => Array.from(text).length * 14,
+  );
+  expect(layout.paths.filter(({ caption }) => caption)).toHaveLength(3);
+});
+
 it("includes both ends of a long caption on an isolated self loop", () => {
   const label = "処理結果の反映をもう一度確認する";
   const layout = layoutDiagram(
