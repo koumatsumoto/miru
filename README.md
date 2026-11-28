@@ -170,7 +170,8 @@ do not navigate there expecting MIRU.
   Further labels are `sh`/`bash`/`shell`, `sql`, `html`, `xml` (XBRL, XSD,
   and SVG), `css`, `csv`, and `tsv`. Shell and SQL cover common Bash and SQLite
   syntax; there is no expansion or execution. Markup and CSS are lexical, not
-  a DOM or layout model. HTML and SVG remain source-only. CSV marks only
+  a DOM or layout model. CSS Nesting is not fully classified. HTML and SVG
+  remain source-only. CSV marks only
   commas between fields, and TSV marks every literal tab, even between quotes.
   Unknown and over-budget text remains plain within the normal file read limit.
 - The isolated Markdown preview supports GFM, disabled links, and up to 40
