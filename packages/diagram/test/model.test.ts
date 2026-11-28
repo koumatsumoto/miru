@@ -123,6 +123,21 @@ it("keeps sequence aliases, implicit declaration order, self messages and line k
   });
 });
 
+it("reads encoded separators as sequence message text, not statement boundaries", () => {
+  const diagram = parseDiagram(
+    "sequenceDiagram\r\n" +
+      "Client->>Cache: 値#35;2#59;再読; Cache-->>Client: 完了#59;\r\n" +
+      'Client->>Client: "原文 #59; と ;"',
+  );
+  expect(diagram).toMatchObject({
+    messages: [
+      { from: "Client", to: "Cache", label: "値#2;再読", style: "solid" },
+      { from: "Cache", to: "Client", label: "完了;", style: "dashed" },
+      { from: "Client", to: "Client", label: "原文 #59; と ;", style: "solid" },
+    ],
+  });
+});
+
 it("does not partially accept unsupported structures or configuration", () => {
   for (const [source, error] of [
     ["", "内容が空"],

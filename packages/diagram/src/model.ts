@@ -124,9 +124,20 @@ function row(text: string, number: number) {
       : plainUntil(() => text[at] === ";" || text.startsWith("%%", at));
   }
   function message() {
-    // An unquoted semicolon is a sequence statement separator, like a
-    // physical line ending. Quote the label to keep it as text.
-    return peek() === '"' ? quoted() : plainUntil(() => text[at] === ";");
+    if (peek() === '"') return quoted();
+    // In plain sequence messages Mermaid uses these escapes for the statement
+    // separator and its escape prefix. Consume them before splitting statements.
+    let result = "";
+    let start = at;
+    while (at < text.length && text[at] !== ";") {
+      const code = text[at] === "#" ? text.slice(at + 1, at + 4) : "";
+      if (code === "59;" || code === "35;") {
+        result += text.slice(start, at) + (code === "59;" ? ";" : "#");
+        at += 4;
+        start = at;
+      } else at++;
+    }
+    return (result + text.slice(start, at)).trim();
   }
   return { peek, take, name, end, finish, label, takeLine, edgeLabel, alias, message, invalid };
 }

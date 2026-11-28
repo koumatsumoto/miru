@@ -316,8 +316,9 @@ sequenceDiagram
 - Sequence: explicit `participant` or `actor` (optional `as` display name),
   implicit participants, and solid `->>` or dashed `-->>` messages. Use plain
   text labels and normally one message per line. Semicolons can separate
-  statements; quote a label or message to keep a literal semicolon. Display
-  names can contain Japanese text. IDs use ASCII letters, digits, underscores,
+  statements; quote a label or message to keep a literal semicolon. In unquoted
+  messages, `#59;` denotes a semicolon and `#35;` denotes a hash. Display names
+  can contain Japanese text. IDs use ASCII letters, digits, underscores,
   dots, or hyphens; start with a letter, digit, or underscore.
 - Other Mermaid diagram types, subgraphs, custom styles, loops/notes, links,
   HTML behavior, frontmatter, and initialization directives are not supported.
