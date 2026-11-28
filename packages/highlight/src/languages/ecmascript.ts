@@ -17,6 +17,7 @@ const beforeExpression = words(
 );
 const control = words("if while for with catch switch");
 const blockLead = words("catch do else finally try");
+const lineTerminator = /[\r\n\u2028\u2029]/u;
 const operator =
   />>>=|===|!==|\*\*=|>>>|>>=|<<=|\?\?=|&&=|\|\|=|=>|\.\.\.|\?\.|==|!=|<=|>=|\+\+|--|\*\*|&&|\|\||\?\?|<<|>>|[-+*/%&|^]=|[=+*/%!~<>?:&|^-]/y;
 
@@ -38,12 +39,12 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
     /(?:0[xX][\da-fA-F](?:_?[\da-fA-F])*n?|0[bB][01](?:_?[01])*n?|0[oO][0-7](?:_?[0-7])*n?|(?:\d(?:_?\d)*(?:\.(?:\d(?:_?\d)*)?)?|\.\d(?:_?\d)*)(?:[eE][+-]?\d(?:_?\d)*)?n?)/y;
   const operators = new RegExp(operator);
   function lineEnd(at: number) {
-    while (at < source.length && !/[\r\n\u2028\u2029]/u.test(source[at])) at++;
+    while (at < source.length && !lineTerminator.test(source[at])) at++;
     return at;
   }
   function quoted(at: number, quote: string) {
     let i = at + 1;
-    while (i < source.length && !/[\r\n\u2028\u2029]/u.test(source[i])) {
+    while (i < source.length && !lineTerminator.test(source[i])) {
       if (source[i++] === "\\")
         i = Math.min(source.length, i + (source.startsWith("\r\n", i) ? 2 : 1));
       else if (source[i - 1] === quote) break;
@@ -89,6 +90,7 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
     let previous = "";
     let typeHint = false;
     let declarationLead = false;
+    let lineBreak = false;
     const parens: string[] = [];
     const braces: boolean[] = [];
     const declarations: { parenDepth: number; braceDepth: number; needsParameters: boolean }[] = [];
@@ -100,7 +102,10 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
       const at = i;
       const char = source[i++];
       const next = source[i];
-      if (/\s/u.test(char)) continue;
+      if (/\s/u.test(char)) {
+        lineBreak ||= lineTerminator.test(char);
+        continue;
+      }
       if ((at === 0 && char === "#" && next === "!") || (char === "/" && next === "/")) {
         i = lineEnd(i + 1);
         emit(at, i, "comment");
@@ -109,14 +114,17 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
       if (char === "/" && next === "*") {
         const end = source.indexOf("*/", i + 1);
         i = end < 0 ? source.length : end + 2;
+        lineBreak ||= lineTerminator.test(source.slice(at, i));
         emit(at, i, "comment");
         continue;
       }
       const startsStatement = statement;
       const startsDeclaration = startsStatement || declarationLead;
       const afterValue: boolean = !expectsValue;
+      const lineBreakBefore = lineBreak;
       statement = false;
       declarationLead = false;
+      lineBreak = false;
       if (char === "'" || char === '"') {
         i = quoted(at, char);
         emit(at, i, "string");
@@ -250,7 +258,12 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
         i = operators.lastIndex;
         emit(at, i, "operator");
         afterDot = op[0] === "?.";
-        if (op[0] === "++" || op[0] === "--" || (typed && op[0] === "!" && afterValue))
+        // TypeScript's postfix non-null assertion cannot cross a line terminator.
+        if (
+          op[0] === "++" ||
+          op[0] === "--" ||
+          (typed && op[0] === "!" && afterValue && !lineBreakBefore)
+        )
           expectsValue = false;
         typeHint = typed && char === ":";
       } else {

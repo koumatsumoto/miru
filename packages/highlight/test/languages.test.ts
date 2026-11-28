@@ -165,3 +165,29 @@ it("keeps division after a postfix non-null assertion or contextual identifier",
   expect(colored("const ok = !/a/.test(text);", "ts")).toHaveProperty("/a/", "regexp");
   expect(colored("for (const of of /a/.exec(text)) {}", "js")).toHaveProperty("/a/", "regexp");
 });
+
+it("does not treat a line-leading negation as a typed postfix non-null assertion", () => {
+  for (const language of ["ts", "tsx"]) {
+    for (const trivia of ["\n", "\r\n", "\u2028", "\u2029", " /* note\r\n */ ", " // note\n"]) {
+      const source =
+        'const face = "🐈"; const value = 24; value' +
+        trivia +
+        "!/ok/.test(face); const ratio = value /* same line */ ! / 2 / 6;";
+      const result = tokenize(registry, registry.forFence(language), source, {
+        maxTokens: 200,
+        maxEmbeddedDepth: 1,
+      });
+      if (result.status !== "ok") throw new Error(result.reason);
+      const at = source.indexOf("/ok/");
+      expect(result.tokens.filter(({ kind }) => kind === "regexp")).toEqual([
+        { from: at, to: at + 4, kind: "regexp" },
+      ]);
+      expect(
+        result.tokens.filter(
+          ({ from, to, kind }) =>
+            from > at && kind === "operator" && source.slice(from, to) === "/",
+        ),
+      ).toHaveLength(2);
+    }
+  }
+});
