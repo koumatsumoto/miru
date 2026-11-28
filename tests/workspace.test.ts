@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, writeFile, symlink, rm, readFile, rename } from "node:f
 import os from "node:os";
 import path from "node:path";
 import { Workspace } from "../src/server/workspace";
-import { listDirectory, openSearchResult, readRegular, searchHome } from "../src/server/files";
+import { listDirectory, openSearchResult, readRegular, searchInRoot } from "../src/server/files";
 import { localResource } from "../src/server/preview";
 const dirs: string[] = [];
 async function fixture() {
@@ -52,7 +52,7 @@ describe("explicit scope and bounded files", () => {
       await writeFile(path.join(root, "visible", excluded, "findme"), "hidden");
     }
     await writeFile(path.join(root, "visible", "findme.md"), "found");
-    const found = await searchHome(ws, "findme");
+    const found = await searchInRoot(ws, "findme");
     expect(found.results.map((result) => result.name)).toEqual(["findme.md"]);
     const entries = await listDirectory(ws, ws.root!, []);
     expect(entries.map((entry) => entry.name)).toContain(".git");
@@ -100,34 +100,38 @@ it("rejects a missing Git path when its ancestor is replaced by an out-of-scope 
   await expect(ws.resolve(id, true)).rejects.toThrow("表示範囲外");
 });
 
-it("revalidates a search result when an ancestor changes into a symlink outside HOME", async () => {
-  const { root } = await fixture();
-  const home = path.join(root, "visible");
-  const nested = path.join(home, "nested");
+it("revalidates a search result when an ancestor changes into a symlink outside the top", async () => {
+  const { root, ws } = await fixture();
+  const top = path.join(root, "visible");
+  const nested = path.join(top, "nested");
   await mkdir(nested);
   await writeFile(path.join(nested, "report.txt"), "public");
   await writeFile(path.join(root, "outside", "report.txt"), "private");
-  const ws = new Workspace(home);
-  await ws.openHome();
-  const found = await searchHome(ws, "report");
+  const found = await searchInRoot(ws, "report");
   expect(found.results).toHaveLength(1);
-  await rename(nested, path.join(home, "old-nested"));
+  await rename(nested, path.join(top, "old-nested"));
   await symlink(path.join(root, "outside"), nested);
-  await expect(openSearchResult(ws, found.results[0].id)).rejects.toThrow("HOMEの範囲外");
-  expect(ws.root).toBe(home);
+  await expect(openSearchResult(ws, found.results[0].id)).rejects.toThrow(
+    "検索結果のパスが変わりました",
+  );
+  expect(ws.root).toBe(top);
   expect(ws.selected).toBeNull();
 });
 
-it("keeps independent tab searches usable without a server-side result map", async () => {
+it("binds search results to the current top without a server-side result map", async () => {
   const { ws, root } = await fixture();
-  const found = await searchHome(ws, "secret");
+  expect((await searchInRoot(ws, "secret")).results).toEqual([]);
+  await ws.parent();
+  const found = await searchInRoot(ws, "secret");
   expect(found.results).toHaveLength(1);
-  expect((await searchHome(ws, "x")).results).toEqual([]);
-  await expect(searchHome(ws, "x".repeat(257))).rejects.toThrow();
+  expect(found.results[0].displayPath).toBe(path.join("outside", "secret"));
+  expect((await searchInRoot(ws, "x")).results).toEqual([]);
+  await expect(searchInRoot(ws, "x".repeat(257))).rejects.toThrow();
   await expect(openSearchResult(ws, ws.id(ws.root!))).rejects.toThrow(); // entry and search domains differ
   await expect(openSearchResult(ws, `${found.results[0].id}x`)).rejects.toThrow();
   await openSearchResult(ws, found.results[0].id);
   expect(ws.selected).toBe(path.join(root, "outside", "secret"));
+  await expect(openSearchResult(ws, found.results[0].id)).rejects.toThrow("表示範囲から外れました");
 });
 it("reports a time-truncated search even when interrupted in the last directory", async () => {
   const home = await mkdtemp(path.join(os.tmpdir(), "ev-search-limit-"));
@@ -135,10 +139,11 @@ it("reports a time-truncated search even when interrupted in the last directory"
   await writeFile(path.join(home, "entry-one.txt"), "one");
   await writeFile(path.join(home, "entry-two.txt"), "two");
   const ws = new Workspace(home);
+  await ws.openHome();
   let now = 0;
   const clock = vi.spyOn(Date, "now").mockImplementation(() => (now += 1000));
   try {
-    const result = await searchHome(ws, "entry");
+    const result = await searchInRoot(ws, "entry");
     expect(result.results).toHaveLength(1);
     expect(result.truncated).toBe(true);
   } finally {
@@ -151,10 +156,12 @@ it("enforces the search time budget even for directories containing only exclude
   dirs.push(home);
   await symlink(home, path.join(home, "link-one"));
   await symlink(home, path.join(home, "link-two"));
+  const ws = new Workspace(home);
+  await ws.openHome();
   let now = 0;
   const clock = vi.spyOn(Date, "now").mockImplementation(() => (now += 1000));
   try {
-    const result = await searchHome(new Workspace(home), "link");
+    const result = await searchInRoot(ws, "link");
     expect(result.results).toEqual([]);
     expect(result.truncated).toBe(true);
   } finally {

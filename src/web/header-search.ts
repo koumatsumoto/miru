@@ -1,4 +1,4 @@
-interface HomeSearchOptions {
+interface HeaderSearchOptions {
   form: HTMLFormElement;
   query: HTMLInputElement;
   results: HTMLElement;
@@ -11,7 +11,7 @@ interface HomeSearchOptions {
   notify: (message: string) => void;
 }
 
-export function bindHomeSearch({
+export function bindHeaderSearch({
   form,
   query,
   results,
@@ -19,7 +19,7 @@ export function bindHomeSearch({
   search,
   open,
   notify,
-}: HomeSearchOptions) {
+}: HeaderSearchOptions) {
   const document = form.ownerDocument;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let generation = 0;
@@ -56,7 +56,7 @@ export function bindHomeSearch({
       return;
     }
     active = true;
-    notify("HOMEを検索中…");
+    notify("表示中のフォルダを検索中…");
     try {
       const result = await search(value);
       if (current !== generation) return;
@@ -74,7 +74,7 @@ export function bindHomeSearch({
       notify(
         result.truncated
           ? "検索の上限に達しました。名前やパスを絞り込んでください。"
-          : `${result.results.length}件（HOME）`,
+          : `${result.results.length}件`,
       );
     } catch (error) {
       if (current === generation) notify((error as Error).message);

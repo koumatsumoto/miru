@@ -622,8 +622,12 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             page.get_by_role("menuitem", name="親を一段表示").click()
             expect(page.locator("#folder-name")).to_have_text("workspace")
             search = page.locator("header #query")
-            search.fill("hidden-search")
-            expect(page.locator("#status")).to_contain_text("0件（HOME）")
+            search.fill("outside-secret")
+            expect(page.locator("#status")).to_have_text("0件")
+            expect(page.locator("#results")).to_be_hidden()
+            with page.expect_response(lambda r: r.url == url + "/api" and r.request.post_data_json.get("query") == "hidden-search"):
+                search.fill("hidden-search")
+            expect(page.locator("#status")).to_have_text("0件")
             expect(page.locator("#results")).to_be_hidden()
             # Hold an old request. Only the latest query may populate the popup.
             page.evaluate("""() => {
@@ -642,7 +646,7 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             search.fill("child.txt")
             expect(page.locator("#results")).to_be_hidden()
             page.evaluate("window.__releaseSearch()")
-            expect(page.locator("#results .result")).to_have_text(re.compile("child.txt$"))
+            expect(page.locator("#results .result")).to_have_text(f"· {Path('nested') / 'child.txt'}")
             search.press("ArrowDown")
             expect(page.locator("#results .result")).to_be_focused()
             page.keyboard.press("Escape")
@@ -686,6 +690,12 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             expect(page.locator("#content")).to_contain_text("child file")
             expect(page.locator("[data-mode=preview]")).to_have_attribute("aria-pressed", "true")
             expect(page.locator("#results")).to_be_hidden()
+            search.fill("readme.md")
+            expect(page.locator("#status")).to_have_text("0件")
+            expect(page.locator("#results")).to_be_hidden()
+            search.fill("child.txt")
+            expect(page.locator("#results .result")).to_have_text("· child.txt")
+            search.press("Escape")
             # One manual-sync journey: add, edit in place, remove, and keep browsing.
             # An untracked file disappears entirely; tracked deletions can remain in Git's tree.
             edited_file = folder / "nested" / "sync-example.txt"

@@ -98,8 +98,6 @@ do not navigate there expecting MIRU.
 - With no argument, Miru opens the home directory in the regular file tree.
   An explicit path opens that file or folder. A nonexistent path produces an
   error; there is no ambiguous or single-match filename fallback.
-- The compact HOME search in the center of the header searches as you type (two characters
-  minimum). Use Down Arrow to reach the results; Escape clears the search.
 - Regular browsing shows all files, with a per-file diff for Git changes.
   Launch with `miru diff` to show only changed paths and open diffs by default.
   Detecting a parent repository never silently widens the visible top.
@@ -121,11 +119,12 @@ do not navigate there expecting MIRU.
   The timeout is not a guarantee of CPU preemption. Navigation/theme changes cancel
   pending renderers. Tiny omits mindmap, architecture and KaTeX; interactive links,
   HTML labels and external icon/resource loading are not supported.
-- Search HOME by a name or partial relative path, using at least two characters.
-  Search waits briefly after input, skips `.git`, `node_modules`, and symlinks,
-  and stops at 100 results, 30,000 entries, or approximately 1.8 seconds. Narrow a
-  truncated search. A new query, including an empty/invalid one, invalidates old
-  search results. It does not scan the whole disk.
+- The header search finds files and folders under the current top by name or partial
+  relative path, using at least two characters. Use Down Arrow to reach the results
+  and Escape to clear the search. Search waits briefly after input, skips `.git`,
+  `node_modules`, and symlinks, and stops at 100 results, 30,000 entries, or
+  approximately 1.8 seconds. Narrow a truncated search. A new query clears the
+  previous results.
 - Click a folder to expand its children. The normal tree hides `.git` by default;
   uncheck **.git を除外** to show it. `node_modules` is not hidden by default. The funnel beside the folder heading filters the current tree by filename or
   relative path (not file contents), hides Git-ignored entries, or keeps only

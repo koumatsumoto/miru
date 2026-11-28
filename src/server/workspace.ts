@@ -61,11 +61,11 @@ export class Workspace {
     if (!this.root) throw new UserError("先にフォルダを開いてください。");
     return this.#decode("entry", this.root, id);
   }
-  searchId(home: string, target: string): string {
-    return this.#encode("search", home, target);
+  searchId(root: string, target: string): string {
+    return this.#encode("search", root, target);
   }
-  searchPath(home: string, id: unknown): string {
-    return this.#decode("search", home, id);
+  searchPath(root: string, id: unknown): string {
+    return this.#decode("search", root, id);
   }
   async open(target: string, boundary?: string): Promise<void> {
     const resolved = await realpath(target);
@@ -85,7 +85,7 @@ export class Workspace {
     const actual = await realpath(absolutePath(root));
     if (path.relative(root, actual) !== "" || !(await stat(actual)).isDirectory())
       throw new UserError(
-        "表示中のフォルダが変わりました。検索欄か、ターミナルの miru <path> から開き直してください。",
+        "表示中のフォルダが変わりました。ターミナルから miru <path> で開き直してください。",
       );
     this.root = actual;
   }

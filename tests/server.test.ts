@@ -234,12 +234,18 @@ it("excludes only Git-ignored entries on request, retaining changed or deleted r
     vi.unstubAllEnvs();
   }
 });
-it("revalidates HOME search results independently of refresh and refuses symlink escapes", async () => {
+it("searches under the current top, revalidates results and refuses symlink escapes", async () => {
   const { root, api } = await fixture();
   await api("state");
-  const found = await (await api("search", { query: "secret" })).json();
+  expect(await (await api("search", { query: "secret" })).json()).toMatchObject({ results: [] });
+  const found = await (await api("search", { query: "test" })).json();
+  expect(found.results).toMatchObject([{ displayPath: "test.md", directory: false }]);
   await api("refresh");
   expect((await api("openSearch", { id: found.results[0].id })).status).toBe(200);
+  await api("parent");
+  expect((await api("openSearch", { id: found.results[0].id })).status).toBe(400);
+  const wider = await (await api("search", { query: "secret" })).json();
+  expect(wider.results).toMatchObject([{ displayPath: path.join("other", "secret") }]);
   // Explicit launch back to the files root, independently of search IDs.
   await api("state", { target: path.join(root, "files") });
   await symlink(path.join(root, "other"), path.join(root, "files", "escape"));
@@ -409,12 +415,16 @@ it("keeps navigation, search, selection and diff preference isolated between int
   expect(wrongRoot.status).toBe(400);
   expect(await rightRoot.json()).toMatchObject({ text: "# Local" });
   expect(await renewed.json()).toEqual(second);
+  expect(await (await a("search", { query: "secret" })).json()).toMatchObject({ results: [] });
+  expect(await (await b("search", { query: "secret" })).json()).toMatchObject({
+    results: [{ displayPath: "secret" }],
+  });
   await b("home");
   await b("search", { query: "test" });
   expect(await (await a("state")).json()).toEqual(first);
 });
 
-it("does not rebase a restored root through a replacement symlink and can recover via HOME or search", async () => {
+it("does not rebase a restored root through a replacement symlink and can recover via HOME", async () => {
   const { root, newTab } = await fixture(false);
   const a = newTab(),
     b = newTab();
@@ -425,8 +435,11 @@ it("does not rebase a restored root through a replacement symlink and can recove
   await rename(path.join(root, "files"), path.join(root, "moved"));
   await symlink(path.join(root, "other"), path.join(root, "files"));
   expect((await a("refresh")).status).toBe(400);
+  expect((await b("search", { query: "secret" })).status).toBe(400);
   expect((await (await a("home")).json()).root.displayPath).toBe(root);
   await rm(path.join(root, "files"));
+  expect((await b("search", { query: "secret" })).ok).toBe(false);
+  await b("home");
   const matches = await (await b("search", { query: "secret" })).json();
   expect(matches.results).toHaveLength(1);
   const found = await (await b("openSearch", { id: matches.results[0].id })).json();

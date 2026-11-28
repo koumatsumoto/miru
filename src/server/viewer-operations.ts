@@ -7,7 +7,7 @@ import {
   listDirectory,
   readContent,
   openSearchResult,
-  searchHome,
+  searchInRoot,
   mediaType,
   readRegular,
 } from "./files.js";
@@ -44,9 +44,7 @@ function tabContext(value: unknown): TabContext | null {
     !("diffMode" in value) ||
     typeof value.diffMode !== "boolean"
   )
-    throw new UserError(
-      "表示情報が不正です。検索欄か、ターミナルの miru <path> から開き直してください。",
-    );
+    throw new UserError("表示情報が不正です。ターミナルから miru <path> で開き直してください。");
   return {
     root: value.root,
     selected: value.selected,
@@ -145,7 +143,7 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
     if (body.diffMode !== undefined && typeof body.diffMode !== "boolean")
       throw new UserError("表示モードが不正です。");
     const diffMode = context?.diffMode ?? body.diffMode ?? options.diff ?? false;
-    // HOME navigation/search must still work when a tab's former root vanished.
+    // Preferences and HOME navigation also work if the tab's former root vanished.
     switch (body.op) {
       case "preferences":
         return readPreferences(home);
@@ -153,11 +151,6 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
         return setThemePreference(home, body.theme);
       case "home":
         await workspace.openHome();
-        return state(workspace, false);
-      case "search":
-        return searchHome(workspace, typeof body.query === "string" ? body.query : "");
-      case "openSearch":
-        await openSearchResult(workspace, body.id);
         return state(workspace, false);
     }
     if (body.op === "state" && (body.target !== undefined || !context?.root)) {
@@ -170,6 +163,11 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
     if (!context?.root) throw new UserError("先にフォルダを開いてください。");
     await workspace.restoreRoot(context.root);
     switch (body.op) {
+      case "search":
+        return searchInRoot(workspace, typeof body.query === "string" ? body.query : "");
+      case "openSearch":
+        await openSearchResult(workspace, body.id);
+        return state(workspace, false);
       case "state":
       case "refresh":
         return state(workspace, diffMode, context.selected);
