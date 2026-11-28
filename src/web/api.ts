@@ -216,6 +216,7 @@ export interface State {
 export interface Entry {
   id: string;
   name: string;
+  path: string;
   directory: boolean;
   deleted: boolean;
   symlink: boolean;

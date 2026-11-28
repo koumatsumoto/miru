@@ -131,7 +131,10 @@ export async function listDirectory(workspace: Workspace, target: string, change
   }
   return [...entries.values()]
     .sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name))
-    .map((entry) => ({ ...entry, id: workspace.id(path.join(target, entry.name)) }));
+    .map((entry) => {
+      const entryPath = path.join(target, entry.name);
+      return { ...entry, id: workspace.id(entryPath), path: entryPath };
+    });
 }
 export async function searchHome(workspace: Workspace, query: string) {
   const needle = query.trim().toLocaleLowerCase().replaceAll("\\", "/");

@@ -53,6 +53,12 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(**({"executable_path": os.environ["CHROMIUM_PATH"]} if "CHROMIUM_PATH" in os.environ else {"executable_path": "/usr/bin/chromium"} if Path("/usr/bin/chromium").exists() else {}), headless=True, args=["--no-sandbox"])
             page = browser.new_page(viewport={"width": 1440, "height": 1000}, color_scheme="light")
+            page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=url)
+            def check_copied_path(row, expected):
+                row.click(button="right")
+                page.get_by_role("menuitem", name="パスをコピー", exact=True).click()
+                expect(page.locator("#status")).to_have_text("パスをコピーしました。")
+                assert page.evaluate("navigator.clipboard.readText()") == str(expected.resolve())
             errors = []
             unexpected_requests = []
             sockets = []
@@ -301,6 +307,12 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             folder_query.fill("modified-leaf")
             expect(page.locator("#tree")).to_contain_text("nested/deep/modified-leaf.txt")
             expect(page.locator("#tree")).not_to_contain_text("test.txt")
+            filter_toggle.click()
+            check_copied_path(
+                page.locator("#tree .tree-entry").filter(has_text="nested/deep/modified-leaf.txt"),
+                folder / "nested" / "deep" / "modified-leaf.txt",
+            )
+            filter_toggle.click()
             with page.expect_response(lambda r: r.url == url + "/api" and r.request.post_data_json.get("query") == "readme"):
                 folder_query.fill("readme")
             expect(page.locator("#tree .tree-entry")).to_have_count(0)
@@ -552,6 +564,10 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             assert [action["op"] for action in file_actions] == ["reveal", "edit", "open-folder", "open-folder"]
             assert len({file_actions[0]["id"], file_actions[2]["id"], file_actions[3]["id"]}) == 3
             page.unroute(url + "/api", capture_file_action)
+            check_copied_path(root_file, folder / "test.txt")
+            check_copied_path(folder_button, folder / "nested")
+            check_copied_path(page.locator("#folder-name"), folder)
+            expect(page.locator("#file-name")).to_have_text(before_reveal)
             folder_button.focus()
             page.keyboard.press("Shift+F10")
             expect(page.get_by_role("menuitem", name="ここをトップにして表示")).to_be_focused()

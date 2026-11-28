@@ -1,4 +1,12 @@
-import { api, element, type Entry, type State, type TreeFilters, type ViewContext } from "./api";
+import {
+  api,
+  element,
+  notify,
+  type Entry,
+  type State,
+  type TreeFilters,
+  type ViewContext,
+} from "./api";
 const svgNamespace = "http://www.w3.org/2000/svg";
 const iconPaths = {
   chevron: "m6 4 4 4-4 4",
@@ -137,9 +145,21 @@ export function createTree(
       if (!entry.deleted)
         addItem("エクスプローラーで開く", () => fileAction("open-folder", entry.id));
       if (expand) addItem("サブフォルダをすべて展開", expand);
-    } else if (entry) {
+    } else if (entry && !entry.deleted) {
       addItem("エクスプローラーで開く", () => fileAction("reveal", entry.id));
       addItem("編集する", () => fileAction("edit", entry.id));
+    }
+    if (entry) {
+      addItem("パスをコピー", async () => {
+        try {
+          await navigator.clipboard.writeText(entry.path);
+          notify("パスをコピーしました。");
+        } catch {
+          notify(
+            "パスをコピーできませんでした。ブラウザーのクリップボード設定を確認してください。",
+          );
+        }
+      });
     }
     addItem("最新に同期", sync);
     context.setAttribute(
@@ -167,7 +187,6 @@ export function createTree(
   }
   bindHeading(null);
   function bindFileMenu(button: HTMLButtonElement, entry: Entry) {
-    if (entry.directory || entry.deleted) return;
     button.setAttribute("aria-haspopup", "menu");
     button.setAttribute("aria-description", "Shift+F10でファイルの操作メニューを開きます。");
     button.oncontextmenu = (event) => menu(event, entry);
@@ -425,7 +444,14 @@ export function createTree(
     element("location").textContent = state.root?.displayPath ?? "HOMEを検索して始めてください。";
     element<HTMLButtonElement>("parent").disabled = !state.root?.canParent;
     const rootEntry = state.root
-      ? { ...state.root, directory: true, deleted: false, symlink: false, changed: false }
+      ? {
+          ...state.root,
+          path: state.root.displayPath,
+          directory: true,
+          deleted: false,
+          symlink: false,
+          changed: false,
+        }
       : null;
     bindHeading(rootEntry);
     if (rootEntry) {
