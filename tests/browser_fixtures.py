@@ -25,6 +25,28 @@ LIMIT_DIAGRAM = "flowchart TD\n  A[準備] --> B[確認]\n"
 DIFF_BASE = FLOW_DIAGRAM.replace("開始", "未着手")
 DIFF_STAGED = FLOW_DIAGRAM.replace("開始", "確認中")
 DIFF_WORKTREE = FLOW_DIAGRAM.replace("開始", "確認済")
+PYTHON_SOURCE = (
+    "# あいさつ\r\n"
+    "def greet(name):\r\n"
+    '    return f"{name} 🐈"'
+)
+YAML_SOURCE = (
+    "# 設定\r\n"
+    'name: "東京 🐈"\r\n'
+    "enabled: true\r\n"
+    "retries: 3"
+)
+INCOMPLETE_PYTHON_SOURCE = 'answer = "未閉じ\r\n# 次の行'
+LANGUAGE_FENCES = (
+    "# Python と YAML\r\n\r\n"
+    "> ~~~Py example\r\n"
+    + "".join("> " + line + "\r\n" for line in PYTHON_SOURCE.split("\r\n"))
+    + "> ~~~\r\n\r\n~~~python\r\n"
+    + INCOMPLETE_PYTHON_SOURCE
+    + "\r\n~~~\r\n\r\n~~~YML configuration\r\n"
+    + YAML_SOURCE
+    + "\r\n~~~\r\n"
+)
 
 
 def _diagram_block(source: str) -> str:
@@ -88,10 +110,16 @@ def build_workspace(home: Path, external: str) -> BrowserFixture:
         "sample.jsx": "export default <Button disabled={true} />;",
         "sample.jsonc": '{"value": /* comment */ true,}',
         "sample.md": "# Header **strong**",
+        "sample.py": PYTHON_SOURCE,
+        "sample.pyi": PYTHON_SOURCE,
+        "sample.pyw": PYTHON_SOURCE,
+        "sample.yaml": YAML_SOURCE,
+        "sample.yml": YAML_SOURCE,
     }
     for filename, source in source_fixtures.items():
         (folder / filename).write_bytes((source + "\r\n").encode())
-    (folder / "sample.py").write_text("def greet(name): return name")
+    (folder / "sample.unknown").write_bytes((PYTHON_SOURCE + "\r\n").encode())
+    (folder / "language-fences.md").write_bytes(LANGUAGE_FENCES.encode())
     (folder / "oversized.json").write_text('"' + ("a" * 1024) + '"')
     (folder / "code-fallback.md").write_text(
         'Unknown: `inline`\n\n```not-a-language\n<script>parent.pwned = true</script>\n```\n'

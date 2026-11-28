@@ -6,6 +6,8 @@ import {
   tsx,
   json,
   jsonc,
+  python,
+  yaml,
 } from "@koumatsumoto/miru-highlight/languages";
 import { markdownLanguage } from "@koumatsumoto/miru-highlight-markdown";
 
@@ -16,5 +18,7 @@ export const languages = createRegistry([
   tsx,
   json,
   jsonc,
+  python,
+  yaml,
   markdownLanguage,
 ]);

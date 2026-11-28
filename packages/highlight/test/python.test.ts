@@ -1,0 +1,298 @@
+import { expect, it } from "vite-plus/test";
+import { createRegistry, tokenize, validTokens, type TokenKind } from "../src/index.ts";
+import { python } from "../src/languages/python.ts";
+
+const registry = createRegistry([python]);
+
+function scan(source: string) {
+  const result = tokenize(registry, python, source, { maxTokens: 750, maxEmbeddedDepth: 0 });
+  if (result.status !== "ok") throw new Error(result.reason);
+  expect(validTokens(source, result.tokens)).toBe(true);
+  let end = 0;
+  const reconstructed = result.tokens.map(({ from, to }) => {
+    const span = source.slice(end, to);
+    expect(from).toBeGreaterThanOrEqual(end);
+    end = to;
+    return span;
+  });
+  expect(reconstructed.join("") + source.slice(end)).toBe(source);
+  return result.tokens.map((token) => ({ ...token, text: source.slice(token.from, token.to) }));
+}
+
+const texts = (source: string, kind: TokenKind) =>
+  scan(source)
+    .filter((item) => item.kind === kind)
+    .map((item) => item.text);
+
+it("uses the Python 3 file and fence names through the standard registry", () => {
+  for (const file of ["script.py", "view.PYW", "types.pyi"])
+    expect(registry.forFilename(file)).toBe(python);
+  expect(registry.forFence("PY linenos")).toBe(python);
+  expect(registry.forFence("python")).toBe(python);
+  expect(registry.forFilename("magic.pyx")).toBeUndefined();
+  expect(registry.forFence("python2")).toBeUndefined();
+});
+
+it("distinguishes declarations, a decorator, constants, comments and in-expression @", () => {
+  const source =
+    "\uFEFF" +
+    [
+      "@計測 . 記録(1)",
+      "async def 𐐀集計(行列):",
+      "    return await 行列 @ 相手  # 🐾 結果",
+      "class 設定:",
+      "    値 = (None, True, False, ...)",
+    ].join("\r\n");
+  const items = scan(source);
+  expect(items.filter(({ kind }) => kind === "keyword").map(({ text }) => text)).toEqual([
+    "async",
+    "def",
+    "return",
+    "await",
+    "class",
+  ]);
+  expect(items).toContainEqual({
+    from: source.indexOf("𐐀"),
+    to: source.indexOf("(", source.indexOf("𐐀")),
+    text: "𐐀集計",
+    kind: "function",
+  });
+  expect(texts(source, "type")).toEqual(["設定"]);
+  expect(texts(source, "attribute")).toEqual(["@計測 . 記録"]);
+  expect(items.find(({ kind }) => kind === "attribute")?.from).toBe(1);
+  expect(texts(source, "operator")).toEqual(["@", "="]);
+  expect(texts(source, "literal")).toEqual(["None", "True", "False", "..."]);
+  expect(texts(source, "comment")).toEqual(["# 🐾 結果"]);
+});
+
+it("keeps signed operators separate and accepts base, decimal, exponent and imaginary forms", () => {
+  const source =
+    "a = -0x_F1 + 0o_17 + 0b_110 + 1_024 + .5E+2 + 9. + 1.2_3e-7J + 5j\n" +
+    "a <<= 1; b **= 2; c //= 3; lazy = (val := 4) != 8\n";
+  expect(texts(source, "number")).toEqual([
+    "0x_F1",
+    "0o_17",
+    "0b_110",
+    "1_024",
+    ".5E+2",
+    "9.",
+    "1.2_3e-7J",
+    "5j",
+    "1",
+    "2",
+    "3",
+    "4",
+    "8",
+  ]);
+  expect(texts(source, "operator")).toContain("<<=");
+  expect(texts(source, "operator")).toContain("**=");
+  expect(texts(source, "operator")).toContain("//=");
+  expect(texts(source, "operator")).toContain(":=");
+  expect(texts(source, "operator")).toContain("!=");
+  expect(texts(source, "keyword")).not.toContain("lazy");
+});
+
+it("saves exact CRLF and astral text in ordinary, raw, byte and triple-quoted literals", () => {
+  const quoted = [
+    `r"写真🐈\\"の名前"`,
+    String.raw`Rb'\x61#data'`,
+    `U'''冒頭\r\n# これは文字列\r\n末尾'''`,
+    `"続き\\\r\nがある"`,
+    String.raw`"escaped \😸 code point"`,
+  ];
+  const source =
+    `${quoted.map((item, index) => `a${index} = ${item}`).join("\r\n")}\r\n` +
+    `not_a_prefix = bf""\rcaption = '# inside' # outside\r`;
+  expect(texts(source, "string")).toEqual([...quoted, `""`, `'# inside'`]);
+  expect(texts(source, "comment")).toEqual(["# outside"]);
+  // The invalid prefix is not painted as part of the quote.
+  expect(scan(source).find(({ text }) => text === `""`)?.from).toBe(source.indexOf(`bf""`) + 2);
+});
+
+it("recognizes a replacement expression with same-quote literals, conversion and nested formatting", () => {
+  const source = `f"上{rows["鍵"] !r:>{4}.{2}f}終"`;
+  expect(texts(source, "string")).toEqual([`f"上`, `"鍵"`, ">", ".", "f", `終"`]);
+  expect(texts(source, "number")).toEqual(["4", "2"]);
+  expect(texts(source, "operator")).toEqual(["!r"]);
+  const field = source.indexOf("{");
+  expect(scan(source)).toContainEqual({
+    from: field,
+    to: field + 1,
+    kind: "punctuation",
+    text: "{",
+  });
+});
+
+it("handles nested f-strings, comments inside replacements and multiline syntax", () => {
+  const nested = `f"{f"{[7, 8][0]}"}"`;
+  const comment = '# should not close } or " \u{1f408}';
+  const multiline = `f"前{3 ${comment}\r\n + 5}後"`;
+  const source = nested + "\r\n" + multiline + "\r";
+  expect(texts(source, "number")).toEqual(["7", "8", "0", "3", "5"]);
+  expect(texts(source, "comment")).toEqual([comment]);
+  expect(texts(source, "string")).toEqual([`f"`, `f"`, `"`, `"`, `f"前`, `後"`]);
+});
+
+it("handles t-strings, doubled braces, the named Unicode escape and raw backslash before a field", () => {
+  const templated = `TR'根\\{3} と {{手}}'`;
+  const escaped = String.raw`f"\N{LATIN CAPITAL LETTER B}{{手}}{4}"`;
+  const mixed = `f'''始{5 # note\n + 6}終'''`;
+  const source = [templated, escaped, mixed].join("\n");
+  expect(texts(source, "number")).toEqual(["3", "4", "5", "6"]);
+  expect(texts(source, "string")).toEqual([
+    "TR'根\\",
+    " と {{手}}'",
+    String.raw`f"\N{LATIN CAPITAL LETTER B}{{手}}`,
+    `"`,
+    `f'''始`,
+    `終'''`,
+  ]);
+  expect(texts(source, "comment")).toEqual(["# note"]);
+});
+
+it("preserves a named Unicode escape and backslash parity in replacement formats", () => {
+  const escape = String.raw`f"{3:\N{THIN SPACE}>6}"`;
+  const literalBackslash = String.raw`f"{3:\\N{5}>6}"`;
+  const template = String.raw`t"{3:\N{EM SPACE}>6}"`;
+  expect(texts(escape, "string")).toEqual([`f"`, String.raw`\N{THIN SPACE}>6`, `"`]);
+  expect(texts(escape, "number")).toEqual(["3"]);
+  expect(texts(literalBackslash, "string")).toEqual([`f"`, String.raw`\\N`, ">6", `"`]);
+  expect(texts(literalBackslash, "number")).toEqual(["3", "5"]);
+  expect(texts(template, "string")).toEqual([`t"`, String.raw`\N{EM SPACE}>6`, `"`]);
+});
+
+it("keeps contextual names as names unless a real statement shape calls for them", () => {
+  const source = [
+    "match = 0",
+    "case = 1",
+    "type(値)",
+    "lazy = None",
+    "match [1]: 値",
+    "case [0]: 値",
+    "match (",
+    "    項目",
+    "):",
+    '    case {"名前": _} if _:',
+    "        case [1]: 値",
+    "    case [_, 𐐀値]:",
+    "        pass",
+    "type 結果[T] = tuple[T, ...]",
+    "lazy from 解析 import 値",
+    "x = 0; type 組 = int",
+    "obj.type",
+    "obj.match",
+  ].join("\r\n");
+  expect(texts(source, "keyword")).toEqual([
+    "match",
+    "case",
+    "_",
+    "if",
+    "case",
+    "_",
+    "pass",
+    "type",
+    "lazy",
+    "from",
+    "import",
+    "type",
+  ]);
+  expect(texts(source, "type")).toEqual(["結果", "組"]);
+});
+
+it("does not confuse compact or interpolated match headers with annotation, comments or walrus", () => {
+  const source = [
+    `\uFEFFmatch(値):`,
+    " case(_): pass",
+    "match[0]: int",
+    'match f"{choices["#"]}":',
+    " case _: pass",
+    "match result := collect():",
+    " case _: pass",
+  ].join("\n");
+  expect(texts(source, "keyword")).toEqual([
+    "match",
+    "case",
+    "_",
+    "pass",
+    "match",
+    "case",
+    "_",
+    "pass",
+    "match",
+    "case",
+    "_",
+    "pass",
+  ]);
+  expect(texts(source, "comment")).toEqual([]);
+  expect(texts(source, "operator")).toEqual([":="]);
+  expect(scan(source).find(({ kind }) => kind === "keyword")?.from).toBe(1);
+});
+
+it("tolerates edited input without coloring unrelated following rows as an ordinary string", () => {
+  const source = `value = "未完成😸\r\nreturn 42\rvalue = f"語{7`;
+  expect(texts(source, "string")).toEqual([`"未完成😸`, `f"語`]);
+  expect(texts(source, "keyword")).toEqual(["return"]);
+  expect(texts(source, "number")).toEqual(["42", "7"]);
+  expect(texts(`'''末尾\npass 🐾`, "string")).toEqual([`'''末尾\npass 🐾`]);
+  expect(scan("")).toEqual([]);
+});
+
+it("only resynchronizes an unfinished single-quoted field at a distinguishable assignment", () => {
+  const edited = `f"{unfinished\r\nnext_value = "🐈"\r\n@記録\r\ntype 結果 = int`;
+  expect(texts(edited, "attribute")).toEqual(["@記録"]);
+  expect(texts(edited, "keyword")).toEqual(["type"]);
+  expect(texts(edited, "type")).toEqual(["結果"]);
+  const valid = `f"{func(\r\n key = 3\r\n)}"\r\nf"{item\r\n = :>{5}}"\r\nf"{item\r\n == 8}"`;
+  expect(texts(valid, "number")).toEqual(["3", "5", "8"]);
+  expect(texts(valid, "operator")).toEqual(["=", "=", "=="]);
+  expect(texts(valid, "string")).toEqual([`f"`, `"`, `f"`, ">", `"`, `f"`, `"`]);
+});
+
+it.each([
+  ["def 記録():", "function"],
+  ["class 記録:", "type"],
+  ["async def 記録():", "function"],
+] as const)(
+  "recovers an unfinished short field before the distinct declaration %s",
+  (head, kind) => {
+    const edited = `f"{partial\r\n${head}\r\n    pass\r\n@次`;
+    expect(texts(edited, kind)).toEqual(["記録"]);
+    expect(texts(edited, "attribute")).toEqual(["@次"]);
+  },
+);
+
+it("keeps valid format newlines but resumes after a short format's stray quote and assignment", () => {
+  const valid = `f"{3:03\r\n}"\r\nf"{3:{width\r\n}}"`;
+  expect(texts(valid, "string")).toEqual([`f"`, `03\r\n`, `"`, `f"`, `"`]);
+  const edited = `f"{pending:03" # broken\r\nnow = "完成🐈"\r\n@記録`;
+  expect(texts(edited, "string")).toEqual([`f"`, `03"`, `"完成🐈"`]);
+  expect(texts(edited, "attribute")).toEqual(["@記録"]);
+  const resumed = `f"{pending:03" # edit " # another\r\nstill_pending\r\nformat"\r\nnow = "ok"`;
+  expect(texts(resumed, "string")).toEqual([
+    `f"`,
+    `03" # edit " # another\r\nstill_pending\r\nformat"`,
+    `"ok"`,
+  ]);
+});
+
+it("never consumes a second named-escape opener as part of a malformed Unicode name", () => {
+  for (const rest of [String.raw`bad\N{fake}`, "bad{fake}"]) {
+    const source = String.raw`f"\N{` + rest + `}{5}"`;
+    const from = source.indexOf("{");
+    expect(scan(source)).toContainEqual({ from, to: from + 1, kind: "punctuation", text: "{" });
+    expect(texts(source, "number")).toEqual(["5"]);
+  }
+});
+
+it("bounds pathological nesting and lets the shared token budget return plain text", () => {
+  const deep = `x = ${`f"{`.repeat(35)}0${`}"`.repeat(35)}\nreturn 9`;
+  const items = scan(deep);
+  expect(items.length).toBeLessThan(32);
+  expect(items.some(({ text }) => text === "return")).toBe(false);
+  expect(
+    tokenize(registry, python, "x + 1\n".repeat(2_000), {
+      maxTokens: 8,
+      maxEmbeddedDepth: 0,
+    }),
+  ).toEqual({ status: "plain", reason: "limit" });
+});

@@ -1,0 +1,287 @@
+import type { Language, ScanContext, TokenKind } from "../index.ts";
+
+type Line = { start: number; first: number; end: number; indent: number };
+
+const space = (char: string | undefined) => char === " " || char === "\t";
+const flowMarks = new Set(["[", "]", "{", "}", ","]);
+const coreLiteral = /^(?:null|Null|NULL|~|true|True|TRUE|false|False|FALSE)$/u;
+const coreNumber =
+  /^(?:[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?|0o[0-7]+|0x[0-9a-fA-F]+|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$/u;
+const scalarHeader = /^[|>](?:[1-9][+-]?|[+-][1-9]?)?$/u;
+
+function skipSpace(source: string, at: number, end: number) {
+  while (at < end && space(source[at])) at++;
+  return at;
+}
+function trimSpace(source: string, at: number, end: number) {
+  while (end > at && space(source[end - 1])) end--;
+  return end;
+}
+function physicalLines(source: string): Line[] {
+  const lines: Line[] = [];
+  for (let offset = 0; offset < source.length;) {
+    const start = offset + Number(source[offset] === "\uFEFF");
+    let end = start;
+    while (end < source.length && source[end] !== "\r" && source[end] !== "\n") end++;
+    let spaces = start;
+    while (spaces < end && source[spaces] === " ") spaces++;
+    lines.push({ start, first: skipSpace(source, spaces, end), end, indent: spaces - start });
+    offset = end + (source.startsWith("\r\n", end) ? 2 : 1);
+  }
+  return lines;
+}
+function separated(source: string, at: number, end: number) {
+  return at >= end || space(source[at]);
+}
+function documentMarker(source: string, line: Line) {
+  return (
+    line.first === line.start &&
+    (source.startsWith("---", line.first) || source.startsWith("...", line.first)) &&
+    separated(source, line.first + 3, line.end)
+  );
+}
+function colon(source: string, at: number, end: number, inFlow: boolean, adjacent = false) {
+  return (
+    at < end &&
+    source[at] === ":" &&
+    (separated(source, at + 1, end) || (inFlow && (adjacent || flowMarks.has(source[at + 1]))))
+  );
+}
+function continuesPlain(source: string, line: Line, floor: number) {
+  const { first, end, indent } = line;
+  const c = source[first];
+  if (
+    first === end ||
+    indent <= floor ||
+    documentMarker(source, line) ||
+    "#[]{}&,|>*!'\"%@`".includes(c) ||
+    ((c === "-" || c === "?" || c === ":") && separated(source, first + 1, end))
+  )
+    return false;
+  for (let at = first; at < end; at++) {
+    if ((source[at] === "#" && space(source[at - 1])) || colon(source, at, end, false))
+      return false;
+  }
+  return true;
+}
+function quoteEnd(source: string, lines: Line[], row: number, at: number, floor: number) {
+  const quote = source[at++];
+  for (;;) {
+    const { end } = lines[row];
+    for (; at < end; at++) {
+      const c = source[at];
+      if (quote === '"' && c === "\\") at++;
+      else if (c === quote) {
+        if (quote === "'" && at + 1 < end && source[at + 1] === "'") at++;
+        else return { row, end: at + 1, closed: true };
+      }
+    }
+    const next = lines[row + 1];
+    // A broken quote may color its own continuation, not a dedented neighbor or a new document.
+    if (!next || documentMarker(source, next) || (next.first !== next.end && next.indent <= floor))
+      return { row, end, closed: false };
+    row++;
+    at = next.start;
+  }
+}
+function propertyEnd(source: string, start: number, end: number) {
+  let at = start + 1;
+  if (source[start] === "!" && source[at] === "<") {
+    let tag = at + 1;
+    while (tag < end && !space(source[tag]) && source[tag] !== ">") tag++;
+    if (tag < end && source[tag] === ">") return tag + 1;
+  }
+  while (at < end && !space(source[at]) && !flowMarks.has(source[at])) at++;
+  return at;
+}
+
+function scan({ source, emit }: ScanContext) {
+  const lines = physicalLines(source);
+  const flow: string[] = [];
+  let flowFloor = -1;
+  let pending: { floor: number; tagged: boolean } | undefined;
+  let block: { floor: number; indent?: number } | undefined;
+  for (let row = 0; row < lines.length; row++) {
+    let line = lines[row];
+    if (line.first === line.end) continue;
+    const boundary = documentMarker(source, line);
+    if (block) {
+      if (!boundary && line.indent >= (block.indent ?? block.floor)) {
+        block.indent ??= line.indent;
+        emit(line.start + block.indent, line.end, "string");
+        continue;
+      }
+      block = undefined;
+    }
+
+    if (source[line.first] === "#") {
+      emit(line.first, line.end, "comment");
+      continue;
+    }
+
+    let i = line.first;
+    if (pending && line.indent <= pending.floor) pending = undefined;
+    let nodeFloor = pending?.floor ?? line.indent - 1;
+    let explicitKey = false;
+    let tagged = pending?.tagged ?? false;
+
+    if (boundary) {
+      flow.length = 0;
+      pending = undefined;
+      nodeFloor = line.indent - 1;
+      tagged = false;
+      emit(i, i + 3, "marker");
+      i += 3;
+    } else if (
+      line.first === line.start &&
+      ((source.startsWith("%YAML", i) && separated(source, i + 5, line.end)) ||
+        (source.startsWith("%TAG", i) && separated(source, i + 4, line.end)))
+    ) {
+      const yamlVersion = source[i + 1] === "Y";
+      const end = i + (yamlVersion ? 5 : 4);
+      emit(i, end, "keyword");
+      const value = skipSpace(source, end, line.end);
+      let next = value;
+      while (
+        next < line.end &&
+        !(source[next] === "#" && (next === value || space(source[next - 1])))
+      )
+        next++;
+      const tail = trimSpace(source, value, next);
+      if (tail > value) emit(value, tail, yamlVersion ? "number" : "string");
+      if (next < line.end) emit(next, line.end, "comment");
+      flow.length = 0;
+      pending = undefined;
+      continue;
+    } else if (flow.length && line.indent <= flowFloor && source[i] !== flow.at(-1)) {
+      // A dedent out of an unfinished flow value resumes block highlighting.
+      flow.length = 0;
+    }
+
+    while ((i = skipSpace(source, i, line.end)) < line.end) {
+      const c = source[i];
+      const inFlow = flow.length !== 0;
+      if (c === "#" && (i === line.first || space(source[i - 1]))) {
+        emit(i, line.end, "comment");
+        break;
+      }
+      if (c === "[" || c === "{") {
+        if (!inFlow) flowFloor = nodeFloor;
+        flow.push(c === "[" ? "]" : "}");
+        explicitKey = tagged = false;
+        pending = undefined;
+        emit(i, ++i, "punctuation");
+        continue;
+      }
+      if (inFlow && (c === "]" || c === "}" || c === ",")) {
+        if (c !== "," && flow.pop() !== c) flow.length = 0;
+        tagged = explicitKey = false;
+        pending = undefined;
+        emit(i, ++i, "punctuation");
+        const next = skipSpace(source, i, line.end);
+        if (c !== "," && colon(source, next, line.end, inFlow, true)) {
+          emit(next, next + 1, "punctuation");
+          i = next + 1;
+        }
+        continue;
+      }
+      if (
+        (!inFlow && c === "-" && separated(source, i + 1, line.end)) ||
+        (c === "?" && separated(source, i + 1, line.end)) ||
+        colon(source, i, line.end, inFlow)
+      ) {
+        pending = inFlow ? undefined : { floor: (nodeFloor = i - line.start), tagged: false };
+        explicitKey = c === "?";
+        tagged = false;
+        emit(i, ++i, "punctuation");
+        continue;
+      }
+      if (c === "&" || c === "*" || c === "!") {
+        const end = propertyEnd(source, i, line.end);
+        if (end > i + 1 || c === "!") {
+          emit(i, end, c === "!" ? "tag" : "attribute");
+          if (c === "!") tagged = true;
+          // Properties can occupy separate physical lines before their actual value.
+          pending = c === "*" ? undefined : { floor: inFlow ? flowFloor : nodeFloor, tagged };
+          i = end;
+          continue;
+        }
+      }
+      if (!inFlow && (c === "|" || c === ">")) {
+        let end = i + 1;
+        while (end < line.end && !space(source[end])) end++;
+        const header = source.slice(i, end);
+        const next = skipSpace(source, end, line.end);
+        if (scalarHeader.test(header) && (next === line.end || source[next] === "#")) {
+          const relative = /[1-9]/u.exec(header);
+          block = {
+            floor: nodeFloor + 1,
+            indent: relative ? Math.max(0, nodeFloor) + Number(relative[0]) : undefined,
+          };
+          pending = undefined;
+          emit(i, end, "marker");
+          i = end;
+          continue;
+        }
+      }
+
+      const start = i;
+      let quoted = false;
+      let closed = true;
+      if (c === '"' || c === "'") {
+        const span = quoteEnd(source, lines, row, i, inFlow ? flowFloor : nodeFloor);
+        quoted = true;
+        closed = span.closed;
+        i = span.end;
+        row = span.row;
+        line = lines[row];
+      } else {
+        do i++;
+        while (
+          i < line.end &&
+          !(source[i] === "#" && space(source[i - 1])) &&
+          !colon(source, i, line.end, inFlow) &&
+          !(inFlow && flowMarks.has(source[i]))
+        );
+      }
+      const next = skipSpace(source, i, line.end);
+      const key = closed && colon(source, next, line.end, inFlow, quoted);
+      const startRow = row;
+      // Do not expand a lone boolean or number into a different token when it
+      // was just the first word of clearly indented, adjacent plain text.
+      if (!key && !explicitKey && !inFlow && !quoted && i === line.end) {
+        while (lines[row + 1] && continuesPlain(source, lines[row + 1], nodeFloor))
+          i = (line = lines[++row]).end;
+      }
+      const end = quoted ? i : trimSpace(source, start, i);
+      const value = source.slice(start, end);
+      const core = !quoted && !tagged && row === startRow;
+      const kind: TokenKind =
+        key || explicitKey
+          ? "property"
+          : core && coreLiteral.test(value)
+            ? "literal"
+            : core && coreNumber.test(value)
+              ? "number"
+              : "string";
+      emit(start, end, kind);
+      explicitKey = tagged = false;
+      pending = undefined;
+      if (key) {
+        if (!inFlow) {
+          nodeFloor = start - line.start;
+          pending = { floor: nodeFloor, tagged: false };
+        }
+        emit(next, next + 1, "punctuation");
+        i = next + 1;
+      }
+    }
+  }
+}
+
+export const yaml: Language = {
+  id: "yaml",
+  extensions: [".yaml", ".yml"],
+  aliases: ["yml"],
+  scan,
+};

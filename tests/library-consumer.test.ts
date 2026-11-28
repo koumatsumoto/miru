@@ -40,7 +40,7 @@ it("uses the five library APIs outside the Miru application", () => {
           import assert from "node:assert/strict";
           import { parseMarkdown } from "@koumatsumoto/miru-markdown";
           import { createRegistry, tokenize } from "@koumatsumoto/miru-highlight";
-          import { javascript } from "@koumatsumoto/miru-highlight/languages";
+          import { javascript, python, yaml } from "@koumatsumoto/miru-highlight/languages";
           import { markdownLanguage } from "@koumatsumoto/miru-highlight-markdown";
           import { diffLines } from "@koumatsumoto/miru-diff";
           import * as diagram from "@koumatsumoto/miru-diagram";
@@ -52,12 +52,27 @@ it("uses the five library APIs outside the Miru application", () => {
             aliases: ["example"],
             scan(ctx) { ctx.emit(0, 1, "number"); },
           };
-          const registry = createRegistry([javascript, markdownLanguage, toy]);
+          const registry = createRegistry([javascript, markdownLanguage, toy, python, yaml]);
           const options = { maxTokens: 100, maxEmbeddedDepth: 1 };
           const standalone = tokenize(registry, registry.forFilename("a.toy"), "1", options);
           assert.deepEqual(standalone, { status: "ok", tokens: [{ from: 0, to: 1, kind: "number" }] });
           const fenced = tokenize(registry, registry.forFence("md"), "~~~example\n1\n~~~", options);
           assert(fenced.tokens?.some(t => t.kind === "number"));
+          for (const [fence, filename, snippet] of [
+            ["py", "case.pyi", "count = 23"],
+            ["yml", "case.yaml", "count: 23"],
+          ]) {
+            assert.equal(registry.forFence(fence), registry.forFilename(filename));
+            for (const [info, source] of [
+              [fence, snippet],
+              ["md", "~~~" + fence + "\r\n" + snippet + "\r\n~~~"],
+            ]) {
+              const result = tokenize(registry, registry.forFence(info), source, options);
+              assert(result.tokens?.some(t =>
+                t.kind === "number" && source.slice(t.from, t.to) === "23"
+              ));
+            }
+          }
 
           assert.deepEqual(diffLines("same\nold\n", "same\nnew\n", () => false), [
             { value: "same\n" },
