@@ -32,6 +32,22 @@ let currentState: State | null = null;
 let expanded = new Set<string>();
 let filterPreferences = tabView()?.filters;
 const content = element("content");
+const folderClickInterval = element<HTMLSelectElement>("folder-double-click-interval");
+const folderClickPreference = "miru.folderDoubleClickInterval";
+try {
+  const saved = localStorage.getItem(folderClickPreference);
+  if (saved && Array.from(folderClickInterval.options).some((option) => option.value === saved))
+    folderClickInterval.value = saved;
+} catch {
+  // The control remains usable for this tab when storage is unavailable.
+}
+folderClickInterval.onchange = () => {
+  try {
+    localStorage.setItem(folderClickPreference, folderClickInterval.value);
+  } catch {
+    // The selected value still applies in this tab.
+  }
+};
 const stage = element<HTMLSelectElement>("stage");
 stage.value = tabView()?.stage ?? "unstaged";
 const filterToggle = element<HTMLButtonElement>("tree-filter-toggle");
@@ -223,6 +239,7 @@ const tree = createTree(
   openFileAction,
   reloadWorkspace,
   rememberFolder,
+  () => Number(folderClickInterval.value),
   (state, warning) => {
     if (state !== currentState) return;
     state.gitMessage = warning;
