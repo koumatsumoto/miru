@@ -631,6 +631,20 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             expect(page.locator(".diff-side").last).to_contain_text("staged")
             expect(page.locator("#tree")).to_contain_text("readme.md")
             page.screenshot(path=str(ROOT / ".cache" / "miru-browser.png"))
+            # A long unchanged run stays selectable with aligned numbers and blank lines.
+            unchanged = "line\r\n\r\n" * 2000
+            def large_diff(route):
+                route.fulfill(json={"before": unchanged + "old", "after": unchanged + "new", "binary": False})
+            page.route(url + "/api", large_diff, times=1)
+            page.get_by_role("button", name="差分", exact=True).click()
+            left, right = page.locator(".diff-side").first, page.locator(".diff-side").last
+            expect(right.locator(".added")).to_contain_text("new")
+            for side in (left, right):
+                blocks = side.locator(".diff-line")
+                expect(blocks).to_have_count(3)
+                assert blocks.first.locator(".line-number").text_content().splitlines() == [str(n) for n in range(1, 4001)]
+                assert blocks.first.locator("span").last.text_content().splitlines() == ["line", " "] * 2000
+            assert abs(left.locator(".removed").bounding_box()["y"] - right.locator(".gap").bounding_box()["y"]) < 1
             folder_button = page.locator("#tree .tree-entry").filter(has=page.locator("span", has_text=re.compile("^nested$")))
             expect(folder_button).to_have_attribute("aria-expanded", "false")
             expect(folder_button).to_have_attribute("aria-controls", re.compile("^children-"))
@@ -732,7 +746,10 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             assert long_row.locator(".tree-label").evaluate("(label) => label.scrollWidth > label.clientWidth")
             assert page.locator("#tree").evaluate("(tree) => tree.scrollWidth <= tree.clientWidth")
             folder_button.click(button="right")
-            page.get_by_role("menuitem", name="サブフォルダをすべて展開").click()
+            with page.expect_response(lambda r: r.url == url + "/api" and r.request.post_data_json.get("op") == "list-batch") as batch:
+                page.get_by_role("menuitem", name="サブフォルダをすべて展開").click()
+            assert len(batch.value.json()["folders"]) == 2
+            expect(page.get_by_role("button", name="sibling-note.txt", exact=True)).to_be_visible()
             deep_file = page.locator("#tree .tree-entry").filter(has=page.locator(".tree-label", has_text=re.compile("^deep-preview.txt$")))
             expect(deep_file).to_be_visible()
             guides = deep_file.evaluate("""row => {

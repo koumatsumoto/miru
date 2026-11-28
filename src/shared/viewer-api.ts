@@ -54,6 +54,13 @@ export interface TreeListing<E extends Entry = Entry> {
   filters: TreeFilterState;
   gitMessage?: string;
 }
+export const viewerRequestByteLimit = 16 * 1024;
+export const treeBatchLimit = 32;
+export const expansionRowLimit = 4000;
+export type FolderListing = { entries: Entry[] } | { error: string } | { limited: true };
+export interface TreeBatch extends Omit<TreeListing, "entries"> {
+  folders: Record<string, FolderListing>;
+}
 export type TreeSearch = TreeListing<Entry & { displayPath: string }> & { truncated: boolean };
 export interface HeaderSearch {
   results: { id: string; name: string; displayPath: string; directory: boolean }[];
@@ -97,6 +104,7 @@ type ViewerOperations = {
   search: Operation<{ query: string }, HeaderSearch>;
   openSearch: Operation<Target, State>;
   list: Operation<Target & TreeFilters, TreeListing>;
+  "list-batch": Operation<{ ids: string[] } & TreeFilters, TreeBatch>;
   "tree-search": Operation<{ query: string } & TreeFilters, TreeSearch>;
   read: Operation<Target, Content>;
   resource: Operation<Target & { reference: string }, Resource>;

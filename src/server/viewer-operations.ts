@@ -6,7 +6,7 @@ import { absolutePath, Workspace, UserError } from "./workspace.js";
 import { readContent, openSearchResult, searchInRoot, mediaType, readRegular } from "./files.js";
 import { readDiff, repositoryState } from "./git.js";
 import { localResource } from "./preview.js";
-import { listTree, filterTree } from "./tree-operations.js";
+import { listBatch, listTree, filterTree } from "./tree-operations.js";
 import {
   readViewContext,
   type State,
@@ -166,6 +166,7 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
       return state(workspace, diffMode);
     },
     list: ({ workspace, body }) => listTree(workspace, body),
+    "list-batch": ({ workspace, body }) => listBatch(workspace, body),
     "tree-search": ({ workspace, body }) => filterTree(workspace, body),
     parent: async ({ workspace, diffMode }) => {
       await workspace.parent();

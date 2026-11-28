@@ -226,6 +226,22 @@ it("excludes only Git-ignored entries on request, retaining changed or deleted r
     const filtered = await (await api("list", { id: state.root.id, ...filters })).json();
     expect(filtered.filters).toEqual({ applied: filters, unavailable: {} });
     expect(filtered.entries).toEqual(visible.entries.filter((entry) => entry.changed));
+    const ids = [state.root.id, gone.id, "invalid"];
+    const batch = async () => (await api("list-batch", { ids, ...filters })).json();
+    const firstBatch = await batch();
+    expect(firstBatch.filters).toEqual(filtered.filters);
+    expect(firstBatch.folders[state.root.id].entries).toEqual(filtered.entries);
+    expect(firstBatch.folders[gone.id].entries).toEqual((await list(gone.id, true)).entries);
+    expect(firstBatch.folders.invalid.error).toContain("表示範囲");
+    await writeFile(path.join(directory, "test.md"), "external edit");
+    await api("refresh");
+    expect((await batch()).folders[state.root.id].entries).toContainEqual(
+      expect.objectContaining({ name: "test.md", changed: true }),
+    );
+    git("restore", "test.md");
+    expect((await api("list-batch", { ids: Array(33).fill(gone.id), ...filters })).status).toBe(
+      400,
+    );
     const deleted = await (await api("tree-search", { query: "tracked.log", ...filters })).json();
     expect(deleted.filters).toEqual(filtered.filters);
     expect(deleted.entries).toMatchObject([{ name: "tracked.log", changed: true, deleted: true }]);

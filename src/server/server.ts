@@ -1,4 +1,4 @@
-import type { ViewerOutput } from "../shared/viewer-api.js";
+import { viewerRequestByteLimit, type ViewerOutput } from "../shared/viewer-api.js";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
@@ -189,7 +189,7 @@ async function readBody(request: IncomingMessage): Promise<Record<string, unknow
   let bytes = 0;
   for await (const chunk of request) {
     bytes += chunk.length;
-    if (bytes > 16384) throw new UserError("リクエストが大きすぎます。");
+    if (bytes > viewerRequestByteLimit) throw new UserError("リクエストが大きすぎます。");
     chunks.push(chunk);
   }
   let value: unknown;

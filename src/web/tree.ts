@@ -1,5 +1,9 @@
 import {
   treeFilterKeys,
+  treeBatchLimit,
+  viewerRequestByteLimit,
+  expansionRowLimit,
+  type TreeBatch,
   type Entry,
   type FileAction,
   type State,
@@ -24,12 +28,13 @@ const iconPaths = {
   link: "M9 5h4v4 M13 5l-5 5 M7 4H3v9h9V9",
 } as const;
 type Icon = keyof typeof iconPaths;
-const expansionLimits = { folders: 150, depth: 12, rows: 4000, ms: 5000 } as const;
+const expansionLimits = { folders: 150, depth: 12, rows: expansionRowLimit, ms: 5000 } as const;
 class ExpansionLimit extends Error {}
 interface Folder {
   id: string;
   recursive: boolean;
-  open(wanted: () => boolean, budget?: { rows: number }): Promise<Folder[]>;
+  needsListing(): boolean;
+  open(wanted: () => boolean, budget?: { rows: number }, batch?: TreeBatch): Promise<Folder[]>;
 }
 
 function treeIcon(kind: Icon, className: string) {
@@ -222,8 +227,14 @@ export function createTree(
     const active = () => generation === current && currentQuery();
     let selectedId = view.selected;
     let rootFilters: TreeFilterState;
-    async function list(id: string, opening?: () => boolean, walking = false) {
-      const result = await api("list", { id, ...filters }, view);
+    async function list(id: string, opening?: () => boolean, walking = false, batch?: TreeBatch) {
+      const folder = batch?.folders[id];
+      if (folder && "error" in folder) throw new Error(folder.error);
+      if (folder && "limited" in folder) throw new ExpansionLimit();
+      const result =
+        batch && folder
+          ? { entries: folder.entries, filters: batch.filters, gitMessage: batch.gitMessage }
+          : await api("list", { id, ...filters }, view);
       if (!active()) return [];
       if (!opening) {
         rootFilters = result.filters;
@@ -276,6 +287,12 @@ export function createTree(
         }
       };
       enqueue(folders, 1);
+      let batch: TreeBatch | undefined;
+      const envelopeBytes = all
+        ? new TextEncoder().encode(
+            JSON.stringify({ op: "list-batch", ids: [], ...filters, context: view }),
+          ).length
+        : 0;
       for (let index = 0; index < queue.length; index++) {
         if (!active() || !wanted()) return;
         if (performance.now() >= deadline) {
@@ -284,9 +301,22 @@ export function createTree(
         }
         const { folder, depth } = queue[index];
         try {
+          if (all && folder.needsListing() && !batch?.folders[folder.id]) {
+            const ids: string[] = [];
+            let length = envelopeBytes;
+            for (const item of queue.slice(index, index + treeBatchLimit)) {
+              if (!item.folder.needsListing()) continue;
+              length += item.folder.id.length + 3;
+              if (length > viewerRequestByteLimit) break;
+              ids.push(item.folder.id);
+            }
+            // Single folders and long IDs use the normal list request.
+            if (ids.length > 1) batch = await api("list-batch", { ids, ...filters }, view);
+          }
           const descendants = await folder.open(
             () => wanted() && performance.now() < deadline,
             budget,
+            batch,
           );
           if (!active() || !wanted()) return;
           if (performance.now() >= deadline) {
@@ -380,10 +410,11 @@ export function createTree(
           ? {
               id: entry.id,
               recursive: !entry.symlink && !entry.deleted,
-              async open(wanted, budget) {
+              needsListing: () => !listed && !pending,
+              async open(wanted, budget, batch) {
                 if (!active() || !wanted()) return [];
                 if (!listed) {
-                  pending ??= list(entry.id, wanted, Boolean(budget)).finally(() => {
+                  pending ??= list(entry.id, wanted, Boolean(budget), batch).finally(() => {
                     pending = undefined;
                   });
                   const next = await pending;
