@@ -117,7 +117,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
     }
     return inner;
   }
-  function blocks(lines: Line[], depth: number): Block[] {
+  function blocks(lines: Line[], depth: number): { children: Block[]; consumed: number } {
     if (options.limits && depth > options.limits.maxDepth)
       throw new MarkdownLimitError("Markdown depth exceeded");
     const out: Block[] = [];
@@ -308,12 +308,17 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
             content.push({ ...physical, lazy: true });
           } else break;
         }
+        const nested = blocks(content, depth + 1);
+        const returned = content.length - nested.consumed;
+        i -= returned;
+        const range = lineRange(lines.slice(start, i));
         add({
           kind: "blockQuote",
-          children: blocks(content, depth + 1),
-          marks,
-          range: lineRange(lines.slice(start, i)),
+          children: nested.children,
+          marks: returned ? marks.filter((mark) => mark.range.from < range.to) : marks,
+          range,
         });
+        if (returned && lines[i]?.lazy) break;
         continue;
       }
       if (thematic.test(text)) {
@@ -325,6 +330,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
       if (first) {
         const children: ListItem[] = [];
         let tight = true;
+        let returned = false;
         for (; i < lines.length;) {
           const current = infoForList(lines[i]);
           if (
@@ -369,7 +375,14 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
             }
             break;
           }
-          const itemNodes = blocks(content, depth + 1);
+          const nested = blocks(content, depth + 1);
+          if (nested.consumed < content.length) {
+            i -= content.length - nested.consumed;
+            content.length = nested.consumed;
+            endedWithBlank = content.length > 0 && blank(content.at(-1)!);
+            returned = true;
+          }
+          const itemNodes = nested.children;
           const marks = [mark(itemLine, "listMarker", current.markStart, current.markEnd)];
           let task: ListItem["task"] = null;
           const initial = itemNodes[0];
@@ -413,6 +426,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
             task,
             marks,
           });
+          if (returned) break;
         }
         add({
           kind: "list",
@@ -423,6 +437,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
           range: lineRange(lines.slice(start, i)),
           marks: [],
         });
+        if (returned && lines[i]?.lazy) break;
         continue;
       }
       const raw = htmlBlock(text, gfm);
@@ -452,6 +467,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
         if (
           gfm &&
           paragraph.length === 1 &&
+          !candidate.lazy &&
           indent(candidate) < 4 &&
           (align = tableAlignment(candidate)) &&
           tableRow(line).cells.length === align.length
@@ -491,6 +507,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
         // ordered marker, or indented code can start the following block.
         while (
           i < lines.length &&
+          !lines[i].lazy &&
           !blank(lines[i]) &&
           indent(lines[i]) < 4 &&
           !list.test(lines[i].text) &&
@@ -499,6 +516,9 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
         )
           rows.push(makeCells(lines[i++]));
         add({ kind: "table", align, header, rows, range: lineRange(lines.slice(start, i)), marks });
+        // Only a paragraph can consume a lazy continuation. Let the
+        // enclosing quote or list reprocess the line in its own container.
+        if (lines[i]?.lazy) break;
         continue;
       }
       const remaining = paragraphWithDefinitions(paragraph);
@@ -523,9 +543,9 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
         );
       }
     }
-    return out;
+    return { children: out, consumed: i };
   }
-  const children = blocks(linesOf(source), 0);
+  const { children } = blocks(linesOf(source), 0);
   for (const job of pending) {
     const trimmed = job.lines.map((line, index) => {
       const start = line.text.length - trimIndent(line.text).length;

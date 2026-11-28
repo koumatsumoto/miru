@@ -71,6 +71,37 @@ it("ends a GFM table before a list or indented code, without losing ordinary row
   }
 });
 
+it("only allows lazy container continuation in an open paragraph, not a GFM table", () => {
+  const options = { dialect: "gfm" } as const;
+  for (const [container, tableLines] of [
+    ["blockQuote", "> | A | B |\n> | --- | --- |\n> | valid | row |\n"],
+    ["list", "- | A | B |\n  | --- | --- |\n  | valid | row |\n"],
+    ["blockQuote", "> > | A | B |\n> > | --- | --- |\n> > | valid | row |\n"],
+  ]) {
+    const [inside, outside] = parseMarkdown(tableLines + "outside\n", options).children;
+    expect(inside).toMatchObject({ kind: container, range: { from: 0, to: tableLines.length } });
+    expect(outside).toMatchObject({ kind: "paragraph", children: [{ value: "outside" }] });
+  }
+  expect(parseMarkdown("> | header |\n| --- |", options).children).toMatchObject([
+    { kind: "blockQuote", children: [{ kind: "paragraph" }] },
+  ]);
+  expect(
+    parseMarkdown("> | header |\n> | --- |\n> | row |\noutside\n> new quote", options).children.map(
+      ({ kind, marks }) => [kind, marks.filter(({ role }) => role === "quoteMarker").length],
+    ),
+  ).toEqual([
+    ["blockQuote", 3],
+    ["paragraph", 0],
+    ["blockQuote", 1],
+  ]);
+  expect(renderSpecHtml(parseMarkdown("> first\ncontinues", options))).toBe(
+    "<blockquote>\n<p>first\ncontinues</p>\n</blockquote>\n",
+  );
+  expect(renderSpecHtml(parseMarkdown("- first\ncontinues", options))).toBe(
+    "<ul>\n<li>first\ncontinues</li>\n</ul>\n",
+  );
+});
+
 it("decodes the table's pipe escapes before inline parsing and preserves source marks", () => {
   const escapeTwice = "\\".repeat(2) + "|";
   const code = "`a" + escapeTwice + "b`";
