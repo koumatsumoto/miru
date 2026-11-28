@@ -10,6 +10,7 @@ export const tokenKinds = [
   "regexp",
   "operator",
   "punctuation",
+  "delimiter",
   "tag",
   "attribute",
   "heading",
