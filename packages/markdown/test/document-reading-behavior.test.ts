@@ -36,6 +36,55 @@ describe("dialect selection and block structure", () => {
     for (const dialect of dialects)
       expect(parseMarkdown(source, { dialect }).children).toMatchObject([block]);
   });
+
+  it("lets an unmarked quote line continue prose without starting or extending a list", () => {
+    for (const dialect of dialects) {
+      for (const first of ["> - first", "> 8. first", "> > - first"]) {
+        const source = [first, "7. second", "", "out"].join("\r\n");
+        const next = source.indexOf("7. second");
+        expect(parseMarkdown(source, { dialect }).children).toMatchObject([
+          { kind: "blockQuote", range: { from: 0, to: next } },
+          { kind: "list", ordered: true, start: 7, range: { from: next } },
+          { kind: "paragraph" },
+        ]);
+      }
+
+      const explicit = "> - first\r\n> 7. second\r\n\r\nout";
+      expect(parseMarkdown(explicit, { dialect }).children).toMatchObject([
+        { kind: "blockQuote", children: [{ kind: "list" }, { kind: "list", start: 7 }] },
+        { kind: "paragraph" },
+      ]);
+
+      for (const marked of [false, true]) {
+        const source = "> - first\n" + (marked ? "> " : "") + "\t* second\n\nout";
+        const [quote] = parseMarkdown(source, { dialect }).children;
+        expect(quote).toMatchObject({
+          kind: "blockQuote",
+          children: [
+            {
+              kind: "list",
+              children: [
+                {
+                  children: marked
+                    ? [{ kind: "paragraph" }, { kind: "list" }]
+                    : [
+                        {
+                          kind: "paragraph",
+                          children: [
+                            { kind: "text", value: "first" },
+                            { kind: "softBreak" },
+                            { kind: "text", value: "* second" },
+                          ],
+                        },
+                      ],
+                },
+              ],
+            },
+          ],
+        });
+      }
+    }
+  });
 });
 
 describe("fenced code and exact source recovery", () => {
@@ -182,6 +231,41 @@ describe("inline text and source coordinates", () => {
       });
     },
   );
+
+  it("recognizes declaration syntax in its Markdown dialect and retains the original ranges", () => {
+    const block = "Intro\r\n<!note>\r\n*after*\r\n";
+    const from = block.indexOf("<!note>");
+    expect(parseMarkdown(block, { dialect: "commonmark" }).children).toMatchObject([
+      { kind: "paragraph" },
+      { kind: "rawHtml", value: "<!note>\n", range: { from, to: from + "<!note>\r\n".length } },
+      { kind: "paragraph", children: [{ kind: "emphasis" }] },
+    ]);
+    expect(parseMarkdown(block, { dialect: "gfm" }).children).toMatchObject([
+      {
+        kind: "paragraph",
+        children: [
+          { kind: "text", value: "Intro" },
+          { kind: "softBreak" },
+          { kind: "text", value: "<!note>" },
+          { kind: "softBreak" },
+          { kind: "emphasis" },
+        ],
+      },
+    ]);
+
+    const inline = "Read <!Note> and <!DOCTYPE html> and <!part lower>.";
+    for (const dialect of dialects) {
+      const [paragraph] = parseMarkdown(inline, { dialect }).children;
+      if (paragraph.kind !== "paragraph") throw new Error("Expected paragraph");
+      const expected =
+        dialect === "commonmark"
+          ? ["<!Note>", "<!DOCTYPE html>", "<!part lower>"]
+          : ["<!DOCTYPE html>"];
+      const declarations = paragraph.children.filter((node) => node.kind === "rawHtml");
+      expect(declarations.map((node) => node.value)).toEqual(expected);
+      expect(declarations.map(({ range }) => inline.slice(range.from, range.to))).toEqual(expected);
+    }
+  });
 });
 
 describe("GFM additions", () => {
