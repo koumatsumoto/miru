@@ -68,6 +68,11 @@ function fenceCloseAt(line: Line, opener: string) {
   const closing = matchBlock(line, fenceEnd)?.[1];
   if (closing && closing[0] === opener[0] && closing.length >= opener.length) return closing;
 }
+function tableStart(header: Line, delimiter?: Line) {
+  if (!delimiter || delimiter.lazy || indent(delimiter) >= 4 || setext.test(delimiter.text)) return;
+  const align = tableAlignment(delimiter);
+  if (align && tableRow(header).cells.length === align.length) return align;
+}
 function infoForList(line: Line) {
   const columns = indent(line);
   if (columns >= 4) return;
@@ -497,16 +502,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
       while (i < lines.length && !blank(lines[i])) {
         const candidate = lines[i];
         if (!candidate.lazy && (form = matchBlock(candidate, setext))) break;
-        if (
-          gfm &&
-          paragraph.length === 1 &&
-          !candidate.lazy &&
-          indent(candidate) < 4 &&
-          (align = tableAlignment(candidate)) &&
-          tableRow(line).cells.length === align.length
-        )
-          break;
-        align = undefined;
+        if (gfm && paragraph.length === 1 && (align = tableStart(line, candidate))) break;
         if (interrupts(candidate)) break;
         paragraph.push(candidate);
         i++;
@@ -538,6 +534,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
         const rows = [];
         // A table is not a paragraph: even an empty list item, a non-1
         // ordered marker, or indented code can start the following block.
+        // A reference definition or a new table also belongs outside this table.
         // A lone optional pipe has no cell and ends the table too.
         while (
           i < lines.length &&
@@ -547,7 +544,9 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
           indent(lines[i]) < 4 &&
           !list.test(lines[i].text) &&
           !interrupts(lines[i], false) &&
-          !htmlBlock(trimIndent(lines[i].text), gfm)
+          !htmlBlock(trimIndent(lines[i].text), gfm) &&
+          !definitionAt(lines[i].text, 0, gfm) &&
+          !tableStart(lines[i], lines[i + 1])
         )
           rows.push(makeCells(lines[i++]));
         add({ kind: "table", align, header, rows, range: lineRange(lines.slice(start, i)), marks });

@@ -382,6 +382,60 @@ it("ends a GFM table at a lone structural pipe without consuming the next paragr
   );
 });
 
+it("keeps two adjacent GFM tables separate without turning a setext line into a table delimiter", () => {
+  const first = "| 状態 | 備考 |\r\n| --- | --- |\r\n| 準備 | 猫🐈 |\r\n";
+  const second = "| 担当 |\r\n| :---: |\r\n| 杏 |\r\n";
+  const source = first + second;
+  const [status, owner] = parseMarkdown(source, { dialect: "gfm" }).children;
+  expect(status).toMatchObject({
+    kind: "table",
+    range: { from: 0, to: first.length },
+    rows: [[{ children: [{ value: "準備" }] }, { children: [{ value: "猫🐈" }] }]],
+  });
+  expect(owner).toMatchObject({
+    kind: "table",
+    range: { from: first.length, to: source.length },
+    align: ["center"],
+    header: [{ children: [{ value: "担当" }] }],
+    rows: [[{ children: [{ value: "杏" }] }]],
+  });
+  const control = "| 状況 |\n| --- |\nordinary row\n---\n";
+  expect(parseMarkdown(control, { dialect: "gfm" }).children).toMatchObject([
+    { kind: "table", rows: [[{ children: [{ value: "ordinary row" }] }]] },
+    { kind: "thematicBreak" },
+  ]);
+});
+
+it("resolves a GFM reference definition directly after a table without dropping literal rows", () => {
+  const intro = "Read the [guide][setup].\r\n\r\n";
+  const table =
+    "| [案内][setup] |\r\n| --- |\r\n| [手順][setup] |\r\n| [note]: /literal |\r\n[draft]:\r\n";
+  const definition = '[setup]: /guide "手順"\r\n';
+  const source = intro + table + definition;
+  const [paragraph, details, defined] = parseMarkdown(source, { dialect: "gfm" }).children;
+  const link = { kind: "link", destination: "/guide", title: "手順" };
+  expect(paragraph).toMatchObject({
+    kind: "paragraph",
+    children: [{ value: "Read the " }, link, { value: "." }],
+  });
+  expect(details).toMatchObject({
+    kind: "table",
+    range: { from: intro.length, to: intro.length + table.length },
+    header: [{ children: [link] }],
+    rows: [
+      [{ children: [link] }],
+      [{ children: [{ value: "[note]: /literal" }] }],
+      [{ children: [{ value: "[draft]:" }] }],
+    ],
+  });
+  expect(defined).toMatchObject({
+    kind: "definition",
+    label: "setup",
+    range: { from: intro.length + table.length, to: source.length },
+  });
+  expect(defined.marks.map(({ range }) => source.slice(range.from, range.to))).toEqual(["setup"]);
+});
+
 it("only closes tracked code at the owning quote depth before resuming laziness", () => {
   for (const dialect of ["commonmark", "gfm"] as const) {
     const source =
