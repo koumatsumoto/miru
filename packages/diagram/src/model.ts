@@ -1,10 +1,11 @@
+import { erBody, type Er } from "./er.ts";
 import { flowBody, flowDirection, type Flow } from "./flow.ts";
 import { diagramLimits } from "./limits.ts";
 import { sequenceBody, type Sequence } from "./sequence.ts";
 import { noConfiguration, row } from "./syntax.ts";
 
 export { diagramLimits } from "./limits.ts";
-export type Diagram = Flow | Sequence;
+export type Diagram = Flow | Sequence | Er;
 
 export function parseDiagram(source: string): Diagram {
   const tooLarge = "Mermaidが大きすぎます（12,000文字・200行まで）。";
@@ -15,11 +16,16 @@ export function parseDiagram(source: string): Diagram {
   if (lines.at(-1) === "") lines.pop();
   if (lines.length > diagramLimits.sourceLines) throw new Error(tooLarge);
 
-  let header: Pick<Flow, "kind" | "direction"> | Pick<Sequence, "kind"> | undefined;
+  let header: Pick<Flow, "kind" | "direction"> | Pick<Sequence | Er, "kind"> | undefined;
+  let er: ReturnType<typeof erBody> | undefined;
   const flow = flowBody();
   const sequence = sequenceBody();
 
   for (const [index, line] of lines.entries()) {
+    if (er) {
+      er.line(line, index + 1);
+      continue;
+    }
     const input = row(line, index + 1);
     while (!input.end()) {
       if (input.take(";")) continue;
@@ -31,13 +37,23 @@ export function parseDiagram(source: string): Diagram {
         if (kind === "flowchart" || kind === "graph") {
           header = { kind: "flow", direction: flowDirection(input) };
         } else if (kind === "sequenceDiagram") header = { kind: "sequence" };
-        else return input.invalid();
+        else if (kind === "erDiagram") {
+          if (!input.end() && (!input.take(";") || !input.end())) return input.invalid();
+          header = { kind: "er" };
+          er = erBody();
+          break;
+        } else return input.invalid();
       }
       input.finish();
     }
   }
   if (!header) throw new Error("Mermaidの内容が空です。");
-  const diagram = header.kind === "flow" ? flow.diagram(header.direction) : sequence.diagram();
+  const diagram =
+    header.kind === "flow"
+      ? flow.diagram(header.direction)
+      : header.kind === "sequence"
+        ? sequence.diagram()
+        : er?.diagram();
   if (diagram) return diagram;
   throw new Error("Mermaidに描画する項目がありません。");
 }
