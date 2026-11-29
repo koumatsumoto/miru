@@ -5,8 +5,8 @@ export const noConfiguration = "Mermaidの初期化指示・frontmatterには対
 
 export function row(text: string, number: number) {
   let at = 0;
-  const invalid = (): never => {
-    throw new Error("対応していないMermaid構文です（" + number + "行目）。");
+  const invalid = (reason = "対応していないMermaid構文です"): never => {
+    throw new Error(reason + "（" + number + "行目）。");
   };
   function peek() {
     while (text[at] === " " || text[at] === "\t") at++;
@@ -107,13 +107,13 @@ export function row(text: string, number: number) {
       ? quoted()
       : plainUntil(() => text[at] === ";" || text.startsWith("%%", at));
   }
-  function message() {
+  function message(stopAtComment = false) {
     if (peek() === '"') return quoted();
     // In plain sequence messages Mermaid uses these escapes for the statement
     // separator and its escape prefix. Consume them before splitting statements.
     let result = "";
     let start = at;
-    while (at < text.length && text[at] !== ";") {
+    while (at < text.length && text[at] !== ";" && !(stopAtComment && text.startsWith("%%", at))) {
       const code = text[at] === "#" ? text.slice(at + 1, at + 4) : "";
       if (code === "59;" || code === "35;") {
         result += text.slice(start, at) + (code === "59;" ? ";" : "#");
@@ -123,7 +123,20 @@ export function row(text: string, number: number) {
     }
     return (result + text.slice(start, at)).trim();
   }
-  return { peek, take, name, end, finish, label, takeLine, edgeLabel, alias, message, invalid };
+  return {
+    number,
+    peek,
+    take,
+    name,
+    end,
+    finish,
+    label,
+    takeLine,
+    edgeLabel,
+    alias,
+    message,
+    invalid,
+  };
 }
 
 export type Row = ReturnType<typeof row>;
