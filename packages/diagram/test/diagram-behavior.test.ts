@@ -337,6 +337,37 @@ describe("renderDiagramPng", () => {
       },
     );
 
+    it("draws a sequence branch, its alternative, and active spans without losing an arrow", () => {
+      const { arrowheads, labels, boxes } = canvasSurface();
+      const source =
+        "sequenceDiagram; alt 準備; Reader->>+Store: 要求; else 応答; Store-->>-Reader: 返却; end";
+      expect(renderDiagramPng(source, palette)).toEqual({ kind: "sequence", png: mockPng });
+      expect(labels).toEqual(expect.arrayContaining(["alt 準備", "else 応答", "要求", "返却"]));
+      expect(arrowheads()).toBe(2);
+      expect(boxes).toHaveLength(3);
+    });
+
+    it("keeps a message caption visible when it crosses an unrelated active participant", () => {
+      const { canvas } = canvasSurface();
+      const context = canvas.getContext();
+      const order: string[] = [];
+      const { roundRect, fillText } = context;
+      context.roundRect = (...args) => {
+        if (args[2] < 20) order.push("activation");
+        roundRect(...args);
+      };
+      context.fillText = (label) => {
+        if (label === "spans three actors") order.push("message");
+        fillText(label);
+      };
+      renderDiagramPng(
+        "sequenceDiagram; participant A; participant B; participant C; " +
+          "activate B; A->>C: spans three actors; deactivate B",
+        palette,
+      );
+      expect(order).toEqual(["activation", "message"]);
+    });
+
     it("draws sequence ordinals and notes without replacing message text", () => {
       const { arrowheads, labels } = canvasSurface();
       const source = "sequenceDiagram; autonumber; Reader->>Store: 要求; Note over Store: 注釈";
@@ -432,8 +463,8 @@ describe("renderDiagramPng", () => {
         "a link after supported sequence statements",
         "sequenceDiagram\nautonumber\nA->>B: hi\nNote right of B: note\nlink B: Reference",
       ],
-      ["an activation marker", "sequenceDiagram\nA->>+B: hi"],
-      ["a sequence loop", "sequenceDiagram\nloop retry\nA->>B: hi\nend"],
+      ["an inactive sender termination", "sequenceDiagram\nA->>B: hi\nB-->>-A: reply"],
+      ["a sequence loop without its end", "sequenceDiagram\nloop retry\nA->>B: hi"],
       ["a click command", "graph LR\nA --> B\nclick B info"],
       ["an init directive", '%%{init: {"theme":"base"}}%%\nflowchart LR\nA'],
       ["front matter", "---\ntitle: local example\n---\nflowchart LR\nA"],
