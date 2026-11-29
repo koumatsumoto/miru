@@ -101,6 +101,8 @@ async function diagrams(nodes: HTMLPreElement[], theme: Theme, active: () => boo
           sequence: "シーケンス図",
           er: "ER図",
           pie: "円グラフ",
+          state: "状態図",
+          timeline: "タイムライン",
         }[kind] +
         "（ソースを展開して内容を確認できます）";
       image.src = png;

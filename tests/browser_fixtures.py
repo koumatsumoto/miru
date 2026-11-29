@@ -38,6 +38,19 @@ PIE_DIAGRAM = """pie showData
   "対応中": 2
   "未着手": 0
 """
+STATE_DIAGRAM = """stateDiagram-v2
+  [*] --> Ready
+  state "処理中" as Running
+  Ready --> Running : 開始
+  Running --> [*] : 完了
+"""
+TIMELINE_DIAGRAM = """timeline TD
+  title 変更の流れ
+  section 配備
+    2027 : プレビューを確認
+         : 結果を読む
+    2025 : 前の記録を確認
+"""
 UNSUPPORTED_DIAGRAM = "gantt\n  title 進捗\n"
 MALFORMED_DIAGRAM = "flowchart LR\n  A[閉じていないラベル\n"
 LIMIT_DIAGRAM = "flowchart TD\n  A[準備] --> B[確認]\n"
@@ -234,7 +247,8 @@ def build_workspace(home: Path, external: str, git_env: dict[str, str]) -> Brows
     ''')
     (folder / "diagrams.md").write_text(
         "# 作業の流れ\n\n" + "".join(map(_diagram_block, (
-            FLOW_DIAGRAM, SEQUENCE_DIAGRAM, FLOW_ALTERNATE, ER_DIAGRAM, PIE_DIAGRAM, UNSUPPORTED_DIAGRAM,
+            FLOW_DIAGRAM, SEQUENCE_DIAGRAM, FLOW_ALTERNATE, ER_DIAGRAM, PIE_DIAGRAM,
+            STATE_DIAGRAM, TIMELINE_DIAGRAM, UNSUPPORTED_DIAGRAM,
             MALFORMED_DIAGRAM, "flowchart LR\n  %% " + "x" * 12001 + "\n",
         ))) + "## 図の後に読むメモ\n",
         encoding="utf-8",

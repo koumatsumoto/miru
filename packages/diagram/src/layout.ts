@@ -5,11 +5,15 @@ import { diagramLimits } from "./limits.ts";
 import type { Diagram } from "./model.ts";
 import { layoutPie, type PieDrawing } from "./pie-layout.ts";
 import { layoutSequence } from "./sequence-layout.ts";
+import { layoutState } from "./state-layout.ts";
+import { layoutTimeline } from "./timeline-layout.ts";
 
 export { captionPadding, lineHeight, type Caption } from "./geometry.ts";
 
 export function layoutDiagram(diagram: Diagram, measure: Measure): Layout & { pie?: PieDrawing } {
   if (diagram.kind === "pie") return layoutPie(diagram, measure);
+  if (diagram.kind === "state") return layoutState(diagram, measure);
+  if (diagram.kind === "timeline") return layoutTimeline(diagram, measure);
   if (diagram.kind === "er") return layoutEr(diagram, measure);
   const count =
     diagram.kind === "flow"

@@ -23,7 +23,7 @@ const captionLane = 28;
 const frameInset = 22;
 const portalInset = 8;
 
-type BoardBox = Box & { id: string; frame?: true };
+export type BoardBox = Box & { id: string; frame?: true };
 type BoardEdge = FlowEdge & { fromInside?: boolean; toInside?: boolean };
 type Guides = { from: Point; to: Point };
 
@@ -204,7 +204,7 @@ function port(box: BoardBox, axis: Axes, side: "from" | "to", offset: number) {
   );
 }
 
-function arrange(
+export function arrangeBoard(
   boxes: BoardBox[],
   edges: BoardEdge[],
   direction: FlowDirection,
@@ -408,7 +408,7 @@ function layoutGroups(diagram: Flow, measure: Measure, spacious: boolean): Layou
       });
     }
     const links = projected.get(owner) ?? [];
-    const result = arrange(items, links, direction, measure, spacious);
+    const result = arrangeBoard(items, links, direction, measure, spacious);
     return result && { ...result, direction, items, links, children };
   }
 
@@ -532,7 +532,7 @@ function layoutGroups(diagram: Flow, measure: Measure, spacious: boolean): Layou
 
 export function layoutFlow(diagram: Flow, measure: Measure, spacious = false): Layout | undefined {
   if (diagram.groups?.length) return layoutGroups(diagram, measure, spacious);
-  return arrange(
+  return arrangeBoard(
     diagram.nodes.map((node) => nodeBox(node, measure)),
     diagram.edges,
     diagram.direction,

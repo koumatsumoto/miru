@@ -10,6 +10,7 @@ export type Box = Point & {
   height: number;
   label: Label;
   shape: FlowNode["shape"];
+  symbol?: "initial" | "final";
   rows?: Label[];
   behindCaptions?: true;
 };

@@ -79,7 +79,22 @@ function drawCardinality(
 }
 
 function drawBox(ctx: CanvasRenderingContext2D, box: Box, colors: DiagramColors) {
-  const { x, y, width, height, shape } = box;
+  const { x, y, width, height, shape, symbol } = box;
+  if (symbol) {
+    ctx.beginPath();
+    ctx.arc(x, y, width / 2, 0, 2 * Math.PI);
+    ctx.fillStyle = symbol === "initial" ? colors.fg : colors.canvas;
+    ctx.fill();
+    if (symbol === "final") {
+      ctx.strokeStyle = colors.fg;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(x, y, width / 2 - 4, 0, 2 * Math.PI);
+      ctx.fillStyle = colors.fg;
+      ctx.fill();
+    }
+    return;
+  }
   const left = x - width / 2;
   const top = y - height / 2;
 

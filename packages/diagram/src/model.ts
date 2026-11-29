@@ -3,10 +3,12 @@ import { flowBody, flowDirection, type Flow } from "./flow.ts";
 import { diagramLimits } from "./limits.ts";
 import { parsePie, type Pie } from "./pie.ts";
 import { sequenceBody, type Sequence } from "./sequence.ts";
+import { stateBody, type State } from "./state.ts";
 import { noConfiguration, row } from "./syntax.ts";
+import { parseTimeline, type Timeline } from "./timeline.ts";
 
 export { diagramLimits } from "./limits.ts";
-export type Diagram = Flow | Sequence | Er | Pie;
+export type Diagram = Flow | Sequence | Er | Pie | State | Timeline;
 
 export function parseDiagram(source: string): Diagram {
   const tooLarge = "Mermaidが大きすぎます（12,000文字・200行まで）。";
@@ -17,10 +19,11 @@ export function parseDiagram(source: string): Diagram {
   if (lines.at(-1) === "") lines.pop();
   if (lines.length > diagramLimits.sourceLines) throw new Error(tooLarge);
 
-  let header: Pick<Flow, "kind" | "direction"> | Pick<Sequence | Er, "kind"> | undefined;
+  let header: Pick<Flow, "kind" | "direction"> | Pick<Sequence | Er | State, "kind"> | undefined;
   let er: ReturnType<typeof erBody> | undefined;
   const flow = flowBody();
   const sequence = sequenceBody();
+  const state = stateBody();
 
   for (const [index, line] of lines.entries()) {
     if (er) {
@@ -32,6 +35,7 @@ export function parseDiagram(source: string): Diagram {
       if (input.take(";")) continue;
       if (header?.kind === "flow") flow.statement(input);
       else if (header?.kind === "sequence") sequence.statement(input);
+      else if (header?.kind === "state") state.statement(input);
       else {
         if (input.take("---")) throw new Error(noConfiguration);
         const kind = input.name();
@@ -39,6 +43,15 @@ export function parseDiagram(source: string): Diagram {
           header = { kind: "flow", direction: flowDirection(input) };
         } else if (kind === "sequenceDiagram") header = { kind: "sequence" };
         else if (kind === "pie") return parsePie(lines, index);
+        else if (kind === "stateDiagram-v2") header = { kind: "state" };
+        else if (kind === "timeline") {
+          const direction = input.end() ? "LR" : input.name();
+          if ((direction !== "LR" && direction !== "TD") || !input.end()) return input.invalid();
+          return parseTimeline(
+            direction,
+            lines.slice(index + 1).map((text, i) => ({ text, number: index + i + 2 })),
+          );
+        }
         else if (kind === "erDiagram") {
           if (!input.end() && (!input.take(";") || !input.end())) return input.invalid();
           header = { kind: "er" };
@@ -55,7 +68,9 @@ export function parseDiagram(source: string): Diagram {
       ? flow.diagram(header.direction)
       : header.kind === "sequence"
         ? sequence.diagram()
-        : er?.diagram();
+        : header.kind === "state"
+          ? state.diagram()
+          : er?.diagram();
   if (diagram) return diagram;
   throw new Error("Mermaidに描画する項目がありません。");
 }
