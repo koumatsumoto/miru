@@ -30,6 +30,7 @@ export const mediaType = (target: string): string =>
     ".htm": "text/html",
     ".md": "text/markdown",
     ".markdown": "text/markdown",
+    ".mdown": "text/markdown",
   })[path.extname(target).toLowerCase()] ?? "text/plain";
 export function externalKind(target: string): ExternalKind | null {
   const mime = mediaType(target);

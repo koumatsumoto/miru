@@ -1085,7 +1085,7 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             choose("large.html")
             expect(page.locator("#content .message")).to_have_text("大きすぎるため表示できません（上限 2 MiB）。")
             expect(page.locator("#external")).to_be_visible()
-            choose("allowed.md")
+            choose("allowed.MDOWN")
             frame = page.frame_locator("iframe.document-preview")
             expect(page.locator("iframe.document-preview")).to_have_attribute("sandbox", "")
             expect(frame.locator("details > summary")).to_have_text("Summary")
