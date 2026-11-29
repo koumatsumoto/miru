@@ -97,6 +97,11 @@ export interface HeaderSearch {
   truncated: boolean;
 }
 
+export interface ContentSearch {
+  results: { id: string; displayPath: string; line: number; snippet: string }[];
+  truncated: boolean;
+}
+
 export interface Content {
   relativePath?: string;
   mime: string;
@@ -146,7 +151,8 @@ type ViewerOperations = {
   top: Operation<Target, State>;
   openEntry: Operation<Target, State>;
   search: Operation<{ query: string }, HeaderSearch>;
-  openSearch: Operation<Target, State>;
+  "content-search": Operation<{ query: string }, ContentSearch>;
+  openSearch: Operation<Target & { location?: LineLocation }, State>;
   list: Operation<Target & TreeListOptions, TreeListing>;
   "list-batch": Operation<{ ids: string[] } & TreeListOptions, TreeBatch>;
   "tree-git": Operation<{ ids: string[]; excludeGit: boolean }, TreeGit>;

@@ -73,8 +73,9 @@ export function createTabSession(
       op: K,
       input: ViewerInput<NoInfer<K>>,
       context?: ViewContext | null,
+      signal?: AbortSignal,
     ) {
-      return request(await session(), op, input, context);
+      return request(await session(), op, input, context, signal);
     },
   };
 }

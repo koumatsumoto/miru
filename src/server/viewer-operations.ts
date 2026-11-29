@@ -13,6 +13,7 @@ import {
   readRegular,
 } from "./files.js";
 import { readDiff, repositoryState } from "./git.js";
+import { searchContents } from "./content-search.js";
 import { localResource } from "./preview-resources.js";
 import { listBatch, listTree, filterTree, treeGit } from "./tree-operations.js";
 import {
@@ -111,6 +112,7 @@ interface OperationRequest {
   context: ViewContext | null;
   diffMode: boolean;
   body: Record<string, unknown>;
+  signal?: AbortSignal;
 }
 
 type Handlers = {
@@ -159,12 +161,27 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
     },
   } satisfies Partial<Handlers>;
 
+  let contentSearchActive = false;
   const scoped = {
     search: ({ workspace, body }) =>
       searchInRoot(workspace, typeof body.query === "string" ? body.query : ""),
+    "content-search": async ({ workspace, body, signal }) => {
+      if (contentSearchActive)
+        throw new UserError("別の全文検索が処理中です。少し待って再実行してください。");
+      contentSearchActive = true;
+      try {
+        return await searchContents(workspace, body.query, signal);
+      } finally {
+        contentSearchActive = false;
+      }
+    },
     openSearch: async ({ workspace, body }) => {
-      await openSearchResult(workspace, body.id);
-      return state(workspace, false);
+      const location = readLineLocation(body.location);
+      if (body.location !== undefined && (!location || location.from !== location.to))
+        throw new UserError("検索結果の行番号が不正です。");
+      await openSearchResult(workspace, body.id, !!location);
+      const opened = await state(workspace, false);
+      return location && opened.selected ? { ...opened, location } : opened;
     },
     refresh: ({ workspace, context, diffMode }) => state(workspace, diffMode, context?.selected),
     openEntry: async ({ workspace, body, diffMode }) => {
@@ -267,13 +284,13 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
     },
   } satisfies Omit<Handlers, keyof typeof independent>;
 
-  return async function operation(body: Record<string, unknown>) {
+  return async function operation(body: Record<string, unknown>, signal?: AbortSignal) {
     const workspace = new Workspace(home, idKey);
     const context = tabContext(body.context);
     if (body.diffMode !== undefined && typeof body.diffMode !== "boolean")
       throw new UserError("表示モードが不正です。");
     const diffMode = context?.diffMode ?? body.diffMode ?? options.diff ?? false;
-    const request = { body, workspace, context, diffMode };
+    const request = { body, workspace, context, diffMode, signal };
     const op = body.op;
     if (hasOperation(independent, op)) return independent[op](request);
     if (!hasOperation(scoped, op)) throw new UserError("不明な操作です。");

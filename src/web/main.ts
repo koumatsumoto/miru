@@ -174,7 +174,7 @@ async function changeFilter(key: keyof TreeFilters, input: HTMLInputElement) {
   }
 }
 
-async function navigate(...[op, id]: NavigateArgs) {
+async function navigate(...[op, id, location]: NavigateArgs) {
   if (busy) return;
   setSettings(false);
   setBusy(true, true);
@@ -183,7 +183,11 @@ async function navigate(...[op, id]: NavigateArgs) {
   let applied = false;
   try {
     const context = tab.current()?.context;
-    const state = await (op === "parent" ? api(op, {}, context) : api(op, { id }, context));
+    const state = await (op === "parent"
+      ? api(op, {}, context)
+      : op === "openSearch"
+        ? api(op, { id, location }, context)
+        : api(op, { id }, context));
     await apply(state);
     applied = true;
   } catch (error) {
@@ -358,11 +362,16 @@ externalButton.onclick = async () => {
 const headerSearch = bindHeaderSearch({
   form: element("search-form"),
   query: element("query"),
+  panel: element("search-panel"),
+  contents: element("search-contents"),
   results: element("results"),
   loading: element("search-loading"),
   isBusy: () => busy,
   search: (query) => api("search", { query }, tab.current()?.context),
-  open: (id) => navigate("openSearch", id),
+  searchContents: (query, signal) =>
+    api("content-search", { query }, tab.current()?.context, signal),
+  open: (id, line) =>
+    navigate("openSearch", id, line === undefined ? undefined : { from: line, to: line }),
   notify,
 });
 element("tree").addEventListener("tree-error", (event) =>

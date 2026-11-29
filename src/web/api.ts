@@ -19,6 +19,7 @@ export type ViewerClient = <K extends ViewerOperation>(
   op: K,
   input: ViewerInput<NoInfer<K>>,
   context?: ViewContext | null,
+  signal?: AbortSignal,
 ) => Promise<ViewerOutput<K>>;
 
 export async function request<K extends ViewerOperation>(
@@ -26,6 +27,7 @@ export async function request<K extends ViewerOperation>(
   op: K,
   input: ViewerInput<NoInfer<K>>,
   context?: ViewContext | null,
+  signal?: AbortSignal,
 ): Promise<ViewerOutput<K>> {
   let response: Response;
   try {
@@ -37,6 +39,7 @@ export async function request<K extends ViewerOperation>(
       redirect: "error",
       referrerPolicy: "no-referrer",
       cache: "no-store",
+      signal,
     });
   } catch {
     throw new Error("MIRUに接続できません。サーバーが起動しているか確認してください。");

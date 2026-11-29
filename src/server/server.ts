@@ -116,8 +116,15 @@ export async function startServer(options: ServerOptions = {}) {
           }
           if (!authenticated) return reject(403);
           options.onActivity?.();
-          json(response, 200, await operation(body));
+          const control = body.op === "content-search" ? new AbortController() : undefined;
+          if (control) {
+            if (response.destroyed) return;
+            response.once("close", () => control.abort());
+          }
+          const result = await operation(body, control?.signal);
+          if (!response.destroyed) json(response, 200, result);
         } catch (error) {
+          if (response.destroyed) return;
           if (!authenticated) return reject(403);
           json(response, error instanceof UserError ? 400 : 422, {
             error:

@@ -1,0 +1,166 @@
+import { isUtf8 } from "node:buffer";
+import { lstat, opendir, realpath } from "node:fs/promises";
+import path from "node:path";
+import { dependencyFolderKind } from "../shared/dependency-folders.js";
+import type { ContentSearch } from "../shared/viewer-api.js";
+import { readRegular } from "./files.js";
+import { searchWorktreePaths } from "./git.js";
+import { inside, UserError, type Workspace } from "./workspace.js";
+
+const fileLimit = 512 * 1024;
+const totalLimit = 64 * 1024 * 1024;
+const resultLimit = 150;
+const entryLimit = 10_000;
+const workers = 4;
+const snippetLimit = 160;
+
+const excludes = (root: string, target: string) => {
+  const relative = path.relative(root, target);
+  let next = root;
+  return relative.split(path.sep).some((part) => {
+    next = path.join(next, part);
+    const name = part.toLowerCase();
+    return name === ".git" || /^\.env(?:[._-]|$)/u.test(name) || !!dependencyFolderKind(next);
+  });
+};
+
+async function* regularCandidates(root: string, signal: AbortSignal, visit: () => boolean) {
+  const pending = [root];
+  for (let i = 0; i < pending.length && !signal.aborted; i++) {
+    const dir = pending[i];
+    let repository: string[] | null = null;
+    // Check the root, and any nested Git roots reached while browsing an ordinary folder.
+    if (path.relative(dir, await realpath(dir)) !== "") continue;
+    if (i === 0 || (await lstat(path.join(dir, ".git")).catch(() => null)))
+      repository = await searchWorktreePaths(dir, signal);
+    if (repository) {
+      for (const name of repository) {
+        if (!visit()) return;
+        const target = path.resolve(dir, name);
+        if (target !== dir && inside(dir, target) && !excludes(root, target)) yield target;
+      }
+      continue;
+    }
+    for await (const entry of await opendir(dir)) {
+      if (!visit()) return;
+      const target = path.join(dir, entry.name);
+      if (excludes(root, target)) continue;
+      if (entry.isDirectory()) pending.push(target);
+      else if (entry.isFile()) yield target;
+    }
+  }
+}
+
+function originalOffset(line: string, index: number) {
+  let original = 0;
+  let lowered = 0;
+  for (const char of line) {
+    lowered += char.toLowerCase().length;
+    if (lowered > index) return original;
+    original += char.length;
+  }
+  return original;
+}
+
+function* matchingLines(source: string, needle: string) {
+  for (let offset = 0, n = 1; offset < source.length; n++) {
+    const newline = source.indexOf("\n", offset);
+    const end = newline < 0 ? source.length : newline;
+    const line = source.slice(offset, end).replace(/\r$/u, "");
+    const lowered = line.toLowerCase();
+    const match = lowered.indexOf(needle);
+    if (match >= 0) {
+      const origin = lowered.length === line.length ? match : originalOffset(line, match);
+      const start = Math.max(0, origin - 36);
+      const limit = start + snippetLimit;
+      yield {
+        line: n,
+        snippet: (start ? "…" : "") + line.slice(start, limit) + (line.length > limit ? "…" : ""),
+      };
+    }
+    offset = end + 1;
+  }
+}
+
+export async function searchContents(
+  workspace: Workspace,
+  query: unknown,
+  clientSignal?: AbortSignal,
+): Promise<ContentSearch> {
+  if (!workspace.root) throw new UserError("先にフォルダを開いてください。");
+  const root = workspace.root;
+  if (excludes(path.parse(root).root, root)) return { results: [], truncated: false };
+  const needle = typeof query === "string" ? query.trim().toLowerCase() : "";
+  if (needle.length < 2) return { results: [], truncated: false };
+  if (needle.length > 256 || /[\r\n\0]/u.test(needle))
+    throw new UserError("本文の検索語は256文字以内の1行にしてください。");
+  const clock = AbortSignal.timeout(2_000);
+  const signal = clientSignal ? AbortSignal.any([clock, clientSignal]) : clock;
+  const results: ContentSearch["results"] = [];
+  let truncated = false;
+  let visited = 0;
+  let bytes = 0;
+  const seen = new Set<string>();
+  const shouldStop = () => signal.aborted || bytes >= totalLimit || results.length >= resultLimit;
+  async function read(target: string) {
+    try {
+      // Check mode before opening, so a regular search never opens a named pipe
+      // or symbolic link; readRegular repeats the scope and identity checks.
+      const file = await lstat(target);
+      if (signal.aborted || !file.isFile() || file.size > fileLimit) return null;
+      const body = await readRegular(target, fileLimit, root, true);
+      return body;
+    } catch {
+      return null;
+    }
+  }
+  try {
+    let batch: string[] = [];
+    async function consume() {
+      const originals = await Promise.all(batch.map(read));
+      for (const [i, body] of originals.entries()) {
+        if (shouldStop()) {
+          truncated = true;
+          return;
+        }
+        if (!body) continue;
+        if (body.length > totalLimit - bytes) {
+          bytes = totalLimit;
+          truncated = true;
+          return;
+        }
+        bytes += body.length;
+        if (body.includes(0) || !isUtf8(body)) continue;
+        const target = batch[i];
+        const displayPath = path.relative(root, target).split(path.sep).join("/");
+        for (const match of matchingLines(body.toString("utf8"), needle)) {
+          if (signal.aborted || results.length === resultLimit) {
+            truncated = true;
+            return;
+          }
+          results.push({ id: workspace.searchId(root, target), displayPath, ...match });
+        }
+      }
+    }
+    for await (const target of regularCandidates(root, signal, () => {
+      if (shouldStop() || ++visited > entryLimit) {
+        truncated = true;
+        return false;
+      }
+      return true;
+    })) {
+      if (seen.has(target)) continue;
+      seen.add(target);
+      batch.push(target);
+      if (batch.length === workers) {
+        await consume();
+        batch = [];
+      }
+    }
+    if (batch.length && !shouldStop()) await consume();
+    else if (batch.length) truncated = true;
+  } catch {
+    truncated = true; // A failed inventory is not silently reported as no matches.
+  }
+  return { results, truncated: truncated || signal.aborted };
+}

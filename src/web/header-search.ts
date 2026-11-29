@@ -1,24 +1,31 @@
-import type { HeaderSearch } from "../shared/viewer-api";
+import type { ContentSearch, HeaderSearch } from "../shared/viewer-api";
 import { createLoadingSkeleton, skeletonDelay } from "./loading-skeleton";
 
 interface HeaderSearchOptions {
   form: HTMLFormElement;
   query: HTMLInputElement;
+  panel: HTMLElement;
+  contents: HTMLButtonElement;
   results: HTMLElement;
   loading: HTMLElement;
   isBusy: () => boolean;
   search: (value: string) => Promise<HeaderSearch>;
-  open: (id: string) => Promise<void>;
+  searchContents: (value: string, signal: AbortSignal) => Promise<ContentSearch>;
+  open: (id: string, line?: number) => Promise<void>;
   notify: (message: string) => void;
 }
+type Search = { value: string; generation: number; mode: "path" | "content" };
 
 export function bindHeaderSearch({
   form,
   query,
+  panel,
+  contents,
   results,
   loading,
   isBusy,
   search,
+  searchContents,
   open,
   notify,
 }: HeaderSearchOptions) {
@@ -28,7 +35,8 @@ export function bindHeaderSearch({
   let generation = 0;
   let composing = false;
   let active = false;
-  let pending: { value: string; generation: number } | undefined;
+  let pending: Search | undefined;
+  let contentRequest: AbortController | undefined;
 
   function hideLoading() {
     loading.hidden = true;
@@ -38,8 +46,11 @@ export function bindHeaderSearch({
   function dismissResults() {
     clearTimeout(timer);
     pending = undefined;
+    contentRequest?.abort();
+    panel.hidden = true;
     results.hidden = true;
     results.replaceChildren();
+    contents.disabled = false;
     hideLoading();
     return ++generation;
   }
@@ -49,19 +60,38 @@ export function bindHeaderSearch({
     query.value = "";
   }
 
-  function queueSearch(delay = 220) {
+  function queueSearch(mode: Search["mode"], delay = 220) {
     const current = dismissResults();
     const value = query.value.trim();
     if (value.length < 2 || composing || isBusy()) return;
+    panel.hidden = false;
+    contents.disabled = mode === "content";
+    if (mode === "content" && document.activeElement !== query) query.focus();
     timer = setTimeout(() => {
-      void showSearch(value, current);
+      void showSearch({ value, generation: current, mode });
     }, delay);
   }
 
-  async function showSearch(value: string, current: number) {
+  function resultButton(label: string, id: string, line?: number, excerpt?: string) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "result";
+    button.textContent = label;
+    if (excerpt !== undefined) {
+      const snippet = document.createElement("span");
+      snippet.className = "content-snippet";
+      snippet.textContent = excerpt;
+      button.append(snippet);
+    }
+    button.onclick = () => void open(id, line);
+    results.append(button);
+  }
+
+  async function showSearch(next: Search) {
+    const { value, generation: current, mode } = next;
     if (current !== generation || isBusy()) return;
     if (active) {
-      pending = { value, generation: current };
+      pending = next;
       return;
     }
     active = true;
@@ -71,33 +101,42 @@ export function bindHeaderSearch({
       if (current === generation) loading.hidden = false;
     }, skeletonDelay);
     try {
-      const result = await search(value);
-      if (current !== generation) return;
-      for (const item of result.results) {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "result";
-        button.textContent = `${item.directory ? "▸" : "·"} ${item.displayPath}`;
-        button.onclick = () => {
-          void open(item.id);
-        };
-        results.append(button);
+      if (mode === "content") {
+        contentRequest = new AbortController();
+        const result = await searchContents(value, contentRequest.signal);
+        if (current !== generation) return;
+        for (const item of result.results)
+          resultButton(`${item.displayPath}:${item.line}`, item.id, item.line, item.snippet);
+        notify(
+          result.truncated
+            ? `全文検索 ${result.results.length}件（途中まで。語句またはトップフォルダを絞ってください。）`
+            : `全文検索 ${result.results.length}件`,
+        );
+      } else {
+        const result = await search(value);
+        if (current !== generation) return;
+        for (const item of result.results)
+          resultButton(`${item.directory ? "▸" : "·"} ${item.displayPath}`, item.id);
+        notify(
+          result.truncated
+            ? "検索の上限に達しました。名前やパスを絞り込んでください。"
+            : `${result.results.length}件`,
+        );
       }
-      results.hidden = result.results.length === 0;
-      notify(
-        result.truncated
-          ? "検索の上限に達しました。名前やパスを絞り込んでください。"
-          : `${result.results.length}件`,
-      );
+      results.hidden = !results.childElementCount;
     } catch (error) {
       if (current === generation) notify((error as Error).message);
     } finally {
       clearTimeout(loadingTimer);
-      if (current === generation) hideLoading();
+      contentRequest = undefined;
+      if (current === generation) {
+        hideLoading();
+        contents.disabled = false;
+      }
       active = false;
-      const next = pending;
+      const waiting = pending;
       pending = undefined;
-      if (next) void showSearch(next.value, next.generation);
+      if (waiting) void showSearch(waiting);
     }
   }
 
@@ -107,19 +146,20 @@ export function bindHeaderSearch({
   });
   query.addEventListener("compositionend", () => {
     composing = false;
-    queueSearch();
+    queueSearch("path");
   });
   query.addEventListener("input", (event) => {
     if (composing || (event as InputEvent).isComposing) return;
     if (query.value.trim().length < 2) notify("");
-    queueSearch();
+    queueSearch("path");
   });
+  contents.onclick = () => queueSearch("content", 0);
   form.onsubmit = (event) => {
     event.preventDefault();
-    if (!composing && results.hidden) queueSearch(0);
+    if (!composing && panel.hidden) queueSearch("path", 0);
   };
   query.addEventListener("focus", () => {
-    if (results.hidden && query.value.trim().length >= 2 && !composing) queueSearch();
+    if (panel.hidden && query.value.trim().length >= 2 && !composing) queueSearch("path");
   });
   document.addEventListener("pointerdown", (event) => {
     if (event.target instanceof Node && !form.contains(event.target)) dismissResults();
@@ -138,9 +178,9 @@ export function bindHeaderSearch({
       clear();
       notify("");
       query.focus();
-    } else if (event.key === "ArrowDown" && event.target === query && !results.hidden) {
+    } else if (event.key === "ArrowDown" && event.target === query && !panel.hidden) {
       event.preventDefault();
-      results.querySelector("button")?.focus();
+      (results.querySelector("button") ?? contents).focus();
     }
   });
 
@@ -148,7 +188,8 @@ export function bindHeaderSearch({
     clear,
     setBusy(value: boolean) {
       query.disabled = value;
-      results.inert = value;
+      panel.inert = value;
+      if (value) dismissResults();
     },
   };
 }

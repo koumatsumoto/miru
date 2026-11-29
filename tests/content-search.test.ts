@@ -1,0 +1,204 @@
+import { afterEach, expect, it } from "vite-plus/test";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { searchContents } from "../src/server/content-search";
+import { createViewerOperation } from "../src/server/viewer-operations";
+import { Workspace } from "../src/server/workspace";
+import type { ContentSearch } from "../src/shared/viewer-api";
+
+const homes: string[] = [];
+afterEach(async () => {
+  for (const home of homes.splice(0)) await rm(home, { recursive: true, force: true });
+});
+
+async function fixture() {
+  const home = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-body-search-")));
+  homes.push(home);
+  const root = path.join(home, "scope");
+  await mkdir(root);
+  const workspace = new Workspace(home);
+  await workspace.open(root);
+  return { home, root, workspace };
+}
+
+async function put(root: string, name: string, contents: string | Buffer) {
+  const target = path.join(root, name);
+  await mkdir(path.dirname(target), { recursive: true });
+  await writeFile(target, contents);
+}
+
+function git(root: string, ...args: string[]) {
+  execFileSync("git", ["-C", root, ...args], {
+    env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: os.devNull },
+  });
+}
+
+it("searches literal Unicode text, counts CRLF lines like the code pane, and produces one hit per line", async () => {
+  const { root, home, workspace } = await fixture();
+  await put(home, "outside.txt", "資料ABC");
+  await put(root, "資料abc-path.txt", "this file name is not a body match");
+  await put(root, "nested/空 白.txt", "no\r\n資料ABC 資料ABC\r\n\r\n資料aBc[*]");
+  expect(await searchContents(workspace, "  資料abc ")).toEqual({
+    results: [2, 4].map((line) => ({
+      line,
+      id: workspace.searchId(root, path.join(root, "nested", "空 白.txt")),
+      displayPath: "nested/空 白.txt",
+      snippet: line === 2 ? "資料ABC 資料ABC" : "資料aBc[*]",
+    })),
+    truncated: false,
+  });
+  expect((await searchContents(workspace, "[*]")).results.map(({ line }) => line)).toEqual([4]);
+  expect(await searchContents(workspace, " ")).toEqual({ results: [], truncated: false });
+  await expect(searchContents(workspace, "x".repeat(257))).rejects.toThrow("256");
+  await expect(searchContents(workspace, "two\nlines")).rejects.toThrow("1行");
+});
+
+it("honors the top folder in a Git worktree and skips ignored, tracked secret, dependency and binary bodies", async () => {
+  const { root, home, workspace } = await fixture();
+  git(home, "init", "-q");
+  await put(home, ".gitignore", "ignored/\n");
+  await put(home, "other.txt", "ContentMarker");
+  await put(root, "code.ts", "one\nContentMarker");
+  await put(root, "new.txt", "ContentMarker");
+  await put(root, "ignored/cache.txt", "ContentMarker");
+  await put(root, ".env.local", "ContentMarker");
+  await put(root, ".ENV", "ContentMarker");
+  await put(root, "node_modules/pkg/index.js", "ContentMarker");
+  await put(root, ".venv/lib/code.py", "ContentMarker");
+  await put(root, ".nuget/packages/folder/manifest.txt", "ContentMarker");
+  await put(root, "opaque", Buffer.from("ContentMarker\0"));
+  await put(root, "oversize.txt", "ContentMarker".repeat(55_000));
+  git(home, "add", "scope/code.ts", "scope/.env.local");
+  const result = await searchContents(workspace, "ContentMarker");
+  expect(result.truncated).toBe(false);
+  expect(result.results.map(({ displayPath }) => displayPath).sort()).toEqual([
+    "code.ts",
+    "new.txt",
+  ]);
+});
+
+it.skipIf(process.platform === "win32")(
+  "does not read linked file or directory content, or open a replaced search result",
+  async () => {
+    const { root, home, workspace } = await fixture();
+    await put(home, "secret.txt", "ContentMarker");
+    await put(root, "actual.txt", "ContentMarker");
+    await symlink(path.join(home, "secret.txt"), path.join(root, "linked.txt"));
+    await symlink(path.join(home), path.join(root, "linked-loading"), "dir");
+    const { results } = await searchContents(workspace, "ContentMarker");
+    expect(results.map(({ displayPath }) => displayPath)).toEqual(["actual.txt"]);
+    await rename(path.join(root, "actual.txt"), path.join(root, "moved.txt"));
+    await symlink(path.join(home, "secret.txt"), path.join(root, "actual.txt"));
+    // Reuse the same ID key, just as an HTTP request does.
+    const operation = createViewerOperation({ home }, Buffer.alloc(32, 11));
+    const context = { root, selected: null, diffMode: false };
+    const detached = new Workspace(home, Buffer.alloc(32, 11));
+    const id = detached.searchId(root, path.join(root, "actual.txt"));
+    await expect(
+      operation({ op: "openSearch", context, id, location: { from: 1, to: 1 } }),
+    ).rejects.toThrow("パスが変わりました");
+  },
+);
+
+it("reuses root-bound search IDs and the existing one-time opening hint", async () => {
+  const { home, root } = await fixture();
+  await put(root, "docs/README.md", "intro\nLineMarker\n");
+  const operation = createViewerOperation({ home }, Buffer.alloc(32, 12));
+  const context = { root, selected: null, diffMode: true };
+  const pathOnly = await operation({ op: "search", context, query: "LineMarker" });
+  expect(pathOnly).toMatchObject({ results: [] });
+  const { results } = (await operation({
+    op: "content-search",
+    context,
+    query: "LineMarker",
+  })) as ContentSearch;
+  expect(results).toHaveLength(1);
+  const id = results[0].id;
+  await expect(
+    operation({
+      op: "openSearch",
+      context,
+      id,
+      location: { from: 2, to: 2 },
+    }),
+  ).resolves.toMatchObject({
+    selected: { name: "README.md" },
+    diffMode: false,
+    location: { from: 2, to: 2 },
+  });
+  await expect(operation({ op: "openSearch", context, id })).resolves.not.toHaveProperty(
+    "location",
+  );
+  await expect(
+    operation({
+      op: "openSearch",
+      context,
+      id,
+      location: { from: 1, to: 2 },
+    }),
+  ).rejects.toThrow("行番号");
+  await expect(
+    operation({
+      op: "openSearch",
+      context: { ...context, root: home },
+      id,
+      location: { from: 2, to: 2 },
+    }),
+  ).rejects.toThrow("範囲");
+});
+
+it("caps the result list and excerpt, and doesn't continue a cancelled request", async () => {
+  const { root, workspace } = await fixture();
+  await put(
+    root,
+    "large.txt",
+    ("x".repeat(300) + " ContentMarker " + "x".repeat(300) + "\n").repeat(250),
+  );
+  const result = await searchContents(workspace, "ContentMarker");
+  expect(result.results).toHaveLength(150);
+  expect(result.truncated).toBe(true);
+  expect(result.results[149]).toMatchObject({ line: 150 });
+  expect(result.results[149].snippet).toContain("ContentMarker");
+  expect(result.results[149].snippet.length).toBeLessThan(164);
+  expect(await searchContents(workspace, "ContentMarker", AbortSignal.abort())).toEqual({
+    results: [],
+    truncated: true,
+  });
+});
+
+it("uses nested repository ignore rules when the displayed top itself is not a repository", async () => {
+  const { root, workspace } = await fixture();
+  const nested = path.join(root, "nested-git");
+  await mkdir(nested);
+  git(nested, "init", "-q");
+  await put(nested, ".gitignore", "*.ignored\n");
+  await put(nested, "sample.ignored", "needle sample");
+  await put(nested, "actual", "needle sample");
+  expect(
+    (await searchContents(workspace, "needle sample")).results.map(
+      ({ displayPath }) => displayPath,
+    ),
+  ).toEqual(["nested-git/actual"]);
+});
+
+it("keeps the match in the excerpt after Unicode case folding expands earlier characters", async () => {
+  const { root, workspace } = await fixture();
+  await put(root, "unicode.txt", "İ".repeat(300) + " ResultMarker");
+  const { results } = await searchContents(workspace, "resultmarker");
+  expect(results).toHaveLength(1);
+  expect(results[0].snippet).toContain("ResultMarker");
+});
+
+it("does not bypass Git ignore rules when Git finds a damaged local configuration", async () => {
+  const { root, workspace } = await fixture();
+  git(root, "init", "-q");
+  await put(root, ".gitignore", "hidden.txt\n");
+  await put(root, "hidden.txt", "SensitiveMarker");
+  await put(root, ".git/config", "[corrupt");
+  expect(await searchContents(workspace, "SensitiveMarker")).toEqual({
+    results: [],
+    truncated: true,
+  });
+});

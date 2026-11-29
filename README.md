@@ -141,6 +141,12 @@ do not navigate there expecting MIRU.
   approximately 1.8 seconds. Narrow a truncated search. A new query clears the
   previous results. Selecting a folder result makes it the top. Selecting a file
   result makes its containing folder the top and opens the file in regular mode.
+- Click **全文検索** above the path suggestions to search text in the same top
+  folder. Typing never reads file contents. Select a result to open its line in
+  Code. The local search skips Git-ignored untracked files, dependency folders,
+  `.env` variants, symbolic links, and binary files. It reads at most 512 KiB per
+  file and stops at 150 matching lines or after about two seconds. A partial
+  result is labeled; no index is created.
 - Click a folder to expand its children. The normal tree hides `.git` by default;
   uncheck **.git を除外** to show it. `node_modules` is not hidden by default. The funnel beside the folder heading filters the current tree by filename or
   relative path (not file contents), hides Git-ignored entries, or keeps only

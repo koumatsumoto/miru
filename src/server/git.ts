@@ -1,6 +1,7 @@
 import type { GitDiff } from "../shared/viewer-api.js";
 import { execFile } from "node:child_process";
 import path from "node:path";
+import { lstat } from "node:fs/promises";
 import { isUtf8 } from "node:buffer";
 import { externalKind, readRegular } from "./files.js";
 import { inside, UserError } from "./workspace.js";
@@ -12,7 +13,12 @@ export interface GitChange {
 }
 const LIMIT = 2 * 1024 * 1024;
 import { checkoutEnvironment } from "./git-environment.js";
-async function git(repo: string, args: string[], input?: Buffer): Promise<Buffer> {
+async function git(
+  repo: string,
+  args: string[],
+  input?: Buffer,
+  bounds?: { timeout: number; signal?: AbortSignal },
+): Promise<Buffer> {
   const checkIgnore = args[0] === "check-ignore";
   return new Promise((resolve, reject) => {
     const child = execFile(
@@ -41,10 +47,12 @@ async function git(repo: string, args: string[], input?: Buffer): Promise<Buffer
       {
         encoding: "buffer",
         maxBuffer: LIMIT,
-        timeout: 6000,
+        timeout: bounds?.timeout ?? 6000,
+        signal: bounds?.signal,
         windowsHide: true,
         env: {
           ...checkoutEnvironment(),
+          ...(bounds ? { LC_ALL: "C", LANG: "C" } : {}),
           GIT_OPTIONAL_LOCKS: "0",
           GIT_NO_LAZY_FETCH: "1",
           // Defense in depth for Git versions/configuration that still attempt a fetch.
@@ -76,6 +84,51 @@ export async function detectRepository(top: string): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+/** Scope Git's read-only file inventory to the canonical browse directory. */
+export async function searchWorktreePaths(
+  top: string,
+  signal: AbortSignal,
+): Promise<string[] | null> {
+  const bounds = { timeout: 750, signal };
+  try {
+    const insideWorktree = await git(
+      top,
+      ["rev-parse", "--is-inside-work-tree"],
+      undefined,
+      bounds,
+    );
+    if (insideWorktree.toString("utf8").trim() !== "true") return [];
+  } catch (error) {
+    // A non-repository or unavailable Git permits a normal filesystem browse,
+    // but don't treat timing out or cancelling Git as permission to scan its ignored files.
+    const failure = error as NodeJS.ErrnoException & { killed?: boolean; code?: string | number };
+    if (signal.aborted || failure.killed || failure.code === "ABORT_ERR") throw error;
+    if (Number(failure.code) === 128 && /not a git repository/iu.test(failure.message)) return null;
+    if (failure.code === "ENOENT") {
+      // No Git binary: only a genuinely ordinary folder may skip Git ignore rules.
+      for (let parent = top; !signal.aborted; parent = path.dirname(parent)) {
+        const metadata = await lstat(path.join(parent, ".git")).catch(
+          (problem: NodeJS.ErrnoException) => {
+            if (problem.code !== "ENOENT") throw problem;
+            return null;
+          },
+        );
+        if (metadata) throw error;
+        if (parent === path.dirname(parent)) return null;
+      }
+    }
+    throw error;
+  }
+  const data = await git(
+    top,
+    ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "."],
+    undefined,
+    bounds,
+  );
+  if (!isUtf8(data)) throw new UserError("ファイル名を読み取れません。");
+  return data.toString("utf8").split("\0").filter(Boolean);
 }
 
 // Never pass directory contents as a shell command or one unbounded argument

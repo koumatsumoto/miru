@@ -29,16 +29,14 @@
           maxlength="256"
           placeholder="ファイルを検索"
           aria-label="ファイルを検索"
-          aria-description="ファイル名やパスを2文字以上入力すると検索します。"
-          aria-controls="results"
+          aria-description="2文字以上でファイル名とパスを検索。本文を探す場合は全文検索ボタンを押します。"
+          aria-controls="search-panel"
         />
-        <div
-          id="search-loading"
-          class="search-popup popover-surface"
-          aria-hidden="true"
-          hidden
-        ></div>
-        <div id="results" class="search-popup popover-surface" hidden></div>
+        <div id="search-panel" class="search-popup popover-surface" hidden>
+          <button id="search-contents" type="button" class="result">全文検索</button>
+          <div id="search-loading" aria-hidden="true" hidden></div>
+          <div id="results" hidden></div>
+        </div>
       </form>
     </header>
     <main>

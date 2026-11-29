@@ -1,3 +1,4 @@
+import type { LineLocation } from "../shared/viewer-api";
 import { dependencyFolderKind } from "../shared/dependency-folders.js";
 import {
   treeFilterKeys,
@@ -17,7 +18,7 @@ import {
 import type { ViewerClient } from "./api";
 import { element, notify } from "./dom";
 
-export type NavigateArgs = ["parent"] | ["top" | "openSearch", string];
+export type NavigateArgs = ["parent"] | ["top", string] | ["openSearch", string, LineLocation?];
 const dependencyLabels = {
   node: "Node.js の依存フォルダ",
   python: "Python の仮想環境",
