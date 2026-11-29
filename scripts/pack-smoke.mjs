@@ -97,14 +97,10 @@ try {
     const fixture = path.join(viewRoot, "sample.txt");
     const expectedText = "日本語のテキスト\r\nMIRU の配布テスト\r\n";
     await writeFile(fixture, expectedText, "utf8");
-    child = spawn(
-      process.execPath,
-      [path.join(root, "dist", "cli.mjs"), "--foreground", fixture],
-      {
-        env: { ...process.env, EV_NO_OPEN: "1" },
-        stdio: ["ignore", "pipe", "pipe"],
-      },
-    );
+    child = spawn(process.execPath, [path.join(root, "dist", "cli.mjs"), "--foreground", fixture], {
+      env: { ...process.env, EV_NO_OPEN: "1" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
     const url = await Promise.race([
       new Promise((resolve, reject) => {
         let output = "";

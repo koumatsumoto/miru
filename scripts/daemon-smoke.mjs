@@ -480,7 +480,8 @@ async function verifyForegroundTermination(cli, cwd, env) {
       try {
         process.kill(-child.pid, "SIGKILL");
       } catch (error) {
-        if (error.code !== "ESRCH") throw error;
+        if (error.code !== "ESRCH")
+          console.error("Isolated foreground cleanup failed:", error.code);
       }
     }
   }
