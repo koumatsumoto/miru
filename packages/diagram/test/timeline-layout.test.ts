@@ -124,7 +124,7 @@ it("wraps long Japanese text and draws leaders outside every other label in both
     const note = byText(diagram, event);
     expect(banner.label.lines.length).toBeGreaterThan(1);
     expect(note.label.lines.length).toBeGreaterThan(1);
-    expect(banner.label.lines.some((line) => /\u200D$/u.test(line))).toBe(false);
+    expect(banner.label.lines.some((line) => line.endsWith("\u200D"))).toBe(false);
     expect(visibleText(banner)).toBe(text);
     const bounds = {
       x: diagram.width / 2,

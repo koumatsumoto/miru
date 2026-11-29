@@ -32,8 +32,12 @@ function card(node: ClassNode, measure: Measure): Box {
     shape: "box",
     label,
     sections,
-    width: Math.max(116, Math.max(label.width, ...sections.flat().map((row) => row.width)) + 2 * cardInset),
-    height: cardHeaderHeight(label) + sections.reduce((sum, rows) => sum + cardSectionHeight(rows), 0),
+    width: Math.max(
+      116,
+      Math.max(label.width, ...sections.flat().map((row) => row.width)) + 2 * cardInset,
+    ),
+    height:
+      cardHeaderHeight(label) + sections.reduce((sum, rows) => sum + cardSectionHeight(rows), 0),
   };
 }
 
@@ -114,7 +118,8 @@ export function layoutClass(diagram: ClassDiagram, measure: Measure): Layout {
   let near = -cardHalf;
   let far = cardHalf;
   // All endpoint labels sit between their card and the closest outer rail.
-  let nextRail = near - (maxEndpointLabel ? markerDepth + labelGap + maxEndpointLabel : 0) - cardGap / 2;
+  let nextRail =
+    near - (maxEndpointLabel ? markerDepth + labelGap + maxEndpointLabel : 0) - cardGap / 2;
 
   function caption(x: number, y: number, label?: Label): Caption | undefined {
     if (!label) return;
@@ -137,11 +142,7 @@ export function layoutClass(diagram: ClassDiagram, measure: Measure): Layout {
       const end = starts[to] + (forward ? 0 : along(boxes[to]));
       const directCaption = (tip: number, sign: number, label?: Label) =>
         label &&
-        caption(
-          tip + sign * (labelGap + along(label) / 2),
-          -labelGap - across(label) / 2,
-          label,
-        );
+        caption(tip + sign * (labelGap + along(label) / 2), -labelGap - across(label) / 2, label);
       points = [point(start, 0), point(end, 0)];
       if (role) roleCaption = caption(gapCenter(gap), labelGap + across(role) / 2, role);
       startCaption = directCaption(start, sign, startLabel);

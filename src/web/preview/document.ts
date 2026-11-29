@@ -104,8 +104,7 @@ async function diagrams(nodes: HTMLPreElement[], theme: Theme, active: () => boo
           state: "状態図",
           timeline: "タイムライン",
           class: "クラス図",
-        }[kind] +
-        "（ソースを展開して内容を確認できます）";
+        }[kind] + "（ソースを展開して内容を確認できます）";
       image.src = png;
       const details = doc.createElement("details");
       const summary = doc.createElement("summary");

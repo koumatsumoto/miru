@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
 import { layoutClass } from "../src/class-layout.ts";
-import { cardHeaderHeight, cardSectionHeight, type Box, type Caption, type Layout, type Point } from "../src/geometry.ts";
+import {
+  cardHeaderHeight,
+  cardSectionHeight,
+  type Box,
+  type Caption,
+  type Layout,
+  type Point,
+} from "../src/geometry.ts";
 import { parseDiagram } from "../src/index.ts";
 import { diagramBitmapSize } from "../src/layout.ts";
 
@@ -21,8 +28,7 @@ function touches(point: Point, box: Box) {
 type Rect = Point & { width: number; height: number };
 function overlaps(a: Rect, b: Rect) {
   return (
-    Math.abs(a.x - b.x) < (a.width + b.width) / 2 &&
-    Math.abs(a.y - b.y) < (a.height + b.height) / 2
+    Math.abs(a.x - b.x) < (a.width + b.width) / 2 && Math.abs(a.y - b.y) < (a.height + b.height) / 2
   );
 }
 
@@ -45,13 +51,7 @@ describe("class diagram layout", () => {
   it("preserves the title, field, and operation regions with independently wrapped members", () => {
     const field = "+識別子_" + "非常に長い項目😀".repeat(20);
     const result = layout(
-      [
-        'class Batch["収集"] {',
-        field,
-        "~resume() Output",
-        "}",
-        "class Empty {}",
-      ].join("\n"),
+      ['class Batch["収集"] {', field, "~resume() Output", "}", "class Empty {}"].join("\n"),
     );
     const [batch, empty] = result.boxes;
     expect(batch.label.lines).toEqual(["収集"]);

@@ -9,12 +9,14 @@ function classes(rows: string, header = "classDiagram") {
 
 describe("class diagrams", () => {
   it("keeps explicit and implicit classes in source order, independent of display names", () => {
-    const result = classes([
-      "Counter ..> Formatter",
-      'class Counter["表示"]',
-      'class Formatter["表示"]',
-      "class Unused {}",
-    ].join("\n"));
+    const result = classes(
+      [
+        "Counter ..> Formatter",
+        'class Counter["表示"]',
+        'class Formatter["表示"]',
+        "class Unused {}",
+      ].join("\n"),
+    );
     expect(result.classes.map(({ id, label }) => [id, label])).toEqual([
       ["Counter", "表示"],
       ["Formatter", "表示"],
@@ -26,17 +28,19 @@ describe("class diagrams", () => {
   });
 
   it("collects attributes and operations separately from block and colon entries", () => {
-    const result = classes([
-      "Record : +int level",
-      "Record : ~reset()",
-      'class Record["計測"] {',
-      "  -List~Entry~ history",
-      "  #upload(path, format) bool",
-      "  info() String$",
-      '  +String comment "operator()"',
-      "}",
-      "class Record { enabled }",
-    ].join("\n"));
+    const result = classes(
+      [
+        "Record : +int level",
+        "Record : ~reset()",
+        'class Record["計測"] {',
+        "  -List~Entry~ history",
+        "  #upload(path, format) bool",
+        "  info() String$",
+        '  +String comment "operator()"',
+        "}",
+        "class Record { enabled }",
+      ].join("\n"),
+    );
     expect(result.classes).toEqual([
       {
         id: "Record",
@@ -73,7 +77,10 @@ describe("class diagrams", () => {
     ] as const;
     for (const [fromToken, fromMarker] of left)
       for (const [toToken, toMarker] of right)
-        for (const [operator, stroke] of [["--", "solid"], ["..", "dashed"]] as const) {
+        for (const [operator, stroke] of [
+          ["--", "solid"],
+          ["..", "dashed"],
+        ] as const) {
           const source = "View " + fromToken + operator + toToken + " Model";
           expect(classes(source).relationships).toEqual([
             {
@@ -88,12 +95,15 @@ describe("class diagrams", () => {
   });
 
   it("keeps quoted multiplicities by endpoint and labels from the left class", () => {
-    const result = classes([
-      "direction RL",
-      'Enrolment "0..*" o--* "exactly one" Student : retains: origin',
-      'Student ..> "1, 2" Report : "class; https://example.test/from?label=title %% は文字"',
-      'Student "one" -- Student : lineage',
-    ].join("\n"), "classDiagram-v2");
+    const result = classes(
+      [
+        "direction RL",
+        'Enrolment "0..*" o--* "exactly one" Student : retains: origin',
+        'Student ..> "1, 2" Report : "class; https://example.test/from?label=title %% は文字"',
+        'Student "one" -- Student : lineage',
+      ].join("\n"),
+      "classDiagram-v2",
+    );
     expect(result.direction).toBe("RL");
     expect(result.relationships).toEqual([
       {
@@ -125,11 +135,13 @@ describe("class diagrams", () => {
   });
 
   it("does not split an identifier that starts with the aggregation letter", () => {
-    const result = classes([
-      "base--oModel : cites",
-      "base --o Report",
-      "base..>otherQueue : reads https://example.test/class",
-    ].join("\n"));
+    const result = classes(
+      [
+        "base--oModel : cites",
+        "base --o Report",
+        "base..>otherQueue : reads https://example.test/class",
+      ].join("\n"),
+    );
     expect(result.relationships).toEqual([
       { from: "base", to: "oModel", stroke: "solid", label: "cites" },
       { from: "base", to: "Report", toMarker: "aggregation", stroke: "solid" },
@@ -146,7 +158,7 @@ describe("class diagrams", () => {
   it("keeps a backtick identifier and validates comment boundaries", () => {
     const tick = String.fromCharCode(96);
     const key = tick + "注文 ID" + tick;
-    const result = classes('class ' + key + '["資料 %% 独立"] %% comment\n帳簿 --> ' + key);
+    const result = classes("class " + key + '["資料 %% 独立"] %% comment\n帳簿 --> ' + key);
     expect(result.classes.map(({ id, label }) => [id, label])).toEqual([
       ["注文 ID", "資料 %% 独立"],
       ["帳簿", "帳簿"],
