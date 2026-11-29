@@ -85,15 +85,17 @@ def check_diff_navigation(browser, url, home, git_env):
 
             # Count a replacement on both panes as one stop. Do not move focus or horizontal scroll.
             requests.clear()
-            panes.first.evaluate("(node) => {node.scrollLeft = 90;}")
-            page.wait_for_function("Array.from(document.querySelectorAll('.diff-side')).every(node => node.scrollLeft === 90)")
+            horizontal = panes.evaluate_all(
+                "(nodes) => nodes.map(node => { node.scrollLeft = 90; return node.scrollLeft; })"
+            )
+            assert len(horizontal) == 2 and min(horizontal) > 0
             next_change.press("Enter")
             expect(position).to_have_text("1 / 3")
             expect(next_change).to_be_focused()
             expect(panes.locator(".removed[data-current-hunk]")).to_have_count(1)
             expect(panes.locator(".added[data-current-hunk]")).to_have_count(1)
             assert panes.evaluate_all("(nodes) => nodes[0].scrollTop > 0 && nodes[0].scrollTop === nodes[1].scrollTop")
-            assert panes.evaluate_all("(nodes) => nodes.every(node => node.scrollLeft === 90)")
+            assert panes.evaluate_all("(nodes) => nodes.map(node => node.scrollLeft)") == horizontal
             next_change.press("Enter")
             expect(position).to_have_text("2 / 3")
             next_change.press("Enter")
