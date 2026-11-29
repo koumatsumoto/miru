@@ -1,3 +1,4 @@
+import type { ErCardinality } from "./er.ts";
 import type { FlowNode } from "./flow.ts";
 
 export type Measure = (text: string) => number;
@@ -9,6 +10,7 @@ export type Box = Point & {
   height: number;
   label: Label;
   shape: FlowNode["shape"];
+  rows?: Label[];
   behindCaptions?: true;
 };
 export type Path = {
@@ -17,6 +19,7 @@ export type Path = {
   dashed?: boolean;
   strokeWidth?: number;
   muted?: boolean;
+  cardinality?: readonly [ErCardinality, ErCardinality];
   caption?: Caption;
 };
 export type GroupFrame = Point & { width: number; height: number; title: Caption };
@@ -31,6 +34,9 @@ export type Layout = {
 export const lineHeight = 20;
 export const padding = 26;
 export const captionPadding = 4;
+export const cardInset = 12;
+export const cardHeaderHeight = (label: Label) => Math.max(44, label.height + 16);
+export const cardRowHeight = (label: Label) => label.height + 8;
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 export const point = (x: number, y: number): Point => ({ x, y });
 
