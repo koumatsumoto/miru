@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright, expect
 
 from browser_dependency_folders import check_dependency_folders
+from browser_diff_navigation import check_diff_navigation
 from browser_fixtures import (
     build_workspace, FLOW_DIAGRAM, FLOW_ALTERNATE, SEQUENCE_DIAGRAM, ER_DIAGRAM, PIE_DIAGRAM,
     STATE_DIAGRAM, TIMELINE_DIAGRAM, CLASS_DIAGRAM,
@@ -876,6 +877,7 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             expect(page.locator("aside")).not_to_contain_text("件の変更（表示範囲内）")
             check_filesystem_first_tree(browser, url, folder)
             check_dependency_folders(browser, url, home)
+            check_diff_navigation(browser, url, home, env)
             expect(page.locator("#tree")).to_contain_text("node_modules")
             git_row = page.locator("#tree .tree-label").filter(has_text=re.compile(r"^\.git$"))
             expect(git_row).to_have_count(0)

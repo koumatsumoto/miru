@@ -156,6 +156,9 @@ do not navigate there expecting MIRU.
   you select a file. Choose Preview, Code, or Diff when available. Markdown
   and raster images have previews. SVG and HTML display their source. The text
   and individual resource read limit is **2 MiB**.
+- In a diff, use the previous/next change buttons to read consecutive change blocks.
+  The file buttons move within changed files already shown in the Explorer, without
+  expanding folders for you. The stage choice stays the same.
 - Source files and Markdown code fences use offline syntax highlighting for
   TypeScript (`.ts .mts .cts`), JavaScript (`.js .mjs .cjs`), TSX, JSX,
   Markdown, JSON (including `.webmanifest`), JSONC, Python 3 (`.py .pyi .pyw`), and YAML (`.yaml .yml`).
