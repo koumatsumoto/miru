@@ -31,14 +31,16 @@ describe("entity relationship diagrams", () => {
   });
 
   it("preserves attribute order, nullable types, composite keys, and comments across declarations", () => {
-    const result = er([
-      'Account["会員情報"] {',
-      "  uuid *id",
-      '  varchar(40)? nickname UK "メールでは使わない; %% はメモ"',
-      '  int mentor_id PK, FK "統合キー"',
-      "}",
-      "Account { string[] notes bool active }",
-    ].join("\n"));
+    const result = er(
+      [
+        'Account["会員情報"] {',
+        "  uuid *id",
+        '  varchar(40)? nickname UK "メールでは使わない; %% はメモ"',
+        '  int mentor_id PK, FK "統合キー"',
+        "}",
+        "Account { string[] notes bool active }",
+      ].join("\n"),
+    );
     expect(result.entities).toEqual([
       {
         id: "Account",
@@ -90,10 +92,22 @@ describe("entity relationship diagrams", () => {
     ];
     for (const [fromMark, fromCardinality] of left)
       for (const [toMark, toCardinality] of right)
-        for (const [stroke, identifying] of [["--", true], ["..", false]] as const)
-          expect(er("Cart " + fromMark + stroke + toMark + " Part : tracks").relationships).toEqual([
-            { from: "Cart", to: "Part", fromCardinality, toCardinality, identifying, label: "tracks" },
-          ]);
+        for (const [stroke, identifying] of [
+          ["--", true],
+          ["..", false],
+        ] as const)
+          expect(er("Cart " + fromMark + stroke + toMark + " Part : tracks").relationships).toEqual(
+            [
+              {
+                from: "Cart",
+                to: "Part",
+                fromCardinality,
+                toCardinality,
+                identifying,
+                label: "tracks",
+              },
+            ],
+          );
   });
 
   it("does not reinterpret unsupported or unfinished source after a valid relationship", () => {

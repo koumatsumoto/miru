@@ -3,11 +3,13 @@ import { layoutFlow } from "./flow-layout.ts";
 import type { Layout, Measure } from "./geometry.ts";
 import { diagramLimits } from "./limits.ts";
 import type { Diagram } from "./model.ts";
+import { layoutPie, type PieDrawing } from "./pie-layout.ts";
 import { layoutSequence } from "./sequence-layout.ts";
 
 export { captionPadding, lineHeight, type Caption } from "./geometry.ts";
 
-export function layoutDiagram(diagram: Diagram, measure: Measure): Layout {
+export function layoutDiagram(diagram: Diagram, measure: Measure): Layout & { pie?: PieDrawing } {
+  if (diagram.kind === "pie") return layoutPie(diagram, measure);
   if (diagram.kind === "er") return layoutEr(diagram, measure);
   const count =
     diagram.kind === "flow"

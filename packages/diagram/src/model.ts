@@ -1,11 +1,12 @@
 import { erBody, type Er } from "./er.ts";
 import { flowBody, flowDirection, type Flow } from "./flow.ts";
 import { diagramLimits } from "./limits.ts";
+import { parsePie, type Pie } from "./pie.ts";
 import { sequenceBody, type Sequence } from "./sequence.ts";
 import { noConfiguration, row } from "./syntax.ts";
 
 export { diagramLimits } from "./limits.ts";
-export type Diagram = Flow | Sequence | Er;
+export type Diagram = Flow | Sequence | Er | Pie;
 
 export function parseDiagram(source: string): Diagram {
   const tooLarge = "Mermaidが大きすぎます（12,000文字・200行まで）。";
@@ -37,6 +38,7 @@ export function parseDiagram(source: string): Diagram {
         if (kind === "flowchart" || kind === "graph") {
           header = { kind: "flow", direction: flowDirection(input) };
         } else if (kind === "sequenceDiagram") header = { kind: "sequence" };
+        else if (kind === "pie") return parsePie(lines, index);
         else if (kind === "erDiagram") {
           if (!input.end() && (!input.take(";") || !input.end())) return input.invalid();
           header = { kind: "er" };

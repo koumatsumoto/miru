@@ -18,6 +18,7 @@ import {
   type Caption,
 } from "./layout.ts";
 import { diagramLimits, parseDiagram, type Diagram } from "./model.ts";
+import type { PieDrawing } from "./pie-layout.ts";
 
 export type DiagramColors = Readonly<{
   bg: string;
@@ -137,6 +138,34 @@ function drawBox(ctx: CanvasRenderingContext2D, box: Box, colors: DiagramColors)
   ctx.textAlign = "center";
 }
 
+const pieColors = ["#c96d36", "#3e8285", "#7c65a3", "#b38b32", "#4773aa", "#557f4b", "#a8537b"];
+
+function drawPie(ctx: CanvasRenderingContext2D, pie: PieDrawing, colors: DiagramColors) {
+  for (const { index, startAngle, sweepAngle } of pie.arcs) {
+    ctx.save();
+    ctx.translate(pie.center.x, pie.center.y);
+    ctx.rotate(startAngle);
+    ctx.beginPath();
+    if (sweepAngle < 2 * Math.PI) ctx.moveTo(0, 0);
+    ctx.arc(0, 0, pie.radius, 0, sweepAngle);
+    ctx.closePath();
+    ctx.fillStyle = pieColors[index % pieColors.length];
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.fillStyle = colors.fg;
+  if (pie.title) drawLabel(ctx, pie.title);
+  ctx.textAlign = "left";
+  const size = pie.swatchSize;
+  for (const { index, swatch, caption } of pie.legend) {
+    ctx.fillStyle = pieColors[index % pieColors.length];
+    ctx.fillRect(swatch.x - size / 2, swatch.y - size / 2, size, size);
+    ctx.fillStyle = colors.fg;
+    drawLabel(ctx, caption);
+  }
+  ctx.textAlign = "center";
+}
+
 export function renderDiagramPng(
   source: string,
   colors: DiagramColors,
@@ -169,6 +198,7 @@ export function renderDiagramPng(
   ctx.lineCap = "round";
   ctx.fillStyle = colors.bg;
   ctx.fillRect(0, 0, layout.width, layout.height);
+  if (layout.pie) drawPie(ctx, layout.pie, colors);
   for (const frame of layout.frames ?? []) {
     const left = frame.x - frame.width / 2;
     const top = frame.y - frame.height / 2;

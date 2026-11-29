@@ -38,7 +38,8 @@ type DraftEntity = Omit<ErEntity, "label"> & { alias?: string };
 const nameWord = /[\p{L}\p{N}_][-.\p{L}\p{M}\p{N}_]*/uy;
 const attributeWord = /[\p{L}_][-.,()\p{L}\p{M}\p{N}_[\]]*/uy;
 const keyWord = /(?:PK|FK|UK)(?=$|[ \t,}"%])/iy;
-const reserved = /^(?:erDiagram|direction|style|classDef|class|subgraph|end|title|accTitle|accDescr)$/iu;
+const reserved =
+  /^(?:erDiagram|direction|style|classDef|class|subgraph|end|title|accTitle|accDescr)$/iu;
 
 const leftMarks: ReadonlyArray<readonly [string, ErCardinality]> = [
   ["||", "one"],
@@ -113,10 +114,7 @@ function entityId(input: ErRow, line: number) {
   return !quoted && reserved.test(id) ? invalid(line) : id;
 }
 
-function cardinality(
-  input: ErRow,
-  options: ReadonlyArray<readonly [string, ErCardinality]>,
-) {
+function cardinality(input: ErRow, options: ReadonlyArray<readonly [string, ErCardinality]>) {
   return options.find(([token]) => input.take(token))?.[1];
 }
 
