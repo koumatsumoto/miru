@@ -1,4 +1,15 @@
-import { cornerRadius, cylinderCap, subroutineInset, type Box } from "./geometry.ts";
+import {
+  cardHeaderHeight,
+  cardInset,
+  cardRowHeight,
+  cornerRadius,
+  cylinderCap,
+  point,
+  subroutineInset,
+  type Box,
+  type Path,
+  type Point,
+} from "./geometry.ts";
 import {
   captionPadding,
   diagramBitmapSize,
@@ -23,6 +34,47 @@ function drawLabel(ctx: CanvasRenderingContext2D, { x, y, label }: Caption) {
   label.lines.forEach((line, i) =>
     ctx.fillText(line, x, y + (i + 0.5) * lineHeight - label.height / 2),
   );
+}
+
+function drawCardinality(
+  ctx: CanvasRenderingContext2D,
+  tip: Point,
+  next: Point,
+  mark: NonNullable<Path["cardinality"]>[number],
+  bg: string,
+) {
+  const dx = next.x - tip.x;
+  const dy = next.y - tip.y;
+  const run = Math.hypot(dx, dy);
+  const offset = (along: number, across: number) =>
+    point(tip.x + (along * dx - across * dy) / run, tip.y + (along * dy + across * dx) / run);
+  const many = mark === "one-or-many" || mark === "zero-or-many";
+  const optional = mark === "zero-or-one" || mark === "zero-or-many";
+  const move = ({ x, y }: Point) => ctx.moveTo(x, y);
+  const line = ({ x, y }: Point) => ctx.lineTo(x, y);
+  function bar(along: number) {
+    move(offset(along, -5));
+    line(offset(along, 5));
+  }
+
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  // The outer marker (nearer the entity) expresses maximum cardinality.
+  if (many) {
+    move(offset(2, -6));
+    line(offset(12, 0));
+    line(offset(2, 6));
+  } else bar(4);
+  if (!optional) bar(18);
+  ctx.stroke();
+  if (optional) {
+    const { x, y } = offset(18, 0);
+    ctx.beginPath();
+    ctx.arc(x, y, 4, 0, 2 * Math.PI);
+    ctx.fillStyle = bg;
+    ctx.fill();
+    ctx.stroke();
+  }
 }
 
 function drawBox(ctx: CanvasRenderingContext2D, box: Box, colors: DiagramColors) {
@@ -64,7 +116,25 @@ function drawBox(ctx: CanvasRenderingContext2D, box: Box, colors: DiagramColors)
     ctx.stroke();
   }
   ctx.fillStyle = colors.fg;
-  drawLabel(ctx, box);
+  if (!box.rows?.length) {
+    drawLabel(ctx, box);
+    return;
+  }
+
+  const headerHeight = cardHeaderHeight(box.label);
+  drawLabel(ctx, { x, y: top + headerHeight / 2, label: box.label });
+  let nextRow = top + headerHeight;
+  ctx.beginPath();
+  ctx.moveTo(left, nextRow);
+  ctx.lineTo(left + width, nextRow);
+  ctx.stroke();
+  ctx.textAlign = "left";
+  for (const label of box.rows) {
+    const rowHeight = cardRowHeight(label);
+    drawLabel(ctx, { x: left + cardInset, y: nextRow + rowHeight / 2, label });
+    nextRow += rowHeight;
+  }
+  ctx.textAlign = "center";
 }
 
 export function renderDiagramPng(
@@ -78,7 +148,15 @@ export function renderDiagramPng(
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("ブラウザーで図を描画できません。");
   ctx.font = font;
-  const layout = layoutDiagram(diagram, (text) => ctx.measureText(text).width);
+  // The font is fixed until layout completes. Keep at most 256 widths for this image.
+  const widths = new Map<string, number>();
+  const layout = layoutDiagram(diagram, (text) => {
+    const cached = widths.get(text);
+    if (cached !== undefined) return cached;
+    const width = ctx.measureText(text).width;
+    if (widths.size < 256) widths.set(text, width);
+    return width;
+  });
   const size = diagramBitmapSize(layout.width, layout.height);
   canvas.width = size.width;
   canvas.height = size.height;
@@ -102,7 +180,7 @@ export function renderDiagramPng(
     ctx.fillStyle = colors.fg;
     drawLabel(ctx, frame.title);
   }
-  for (const { points, arrow, dashed, strokeWidth, muted } of layout.paths) {
+  for (const { points, arrow, dashed, strokeWidth, muted, cardinality } of layout.paths) {
     ctx.strokeStyle = muted ? colors.muted : colors.accent;
     ctx.lineWidth = strokeWidth ?? 1.5;
     ctx.setLineDash(dashed ? [5, 5] : []);
@@ -110,6 +188,10 @@ export function renderDiagramPng(
     ctx.moveTo(points[0].x, points[0].y);
     for (const { x, y } of points.slice(1)) ctx.lineTo(x, y);
     ctx.stroke();
+    if (cardinality) {
+      drawCardinality(ctx, points[0], points[1], cardinality[0], colors.bg);
+      drawCardinality(ctx, points.at(-1)!, points.at(-2)!, cardinality[1], colors.bg);
+    }
     if (arrow) {
       const tip = points.at(-1)!;
       const previous = points.findLast(({ x, y }) => x !== tip.x || y !== tip.y);
