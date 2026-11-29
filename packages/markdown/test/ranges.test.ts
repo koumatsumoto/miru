@@ -233,6 +233,32 @@ it("decodes the table's pipe escapes before inline parsing and preserves source 
   expect(table.marks.filter(({ role }) => role === "tablePipe")).toHaveLength(15);
 });
 
+it("keeps original positions across a wide quoted table with tabs, emoji and empty cells", () => {
+  const count = 96;
+  const row = (cell: (index: number) => string) =>
+    ">\t| " + Array.from({ length: count }, (_, index) => cell(index)).join(" | ") + " |";
+  const source = [
+    row((index) => `列${index}`),
+    row(() => "---"),
+    row((index) => (index === 48 ? "\t" : `\t🐈${index}\\|項目\t`)),
+  ].join("\r\n");
+  const quote = parseMarkdown(source, { dialect: "gfm" }).children[0];
+  if (quote.kind !== "blockQuote" || quote.children[0]?.kind !== "table")
+    throw new Error("quoted table missing");
+  const table = quote.children[0];
+  const [cells] = table.rows;
+  expect(cells).toHaveLength(count);
+  expect(cells[48].children).toEqual([]);
+  for (const index of [0, 47, 49, 95]) {
+    const [item] = cells[index].children;
+    expect(item).toMatchObject({ kind: "text", value: `🐈${index}|項目` });
+    expect(source.slice(item.range.from, item.range.to)).toBe(`🐈${index}\\|項目`);
+  }
+  const pipes = table.marks.filter(({ role }) => role === "tablePipe");
+  expect(pipes).toHaveLength(3 * (count + 1));
+  expect(pipes.every(({ range }) => source.slice(range.from, range.to) === "|")).toBe(true);
+});
+
 it("limits the original reference label to 999 Unicode code points before case folding", () => {
   for (const dialect of ["commonmark", "gfm"] as const) {
     for (const label of ["🐈".repeat(999), "ß".repeat(999)]) {
