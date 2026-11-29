@@ -11,6 +11,7 @@ import { currentTheme } from "./theme";
 export function createFilePane(api: ViewerClient) {
   const content = element("content");
   let generation = 0;
+  let themedPreview = false;
   function message(text: string) {
     const p = document.createElement("p");
     p.className = "message";
@@ -30,6 +31,7 @@ export function createFilePane(api: ViewerClient) {
   }
   async function show(entry: State["selected"], view: TabView, keepContent = false) {
     const current = ++generation;
+    themedPreview = false;
     const { context, stage } = view;
     const mode = displayMode(entry, view.mode);
     disposePreview();
@@ -74,10 +76,13 @@ export function createFilePane(api: ViewerClient) {
         if (current !== generation) return;
         if (mode === "code" || file.mime === "text/html") {
           view = await renderSource(file, entry.name);
-        } else
+        } else {
+          // Only the isolated Markdown document bakes its theme into the rendered result.
+          themedPreview = !file.binary && file.mime === "text/markdown";
           view = await renderPreview(file, currentTheme(), entry.name, (reference) =>
             api("resource", { id: entry.id, reference }, context),
           );
+        }
       }
       if (current === generation) content.replaceChildren(view);
     } catch (error) {
@@ -87,5 +92,5 @@ export function createFilePane(api: ViewerClient) {
       if (current === generation) content.removeAttribute("aria-busy");
     }
   }
-  return { show, updateControls };
+  return { show, updateControls, needsThemeRefresh: () => themedPreview };
 }
