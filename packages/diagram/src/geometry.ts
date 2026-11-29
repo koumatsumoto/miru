@@ -42,7 +42,11 @@ export function wrapLabel(text: string, measure: Measure, limit: number): Label 
   return { lines, width: Math.max(...lines.map(measure)), height: lines.length * lineHeight };
 }
 
-export function boxFor(text: string, shape: Box["shape"], measure: Measure): Omit<Box, keyof Point> {
+export function boxFor(
+  text: string,
+  shape: Box["shape"],
+  measure: Measure,
+): Omit<Box, keyof Point> {
   const label = wrapLabel(text, measure, shape === "decision" ? 140 : 200);
   return {
     shape,
