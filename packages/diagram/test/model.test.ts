@@ -214,6 +214,7 @@ it("checks input, physical rows, named entities and expanded connections at thei
   ]) {
     const source = [header, ...Array(diagramLimits.edges).fill(edge)].join("\n");
     const output = parseDiagram(source);
+    if (output.kind === "er") throw new Error("Unexpected diagram");
     expect(output.kind === "flow" ? output.edges : output.messages).toHaveLength(
       diagramLimits.edges,
     );
