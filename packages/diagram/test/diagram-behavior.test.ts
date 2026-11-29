@@ -52,6 +52,7 @@ function canvasSurface(output = mockPng) {
   const frames: Array<[number, number, number, number]> = [];
   const corners: number[] = [];
   const circles: number[] = [];
+  const circleCenters: Array<[number, number]> = [];
   const ellipses: Array<[number, number]> = [];
   let arrowheads = 0;
   const addPoint = (x: number, y: number) => points.push([x, y]);
@@ -77,7 +78,10 @@ function canvasSurface(output = mockPng) {
       if (points.length) strokes.push({ dash, points, width: this.lineWidth });
     },
     fill: () => {},
-    arc: (_x: number, _y: number, radius: number) => circles.push(radius),
+    arc(x: number, y: number, radius: number) {
+      circleCenters.push([x, y]);
+      circles.push(radius);
+    },
     ellipse: (_x: number, _y: number, rx: number, ry: number) => ellipses.push([rx, ry]),
     roundRect(x: number, _y: number, width: number, _height: number, corner: number) {
       boxes.push(x + width / 2);
@@ -104,6 +108,7 @@ function canvasSurface(output = mockPng) {
     frames,
     corners,
     circles,
+    circleCenters,
     ellipses,
     arrowheads: () => arrowheads,
   };
@@ -329,6 +334,44 @@ describe("parseDiagram", () => {
 });
 
 describe("renderDiagramPng", () => {
+  describe("entity relationship diagrams", () => {
+    it("draws entity headers and attribute details into a local PNG", () => {
+      const { boxes, labels } = canvasSurface();
+      const source = [
+        "erDiagram",
+        "direction LR",
+        'Project["企画"] { uuid id PK }',
+        'Note["記録"] { text? body "本文" }',
+        "Project ||--o{ Note : owns",
+      ].join("\n");
+      expect(renderDiagramPng(source, palette)).toEqual({ kind: "er", png: mockPng });
+      expect(boxes).toHaveLength(2);
+      expect(labels).toEqual(["owns", "企画", "PK uuid id", "記録", "text? body · 本文"]);
+    });
+
+    it.each(directions.filter(([direction]) => direction !== "TD"))(
+      "draws the optional circle at the authored first end of a %s edge",
+      (direction, _mapped, dx, dy) => {
+        const { arrowheads, circleCenters, strokes } = canvasSurface();
+        renderDiagramPng("erDiagram\ndirection " + direction + "\nA |o..|{ B : has", palette);
+        const [relation, one, many] = strokes;
+        const [from, to] = relation.points;
+        const [circle] = circleCenters;
+        expect(relation.dash).not.toEqual([]);
+        expect(one.dash).toEqual([]);
+        expect(many.dash).toEqual([]);
+        expect(circleCenters).toHaveLength(1);
+        expect(Math.sign(circle[0] - from[0])).toBe(dx);
+        expect(Math.sign(circle[1] - from[1])).toBe(dy);
+        expect(Math.hypot(circle[0] - from[0], circle[1] - from[1])).toBeLessThan(
+          Math.hypot(circle[0] - to[0], circle[1] - to[1]),
+        );
+        expect(many.points.length).toBeGreaterThan(one.points.length);
+        expect(arrowheads()).toBe(0);
+      },
+    );
+  });
+
   describe("layout and labels", () => {
     it.each(directions)(
       "draws edges along the declared %s direction",
