@@ -8,7 +8,7 @@ export const syntaxLimits = {
 };
 export function isHighlightable(source: string) {
   if (!source || source.length > syntaxLimits.block) return false;
-  const lines = source.split(/\r\n|[\r\n]/u);
+  const lines = source.split(/\r\n|[\r\n]/u, syntaxLimits.lines + 1);
   return (
     lines.length <= syntaxLimits.lines && lines.every((line) => line.length <= syntaxLimits.line)
   );
