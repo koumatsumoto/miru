@@ -45,7 +45,6 @@ folderClickInterval.onchange = () => {
 };
 const stage = element<HTMLSelectElement>("stage");
 stage.value = tab.current()?.stage ?? "unstaged";
-const refreshButton = element<HTMLButtonElement>("refresh");
 const workspaceControls = [
   "explorer",
   "explorer-resize",
@@ -147,7 +146,6 @@ function setBusy(value: boolean, selectingFile = false) {
   busy = value;
   selecting = selectingFile;
   document.body.setAttribute("aria-busy", String(value));
-  refreshButton.disabled = value;
   headerSearch.setBusy(value);
   for (const id of workspaceControls) element(id).inert = value;
   updateFileControls();
@@ -174,7 +172,7 @@ async function changeFilter(key: keyof TreeFilters, input: HTMLInputElement) {
   }
 }
 
-async function navigate(...[op, id]: NavigateArgs) {
+async function navigate(...[op, id, location]: NavigateArgs) {
   if (busy) return;
   setSettings(false);
   setBusy(true, true);
@@ -183,7 +181,11 @@ async function navigate(...[op, id]: NavigateArgs) {
   let applied = false;
   try {
     const context = tab.current()?.context;
-    const state = await (op === "parent" ? api(op, {}, context) : api(op, { id }, context));
+    const state = await (op === "parent"
+      ? api(op, {}, context)
+      : op === "openSearch"
+        ? api(op, { id, location }, context)
+        : api(op, { id }, context));
     await apply(state);
     applied = true;
   } catch (error) {
@@ -303,7 +305,6 @@ async function reloadWorkspace() {
     }
   }
 }
-refreshButton.onclick = () => void reloadWorkspace();
 for (const button of document.querySelectorAll<HTMLButtonElement>("[data-mode]"))
   button.onclick = () => {
     if (busy || !selected || !currentState) return;
@@ -358,11 +359,18 @@ externalButton.onclick = async () => {
 const headerSearch = bindHeaderSearch({
   form: element("search-form"),
   query: element("query"),
+  panel: element("search-panel"),
+  paths: element("search-paths"),
+  contents: element("search-contents"),
+  summary: element("search-summary"),
   results: element("results"),
   loading: element("search-loading"),
   isBusy: () => busy,
   search: (query) => api("search", { query }, tab.current()?.context),
-  open: (id) => navigate("openSearch", id),
+  searchContents: (query, signal) =>
+    api("content-search", { query }, tab.current()?.context, signal),
+  open: (id, line) =>
+    navigate("openSearch", id, line === undefined ? undefined : { from: line, to: line }),
   notify,
 });
 element("tree").addEventListener("tree-error", (event) =>

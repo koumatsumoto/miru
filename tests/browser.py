@@ -18,6 +18,7 @@ from playwright.sync_api import sync_playwright, expect
 
 from browser_code_location import check_code_location
 from browser_code_range import check_code_ranges
+from browser_content_search import check_content_search
 from browser_dependency_folders import check_dependency_folders
 from browser_diff_navigation import check_diff_navigation
 from browser_fixtures import (
@@ -31,6 +32,20 @@ from browser_fixtures import (
 
 ROOT = Path(__file__).resolve().parents[1]
 (ROOT / ".cache").mkdir(exist_ok=True)
+
+
+def sync_from_heading_in(page, keyboard=False):
+    heading = page.locator("#folder-name")
+    if keyboard:
+        heading.focus()
+        heading.press("Shift+F10")
+        menu = page.get_by_role("menu", name="フォルダの操作", exact=True)
+        menu.locator(":focus").press("End")
+        expect(menu.get_by_role("menuitem", name="最新に同期", exact=True)).to_be_focused()
+        menu.locator(":focus").press("Enter")
+    else:
+        heading.click(button="right")
+        page.get_by_role("menuitem", name="最新に同期", exact=True).click()
 
 
 def check_python_tokens(code):
@@ -371,7 +386,10 @@ def check_filesystem_first_tree(browser, url, folder):
         read_count = sum(item.get("op") == "read" for item in requests)
         # A failed state request has not replaced the visible tree.
         for fail_state_operation in ("refresh", "parent"):
-            probe.locator(f"#{fail_state_operation}").click()
+            if fail_state_operation == "refresh":
+                sync_from_heading_in(probe)
+            else:
+                probe.locator("#parent").click()
             expect(probe.locator("#status")).to_have_text("requested folder operation failed")
             expect(probe.locator("body")).to_have_attribute("aria-busy", "false")
             expect(probe.locator("#folder-name")).to_have_text("workspace")
@@ -404,7 +422,7 @@ def check_filesystem_first_tree(browser, url, folder):
         }""")
         pause_refresh = True
         with probe.expect_request(lambda request: scoped(request, "refresh")):
-            probe.locator("#refresh").click()
+            sync_from_heading_in(probe)
         expect(probe.locator("body")).to_have_attribute("aria-busy", "true")
         probe.evaluate("window.runFixtureTreeDebounce()")
         pause_refresh = False
@@ -520,7 +538,7 @@ def check_filesystem_first_tree(browser, url, folder):
         removed = folder / "discarded.txt"
         removed.write_text("temporary selection", encoding="utf-8")
         try:
-            probe.locator("#refresh").click()
+            sync_from_heading_in(probe)
             probe.get_by_role("button", name=re.compile(r"^discarded\.txt")).click()
             expect(probe.locator("#content")).to_contain_text("temporary selection")
         finally:
@@ -696,10 +714,9 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
                     original.dispose()
 
             def sync_from_heading():
-                page.locator("#folder-name").click(button="right")
-                page.get_by_role("menuitem", name="最新に同期", exact=True).click()
+                sync_from_heading_in(page)
 
-            # The toolbar can retry a failed bootstrap.
+            # The heading menu can retry a failed bootstrap.
             page.route(url + "/api", lambda route: route.fulfill(status=503, content_type="application/json", body='{"error":"synthetic initial state unavailable"}'))
             page.goto(url)
             expect(page.locator("#status")).to_contain_text("synthetic initial state unavailable")
@@ -710,8 +727,7 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             page.unroute(url + "/api")
             expect(panel).to_be_hidden()
             expect(page.locator("header #settings-toggle")).to_have_count(0)
-            refresh_button = page.get_by_role("button", name="最新に同期", exact=True)
-            expect(refresh_button.locator("svg")).to_have_attribute("aria-hidden", "true")
+            expect(page.get_by_role("button", name="最新に同期", exact=True)).to_have_count(0)
             expect(page.locator("#parent svg")).to_have_attribute("aria-hidden", "true")
             expect(page.locator("#tree-filter-toggle svg")).to_have_attribute("aria-hidden", "true")
             def glyph_center_y(button_id):
@@ -721,7 +737,6 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
                   return center.matrixTransform(path.getScreenCTM()).y;
                 }""")
             assert abs(glyph_center_y("parent") - glyph_center_y("tree-filter-toggle")) < 0.1
-            assert abs(glyph_center_y("refresh") - glyph_center_y("tree-filter-toggle")) < 0.1
             expect(page.locator("footer #version-value")).to_be_visible()
             gear = settings.bounding_box()
             parent_button = page.locator("#parent").bounding_box()
@@ -730,7 +745,7 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             version_rect = page.locator("footer #version-value").bounding_box()
             assert abs(1440 - version_rect["x"] - version_rect["width"]) <= 10
             assert version_rect["y"] >= 970
-            refresh_button.click()
+            sync_from_heading()
             expect(page.locator("#folder-name")).to_have_text(home.name)
             expect(page.locator(".launcher")).to_have_count(0)
             expect(page).to_have_title("Miru")
@@ -776,8 +791,13 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
                 page.set_viewport_size({"width": width, "height": 800})
                 search_bounds = page.locator("#query").bounding_box()
                 assert abs(search_bounds["x"] + search_bounds["width"] / 2 - width / 2) < 2
+                assert search_bounds["x"] >= 15 and search_bounds["x"] + search_bounds["width"] <= width - 15
+                location = page.locator("#location")
+                expect(location).to_have_attribute("title", str(home.resolve()))
+                expect(location).to_have_css("text-overflow", "ellipsis")
+                expect(location).to_have_css("white-space", "nowrap")
                 if width == 1440:
-                    assert search_bounds["width"] == 400
+                    assert search_bounds["width"] == 460
                     expect(page.locator("#query")).to_have_css("background-color", "rgb(246, 248, 250)")
                     expect(page.locator("#query")).to_have_css("border-top-color", "rgb(209, 217, 224)")
             page.set_viewport_size({"width": 1440, "height": 1000})
@@ -791,6 +811,9 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
                 side = sidebar.bounding_box()
                 footer_side = page.locator("footer #settings").bounding_box()
                 assert side["x"] + side["width"] == footer_side["x"] + footer_side["width"]
+                query_bounds = page.locator("#query").bounding_box()
+                view_width = page.locator("header").bounding_box()["width"]
+                assert abs(query_bounds["x"] + query_bounds["width"] / 2 - view_width / 2) < 2
                 expect(page.locator("footer #settings")).to_have_css("border-right-width", "1px")
             expect(sidebar).to_have_css("width", "300px")
             check_footer_alignment()
@@ -1604,14 +1627,14 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
                 "button", name=re.compile(rf"^{re.escape(edited_file.name)}(?:$| · )")
             )
             edited_file.write_text("first version", encoding="utf-8")
-            refresh_button.click()
+            sync_from_heading()
             expect(edited_row).to_be_visible()
             edited_row.click()
             expect(page.locator("#content")).to_contain_text("first version")
             edited_file.write_text("second version", encoding="utf-8")
-            refresh_button.press("Enter")
+            sync_from_heading_in(page, keyboard=True)
             expect(page.locator("#content")).to_contain_text("second version")
-            expect(refresh_button).to_be_focused()
+            expect(page.locator("#folder-name")).to_be_focused()
             expect(edited_row).to_have_attribute("aria-current", "true")
             expect(page.locator("#status")).to_have_text("")
             edited_file.unlink()
@@ -1625,6 +1648,7 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
 
             check_code_ranges(browser, url, home)
             check_code_location(browser, build, home, env)
+            check_content_search(browser, build, home, env)
 
             diff_process = subprocess.Popen(
                 ["node", str(build / "cli.mjs"), "--foreground", "diff"],
@@ -1676,9 +1700,8 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
                     assert one.url == two.url == fixed
                     row = one.locator(".folder-heading").bounding_box()
                     filter_toggle_bounds = one.locator(".folder-heading #tree-filter-toggle").bounding_box()
-                    refresh_bounds = one.locator(".folder-heading #refresh").bounding_box()
-                    assert filter_toggle_bounds["x"] + filter_toggle_bounds["width"] <= refresh_bounds["x"]
-                    assert abs(refresh_bounds["x"] + refresh_bounds["width"] - row["x"] - row["width"]) <= 8
+                    expect(one.locator(".folder-heading #refresh")).to_have_count(0)
+                    assert abs(filter_toggle_bounds["x"] + filter_toggle_bounds["width"] - row["x"] - row["width"]) <= 8
                     one.locator("#tree .tree-entry").filter(has_text="test.txt").click()
                     expect(one.locator("#content")).to_contain_text("unstaged")
                     one.get_by_role("button", name="絞り込み", exact=True).click()

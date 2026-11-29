@@ -29,16 +29,20 @@
           maxlength="256"
           placeholder="ファイルを検索"
           aria-label="ファイルを検索"
-          aria-description="ファイル名やパスを2文字以上入力すると検索します。"
-          aria-controls="results"
+          aria-description="2文字以上でファイル名とパスを検索。本文を探す場合は候補の上で「全文」を選びます。"
+          aria-controls="search-panel"
         />
-        <div
-          id="search-loading"
-          class="search-popup popover-surface"
-          aria-hidden="true"
-          hidden
-        ></div>
-        <div id="results" class="search-popup popover-surface" hidden></div>
+        <div id="search-panel" class="search-popup popover-surface" hidden>
+          <div class="search-toolbar">
+            <div class="search-modes" role="group" aria-label="検索対象">
+              <button id="search-paths" type="button" aria-pressed="true">ファイル名</button>
+              <button id="search-contents" type="button" aria-pressed="false">全文</button>
+            </div>
+            <span id="search-summary" aria-hidden="true"></span>
+          </div>
+          <div id="search-loading" aria-hidden="true" hidden></div>
+          <div id="results" hidden></div>
+        </div>
       </form>
     </header>
     <main>
@@ -61,6 +65,7 @@
               id="folder-name"
               tabindex="0"
               aria-haspopup="menu"
+              aria-describedby="location"
               aria-description="Shift+F10でフォルダの操作メニューを開きます。"
               >ファイルをすぐに確認。</strong
             ><small id="location">ターミナルから miru &lt;path&gt; でフォルダを開けます。</small>
@@ -116,18 +121,6 @@
                 />変更ファイルのみ</label
               >
             </div>
-            <button
-              id="refresh"
-              class="icon-button"
-              type="button"
-              title="最新に同期"
-              aria-label="最新に同期"
-              disabled
-            >
-              <svg class="line-icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M20 5v5h-5m5 0a8 8 0 1 0 0 4" />
-              </svg>
-            </button>
           </div>
         </div>
         <nav id="tree" aria-label="ファイルツリー"></nav>

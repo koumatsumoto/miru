@@ -63,6 +63,7 @@ export async function readRegular(
   target: string,
   limit = MAX_BYTES,
   root?: string,
+  exactPath = false,
 ): Promise<Buffer> {
   const handle = await open(
     target,
@@ -79,7 +80,8 @@ export async function readRegular(
       const actual = await realpath(
         process.platform === "linux" ? `/proc/self/fd/${handle.fd}` : target,
       );
-      if (!inside(root, actual)) throw new UserError("ファイルが表示範囲外です。");
+      if (!inside(root, actual) || (exactPath && path.relative(target, actual) !== ""))
+        throw new UserError("ファイルが表示範囲外です。");
       const current = await lstat(actual);
       if (current.ino !== info.ino || current.dev !== info.dev)
         throw new UserError("ファイルが変わりました。更新して再度選んでください。");
@@ -264,12 +266,17 @@ export async function searchInRoot(workspace: Workspace, query: string): Promise
     truncated: interrupted || pending.length > 0 || results.length >= 100 || visited >= 30000,
   };
 }
-export async function openSearchResult(workspace: Workspace, id: unknown) {
+export async function openSearchResult(workspace: Workspace, id: unknown, textLine = false) {
   const root = workspace.root;
   if (!root) throw new UserError("先にフォルダを開いてください。");
   const candidate = workspace.searchPath(root, id);
   const actual = await realpath(candidate);
-  if (path.relative(candidate, actual) !== "" || (await lstat(candidate)).isSymbolicLink())
+  const entry = await lstat(candidate);
+  if (
+    path.relative(candidate, actual) !== "" ||
+    entry.isSymbolicLink() ||
+    (textLine && !entry.isFile())
+  )
     throw new UserError("検索結果のパスが変わりました。もう一度検索してください。");
   await workspace.open(actual, root);
 }
