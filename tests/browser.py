@@ -22,7 +22,7 @@ from browser_fixtures import (
     UNSUPPORTED_DIAGRAM, MALFORMED_DIAGRAM, LIMIT_DIAGRAM, DIFF_WORKTREE,
     PYTHON_SOURCE, YAML_SOURCE, INCOMPLETE_PYTHON_SOURCE, LANGUAGE_FENCES,
     CSV_SOURCE, TSV_SOURCE, WIDE_TSV_SOURCE, HTML_SOURCE, SVG_FENCE_SOURCE,
-    EXTENDED_FENCES, EXTENDED_SOURCES,
+    CSHARP_SOURCE, EXTENDED_FENCES, EXTENDED_SOURCES,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,6 +49,16 @@ def check_extended_highlighting(page, choose, fixture):
         expect(code).to_be_visible()
         assert code.text_content() == source, filename
         expect(code.locator("img, iframe, h2, script, style")).to_have_count(0)
+        if filename in ("Ledger.CS", "script.csx"):
+            row = page.locator("#tree .tree-entry").filter(has=page.get_by_text(filename, exact=True))
+            expect(row.locator(".tree-icon-code")).to_have_count(1)
+        if filename == "Ledger.CS":
+            expect(code.locator(".token-keyword").filter(has_text=re.compile("^class$"))).to_have_count(1)
+            expect(code.locator(".token-string")).to_have_text('"<tag>東京 🐈</tag>"')
+            expect(code.locator("tag")).to_have_count(0)
+        if filename == "script.csx":
+            expect(code.locator(".token-keyword").filter(has_text=re.compile("^return$"))).to_have_count(1)
+            expect(code.locator(".token-comment")).to_have_text("// 覚え書き 🐈")
         if filename == ".env.sample":
             assert page.evaluate("""() => !JSON.stringify([
                 {...localStorage}, {...sessionStorage}, location.href
@@ -75,11 +85,13 @@ def check_extended_highlighting(page, choose, fixture):
     choose("extended-fences.md")
     frame = page.frame_locator("iframe.document-preview")
     blocks = frame.locator("pre.syntax-highlighted")
-    expect(blocks).to_have_count(4)
-    assert blocks.all_text_contents() == [CSV_SOURCE, TSV_SOURCE, HTML_SOURCE, SVG_FENCE_SOURCE]
+    expect(blocks).to_have_count(5)
+    assert blocks.all_text_contents() == [CSV_SOURCE, TSV_SOURCE, HTML_SOURCE, SVG_FENCE_SOURCE, CSHARP_SOURCE]
     assert blocks.first.locator(".token-delimiter").all_text_contents() == [",,", ",", ","]
     assert blocks.nth(1).locator(".token-delimiter").all_text_contents() == ["\t", "\t", "\t"]
     expect(blocks.nth(1).locator(".token-delimiter").first).to_have_css("border-bottom-style", "solid")
+    expect(blocks.nth(4).locator(".token-keyword").filter(has_text=re.compile("^class$"))).to_have_count(1)
+    expect(blocks.nth(4).locator("tag")).to_have_count(0)
     for index in (2, 3):
         expect(blocks.nth(index).locator(".token-tag").first).to_be_visible()
     expect(frame.locator("img, svg, h2, script")).to_have_count(0)
@@ -88,6 +100,7 @@ def check_extended_highlighting(page, choose, fixture):
     page.locator("[data-mode=code]").click()
     expect(code).to_be_visible()
     assert code.text_content() == EXTENDED_FENCES
+    expect(code.locator(".token-keyword").filter(has_text=re.compile("^class$"))).to_have_count(1)
     assert code.locator(".token-delimiter").all_text_contents() == [",,", ",", ",", "\t", "\t", "\t"]
     expect(code.locator(".token-tag").first).to_be_visible()
     expect(code.locator("h2, img, svg, script")).to_have_count(0)
