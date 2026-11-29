@@ -83,7 +83,9 @@ function canvasSurface(output = mockPng) {
       boxes.push(x + width / 2);
       corners.push(corner);
     },
-    fillText: (label: string) => labels.push(label),
+    fillText(label: string) {
+      labels.push(label);
+    },
   };
   const canvas = {
     width: 0,
