@@ -14,6 +14,7 @@ export type Path = {
   points: Point[];
   arrow?: boolean;
   dashed?: boolean;
+  strokeWidth?: number;
   muted?: boolean;
   caption?: Caption;
 };
@@ -42,18 +43,38 @@ export function wrapLabel(text: string, measure: Measure, limit: number): Label 
   return { lines, width: Math.max(...lines.map(measure)), height: lines.length * lineHeight };
 }
 
+export const cylinderCap = 7;
+export const subroutineInset = 10;
+
+export function cornerRadius({ shape, width, height }: Pick<Box, "shape" | "width" | "height">) {
+  if (shape === "stadium" || shape === "circle") return Math.min(width, height) / 2;
+  if (shape === "round") return 14;
+  if (shape === "subroutine") return 0;
+  return 6;
+}
+
 export function boxFor(
   text: string,
   shape: Box["shape"],
   measure: Measure,
 ): Omit<Box, keyof Point> {
-  const label = wrapLabel(text, measure, shape === "decision" ? 140 : 200);
-  return {
-    shape,
-    label,
-    width: Math.max(88, label.width * (shape === "decision" ? 2 : 1) + 30),
-    height: Math.max(44, label.height * (shape === "decision" ? 2 : 1) + 20),
-  };
+  const label = wrapLabel(text, measure, shape === "decision" || shape === "circle" ? 140 : 200);
+  if (shape === "circle") {
+    const diameter = Math.max(64, Math.ceil(Math.hypot(label.width + 22, label.height + 20)));
+    return { shape, label, width: diameter, height: diameter };
+  }
+
+  const factor = shape === "decision" ? 2 : 1;
+  const height = Math.max(
+    44,
+    label.height * factor + 20 + (shape === "cylinder" ? 4 * cylinderCap : 0),
+  );
+  const width = Math.max(
+    88,
+    label.width * factor + 30 + (shape === "subroutine" ? 2 * subroutineInset : 0),
+    shape === "stadium" ? height + label.width + 20 : 0,
+  );
+  return { shape, label, width, height };
 }
 
 export function endpoints<T extends { from: string; to: string }>(
