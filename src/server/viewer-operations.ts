@@ -5,6 +5,7 @@ import path from "node:path";
 import { absolutePath, Workspace, UserError } from "./workspace.js";
 import {
   readContent,
+  inspectSelection,
   openSearchResult,
   searchInRoot,
   externalKind,
@@ -13,7 +14,7 @@ import {
 } from "./files.js";
 import { readDiff, repositoryState } from "./git.js";
 import { localResource } from "./preview-resources.js";
-import { listBatch, listTree, filterTree } from "./tree-operations.js";
+import { listBatch, listTree, filterTree, treeGit } from "./tree-operations.js";
 import {
   readViewContext,
   type State,
@@ -47,30 +48,10 @@ async function state(
   selectedId?: string | null,
 ): Promise<State> {
   const root = workspace.root!;
-  const { repo, changes, gitMessage } = await repositoryState(root);
-  if (selectedId) {
-    // A deleted Git file remains selectable in diff mode; a missing file or
-    // escaping link must not prevent the rest of a tab from being restored.
-    try {
-      const target = await workspace.resolve(selectedId, true);
-      const info = await lstat(target).catch(() => null);
-      if (info?.isFile() || (!info && changes.some((change) => change.path === target)))
-        workspace.selected = workspace.entryPath(selectedId);
-    } catch {
-      /* stale selection */
-    }
-  }
-  let selected: State["selected"] = null;
-  if (workspace.selected) {
-    const id = workspace.id(workspace.selected);
-    const target = await workspace.resolve(id).catch(() => null);
-    const info = target && (await lstat(target).catch(() => null));
-    selected = {
-      id,
-      name: path.basename(workspace.selected),
-      externalKind: target && info && info.isFile() ? externalKind(target) : null,
-    };
-  }
+  const inspected = await inspectSelection(
+    workspace,
+    workspace.selected ? workspace.id(workspace.selected) : selectedId,
+  );
   return {
     root: {
       id: workspace.id(root),
@@ -78,11 +59,9 @@ async function state(
       displayPath: root,
       canParent: path.dirname(root) !== root,
     },
-    selected,
-    repository: repo ? path.basename(repo) : null,
-    gitMessage,
+    selected: inspected && "file" in inspected ? inspected.file : null,
+    ...(inspected && "missing" in inspected ? { pendingSelection: inspected.id } : {}),
     diffMode,
-    changeCount: changes.length,
   };
 }
 async function editablePath(workspace: Workspace, id: unknown): Promise<string> {
@@ -181,9 +160,10 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
       await workspace.open(await workspace.resolve(body.id), workspace.root!);
       return state(workspace, diffMode);
     },
-    list: ({ workspace, body }) => listTree(workspace, body),
+    list: ({ workspace, body, context }) => listTree(workspace, body, context?.selected),
     "list-batch": ({ workspace, body }) => listBatch(workspace, body),
-    "tree-search": ({ workspace, body }) => filterTree(workspace, body),
+    "tree-git": ({ workspace, body, context }) => treeGit(workspace, body, context?.selected),
+    "tree-search": ({ workspace, body, context }) => filterTree(workspace, body, context?.selected),
     parent: async ({ workspace, diffMode }) => {
       await workspace.parent();
       return state(workspace, diffMode);

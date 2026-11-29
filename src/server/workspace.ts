@@ -101,12 +101,24 @@ export class Workspace {
       return actual;
     } catch (error) {
       if (missing && (error as NodeJS.ErrnoException).code === "ENOENT") {
-        // Deleted Git paths still have to have an in-scope, non-symlink parent.
+        // A broken link is still an entry, not a Git-deleted file.
+        const entry = await lstat(target).catch((entryError: unknown) => {
+          if ((entryError as NodeJS.ErrnoException).code !== "ENOENT") throw entryError;
+          return null;
+        });
+        if (entry) throw new UserError("この項目は安全に確認できません。");
+        // Check the closest existing parent itself, not just its resolved destination.
         let parent = path.dirname(target);
         for (;;) {
           try {
+            const info = await lstat(parent);
             const actual = await realpath(parent);
-            if (!inside(root, actual)) throw new UserError("表示範囲外のパスです。");
+            if (
+              !info.isDirectory() ||
+              !inside(root, actual) ||
+              path.relative(parent, actual) !== ""
+            )
+              throw new UserError("表示範囲外のパスです。");
             break;
           } catch (parentError) {
             if ((parentError as NodeJS.ErrnoException).code !== "ENOENT") throw parentError;

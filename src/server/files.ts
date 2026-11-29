@@ -1,4 +1,10 @@
-import type { Content, Entry, ExternalKind, HeaderSearch } from "../shared/viewer-api.js";
+import type {
+  Content,
+  Entry,
+  ExternalKind,
+  HeaderSearch,
+  SelectedFile,
+} from "../shared/viewer-api.js";
 import { lstat, opendir, open, realpath } from "node:fs/promises";
 import path from "node:path";
 import { constants } from "node:fs";
@@ -28,6 +34,29 @@ export function externalKind(target: string): ExternalKind | null {
   const mime = mediaType(target);
   return mime === "application/pdf" ? "pdf" : mime === "text/html" ? "html" : null;
 }
+export const missingPath = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
+
+type Selection = { file: SelectedFile } | { missing: string; id: string; name: string };
+export async function inspectSelection(
+  workspace: Workspace,
+  id?: string | null,
+): Promise<Selection | null> {
+  if (!id) return null;
+  try {
+    const target = await workspace.resolve(id, true);
+    const name = path.basename(workspace.entryPath(id));
+    try {
+      if (!(await lstat(target)).isFile()) return null;
+      return { file: { id, name, externalKind: externalKind(target) } };
+    } catch (error) {
+      return missingPath(error) ? { missing: target, id, name } : null;
+    }
+  } catch {
+    // Malformed, stale, or escaping selections do not prevent the rest of the tab from opening.
+    return null;
+  }
+}
+
 export async function readRegular(
   target: string,
   limit = MAX_BYTES,
@@ -89,6 +118,23 @@ export async function readContent(target: string, root?: string): Promise<Conten
     data: mime.startsWith("image/") ? bytes.toString("base64") : "",
   };
 }
+export const isGitDeletion = (change: GitChange) =>
+  change.indexStatus === "D" || change.worktreeStatus === "D";
+
+export function* changedChildren(folder: string, changes: readonly GitChange[]) {
+  for (const change of changes) {
+    if (!inside(folder, change.path)) continue;
+    const relative = path.relative(folder, change.path);
+    if (!relative) continue;
+    const separator = relative.indexOf(path.sep);
+    yield {
+      name: separator === -1 ? relative : relative.slice(0, separator),
+      directory: separator !== -1,
+      removed: isGitDeletion(change),
+    };
+  }
+}
+
 export async function listDirectory(
   workspace: Workspace,
   target: string,
@@ -137,17 +183,14 @@ export async function listDirectory(
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
-  for (const change of changes) {
-    const relative = path.relative(target, change.path);
-    if (!inside(target, change.path) || !relative) continue;
-    const [name, ...rest] = relative.split(path.sep);
+  for (const { name, directory } of changedChildren(target, changes)) {
     const child = key(name);
     const item = entries.get(child);
     if (item) item.changed = true;
     else
       entries.set(child, {
         name,
-        directory: rest.length > 0,
+        directory,
         deleted: true,
         symlink: false,
         externalKind: null,

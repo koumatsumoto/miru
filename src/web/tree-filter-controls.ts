@@ -114,6 +114,10 @@ export function bindTreeFilterControls(
   }
   return {
     query: () => treeQuery.value,
+    currentQuery() {
+      const current = treeQueryGeneration;
+      return () => current === treeQueryGeneration;
+    },
     update: updateControls,
     reset(sameFolder: boolean) {
       invalidate();

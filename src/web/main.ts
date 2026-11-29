@@ -81,11 +81,27 @@ const tree = createTree(
     if (result.gitMessage || (gitWarning && element("status").textContent === gitWarning))
       notify(result.gitMessage ?? "");
     gitWarning = result.gitMessage;
+    const view = tab.current();
+    const pending = currentState?.pendingSelection;
+    if (
+      selected ||
+      !pending ||
+      !view ||
+      view.context.selected !== pending ||
+      result.git !== "ready" ||
+      result.selected === undefined ||
+      (result.selected && result.selected.id !== pending)
+    )
+      return;
+    selected = result.selected;
+    tab.update({ context: { ...view.context, selected: selected?.id ?? null } });
+    updateFileControls();
+    if (selected) void show();
   },
 );
 const filters = bindTreeFilterControls(() => busy, renderTree, changeFilter);
 
-async function renderTree(query = filters.query(), current?: () => boolean) {
+async function renderTree(query = filters.query(), current = filters.currentQuery()) {
   const view = tab.current();
   if (currentState && view?.filters)
     await tree.render(currentState, view.context, tab.expanded(), view.filters, query, current);
@@ -99,13 +115,17 @@ async function apply(state: State, keepMode = false) {
   updateFileControls();
   filters.reset(sameFolder);
   notify("");
-  // A Git/list error must not prevent an already selected file from being opened.
-  await Promise.all([renderTree(), show(keepContent)]);
+  // The reader owns its own pending state. A slow preview cannot disable the tree.
+  void show(keepContent);
+  await renderTree();
 }
 function setBusy(value: boolean, selectingFile = false) {
   busy = value;
   selecting = selectingFile;
-  if (value) tree.cancelExpansion();
+  if (value) {
+    tree.cancelExpansion();
+    tree.cancelMetadata();
+  }
   document.body.setAttribute("aria-busy", String(value));
   refreshButton.disabled = value;
   headerSearch.setBusy(value);

@@ -28,13 +28,17 @@ export function createTabView(initial: TabView | undefined, persist: (view: TabV
       const previous = current;
       const context = {
         root: state.root?.displayPath ?? null,
-        selected: state.selected?.id ?? null,
+        // A verified missing saved file may still be restored by Git.
+        selected: state.selected?.id ?? state.pendingSelection ?? null,
         diffMode: state.diffMode,
       };
       const sameFolder =
         previous?.context.root === context.root && previous.context.diffMode === context.diffMode;
       const previousMode =
-        keepMode && sameFolder && state.selected?.id === previous?.context.selected
+        keepMode &&
+        sameFolder &&
+        context.selected === previous?.context.selected &&
+        context.selected !== null
           ? previous.mode
           : undefined;
       if (!sameFolder) expanded = new Set();
@@ -49,7 +53,11 @@ export function createTabView(initial: TabView | undefined, persist: (view: TabV
           changedOnly: state.diffMode,
         },
       });
-      return { view, sameFolder, keepContent: previousMode !== undefined };
+      return {
+        view,
+        sameFolder,
+        keepContent: previousMode !== undefined && state.selected !== null,
+      };
     },
     update(patch: Partial<Omit<TabView, "expanded">>) {
       if (current) save({ ...current, ...patch });

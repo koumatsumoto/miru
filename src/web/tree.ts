@@ -10,6 +10,7 @@ import {
   type TreeFilters,
   type TreeListing,
   type TreeFilterState,
+  type TreeGitFolder,
   type ViewContext,
 } from "../shared/viewer-api";
 import type { ViewerClient } from "./api";
@@ -28,6 +29,23 @@ const iconPaths = {
   link: "M9 5h4v4 M13 5l-5 5 M7 4H3v9h9V9",
 } as const;
 type Icon = keyof typeof iconPaths;
+type TreeStatus = Pick<TreeListing, "filters" | "git" | "gitMessage" | "selected">;
+type TreeRow = { entry: Entry; group: HTMLElement; decorate(): void };
+type Listing = {
+  parent: Entry;
+  container: HTMLElement;
+  depth: number;
+  rows: Map<string, TreeRow>;
+};
+
+function childPath(parent: string, name: string) {
+  const separator = !parent.startsWith("/") && parent.includes("\\") ? "\\" : "/";
+  return parent.endsWith(separator) ? parent + name : parent + separator + name;
+}
+
+function compareEntries(a: Entry, b: Entry) {
+  return Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name);
+}
 const expansionLimits = { folders: 150, depth: 12, rows: expansionRowLimit, ms: 5000 } as const;
 class ExpansionLimit extends Error {}
 interface Folder {
@@ -74,7 +92,7 @@ export function createTree(
   sync: () => Promise<void>,
   expansionChanged: (id: string, expanded: boolean) => void,
   doubleClickInterval: () => number,
-  presentFilters: (result: TreeListing) => void,
+  presentFilters: (result: TreeStatus) => void,
 ) {
   const tree = element("tree");
   const heading = element("folder-name");
@@ -207,6 +225,7 @@ export function createTree(
   }
   let generation = 0;
   let expansion = 0;
+  let cancelMetadata = () => {};
   function cancelExpansion() {
     expansion++;
   }
@@ -227,21 +246,40 @@ export function createTree(
     close();
     tree.replaceChildren();
     const active = () => generation === current && currentQuery();
+    const plain = !query.trim() && !filters.changedOnly && !filters.excludeIgnored;
+    const phase = plain ? { phase: "plain" as const } : {};
     let selectedId = view.selected;
     let rootFilters: TreeFilterState;
-    async function list(id: string, opening?: () => boolean, walking = false, batch?: TreeBatch) {
+    let metadataCanceled = false;
+    cancelMetadata = () => {
+      metadataCanceled = true;
+    };
+    const metadataActive = () => active() && !metadataCanceled;
+    const listings = new Map<string, Listing>();
+    const queued = new Set<string>();
+    let restoring = true;
+    let pumping = false;
+
+    async function list(
+      id: string,
+      opening?: () => boolean,
+      walking = false,
+      batch?: TreeBatch,
+      deleted = false,
+    ) {
       const folder = batch?.folders[id];
       if (folder && "error" in folder) throw new Error(folder.error);
       if (folder && "limited" in folder) throw new ExpansionLimit();
       const result =
         batch && folder
           ? { entries: folder.entries, filters: batch.filters, gitMessage: batch.gitMessage }
-          : await api("list", { id, ...filters }, view);
+          : await api("list", { id, ...filters, ...(!deleted ? phase : {}) }, view);
       if (!active()) return [];
       if (!opening) {
         rootFilters = result.filters;
         presentFilters(result);
       } else if (
+        !plain &&
         treeFilterKeys.some(
           (key) =>
             result.filters.applied[key] !== rootFilters.applied[key] ||
@@ -290,9 +328,10 @@ export function createTree(
       };
       enqueue(folders, 1);
       let batch: TreeBatch | undefined;
-      const envelopeBytes = all
+      const batching = all || plain;
+      const envelopeBytes = batching
         ? new TextEncoder().encode(
-            JSON.stringify({ op: "list-batch", ids: [], ...filters, context: view }),
+            JSON.stringify({ op: "list-batch", ids: [], ...filters, ...phase, context: view }),
           ).length
         : 0;
       for (let index = 0; index < queue.length; index++) {
@@ -303,7 +342,7 @@ export function createTree(
         }
         const { folder, depth } = queue[index];
         try {
-          if (all && folder.needsListing() && !batch?.folders[folder.id]) {
+          if (batching && folder.needsListing() && !batch?.folders[folder.id]) {
             const ids: string[] = [];
             let length = envelopeBytes;
             for (const item of queue.slice(index, index + treeBatchLimit)) {
@@ -313,7 +352,8 @@ export function createTree(
               ids.push(item.folder.id);
             }
             // Single folders and long IDs use the normal list request.
-            if (ids.length > 1) batch = await api("list-batch", { ids, ...filters }, view);
+            if (ids.length > 1)
+              batch = await api("list-batch", { ids, ...filters, ...phase }, view);
           }
           const descendants = await folder.open(
             () => wanted() && performance.now() < deadline,
@@ -348,25 +388,18 @@ export function createTree(
       entries: (Entry & { displayPath?: string })[],
       container: HTMLElement,
       depth: number,
+      listing?: Listing,
+      before: HTMLElement | null = null,
     ): Folder[] {
       const folders: Folder[] = [];
       for (const entry of entries) {
         const group = document.createElement("div");
         group.className = "tree-group";
         const button = document.createElement("button");
-        button.className = `tree-entry${entry.changed ? " changed" : ""}${entry.deleted ? " deleted" : ""}`;
+        button.className = "tree-entry";
         button.classList.toggle("selected", entry.id === selectedId);
         if (!entry.directory && entry.id === selectedId)
           button.setAttribute("aria-current", "true");
-        button.title = [
-          entry.displayPath ?? entry.name,
-          entry.deleted ? "削除済み" : "",
-          entry.symlink ? "シンボリックリンク" : "",
-          entry.changed ? "Gitの変更あり" : "",
-        ]
-          .filter(Boolean)
-          .join(" · ");
-        button.setAttribute("aria-label", button.title);
         if (entry.directory) {
           button.setAttribute("aria-expanded", "false");
           button.setAttribute("aria-haspopup", "menu");
@@ -381,14 +414,33 @@ export function createTree(
         name.textContent = entry.displayPath ?? entry.name;
         button.style.setProperty("--tree-depth", String(depth));
         button.append(marker, icon, name);
-        if (entry.changed) {
-          const dot = document.createElement("span");
-          dot.className = "change-dot";
-          dot.setAttribute("aria-hidden", "true");
-          button.append(dot);
+        let dot: HTMLElement | undefined;
+        function decorate() {
+          button.classList.toggle("changed", entry.changed);
+          button.classList.toggle("deleted", entry.deleted);
+          button.title = [
+            entry.displayPath ?? entry.name,
+            entry.deleted ? "削除済み" : "",
+            entry.symlink ? "シンボリックリンク" : "",
+            entry.changed ? "Gitの変更あり" : "",
+          ]
+            .filter(Boolean)
+            .join(" · ");
+          button.setAttribute("aria-label", button.title);
+          if (entry.changed && !dot) {
+            dot = document.createElement("span");
+            dot.className = "change-dot";
+            dot.setAttribute("aria-hidden", "true");
+            button.append(dot);
+          } else if (!entry.changed && dot) {
+            dot.remove();
+            dot = undefined;
+          }
         }
+        decorate();
         group.append(button);
-        container.append(group);
+        container.insertBefore(group, before);
+        listing?.rows.set(entry.id, { entry, group, decorate });
         function createFolder(): Folder {
           const nested = document.createElement("div");
           nested.className = "tree-children";
@@ -408,7 +460,9 @@ export function createTree(
           }
           return {
             id: entry.id,
-            recursive: !entry.symlink && !entry.deleted,
+            get recursive() {
+              return !entry.symlink && !entry.deleted;
+            },
             get expanded() {
               return !nested.hidden;
             },
@@ -417,9 +471,11 @@ export function createTree(
             async open(wanted, budget, batch) {
               if (!active() || !wanted()) return [];
               if (!listed) {
-                pending ??= list(entry.id, wanted, Boolean(budget), batch).finally(() => {
-                  pending = undefined;
-                });
+                pending ??= list(entry.id, wanted, Boolean(budget), batch, entry.deleted).finally(
+                  () => {
+                    pending = undefined;
+                  },
+                );
                 const next = await pending;
                 if (!active() || !wanted()) return [];
                 if (!listed) {
@@ -427,7 +483,7 @@ export function createTree(
                     if (next.length > budget.rows) throw new ExpansionLimit();
                     budget.rows -= next.length;
                   }
-                  listed = draw(next, nested, depth + 1);
+                  listed = drawListing(entry, next, nested, depth + 1);
                 }
               }
               setExpanded(true);
@@ -438,9 +494,9 @@ export function createTree(
         const folder = entry.directory ? createFolder() : undefined;
         if (folder) {
           folders.push(folder);
-          const recursive = folder.recursive ? () => expandAll([folder]) : undefined;
-          button.oncontextmenu = (event) => menu(event, entry, false, recursive);
-          button.onkeydown = (event) => keyboardMenu(event, entry, false, recursive);
+          const recursive = () => (folder.recursive ? () => expandAll([folder]) : undefined);
+          button.oncontextmenu = (event) => menu(event, entry, false, recursive());
+          button.onkeydown = (event) => keyboardMenu(event, entry, false, recursive());
         }
         let loading = false;
         let firstClickAt: number | undefined;
@@ -499,6 +555,102 @@ export function createTree(
       }
       return folders;
     }
+
+    function drawListing(parent: Entry, entries: Entry[], container: HTMLElement, depth: number) {
+      const listing: Listing | undefined =
+        plain && !parent.deleted ? { parent, container, depth, rows: new Map() } : undefined;
+      const folders = draw(entries, container, depth, listing);
+      if (listing) {
+        listings.set(parent.id, listing);
+        queued.add(parent.id);
+        if (!restoring) void applyMetadata();
+      }
+      return folders;
+    }
+
+    function applyFolder(listing: Listing, delta: TreeGitFolder) {
+      if (!("changedIds" in delta)) return;
+      const changed = new Set(delta.changedIds);
+      const deleted = new Set(delta.deleted.map(({ id }) => id));
+      const existing = Array.from(listing.rows.values());
+      for (const row of existing) {
+        const isDeleted = deleted.has(row.entry.id);
+        if (
+          row.entry.changed === (changed.has(row.entry.id) || isDeleted) &&
+          row.entry.deleted === isDeleted
+        )
+          continue;
+        row.entry.changed = changed.has(row.entry.id) || isDeleted;
+        row.entry.deleted = isDeleted;
+        if (isDeleted) row.entry.externalKind = null;
+        row.decorate();
+      }
+      const additional: Entry[] = delta.deleted
+        .filter(({ id }) => !listing.rows.has(id))
+        .map((entry) => ({
+          ...entry,
+          path: childPath(listing.parent.path, entry.name),
+          deleted: true,
+          symlink: false,
+          changed: true,
+          externalKind: null,
+        }))
+        .sort(compareEntries);
+      if (!additional.length) return;
+      listing.container.querySelector(":scope > .tree-empty")?.remove();
+      let next = 0;
+      for (const added of additional) {
+        while (next < existing.length && compareEntries(existing[next].entry, added) < 0) next++;
+        draw([added], listing.container, listing.depth, listing, existing[next]?.group ?? null);
+      }
+    }
+
+    async function applyMetadata() {
+      if (pumping || !metadataActive()) return;
+      pumping = true;
+      const encoder = new TextEncoder();
+      const baseBytes = encoder.encode(
+        JSON.stringify({ op: "tree-git", ids: [], excludeGit: filters.excludeGit, context: view }),
+      ).length;
+      try {
+        while (queued.size && metadataActive()) {
+          const ids: string[] = [];
+          const batch: string[] = [];
+          let bytes = baseBytes;
+          for (const id of queued) {
+            if (id === rootEntry?.id) {
+              batch.push(id);
+              continue;
+            }
+            if (
+              ids.length >= treeBatchLimit ||
+              (bytes + id.length + 3 > viewerRequestByteLimit && ids.length)
+            )
+              break;
+            batch.push(id);
+            if (bytes + id.length + 3 > viewerRequestByteLimit) continue;
+            ids.push(id);
+            bytes += id.length + 3;
+          }
+          for (const id of batch) queued.delete(id);
+          if (!ids.length && (!rootEntry || !batch.includes(rootEntry.id))) continue;
+          const result = await api("tree-git", { ids, excludeGit: filters.excludeGit }, view);
+          if (!metadataActive()) return;
+          for (const id of batch) {
+            const listing = listings.get(id);
+            const delta = result.folders[id];
+            if (listing && delta) applyFolder(listing, delta);
+          }
+          // A later explicit expansion may have its own Git snapshot. It does
+          // not retroactively replace the root's already displayed snapshot.
+          if (rootEntry && batch.includes(rootEntry.id)) presentFilters(result);
+        }
+      } catch (error) {
+        if (metadataActive()) report(error);
+      } finally {
+        pumping = false;
+      }
+    }
     element("folder-name").textContent = state.root?.name ?? "ファイルをすぐに確認。";
     element("location").textContent =
       state.root?.displayPath ?? "ターミナルから miru <path> でフォルダを開けます。";
@@ -527,10 +679,17 @@ export function createTree(
       }
       const entries = await list(rootEntry.id);
       if (!active()) return;
-      const folders = draw(entries, tree, 0);
+      const folders = drawListing(rootEntry, entries, tree, 0);
       bindHeading(rootEntry, () => expandAll(folders));
-      if (restoreExpanded) await walk(folders, active);
+      const restoration = expansion;
+      const startMetadata = () => {
+        restoring = false;
+        if (plain) void applyMetadata();
+      };
+      if (restoreExpanded && expandedFolders.size)
+        void walk(folders, () => restoration === expansion).finally(startMetadata);
+      else startMetadata();
     }
   }
-  return { render, cancelExpansion };
+  return { render, cancelExpansion, cancelMetadata: () => cancelMetadata() };
 }

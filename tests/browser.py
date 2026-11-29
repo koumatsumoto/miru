@@ -278,6 +278,117 @@ def check_mermaid_previews(page, choose, settings_action, url, requested_paths):
     assert "/renderer/mermaid" not in requested_paths
 
 
+def check_filesystem_first_tree(context, url, folder):
+    probe = context.new_page()
+    endpoint = url + "/api"
+    held_git = []
+    held_filter = []
+    requests = []
+    pause_git = False
+    pause_filter = None
+
+    def body(request):
+        return request.post_data_json or {}
+
+    def scoped(request, op):
+        payload = body(request)
+        return (
+            request.url == endpoint and payload.get("op") == op
+            and (payload.get("context") or {}).get("root") == str(folder)
+        )
+
+    def gate(route):
+        request = route.request
+        if pause_git and scoped(request, "tree-git"):
+            held_git.append(route)
+        elif pause_filter and scoped(request, "list") and body(request).get(pause_filter):
+            held_filter.append(route)
+        else:
+            route.continue_()
+
+    probe.on("request", lambda request: requests.append(body(request)) if request.url == endpoint else None)
+    probe.route(endpoint, gate)
+    try:
+        probe.goto(url)
+        probe.get_by_role("button", name="workspace", exact=True).dblclick(delay=15)
+        expect(probe.locator("#folder-name")).to_have_text("workspace")
+        expect(probe.locator("body")).to_have_attribute("aria-busy", "false")
+        # Use startup with the real restorable workspace, not a mocked state or list.
+        requests.clear()
+        pause_git = True
+        with probe.expect_request(lambda request: scoped(request, "tree-git")):
+            probe.reload(wait_until="domcontentloaded")
+        root_rows = [item for item in requests if item.get("op") == "list"]
+        assert len(root_rows) == 1 and root_rows[0].get("phase") == "plain"
+        expect(probe.locator("body")).to_have_attribute("aria-busy", "false")
+        row = probe.locator("#tree .tree-entry").filter(has=probe.locator(".tree-label", has_text=re.compile("^test\\.txt$")))
+        expect(row.locator(".change-dot")).to_have_count(0)
+        row.click()
+        expect(probe.locator("#content")).to_contain_text("unstaged")
+        expect(row).to_have_attribute("aria-current", "true")
+        expect(row).to_be_focused()
+        row.evaluate("(element) => { window.plainTreeSelected = element; }")
+        read_count = sum(item.get("op") == "read" for item in requests)
+        pause_git = False
+        held_git.pop().continue_()
+        expect(row.locator(".change-dot")).to_be_visible()
+        expect(row).to_have_attribute("aria-current", "true")
+        expect(row).to_be_focused()
+        assert row.evaluate("(element) => element === window.plainTreeSelected")
+        assert sum(item.get("op") == "read" for item in requests) == read_count
+
+        # The late ordinary overlay must not decorate a superseded filter view.
+        pause_git = True
+        with probe.expect_request(lambda request: scoped(request, "tree-git")):
+            probe.reload(wait_until="domcontentloaded")
+        for control, forbidden in [("changedOnly", "readme.md"), ("excludeIgnored", "ignored.skip")]:
+            probe.get_by_role("button", name="絞り込み", exact=True).click()
+            selector = "#changed-only" if control == "changedOnly" else "#exclude-ignored"
+            toggle = probe.locator(selector)
+            probe.evaluate("""() => {
+              window.appearedTreeRows = [];
+              window.treeRowObserver?.disconnect();
+              window.treeRowObserver = new MutationObserver(records => {
+                for (const record of records) for (const added of record.addedNodes) {
+                  if (!(added instanceof Element)) continue;
+                  if (added.matches(".tree-label")) window.appearedTreeRows.push(added.textContent);
+                  for (const label of added.querySelectorAll(".tree-label"))
+                    window.appearedTreeRows.push(label.textContent);
+                }
+              });
+              window.treeRowObserver.observe(document.querySelector("#tree"), {childList:true,subtree:true});
+            }""")
+            pause_filter = control
+            with probe.expect_request(lambda request: scoped(request, "list") and body(request).get(control)):
+                toggle.check()
+            expect(probe.locator("#tree .tree-entry")).to_have_count(0)
+            assert "phase" not in body(held_filter[0].request)
+            pause_filter = None
+            held_filter.pop().continue_()
+            expect(probe.locator("#tree")).to_contain_text("test.txt")
+            expect(probe.locator("#tree")).not_to_contain_text(forbidden)
+
+            if held_git:
+                old = held_git.pop()
+                actual = old.fetch()
+                stale = actual.json()
+                stale["gitMessage"] = "obsolete overlay must stay out of the current tree"
+                pause_git = False
+                with probe.expect_response(lambda response: scoped(response.request, "tree-git")):
+                    old.fulfill(response=actual, json=stale)
+                probe.evaluate("async () => { await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); }")
+                expect(probe.locator("#status")).not_to_contain_text(stale["gitMessage"])
+            assert forbidden not in probe.evaluate("window.appearedTreeRows")
+            probe.evaluate("window.treeRowObserver.disconnect()")
+            toggle.uncheck()
+            expect(probe.locator("body")).to_have_attribute("aria-busy", "false")
+            # A focus transition may close the popover. Normalize its state for the next mode.
+            if probe.locator("#tree-filters").is_visible():
+                probe.locator("#tree-query").press("Escape")
+    finally:
+        probe.close()
+
+
 def check_pending_diff(page, choose):
     # Hold only this diff's dispatch. Selection cancels an active request
     # without waiting for the Worker's normal deadline or mocking the clock.
@@ -615,6 +726,7 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             expect(page.locator("aside #repo")).to_have_count(0)
             expect(page.locator("aside")).to_have_css("scrollbar-width", "thin")
             expect(page.locator("aside")).not_to_contain_text("件の変更（表示範囲内）")
+            check_filesystem_first_tree(page.context, url, folder)
             expect(page.locator("#tree")).to_contain_text("node_modules")
             git_row = page.locator("#tree .tree-label").filter(has_text=re.compile(r"^\.git$"))
             expect(git_row).to_have_count(0)
