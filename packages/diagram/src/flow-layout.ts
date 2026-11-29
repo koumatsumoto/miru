@@ -7,6 +7,7 @@ import {
   point,
   wrapLabel,
   type Box,
+  type Label,
   type Layout,
   type Measure,
   type Path,
