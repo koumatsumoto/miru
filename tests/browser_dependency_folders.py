@@ -1,0 +1,107 @@
+"""The explorer must not list dependency trees as a side effect of another operation."""
+from pathlib import Path
+import re
+from tempfile import TemporaryDirectory
+
+from playwright.sync_api import expect
+
+
+def check_dependency_folders(browser, url, home):
+    with TemporaryDirectory(prefix="dependency-tree-", dir=home) as directory:
+        root = Path(directory)
+        for path in [
+            "node_modules/vendor-lib", ".venv/Lib", ".nuget/packages/nuget-lib",
+            "source/packages", "build/output",
+        ]:
+            (root / path).mkdir(parents=True)
+        # A dependency with many files must cost no extra list requests before activation.
+        for index in range(150):
+            (root / "node_modules/vendor-lib" / f"library-{index}.txt").touch()
+        (root / "source/packages/source-leaf.txt").touch()
+        (root / "build/output/build-leaf.txt").touch()
+
+        context = browser.new_context()
+        page = context.new_page()
+        endpoint = url + "/api"
+        requests = []
+
+        def row(name, parent=None):
+            scope = parent if parent is not None else page.locator("#tree")
+            return scope.locator("button.tree-entry").filter(
+                has=page.locator(".tree-label", has_text=re.compile("^" + re.escape(name) + "$"))
+            )
+
+        def folder_id(button):
+            return button.get_attribute("aria-controls").removeprefix("children-")
+
+        def scoped(payload):
+            return (payload.get("context") or {}).get("root") == str(root)
+
+        def record(request):
+            if request.url == endpoint:
+                payload = request.post_data_json or {}
+                if scoped(payload):
+                    if payload.get("op") == "list":
+                        requests.append(payload["id"])
+                    elif payload.get("op") == "list-batch":
+                        requests.extend(payload["ids"])
+
+        def restored(response):
+            if response.url != endpoint:
+                return False
+            payload = response.request.post_data_json or {}
+            return payload.get("op") == "tree-git" and scoped(payload)
+
+        page.on("request", record)
+        try:
+            page.goto(url)
+            row(root.name).click(button="right")
+            with page.expect_response(restored):
+                page.get_by_role("menuitem", name="ここをトップにして表示").click()
+            expect(page.locator("#folder-name")).to_have_text(root.name)
+            node = row("node_modules")
+            python = row(".venv")
+            expect(node).to_have_accessible_name(re.compile("Node.js の依存フォルダ"))
+            expect(python).to_have_accessible_name(re.compile("Python の仮想環境"))
+            expect(node.locator(".tree-package-badge")).to_be_visible()
+            node_id, python_id = folder_id(node), folder_id(python)
+            assert node_id not in requests and python_id not in requests, requests
+
+            row(".nuget").click()
+            nuget = row("packages", row(".nuget").locator(".."))
+            expect(nuget).to_have_accessible_name(re.compile("NuGet の依存フォルダ"))
+            managed = {node_id, python_id, folder_id(nuget)}
+            # Seed real saved expansion state, including an interior directory.
+            node.focus()
+            node.press("Enter")
+            lib = row("vendor-lib")
+            expect(lib).to_be_visible()
+            lib_id = folder_id(lib)
+            assert requests.count(node_id) == 1 and lib_id not in requests, requests
+            lib.click()
+            expect(row("library-0.txt")).to_be_visible()
+            row("source").click()
+            expect(row("packages", row("source").locator(".."))).to_be_visible()
+
+            requests.clear()
+            with page.expect_response(restored):
+                page.reload(wait_until="domcontentloaded")
+            expect(row("source")).to_have_attribute("aria-expanded", "true")
+            expect(node).to_have_attribute("aria-expanded", "false")
+            assert set(requests).isdisjoint(managed | {lib_id}), requests
+
+            page.locator("#folder-name").click(button="right")
+            page.get_by_role("menuitem", name="サブフォルダをすべて展開").click()
+            expect(row("build-leaf.txt")).to_be_visible()
+            expect(row("source-leaf.txt")).to_be_visible()
+            assert set(requests).isdisjoint(managed | {lib_id}), requests
+            node.click()
+            expect(lib).to_have_attribute("aria-expanded", "false")
+            assert requests.count(node_id) == 1 and lib_id not in requests, requests
+            # Once opened, close and reopen the same rendered branch without refetching it.
+            node.click()
+            node.press("Enter")
+            expect(lib).to_be_visible()
+            assert requests.count(node_id) == 1 and lib_id not in requests, requests
+        finally:
+            context.close()

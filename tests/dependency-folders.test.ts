@@ -1,0 +1,91 @@
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { expect, it } from "vite-plus/test";
+import { dependencyFolderKind } from "../src/shared/dependency-folders";
+import { listDirectory, searchInRoot } from "../src/server/files";
+import { parseTreeQuery, searchTree } from "../src/server/tree-search";
+import { Workspace } from "../src/server/workspace";
+
+it("recognizes conventional install locations without claiming source or build folders", () => {
+  expect(dependencyFolderKind("/repo/node_modules")).toBe("node");
+  expect(dependencyFolderKind("/repo/.venv")).toBe("python");
+  expect(dependencyFolderKind("/home/user/.nuget/packages")).toBe("nuget");
+  expect(dependencyFolderKind("C:\\Users\\user\\.NUGET\\PACKAGES")).toBe("nuget");
+  expect(dependencyFolderKind("\\\\computer\\share\\NODE_MODULES")).toBe("node");
+  for (const directory of [
+    "/repo/packages",
+    "/repo/dist",
+    "/repo/bin",
+    "/repo/vendor",
+    "/repo/site-packages",
+    "/repo/.venv-example",
+    "/repo/node_modules/nested",
+    "/repo/example\\node_modules",
+  ])
+    expect(dependencyFolderKind(directory)).toBeUndefined();
+});
+
+it("keeps install folders visible while parent search does not consume their files", async () => {
+  const temp = await mkdtemp(path.join(os.tmpdir(), "miru-install-folders-"));
+  try {
+    const files = [
+      "node_modules/hidden/needle.js",
+      ".venv/lib/needle.py",
+      ".nuget/packages/one/needle.cs",
+      "packages/needle.ts",
+      "dist/needle.txt",
+    ];
+    for (const relative of files) {
+      const file = path.join(temp, relative);
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, "source");
+    }
+    const workspace = new Workspace(temp);
+    await workspace.open(temp);
+    const root = workspace.root!;
+    const nodeRoot = path.join(root, "node_modules");
+    const changed = path.join(nodeRoot, "hidden", "needle.js");
+    const removed = path.join(nodeRoot, "hidden", "needle-deleted.js");
+    const options = {
+      repo: null,
+      changes: [
+        { path: changed, indexStatus: "M", worktreeStatus: " " },
+        { path: removed, indexStatus: "D", worktreeStatus: " " },
+      ],
+      excludeIgnored: false,
+      changedOnly: false,
+    };
+    const query = parseTreeQuery("needle");
+    const initial = await listDirectory(workspace, root, []);
+    expect(initial.filter((entry) => entry.directory).map(({ name }) => name)).toContain(
+      "node_modules",
+    );
+    const normal = await searchTree(workspace, query, options);
+    expect(normal.entries.map(({ displayPath }) => displayPath).sort()).toEqual([
+      "dist/needle.txt",
+      "packages/needle.ts",
+    ]);
+    expect(normal.truncated).toBe(false);
+    const header = await searchInRoot(workspace, "needle");
+    expect(header.results.map(({ displayPath }) => displayPath).sort()).toEqual([
+      path.join("dist", "needle.txt"),
+      path.join("packages", "needle.ts"),
+    ]);
+    const namedFolder = await searchInRoot(workspace, "node_modules");
+    expect(namedFolder.results.map(({ name, directory }) => [name, directory])).toEqual([
+      ["node_modules", true],
+    ]);
+    const changedOnly = await searchTree(workspace, query, { ...options, changedOnly: true });
+    expect(changedOnly.entries.map(({ path }) => path).sort()).toEqual([removed, changed]);
+    await workspace.open(nodeRoot, root);
+    const focused = await searchTree(workspace, query, { ...options, changes: [] });
+    expect(focused.entries.map(({ displayPath }) => displayPath)).toEqual(["hidden/needle.js"]);
+    const focusedHeader = await searchInRoot(workspace, "needle");
+    expect(focusedHeader.results.map(({ displayPath }) => displayPath)).toEqual([
+      path.join("hidden", "needle.js"),
+    ]);
+  } finally {
+    await rm(temp, { force: true, recursive: true });
+  }
+});

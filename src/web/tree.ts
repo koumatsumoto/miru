@@ -1,3 +1,4 @@
+import { dependencyFolderKind } from "../shared/dependency-folders.js";
 import {
   treeFilterKeys,
   treeBatchLimit,
@@ -17,6 +18,11 @@ import type { ViewerClient } from "./api";
 import { element, notify } from "./dom";
 
 export type NavigateArgs = ["parent"] | ["top" | "openSearch", string];
+const dependencyLabels = {
+  node: "Node.js の依存フォルダ",
+  python: "Python の仮想環境",
+  nuget: "NuGet の依存フォルダ",
+};
 const svgNamespace = "http://www.w3.org/2000/svg";
 const iconPaths = {
   chevron: "m6 4 4 4-4 4",
@@ -437,6 +443,17 @@ export function createTree(
         const marker = treeIcon("chevron", "tree-chevron");
         marker.classList.toggle("tree-chevron-spacer", !entry.directory);
         const icon = treeIcon(kind, `tree-icon tree-icon-${kind}`);
+        const dependency =
+          entry.directory && !entry.symlink ? dependencyFolderKind(entry.path) : undefined;
+        if (dependency) {
+          const badge = document.createElementNS(svgNamespace, "path");
+          badge.setAttribute("class", "tree-package-badge");
+          badge.setAttribute(
+            "d",
+            "m8.5 9 3.25-1.75L15 9v4l-3.25 1.75L8.5 13Z M8.5 9l3.25 1.75L15 9 M11.75 10.75v4",
+          );
+          icon.append(badge);
+        }
         const name = document.createElement("span");
         name.className = "tree-label";
         name.textContent = entry.displayPath ?? entry.name;
@@ -444,12 +461,14 @@ export function createTree(
         button.append(marker, icon, name);
         let dot: HTMLElement | undefined;
         function decorate() {
+          button.classList.toggle("dependency-folder", Boolean(dependency && !entry.deleted));
           button.classList.toggle("changed", entry.changed);
           button.classList.toggle("deleted", entry.deleted);
           button.title = [
             entry.displayPath ?? entry.name,
             entry.deleted ? "削除済み" : "",
             entry.symlink ? "シンボリックリンク" : "",
+            dependency && !entry.deleted ? dependencyLabels[dependency] : "",
             entry.changed ? "Gitの変更あり" : "",
           ]
             .filter(Boolean)
@@ -489,7 +508,7 @@ export function createTree(
           return {
             id: entry.id,
             get recursive() {
-              return !entry.symlink && !entry.deleted;
+              return !entry.symlink && !entry.deleted && !dependency;
             },
             get expanded() {
               return !nested.hidden;
@@ -554,7 +573,7 @@ export function createTree(
                 const descendants = await folder.open(active);
                 if (!active()) return;
                 expansionChanged(entry.id, true);
-                await walk(descendants, () => folder.expanded);
+                if (!dependency) await walk(descendants, () => folder.expanded);
               }
             } else {
               selectedId = entry.id;
