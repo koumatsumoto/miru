@@ -31,7 +31,7 @@ def check_content_search(browser, build, home, env):
                 query.fill(marker)
                 expect(page.locator("#status")).to_have_text("0件")
                 expect(results).to_be_hidden()
-                paths = page.get_by_role("button", name="ファイル名・パス", exact=True)
+                paths = page.get_by_role("button", name="ファイル名", exact=True)
                 expect(button).to_be_visible()
                 expect(paths).to_have_attribute("aria-pressed", "true")
                 expect(button).to_have_attribute("aria-pressed", "false")
@@ -47,7 +47,11 @@ def check_content_search(browser, build, home, env):
                 expect(results.locator(".content-snippet")).to_have_text(line)
                 expect(results.locator("em")).to_have_count(0)
                 assert sum(r["op"] == "content-search" for r in observed) == 1
-                paths.click()
+                query.fill("日本")
+                expect(results.locator(".result")).to_have_text(f"· {name}")
+                expect(paths).to_have_attribute("aria-pressed", "true")
+                assert sum(r["op"] == "content-search" for r in observed) == 1
+                query.fill(marker)
                 expect(page.locator("#status")).to_have_text("0件")
                 expect(button).to_have_attribute("aria-pressed", "false")
                 (scope / f"{marker}-new.txt").write_text("not a result in contents", encoding="utf-8")
@@ -87,5 +91,21 @@ def check_content_search(browser, build, home, env):
                 expect(page.locator("[data-mode=code]")).to_have_attribute("aria-pressed", "true")
                 expect(page.locator(".code-range-status")).to_have_text("3行を選択")
                 expect(page.locator("#search-panel")).to_be_hidden()
+
+                # With more results than fit, keyboard focus must scroll within
+                # the list instead of disappearing behind the mode controls.
+                for i in range(22):
+                    (scope / f"topic-{i:02}.txt").write_text("example", encoding="utf-8")
+                query.fill("topic-")
+                cards = results.locator(".result")
+                expect(cards).to_have_count(22)
+                cards.last.focus()
+                for _ in range(14):
+                    page.keyboard.press("Shift+Tab")
+                    assert page.evaluate("""() => {
+                      const button = document.activeElement;
+                      const bar = document.querySelector('.search-toolbar').getBoundingClientRect();
+                      return button.matches('#results .result') && button.getBoundingClientRect().top >= bar.bottom - 1;
+                    }""")
             finally:
                 context.close()

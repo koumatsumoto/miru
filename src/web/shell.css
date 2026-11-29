@@ -11,14 +11,15 @@ body {
 }
 header {
   min-height: 56px;
-  padding: 8px 20px;
+  padding: 8px 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(120px, 49vw, 460px) minmax(0, 1fr);
+  grid-template-columns: var(--explorer-column) minmax(0, 1fr);
   align-items: center;
   border-bottom: 1px solid var(--border);
   background: var(--bg);
 }
 .brand {
+  margin-inline-start: 20px;
   justify-self: start;
   font-size: 20px;
   font-weight: 700;
@@ -50,6 +51,7 @@ header {
 #search-form {
   position: relative;
   min-width: 0;
+  width: min(clamp(120px, 49vw, 460px), calc(100% - 20px));
 }
 .search-icon {
   position: absolute;
@@ -76,27 +78,24 @@ header {
 .search-popup {
   position: absolute;
   top: calc(100% + 6px);
-  left: 50%;
-  transform: translateX(-50%);
+  inset-inline-start: 0;
   z-index: 5;
-  width: max(100%, min(414px, calc(100vw - 28px)));
+  width: max(100%, min(414px, calc(100vw - var(--explorer-column) - 20px)));
   max-height: min(300px, 60vh);
-  overflow: auto;
-  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   box-shadow: 0 8px 20px rgb(0 0 0 / 15%);
 }
 .search-toolbar {
-  position: sticky;
-  top: -6px;
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin: -6px -6px 4px;
   padding: 8px 10px;
   border-bottom: 1px solid var(--border);
   background: var(--bg);
-  z-index: 1;
 }
 .search-modes {
   display: flex;
@@ -132,6 +131,11 @@ header {
     border-color: Highlight;
     color: Highlight;
   }
+}
+#results {
+  min-height: 0;
+  overflow: auto;
+  padding: 6px;
 }
 .content-snippet {
   display: block;
@@ -239,7 +243,10 @@ footer {
     display: none;
   }
   header {
-    padding: 0 14px;
+    padding-block: 0;
+  }
+  .brand {
+    margin-inline-start: 14px;
   }
   #query {
     font-size: 16px;

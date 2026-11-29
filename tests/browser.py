@@ -776,9 +776,11 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             for width in [360, 1440]:
                 page.set_viewport_size({"width": width, "height": 800})
                 search_bounds = page.locator("#query").bounding_box()
-                assert abs(search_bounds["x"] + search_bounds["width"] / 2 - width / 2) < 2
+                explorer = page.locator("#explorer").bounding_box()
+                assert abs(search_bounds["x"] - explorer["x"] - explorer["width"]) < 2
+                assert search_bounds["x"] + search_bounds["width"] <= width
                 if width == 1440:
-                    assert search_bounds["width"] == 400
+                    assert search_bounds["width"] == 460
                     expect(page.locator("#query")).to_have_css("background-color", "rgb(246, 248, 250)")
                     expect(page.locator("#query")).to_have_css("border-top-color", "rgb(209, 217, 224)")
             page.set_viewport_size({"width": 1440, "height": 1000})
@@ -792,6 +794,7 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
                 side = sidebar.bounding_box()
                 footer_side = page.locator("footer #settings").bounding_box()
                 assert side["x"] + side["width"] == footer_side["x"] + footer_side["width"]
+                assert abs(side["x"] + side["width"] - page.locator("#query").bounding_box()["x"]) < 2
                 expect(page.locator("footer #settings")).to_have_css("border-right-width", "1px")
             expect(sidebar).to_have_css("width", "300px")
             check_footer_alignment()
