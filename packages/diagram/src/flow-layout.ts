@@ -2,6 +2,8 @@ import type { Flow } from "./flow.ts";
 import {
   boxFor,
   captionPadding,
+  cornerRadius,
+  cylinderCap,
   endpoints,
   padding,
   point,
@@ -223,15 +225,24 @@ export function layoutFlow(diagram: Flow, measure: Measure, spacious = false): L
 
   function edgeAt(box: Box, offset: number) {
     if (box.shape === "decision") return mainSize(box) * (0.5 - Math.abs(offset) / crossSize(box));
-    const radius = box.shape === "round" ? Math.min(box.width, box.height) / 2 : 6;
-    const curve = Math.max(0, Math.abs(offset) - crossSize(box) / 2 + radius);
-    return mainSize(box) / 2 - radius + Math.sqrt(radius ** 2 - curve ** 2);
+    const mainRadius = mainSize(box) / 2;
+    const crossRadius = crossSize(box) / 2;
+    if (box.shape === "cylinder") {
+      if (horizontal) {
+        const capOffset = Math.max(0, Math.abs(offset) - crossRadius + cylinderCap);
+        return mainRadius * Math.sqrt(1 - (capOffset / cylinderCap) ** 2);
+      }
+      return mainRadius - cylinderCap + cylinderCap * Math.sqrt(1 - (offset / crossRadius) ** 2);
+    }
+    const radius = cornerRadius(box);
+    const curve = Math.max(0, Math.abs(offset) - crossRadius + radius);
+    return mainRadius - radius + Math.sqrt(radius ** 2 - curve ** 2);
   }
 
   const starts = portOffsets("start", "end");
   const ends = portOffsets("end", "start");
   let rail = -14;
-  const paths = connections.map(({ start, end, style }, i): Path => {
+  const paths = connections.map(({ start, end, style, stroke }, i): Path => {
     const a = boxes[start];
     const b = boxes[end];
     const aMain = main(a) + sign * edgeAt(a, starts[i]);
@@ -257,7 +268,12 @@ export function layoutFlow(diagram: Flow, measure: Measure, spacious = false): L
       const middle = (out + into) / 2;
       route = [xy(aMain, aCross), xy(middle, aCross), xy(middle, bCross), xy(bMain, bCross)];
     }
-    return { points: route, arrow: style === "arrow" };
+    return {
+      points: route,
+      arrow: style === "arrow",
+      dashed: stroke === "dotted",
+      ...(stroke === "thick" && { strokeWidth: 3 }),
+    };
   });
   return frameFlow(boxes, paths, captions);
 }
