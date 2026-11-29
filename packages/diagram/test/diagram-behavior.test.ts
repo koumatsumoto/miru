@@ -46,12 +46,16 @@ function sequence(source: string) {
 function canvasSurface(output = mockPng) {
   let dash: number[] = [];
   let points: Array<[number, number]> = [];
-  const strokes: Array<{ dash: number[]; points: Array<[number, number]> }> = [];
+  const strokes: Array<{ dash: number[]; points: Array<[number, number]>; width: number }> = [];
   const labels: string[] = [];
   const boxes: number[] = [];
+  const corners: number[] = [];
+  const circles: number[] = [];
+  const ellipses: Array<[number, number]> = [];
   let arrowheads = 0;
   const addPoint = (x: number, y: number) => points.push([x, y]);
   const ctx = {
+    lineWidth: 0,
     measureText: (text: string) => ({ width: [...text].length * 8 }),
     scale: () => {},
     fillRect: () => {},
@@ -66,11 +70,16 @@ function canvasSurface(output = mockPng) {
     closePath: () => {
       if (points.length === 3) arrowheads++;
     },
-    stroke: () => {
-      if (points.length) strokes.push({ dash, points });
+    stroke() {
+      if (points.length) strokes.push({ dash, points, width: this.lineWidth });
     },
     fill: () => {},
-    roundRect: (x: number, _y: number, width: number) => boxes.push(x + width / 2),
+    arc: (_x: number, _y: number, radius: number) => circles.push(radius),
+    ellipse: (_x: number, _y: number, rx: number, ry: number) => ellipses.push([rx, ry]),
+    roundRect(x: number, _y: number, width: number, _height: number, corner: number) {
+      boxes.push(x + width / 2);
+      corners.push(corner);
+    },
     fillText: (label: string) => labels.push(label),
   };
   const canvas = {
@@ -81,7 +90,17 @@ function canvasSurface(output = mockPng) {
   };
   const createElement = vi.fn(() => canvas);
   vi.stubGlobal("document", { createElement });
-  return { canvas, createElement, strokes, labels, boxes, arrowheads: () => arrowheads };
+  return {
+    canvas,
+    createElement,
+    strokes,
+    labels,
+    boxes,
+    corners,
+    circles,
+    ellipses,
+    arrowheads: () => arrowheads,
+  };
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -117,7 +136,7 @@ describe("parseDiagram", () => {
       ]);
     });
 
-    it.each(["D(-待機-)", "D[|kind:value|text]", "D((円))", "D{{六角}}"])(
+    it.each(["D(-待機-)", "D[|kind:value|text]", "D(((二重円)))", "D{{六角}}"])(
       "rejects unsupported node shape %s",
       (shape) => {
         expect(() => flow("flowchart TB\n" + shape)).toThrow("2行目");
@@ -136,7 +155,7 @@ describe("parseDiagram", () => {
       ]);
     });
 
-    it.each(["A---oB", "A---xB", "A -.-> B", "A ----> B"])(
+    it.each(["A---oB", "A---xB", "A-.-oB", "A ----> B"])(
       "rejects unsupported edge marker or length in %s",
       (edge) => {
         expect(() => flow("flowchart LR\n" + edge)).toThrow("2行目");
@@ -347,6 +366,35 @@ describe("renderDiagramPng", () => {
       expect(labels).toEqual(expect.arrayContaining(sequenceLabels));
     });
 
+    it("draws distinct database, subroutine, stadium and circle shapes with literal labels", () => {
+      const { labels, corners, circles, ellipses, strokes } = canvasSurface();
+      const source =
+        'flowchart TB\nStore[("/local/records (write)")]\nStep[[検証]]\nStart([開始])\nEnd((完了))\nWait(待機)';
+      expect(renderDiagramPng(source, palette).kind).toBe("flow");
+      expect(labels).toEqual(["/local/records (write)", "検証", "開始", "完了", "待機"]);
+      expect(ellipses.length).toBeGreaterThan(1);
+      expect(ellipses.every(([rx, ry]) => rx > ry && ry > 0)).toBe(true);
+      expect(circles).toHaveLength(1);
+      const [subroutine, stadium, round] = corners;
+      expect(stadium).toBeGreaterThan(round);
+      expect(round).toBeGreaterThan(subroutine);
+      expect(strokes[0].points).toHaveLength(4); // The subroutine's two inner vertical rules.
+    });
+
+    it("draws a dotted arrow, a thick line, and a normal arrow without carrying their style over", () => {
+      const { strokes, labels, arrowheads } = canvasSurface();
+      const source = "flowchart LR\nQueue -.延期.-> Wait ===|保留| Store --> Done";
+      renderDiagramPng(source, palette);
+      const [dotted, thick, solid] = strokes;
+      expect(dotted.dash.length).toBeGreaterThan(0);
+      expect(thick.dash).toEqual([]);
+      expect(solid.dash).toEqual([]);
+      expect(thick.width).toBeGreaterThan(solid.width);
+      expect(dotted.width).toBe(solid.width);
+      expect(arrowheads()).toBe(2);
+      expect(labels).toEqual(expect.arrayContaining(["延期", "保留"]));
+    });
+
     it("returns the flowchart PNG and labels without changing the source or palette", () => {
       const { labels } = canvasSurface();
       expect(renderDiagramPng(flowSource, palette)).toEqual({ kind: "flow", png: mockPng });
@@ -363,6 +411,14 @@ describe("renderDiagramPng", () => {
         "graph TB\r\n subgraph %% unnamed\r\n A\r\nend",
       ],
       ["a style command", "graph LR\nA\nstyle A fill:red"],
+      [
+        "a shape configuration after supported rows",
+        "flowchart LR\nStart([開始]) -.-> Db[(台帳)]\nDb@{shape: icon}",
+      ],
+      [
+        "an unknown edge after supported rows",
+        "flowchart LR\nStart([開始]) ==> Db[(台帳)]\nDb -.-> extra;extra-.-xEnd",
+      ],
       ["a sequence note", "sequenceDiagram\nA->>B: hi\nNote right of B: note"],
       ["an activation marker", "sequenceDiagram\nA->>+B: hi"],
       ["a sequence loop", "sequenceDiagram\nloop retry\nA->>B: hi\nend"],
