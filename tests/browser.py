@@ -386,7 +386,10 @@ def check_filesystem_first_tree(browser, url, folder):
         read_count = sum(item.get("op") == "read" for item in requests)
         # A failed state request has not replaced the visible tree.
         for fail_state_operation in ("refresh", "parent"):
-            probe.locator(f"#{fail_state_operation}").click()
+            if fail_state_operation == "refresh":
+                sync_from_heading_in(probe)
+            else:
+                probe.locator("#parent").click()
             expect(probe.locator("#status")).to_have_text("requested folder operation failed")
             expect(probe.locator("body")).to_have_attribute("aria-busy", "false")
             expect(probe.locator("#folder-name")).to_have_text("workspace")
