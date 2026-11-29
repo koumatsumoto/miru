@@ -65,6 +65,7 @@
               id="folder-name"
               tabindex="0"
               aria-haspopup="menu"
+              aria-describedby="location"
               aria-description="Shift+F10でフォルダの操作メニューを開きます。"
               >ファイルをすぐに確認。</strong
             ><small id="location">ターミナルから miru &lt;path&gt; でフォルダを開けます。</small>
@@ -120,18 +121,6 @@
                 />変更ファイルのみ</label
               >
             </div>
-            <button
-              id="refresh"
-              class="icon-button"
-              type="button"
-              title="最新に同期"
-              aria-label="最新に同期"
-              disabled
-            >
-              <svg class="line-icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M20 5v5h-5m5 0a8 8 0 1 0 0 4" />
-              </svg>
-            </button>
           </div>
         </div>
         <nav id="tree" aria-label="ファイルツリー"></nav>

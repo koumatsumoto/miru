@@ -757,8 +757,10 @@ export function createTree(
       }
     }
     element("folder-name").textContent = state.root?.name ?? "ファイルをすぐに確認。";
-    element("location").textContent =
+    const location = element("location");
+    location.textContent =
       state.root?.displayPath ?? "ターミナルから miru <path> でフォルダを開けます。";
+    location.title = state.root?.displayPath ?? "";
     element<HTMLButtonElement>("parent").disabled = !state.root?.canParent;
     const rootEntry = state.root
       ? {

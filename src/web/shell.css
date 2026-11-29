@@ -13,7 +13,7 @@ header {
   min-height: 56px;
   padding: 8px 0;
   display: grid;
-  grid-template-columns: var(--explorer-column) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) clamp(120px, 49vw, 460px) minmax(0, 1fr);
   align-items: center;
   border-bottom: 1px solid var(--border);
   background: var(--bg);
@@ -52,8 +52,7 @@ header {
   --search-inset: calc(var(--explorer-padding) + var(--explorer-heading-inset));
   position: relative;
   min-width: 0;
-  margin-inline-start: var(--search-inset);
-  width: min(clamp(120px, 49vw, 460px), calc(100% - var(--search-inset) - var(--search-inset)));
+  width: 100%;
 }
 .search-icon {
   position: absolute;
@@ -80,12 +79,10 @@ header {
 .search-popup {
   position: absolute;
   top: calc(100% + 6px);
-  inset-inline-start: 0;
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
   z-index: 5;
-  width: max(
-    100%,
-    min(414px, calc(100vw - var(--explorer-column) - var(--search-inset) - var(--search-inset)))
-  );
+  width: max(100%, min(414px, calc(100vw - var(--search-inset) - var(--search-inset))));
   max-height: min(300px, 60vh);
   display: flex;
   flex-direction: column;

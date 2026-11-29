@@ -45,7 +45,6 @@ folderClickInterval.onchange = () => {
 };
 const stage = element<HTMLSelectElement>("stage");
 stage.value = tab.current()?.stage ?? "unstaged";
-const refreshButton = element<HTMLButtonElement>("refresh");
 const workspaceControls = [
   "explorer",
   "explorer-resize",
@@ -147,7 +146,6 @@ function setBusy(value: boolean, selectingFile = false) {
   busy = value;
   selecting = selectingFile;
   document.body.setAttribute("aria-busy", String(value));
-  refreshButton.disabled = value;
   headerSearch.setBusy(value);
   for (const id of workspaceControls) element(id).inert = value;
   updateFileControls();
@@ -307,7 +305,6 @@ async function reloadWorkspace() {
     }
   }
 }
-refreshButton.onclick = () => void reloadWorkspace();
 for (const button of document.querySelectorAll<HTMLButtonElement>("[data-mode]"))
   button.onclick = () => {
     if (busy || !selected || !currentState) return;

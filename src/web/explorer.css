@@ -32,7 +32,9 @@ aside {
   font-size: var(--text-caption);
   color: var(--muted);
   display: block;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   margin-top: 4px;
 }
 .folder-actions {
