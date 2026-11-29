@@ -39,6 +39,7 @@ export async function renderDiff(
     code.textContent = text || " ";
     line.append(gutter, code);
     pane.append(line);
+    return line;
   }
   if (countDiffLines(before) + countDiffLines(after) > maxDiffLines) {
     const message = document.createElement("p");
@@ -57,6 +58,8 @@ export async function renderDiff(
         : "差分を計算できませんでした。ファイルを開き直してください。";
     return message;
   }
+  let hunk = 0;
+  let inHunk = false;
   for (const part of comparison.parts) {
     const lines = part.value.split(/\r?\n/u);
     if (lines.at(-1) === "") lines.pop();
@@ -65,17 +68,31 @@ export async function renderDiff(
     // use the same line count, including blank lines and alignment gaps.
     const text = lines.map((line) => line || " ").join("\n");
     const gap = " \n".repeat(lines.length - 1) + " ";
-    if (part.added) block(left, gap, "", "gap");
-    else
-      block(
-        left,
-        text,
-        lines.map(() => String(oldLine++)).join("\n"),
-        part.removed ? "removed" : "",
-      );
-    if (part.removed) block(right, gap, "", "gap");
-    else
-      block(right, text, lines.map(() => String(newLine++)).join("\n"), part.added ? "added" : "");
+    const beforeBlock = part.added
+      ? block(left, gap, "", "gap")
+      : block(
+          left,
+          text,
+          lines.map(() => String(oldLine++)).join("\n"),
+          part.removed ? "removed" : "",
+        );
+    const afterBlock = part.removed
+      ? block(right, gap, "", "gap")
+      : block(
+          right,
+          text,
+          lines.map(() => String(newLine++)).join("\n"),
+          part.added ? "added" : "",
+        );
+    const changed = !!(part.added || part.removed);
+    if (changed) {
+      // A replacement is one stop even though the two panes have separate
+      // removed/added blocks. Alignment gaps belong to the same stop.
+      if (!inHunk) hunk++;
+      beforeBlock.setAttribute("data-diff-hunk", String(hunk));
+      afterBlock.setAttribute("data-diff-hunk", String(hunk));
+    }
+    inHunk = changed;
   }
   if (!before && !after) {
     block(left, "（空）", "", "");

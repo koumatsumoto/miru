@@ -17,6 +17,7 @@ import { bindTreeFilterControls } from "./tree-filter-controls";
 import { currentTheme, setTheme } from "./theme";
 import { bindExplorerResize } from "./explorer-resize";
 import { bindHeaderSearch } from "./header-search";
+import { bindDiffNavigation } from "./diff-navigation";
 
 const browserTab = openBrowserTab();
 const { api, initialState } = browserTab;
@@ -66,14 +67,14 @@ function show(keepContent = false, location?: LineLocation) {
 let gitWarning: string | undefined;
 const tree = createTree(
   api,
-  (entry: Entry) => {
+  (entry: Entry, keepDiff) => {
     const view = tab.current();
     if (busy || !view) return;
     setSettings(false);
     selected = entry;
     tab.update({
       context: { ...view.context, selected: entry.id },
-      mode: view.context.diffMode ? "diff" : "preview",
+      mode: keepDiff || view.context.diffMode ? "diff" : "preview",
     });
     updateFileControls();
     void show();
@@ -110,6 +111,7 @@ const tree = createTree(
   },
 );
 const filters = bindTreeFilterControls(() => busy, renderTree, changeFilter);
+bindDiffNavigation(element("diff-options"), element("content"), element("tree"), tree.changedFiles);
 
 async function renderTree(query = filters.query(), current = filters.currentQuery()) {
   const view = tab.current();

@@ -162,6 +162,9 @@ do not navigate there expecting MIRU.
   colon in a filename. In source views, drag over the line numbers to mark a
   range. Right-click a line number to copy its location, or the whole selected
   range when the line is within it. This copies the local reference, not the source text.
+- In a diff, use the previous/next change buttons to read consecutive change blocks.
+  The file buttons move within changed files already shown in the Explorer, without
+  expanding folders for you. The stage choice stays the same.
 - Source files and Markdown code fences use offline syntax highlighting for
   TypeScript (`.ts .mts .cts`), JavaScript (`.js .mjs .cjs`), TSX, JSX,
   Markdown, JSON (including `.webmanifest`), JSONC, Python 3 (`.py .pyi .pyw`), and YAML (`.yaml .yml`).
