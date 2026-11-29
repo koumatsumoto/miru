@@ -284,9 +284,11 @@ def check_filesystem_first_tree(browser, url, folder):
     endpoint = url + "/api"
     held_git = []
     held_filter = []
+    held_refresh = []
     requests = []
     pause_git = False
     pause_filter = None
+    pause_refresh = False
     fail_state_operation = None
     recreate_saved_file = False
 
@@ -302,7 +304,9 @@ def check_filesystem_first_tree(browser, url, folder):
 
     def gate(route):
         request = route.request
-        if fail_state_operation and scoped(request, fail_state_operation):
+        if pause_refresh and scoped(request, "refresh"):
+            held_refresh.append(route)
+        elif fail_state_operation and scoped(request, fail_state_operation):
             route.fulfill(status=500, json={"error": "requested folder operation failed"})
         elif recreate_saved_file and scoped(request, "state"):
             saved_file = folder / "test.txt"
@@ -364,6 +368,40 @@ def check_filesystem_first_tree(browser, url, folder):
         expect(row).to_be_focused()
         assert row.evaluate("(element) => element === window.plainTreeSelected")
         assert sum(item.get("op") == "read" for item in requests) == read_count
+
+        # Fire the latest input's real debounce while refresh is held, then fail refresh.
+        probe.get_by_role("button", name="絞り込み", exact=True).click()
+        probe.evaluate("""() => {
+          const input = document.querySelector("#tree-query");
+          const set = window.setTimeout;
+          window.setTimeout = callback => {
+            window.runFixtureTreeDebounce = callback;
+            return 0;
+          };
+          try {
+            input.value = "test.txt";
+            input.dispatchEvent(new InputEvent("input", {bubbles: true}));
+          } finally {
+            window.setTimeout = set;
+          }
+        }""")
+        pause_refresh = True
+        with probe.expect_request(lambda request: scoped(request, "refresh")):
+            probe.locator("#refresh").click()
+        expect(probe.locator("body")).to_have_attribute("aria-busy", "true")
+        probe.evaluate("window.runFixtureTreeDebounce()")
+        pause_refresh = False
+        with probe.expect_request(lambda request: scoped(request, "tree-search") and body(request).get("query") == "test.txt"):
+            held_refresh.pop().fulfill(status=500, json={"error": "refresh failed before tree search"})
+        expect(probe.locator("#tree")).not_to_contain_text("readme.md")
+        with probe.expect_request(lambda request: scoped(request, "read")):
+            row.click()
+        expect(probe.locator("#content")).to_contain_text("unstaged")
+        probe.get_by_role("button", name="絞り込み", exact=True).click()
+        probe.locator("#tree-query").fill("")
+        probe.locator("#tree-query").press("Escape")
+        expect(probe.locator("#tree")).to_contain_text("readme.md")
+        expect(row.locator(".change-dot")).to_be_visible()
 
         # Later expansion asks only for the child. A partial Git reply keeps its filesystem rows.
         nested = probe.locator("#tree .tree-entry").filter(has=probe.locator(".tree-label", has_text=re.compile("^nested$")))

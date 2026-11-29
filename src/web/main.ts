@@ -139,6 +139,7 @@ function setBusy(value: boolean, selectingFile = false) {
   for (const id of workspaceControls) element(id).inert = value;
   updateFileControls();
   filters.update(tab.current()?.filters);
+  if (!value) filters.resumePendingQuery();
 }
 async function changeFilter(key: keyof TreeFilters, input: HTMLInputElement) {
   const previous = tab.current()?.filters;
