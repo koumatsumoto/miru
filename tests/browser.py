@@ -777,7 +777,9 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
                 page.set_viewport_size({"width": width, "height": 800})
                 search_bounds = page.locator("#query").bounding_box()
                 explorer = page.locator("#explorer").bounding_box()
-                assert abs(search_bounds["x"] - explorer["x"] - explorer["width"]) < 2
+                heading = page.locator(".folder-heading").bounding_box()
+                heading_inset = heading["x"] - explorer["x"] + page.locator(".folder-heading").evaluate("el => parseFloat(getComputedStyle(el).paddingInlineStart) || 0")
+                assert abs(search_bounds["x"] - explorer["x"] - explorer["width"] - heading_inset) < 2
                 assert search_bounds["x"] + search_bounds["width"] <= width
                 if width == 1440:
                     assert search_bounds["width"] == 460
@@ -794,7 +796,9 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
                 side = sidebar.bounding_box()
                 footer_side = page.locator("footer #settings").bounding_box()
                 assert side["x"] + side["width"] == footer_side["x"] + footer_side["width"]
-                assert abs(side["x"] + side["width"] - page.locator("#query").bounding_box()["x"]) < 2
+                search_inset = page.locator("#search-form").evaluate("el => parseFloat(getComputedStyle(el).marginInlineStart)")
+                assert search_inset == 16
+                assert abs(side["x"] + side["width"] + search_inset - page.locator("#query").bounding_box()["x"]) < 2
                 expect(page.locator("footer #settings")).to_have_css("border-right-width", "1px")
             expect(sidebar).to_have_css("width", "300px")
             check_footer_alignment()
