@@ -408,6 +408,31 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
                 assert json.loads((home / ".miru" / "settings.json").read_text())["theme"] == next_theme
                 settings.click()
                 expect(panel).to_be_hidden()
+            def check_css_only_theme_change(painted, property_name):
+                expect(painted).to_be_visible()
+                original = painted.element_handle()
+                assert original is not None
+                css = "(node, property) => getComputedStyle(node).getPropertyValue(property)"
+                initial = original.evaluate(css, property_name)
+                file_operations = []
+                def collect(request):
+                    if request.url == url + "/api":
+                        operation = request.post_data_json.get("op")
+                        if operation in ("read", "diff", "resource"):
+                            file_operations.append(operation)
+                page.on("request", collect)
+                try:
+                    settings_action("#theme")
+                    assert painted.evaluate("(node, original) => node === original", original)
+                    assert original.evaluate(css, property_name) != initial
+                    settings_action("#theme")
+                    assert painted.evaluate("(node, original) => node === original", original)
+                    assert original.evaluate(css, property_name) == initial
+                    assert not file_operations, file_operations
+                finally:
+                    page.remove_listener("request", collect)
+                    original.dispose()
+
             def sync_from_heading():
                 page.locator("#folder-name").click(button="right")
                 page.get_by_role("menuitem", name="最新に同期", exact=True).click()
@@ -819,8 +844,32 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             assert frame.locator("body").evaluate("(node, origin) => fetch(origin + '/api', {method:'POST'}).then(response => response.status).catch(() => 'blocked')", url) == "blocked"
             assert page.locator("meta[name=ev-session]").get_attribute("content") not in page.locator("iframe.document-preview").get_attribute("srcdoc")
             assert page.evaluate("window.pwned") is None
-            choose("readme.md")
-            expect(page.frame_locator("iframe.document-preview").locator("h1")).to_have_text("Safe Markdown")
+            # Changing the theme during the first source read must not start another read.
+            initial_theme = page.locator("html").get_attribute("data-theme")
+            assert initial_theme in ("light", "dark")
+            next_theme = "dark" if initial_theme == "light" else "light"
+            pending_markdown_reads = []
+            def hold_first_markdown_read(route):
+                if route.request.post_data_json.get("op") == "read":
+                    pending_markdown_reads.append(route)
+                    if len(pending_markdown_reads) == 1:
+                        return
+                route.continue_()
+            page.route(url + "/api", hold_first_markdown_read)
+            try:
+                choose("readme.md")
+                expect(page.locator("#content .loading-skeleton")).to_be_visible()
+                settings_action("#theme")
+                assert len(pending_markdown_reads) == 1
+                pending_markdown_reads[0].continue_()
+                pending_document = page.frame_locator("iframe.document-preview")
+                expect(pending_document.locator("h1")).to_have_text("Safe Markdown")
+                expect(pending_document.locator("html")).to_have_attribute("data-theme", next_theme)
+                assert len(pending_markdown_reads) == 1
+            finally:
+                page.unroute(url + "/api", hold_first_markdown_read)
+            settings_action("#theme")
+            expect(pending_document.locator("html")).to_have_attribute("data-theme", initial_theme)
             held_reads = []
             def hold_preview_read(route):
                 if route.request.post_data_json.get("op") == "read":
@@ -901,6 +950,7 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
                 if is_yaml:
                     check_yaml_tokens(highlighted)
             choose("sample.py")
+            check_css_only_theme_change(page.locator("#content .token-keyword").first, "color")
             page.emulate_media(forced_colors="active")
             preview_mode = page.locator("[data-mode=preview]")
             code_mode = page.locator("[data-mode=code]")
@@ -953,6 +1003,7 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             check_pending_diff(page, choose)
             choose("pixel.png")
             expect(page.locator(".image-preview img")).to_be_visible()
+            check_css_only_theme_change(page.locator(".image-preview"), "background-image")
             pdf_ops = []
             def intercept_pdf(route):
                 payload = route.request.post_data_json
@@ -1048,6 +1099,7 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             page.get_by_role("button", name="差分", exact=True).click()
             expect(page.locator(".diff-side").first).to_contain_text("staged")
             expect(page.locator(".diff-side").last).to_contain_text("unstaged")
+            check_css_only_theme_change(page.locator(".diff-side").last.locator(".added").first, "background-color")
             page.locator("#stage").select_option("staged")
             expect(page.locator(".diff-side").first).to_contain_text("before")
             expect(page.locator(".diff-side").last).to_contain_text("staged")

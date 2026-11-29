@@ -227,7 +227,7 @@ themeFields.addEventListener("change", async (event) => {
     const prefs = await api("set-theme", { theme: control.value });
     setTheme(prefs.theme);
     themeMessage.textContent = "";
-    if (selected) void show();
+    if (filePane.needsThemeRefresh()) void show();
   } catch (error) {
     themeMessage.textContent = (error as Error).message;
   } finally {
