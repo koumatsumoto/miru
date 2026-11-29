@@ -116,6 +116,15 @@ describe("C# names and expressions", () => {
     );
   });
 
+  it("keeps an ambiguous getter-like lambda name plain without hiding plain accessors", () => {
+    expectSpans("new Func<int, int>[] { get => get + 1 }; int Value { get; set; }", [
+      ["get", "plain"],
+      ["get", "plain"],
+      ["get", "keyword"],
+      ["set", "keyword"],
+    ]);
+  });
+
   it("keeps radix prefixes, legal separators, exponents and typed suffixes with the value", () => {
     const source = "0x_FaCEuL 0b__1010_0011LU 1__034L .5e-2m 1.25E+2F 2D 1m 1..3 1.ToString()";
     const numbers = highlighted(source).filter((part) => part.kind === "number");
