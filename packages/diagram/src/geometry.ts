@@ -19,7 +19,14 @@ export type Path = {
   muted?: boolean;
   caption?: Caption;
 };
-export type Layout = { width: number; height: number; boxes: Box[]; paths: Path[] };
+export type GroupFrame = Point & { width: number; height: number; title: Caption };
+export type Layout = {
+  width: number;
+  height: number;
+  boxes: Box[];
+  paths: Path[];
+  frames?: GroupFrame[];
+};
 
 export const lineHeight = 20;
 export const padding = 26;
