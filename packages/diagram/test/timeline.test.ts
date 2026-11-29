@@ -94,7 +94,7 @@ it("does not carry a continuation into another section or invent a period", () =
 });
 
 it("rejects incomplete statements rather than dropping part of the diagram", () => {
-  for (const last of ["section", "title", "翌月 :", "翌月 : : 候補", ":次の候補"])
+  for (const last of ["section", "title", "翌月 :", "翌月:", "翌月 : : 候補", ":次の候補"])
     expect(() => timeline("今月 : 確認\n" + last)).toThrow("3行目");
   expect(() => timeline("title 計画\n今月 : 確認\ntitle 別の計画")).toThrow("4行目");
   expect(() => timeline("section 配備\n%% no period")).toThrow("描画する項目がありません");

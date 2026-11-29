@@ -46,6 +46,7 @@ describe("flowchart shapes and edge strokes", () => {
     ["-. breathe... .->", "breathe...", "arrow", "dotted"],
     ["-. wait .-", "wait", "line", "dotted"],
     ['== "a == b" ==>', "a == b", "arrow", "thick"],
+    ['== "a ==x B" ==>', "a ==x B", "arrow", "thick"],
     ["== hold ===", "hold", "line", "thick"],
   ] as const)(
     "keeps the middle label in %s without treating quoted delimiters as operators",
@@ -91,6 +92,9 @@ describe("flowchart shapes and edge strokes", () => {
     "A ====> B",
     "A===oB",
     "A-.-xB",
+    "A -- reviewed --oB --> C",
+    "A -- reviewed --xB --> C",
+    "A == verified ==xB ==> C",
     "A <==> B",
     "A -. one .->|two| B",
     'A == "" ===|two| B',

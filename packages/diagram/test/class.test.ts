@@ -134,6 +134,11 @@ describe("class diagrams", () => {
     ]);
   });
 
+  it("rejects a dangling aggregation instead of inventing an entity", () => {
+    expect(() => classes("A--o")).toThrow("2行目");
+    expect(() => classes("A--o %% missing target")).toThrow("2行目");
+  });
+
   it("does not split an identifier that starts with the aggregation letter", () => {
     const result = classes(
       [

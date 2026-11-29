@@ -108,7 +108,10 @@ export function row(text: string, number: number) {
         text[at] === ";" ||
         text.startsWith("%%", at) ||
         text.startsWith(arrow, at) ||
-        text.startsWith(line, at),
+        text.startsWith(line, at) ||
+        (markerMayFollowPrefix &&
+          (text.startsWith("--", at) || text.startsWith("==", at)) &&
+          (text[at + 2] === "o" || text[at + 2] === "x")),
     );
     // A long dotted operator must not become a short one by moving its leading dots into the label.
     if (!content || (line === ".-" && text[at - 1] === ".")) return invalid();

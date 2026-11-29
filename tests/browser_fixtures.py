@@ -55,7 +55,7 @@ TIMELINE_DIAGRAM = """timeline TD
   section 配備
     2027 : プレビューを確認
          : 結果を読む
-    2025 : 前の記録を確認
+    2025 : <img src="pixel.png"> https://diagram.invalid/label
 """
 CLASS_DIAGRAM = """classDiagram
   class Reader {
