@@ -287,6 +287,8 @@ def check_filesystem_first_tree(browser, url, folder):
     requests = []
     pause_git = False
     pause_filter = None
+    fail_state_operation = None
+    recreate_saved_file = False
 
     def body(request):
         return request.post_data_json or {}
@@ -300,7 +302,21 @@ def check_filesystem_first_tree(browser, url, folder):
 
     def gate(route):
         request = route.request
-        if pause_git and scoped(request, "tree-git"):
+        if fail_state_operation and scoped(request, fail_state_operation):
+            route.fulfill(status=500, json={"error": "requested folder operation failed"})
+        elif recreate_saved_file and scoped(request, "state"):
+            saved_file = folder / "test.txt"
+            original = saved_file.read_bytes()
+            saved_file.unlink()
+            try:
+                response = route.fetch()
+                restored = response.json()
+                assert restored["selected"] is None
+                assert restored["pendingSelection"] == body(request)["context"]["selected"]
+            finally:
+                saved_file.write_bytes(original)
+            route.fulfill(response=response)
+        elif pause_git and scoped(request, "tree-git"):
             held_git.append(route)
         elif pause_filter and scoped(request, "list") and body(request).get(pause_filter):
             held_filter.append(route)
@@ -321,6 +337,8 @@ def check_filesystem_first_tree(browser, url, folder):
             probe.reload(wait_until="domcontentloaded")
         root_rows = [item for item in requests if item.get("op") == "list"]
         assert len(root_rows) == 1 and root_rows[0].get("phase") == "plain"
+        root_id = root_rows[0]["id"]
+        assert next(item["ids"] for item in requests if item.get("op") == "tree-git") == [root_id]
         expect(probe.locator("body")).to_have_attribute("aria-busy", "false")
         row = probe.locator("#tree .tree-entry").filter(has=probe.locator(".tree-label", has_text=re.compile("^test\\.txt$")))
         expect(row.locator(".change-dot")).to_have_count(0)
@@ -330,6 +348,15 @@ def check_filesystem_first_tree(browser, url, folder):
         expect(row).to_be_focused()
         row.evaluate("(element) => { window.plainTreeSelected = element; }")
         read_count = sum(item.get("op") == "read" for item in requests)
+        # A failed state request has not replaced the visible tree.
+        for fail_state_operation in ("refresh", "parent"):
+            probe.locator(f"#{fail_state_operation}").click()
+            expect(probe.locator("#status")).to_have_text("requested folder operation failed")
+            expect(probe.locator("body")).to_have_attribute("aria-busy", "false")
+            expect(probe.locator("#folder-name")).to_have_text("workspace")
+            expect(row).to_have_attribute("aria-current", "true")
+        fail_state_operation = None
+        row.focus()
         pause_git = False
         held_git.pop().continue_()
         expect(row.locator(".change-dot")).to_be_visible()
@@ -337,6 +364,52 @@ def check_filesystem_first_tree(browser, url, folder):
         expect(row).to_be_focused()
         assert row.evaluate("(element) => element === window.plainTreeSelected")
         assert sum(item.get("op") == "read" for item in requests) == read_count
+
+        # Later expansion asks only for the child. A partial Git reply keeps its filesystem rows.
+        nested = probe.locator("#tree .tree-entry").filter(has=probe.locator(".tree-label", has_text=re.compile("^nested$")))
+        pause_git = True
+        with probe.expect_request(lambda request: scoped(request, "tree-git")) as child_git:
+            nested.click()
+        child_id = next(item["id"] for item in reversed(requests) if item.get("op") == "list")
+        assert child_id != root_id and body(child_git.value)["ids"] == [child_id]
+        expect(probe.locator("#tree")).to_contain_text("child.txt")
+        pause_git = False
+        held = held_git.pop()
+        actual = held.fetch()
+        partial = actual.json()
+        assert set(partial["folders"]) == {child_id}
+        partial["folders"][child_id] = {"limited": True}
+        held.fulfill(response=actual, json=partial)
+        expect(probe.locator("#status")).to_contain_text("Gitの変更をすべて確認できませんでした")
+        expect(probe.locator("#tree")).to_contain_text("child.txt")
+        nested.click()
+        expect(nested).to_have_attribute("aria-expanded", "false")
+
+        # The saved file is missing while State is obtained but exists before the ordinary list.
+        probe.locator("[data-mode=diff]").click()
+        probe.locator("#stage").select_option("staged")
+        expect(probe.locator(".diff-side").last).to_contain_text("staged")
+        for click_before_git in (False, True):
+            pause_git = recreate_saved_file = True
+            with probe.expect_request(lambda request: scoped(request, "tree-git")):
+                probe.reload(wait_until="domcontentloaded")
+            recreate_saved_file = False
+            expect(probe.locator("body")).to_have_attribute("aria-busy", "false")
+            expect(row).not_to_have_attribute("aria-current", "true")
+            if click_before_git:
+                row.click()
+                expect(probe.locator("#content")).to_contain_text("unstaged")
+            pause_git = False
+            held_git.pop().continue_()
+            expect(row.locator(".change-dot")).to_be_visible()
+            expect(row).to_have_attribute("aria-current", "true")
+            if click_before_git:
+                expect(probe.locator("[data-mode=preview]")).to_have_attribute("aria-pressed", "true")
+                expect(probe.locator("#content")).to_contain_text("unstaged")
+            else:
+                expect(probe.locator("[data-mode=diff]")).to_have_attribute("aria-pressed", "true")
+                expect(probe.locator("#stage")).to_have_value("staged")
+                expect(probe.locator(".diff-side").last).to_contain_text("staged")
 
         # The late ordinary overlay must not decorate a superseded filter view.
         pause_git = True

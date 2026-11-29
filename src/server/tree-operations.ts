@@ -81,10 +81,10 @@ function plainPhase(phase: unknown, filters: TreeFilters) {
   return true;
 }
 
-function folderIds(value: unknown, allowRootOnly: boolean): string[] {
+function folderIds(value: unknown): string[] {
   if (
     !Array.isArray(value) ||
-    (!allowRootOnly && !value.length) ||
+    !value.length ||
     value.length > treeBatchLimit ||
     !value.every((id) => typeof id === "string")
   )
@@ -101,12 +101,12 @@ async function statIfPresent(target: string) {
   }
 }
 
-async function resolveFolder(workspace: Workspace, id: unknown) {
-  const target = await workspace.resolve(id, true);
+async function resolveFolder(workspace: Workspace, id: unknown, allowMissing = true) {
+  const target = await workspace.resolve(id, allowMissing);
   const info = await statIfPresent(target);
-  // A previously listed Git-deleted directory can be absent. A live file
-  // never becomes a directory just because its entry ID is signed.
-  if (info && !info.isDirectory()) throw new UserError("フォルダを選んでください。");
+  // Only the complete listing accepts a previously listed Git-deleted folder.
+  if (info ? !info.isDirectory() : !allowMissing)
+    throw new UserError("表示できるフォルダを選んでください。");
   return target;
 }
 
@@ -119,26 +119,24 @@ function folderError(error: unknown) {
   };
 }
 
-async function settleDeletedSelection(
+async function settleSelection(
   workspace: Workspace,
   selected: string | null | undefined,
   snapshot: Snapshot,
 ): Promise<{ selected?: SelectedFile | null }> {
-  if (!selected || !snapshot.repo || snapshot.gitMessage) return {};
-  try {
-    const target = workspace.entryPath(selected);
-    if (
-      snapshot.changes.some(
-        (change) => isGitDeletion(change) && path.relative(change.path, target) === "",
-      )
-    ) {
-      const checked = await inspectSelection(workspace, selected);
-      if (checked && "missing" in checked)
-        return { selected: { id: checked.id, name: checked.name, externalKind: null } };
-    }
-  } catch {
-    // A stale or out-of-scope candidate must not invalidate the ordinary listing.
-  }
+  if (!selected) return {};
+  const checked = await inspectSelection(workspace, selected);
+  // A file recreated while Git was pending is a normal filesystem selection.
+  if (checked && "file" in checked) return { selected: checked.file };
+  if (!snapshot.repo || snapshot.gitMessage) return {};
+  if (
+    checked &&
+    "missing" in checked &&
+    snapshot.changes.some(
+      (change) => isGitDeletion(change) && path.relative(change.path, checked.missing) === "",
+    )
+  )
+    return { selected: { id: checked.id, name: checked.name, externalKind: null, deleted: true } };
   return { selected: null };
 }
 
@@ -166,14 +164,14 @@ export async function listTree(
     snapshot.changes,
     meta.filters.applied,
   );
-  return { entries, ...meta, ...(await settleDeletedSelection(workspace, selected, snapshot)) };
+  return { entries, ...meta, ...(await settleSelection(workspace, selected, snapshot)) };
 }
 
 export async function listBatch(
   workspace: Workspace,
   body: Record<string, unknown>,
 ): Promise<TreeBatch> {
-  const ids = folderIds(body.ids, false);
+  const ids = folderIds(body.ids);
   const requested = requestedFilters(body);
   const plain = plainPhase(body.phase, requested);
   const folders: TreeBatch["folders"] = Object.create(null);
@@ -276,28 +274,39 @@ export async function treeGit(
   body: Record<string, unknown>,
   selected?: string | null,
 ): Promise<TreeGit> {
-  const ids = folderIds(body.ids, true);
+  const ids = folderIds(body.ids);
   const requested = requestedFilters(body);
   if (requested.changedOnly || requested.excludeIgnored)
     throw new UserError("Gitが必要な絞り込みには通常の一覧を指定してください。");
-  const scopedIds = new Set([workspace.id(workspace.root!), ...ids]);
-  for (const id of scopedIds) await resolveFolder(workspace, id);
+  const folders: TreeGit["folders"] = Object.create(null);
+  const live: string[] = [];
+  let firstError: string | undefined;
+  for (const id of new Set(ids)) {
+    try {
+      await resolveFolder(workspace, id, false);
+      live.push(id);
+    } catch (error) {
+      const rejected = folderError(error);
+      folders[id] = rejected;
+      firstError ??= rejected.error;
+    }
+  }
+  if (!live.length) throw new UserError(firstError ?? "表示できるフォルダを選んでください。");
 
   const snapshot = await repositoryState(workspace.root!);
   const meta = gitMetadata(requested, snapshot);
-  const folders: TreeGit["folders"] = Object.create(null);
   let remaining = expansionRowLimit;
   const deadline = Date.now() + 5000;
-  for (const id of scopedIds) {
+  for (const id of live) {
     if (meta.git !== "ready") break;
-    if (!remaining || Date.now() >= deadline) {
+    if (Date.now() >= deadline) {
       folders[id] = { limited: true };
       continue;
     }
     try {
       const delta = await projectFolderGit(
         workspace,
-        await resolveFolder(workspace, id),
+        await resolveFolder(workspace, id, false),
         snapshot.changes,
         requested.excludeGit,
         remaining,
@@ -309,7 +318,7 @@ export async function treeGit(
       folders[id] = folderError(error);
     }
   }
-  return { ...meta, folders, ...(await settleDeletedSelection(workspace, selected, snapshot)) };
+  return { ...meta, folders, ...(await settleSelection(workspace, selected, snapshot)) };
 }
 
 async function filteredEntries(
@@ -353,5 +362,5 @@ export async function filterTree(
     changes,
     ...meta.filters.applied,
   });
-  return { ...result, ...meta, ...(await settleDeletedSelection(workspace, selected, snapshot)) };
+  return { ...result, ...meta, ...(await settleSelection(workspace, selected, snapshot)) };
 }

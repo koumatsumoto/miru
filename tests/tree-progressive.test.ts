@@ -4,7 +4,12 @@ import os from "node:os";
 import path from "node:path";
 import { repositoryState } from "../src/server/git";
 import { createViewerOperation } from "../src/server/viewer-operations";
-import type { ViewContext, ViewerOperation, ViewerOutput } from "../src/shared/viewer-api";
+import {
+  expansionRowLimit,
+  type ViewContext,
+  type ViewerOperation,
+  type ViewerOutput,
+} from "../src/shared/viewer-api";
 
 vi.mock("../src/server/git", async (original) => ({
   ...(await original<typeof import("../src/server/git")>()),
@@ -64,7 +69,7 @@ it("makes the ordinary path operable while the one delayed Git snapshot is unres
         release = resolve;
       }),
   );
-  const waiting = api("tree-git", { ids: [folder], excludeGit: true }, context);
+  const waiting = api("tree-git", { ids: [id, folder], excludeGit: true }, context);
   await vi.waitFor(() => expect(git).toHaveBeenCalledTimes(1));
   expect(await api("read", { id: context.selected }, context)).toMatchObject({
     text: "read before Git",
@@ -92,13 +97,12 @@ it("rejects a plain request with a Git filter and validates folder IDs before st
       api("tree-git", { ids: [forbidden], excludeGit: true }, context),
     ).rejects.toThrow();
   }
-  await expect(
-    api("tree-git", { ids: Array(33).fill(id), excludeGit: true }, context),
-  ).rejects.toThrow("フォルダ");
+  for (const ids of [[], Array(33).fill(id)])
+    await expect(api("tree-git", { ids, excludeGit: true }, context)).rejects.toThrow("フォルダ");
   expect(git).not.toHaveBeenCalled();
 });
 
-it("settles only missing Git-deleted selections and does not send change paths", async () => {
+it("settles saved selections against the filesystem before projecting Git deletions", async () => {
   const { root, state, context, api } = await setup();
   const id = state.root!.id;
   const folder = (await api("list", { id, ...filters, phase: "plain" }, context)).entries[0].id;
@@ -126,8 +130,13 @@ it("settles only missing Git-deleted selections and does not send change paths",
       },
     ],
   });
-  const settled = await api("tree-git", { ids: [folder], excludeGit: true }, saved);
-  expect(settled.selected).toEqual({ id: oldFile.id, name: oldFile.name, externalKind: null });
+  const settled = await api("tree-git", { ids: [id, folder], excludeGit: true }, saved);
+  expect(settled.selected).toEqual({
+    id: oldFile.id,
+    name: oldFile.name,
+    externalKind: null,
+    deleted: true,
+  });
   expect(settled.folders[id]).toEqual({ changedIds: [folder, context.selected], deleted: [] });
   expect(settled.folders[folder]).toEqual({
     changedIds: [],
@@ -150,8 +159,16 @@ it("settles only missing Git-deleted selections and does not send change paths",
 
   await writeFile(target, "recreated");
   const recreated = await api("tree-git", { ids: [folder], excludeGit: true }, saved);
-  expect(recreated.selected).toBeNull();
+  const live = { id: oldFile.id, name: oldFile.name, externalKind: null };
+  expect(recreated.selected).toEqual(live);
   expect(recreated.folders[folder]).toEqual({ changedIds: [oldFile.id], deleted: [] });
+  expect(recreated.folders).not.toHaveProperty(id);
+  const completeAfterRecreation = await api("list", { id, ...filters, changedOnly: true }, saved);
+  expect(completeAfterRecreation.selected).toEqual(live);
+  git.mockResolvedValueOnce({ repo: root, changes: [], gitMessage: null });
+  expect((await api("tree-git", { ids: [folder], excludeGit: true }, saved)).selected).toEqual(
+    live,
+  );
 });
 
 it("never restores a missing path whose former parent was replaced with a link", async () => {
@@ -180,7 +197,8 @@ it("distinguishes a confirmed Git failure and unavailability from a pending ordi
   const id = state.root!.id;
   expect((await api("list", { id, ...filters, phase: "plain" }, context)).git).toBe("pending");
   git.mockResolvedValueOnce({ repo: root, changes: [], gitMessage: "外部Gitフィルターを停止" });
-  const failed = await api("tree-git", { ids: [], excludeGit: true }, context);
+  const treeContext = { ...context, selected: null };
+  const failed = await api("tree-git", { ids: [id], excludeGit: true }, treeContext);
   expect(failed).toMatchObject({
     git: "error",
     gitMessage: "外部Gitフィルターを停止",
@@ -189,10 +207,71 @@ it("distinguishes a confirmed Git failure and unavailability from a pending ordi
   expect(failed).not.toHaveProperty("selected");
 
   git.mockResolvedValueOnce({ repo: null, changes: [], gitMessage: null });
-  const unavailable = await api("tree-git", { ids: [], excludeGit: true }, context);
+  const unavailable = await api("tree-git", { ids: [id], excludeGit: true }, treeContext);
   expect(unavailable).toMatchObject({ git: "unavailable", folders: {} });
   expect(unavailable.filters.unavailable.changedOnly).toContain("Gitを利用できません");
   expect(await api("read", { id: context.selected }, context)).toMatchObject({
     text: "read before Git",
   });
+});
+
+it("projects only requested folders and reports when their shared metadata limit is reached", async () => {
+  const { root, state, context, api } = await setup();
+  const id = state.root!.id;
+  await mkdir(path.join(root, "unchanged"));
+  const entries = (await api("list", { id, ...filters, phase: "plain" }, context)).entries;
+  const folder = entries.find(({ name }) => name === "folder")!.id;
+  const unchanged = entries.find(({ name }) => name === "unchanged")!.id;
+  const file = (await api("list", { id: folder, ...filters, phase: "plain" }, context)).entries[0]
+    .id;
+  git.mockResolvedValue({
+    repo: root,
+    gitMessage: null,
+    changes: [
+      ...Array.from({ length: expansionRowLimit - 1 }, (_, i) => ({
+        path: path.join(root, "modified-" + i),
+        indexStatus: "M",
+        worktreeStatus: " ",
+      })),
+      { path: path.join(root, "folder", "moved.txt"), indexStatus: "M", worktreeStatus: " " },
+    ],
+  });
+  const whole = await api("tree-git", { ids: [id, folder, unchanged], excludeGit: true }, context);
+  expect(whole.folders[id]).toHaveProperty("changedIds", expect.any(Array));
+  expect(whole.folders[folder]).toEqual({ limited: true });
+  expect(whole.folders[unchanged]).toEqual({ changedIds: [], deleted: [] });
+  const later = await api("tree-git", { ids: [folder], excludeGit: true }, context);
+  expect(later.folders).toEqual({ [folder]: { changedIds: [file], deleted: [] } });
+});
+
+it("discards a missing overlay directory while a valid folder and complete virtual listing remain usable", async () => {
+  const { root, state, context, api } = await setup();
+  const id = state.root!.id;
+  const folder = (await api("list", { id, ...filters, phase: "plain" }, context)).entries[0].id;
+  await rm(path.join(root, "folder"), { recursive: true });
+  git.mockResolvedValue({
+    repo: root,
+    gitMessage: null,
+    changes: [
+      { path: path.join(root, "folder", "moved.txt"), indexStatus: "D", worktreeStatus: " " },
+    ],
+  });
+  await expect(api("tree-git", { ids: [folder], excludeGit: true }, context)).rejects.toThrow();
+  expect(git).not.toHaveBeenCalled();
+
+  const mixed = await api("tree-git", { ids: [folder, id], excludeGit: true }, context);
+  expect(mixed.folders[folder]).toHaveProperty("error");
+  expect(mixed.folders[id]).toEqual({
+    changedIds: [],
+    deleted: [{ id: folder, name: "folder", directory: true }],
+  });
+  expect(git).toHaveBeenCalledTimes(1);
+  const finished = await api("list", { id: folder, ...filters, changedOnly: true }, context);
+  expect(finished.entries).toMatchObject([{ name: "moved.txt", deleted: true }]);
+  const batch = await api(
+    "list-batch",
+    { ids: [folder, id], ...filters, changedOnly: true },
+    context,
+  );
+  expect(batch.folders[folder]).toMatchObject({ entries: [{ name: "moved.txt", deleted: true }] });
 });

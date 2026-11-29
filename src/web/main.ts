@@ -83,20 +83,23 @@ const tree = createTree(
     gitWarning = result.gitMessage;
     const view = tab.current();
     const pending = currentState?.pendingSelection;
+    const restored = result.selected;
     if (
       selected ||
       !pending ||
       !view ||
       view.context.selected !== pending ||
-      result.git !== "ready" ||
-      result.selected === undefined ||
-      (result.selected && result.selected.id !== pending)
+      restored === undefined ||
+      (restored && restored.id !== pending) ||
+      ((!restored || restored.deleted) && result.git !== "ready")
     )
       return;
-    selected = result.selected;
-    tab.update({ context: { ...view.context, selected: selected?.id ?? null } });
+    selected = restored;
+    const id = restored?.id ?? null;
+    tab.update({ context: { ...view.context, selected: id } });
     updateFileControls();
-    if (selected) void show();
+    if (restored) void show();
+    return id;
   },
 );
 const filters = bindTreeFilterControls(() => busy, renderTree, changeFilter);
@@ -104,7 +107,15 @@ const filters = bindTreeFilterControls(() => busy, renderTree, changeFilter);
 async function renderTree(query = filters.query(), current = filters.currentQuery()) {
   const view = tab.current();
   if (currentState && view?.filters)
-    await tree.render(currentState, view.context, tab.expanded(), view.filters, query, current);
+    await tree.render(
+      currentState,
+      view.context,
+      tab.expanded(),
+      view.filters,
+      query,
+      current,
+      selected ? null : currentState.pendingSelection,
+    );
 }
 
 async function apply(state: State, keepMode = false) {
@@ -122,10 +133,6 @@ async function apply(state: State, keepMode = false) {
 function setBusy(value: boolean, selectingFile = false) {
   busy = value;
   selecting = selectingFile;
-  if (value) {
-    tree.cancelExpansion();
-    tree.cancelMetadata();
-  }
   document.body.setAttribute("aria-busy", String(value));
   refreshButton.disabled = value;
   headerSearch.setBusy(value);

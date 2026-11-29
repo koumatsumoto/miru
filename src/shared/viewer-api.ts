@@ -31,7 +31,12 @@ export interface TreeFilterState {
 }
 
 export type ExternalKind = "html" | "pdf";
-export type SelectedFile = { id: string; name: string; externalKind?: ExternalKind | null };
+export type SelectedFile = {
+  id: string;
+  name: string;
+  externalKind?: ExternalKind | null;
+  deleted?: boolean;
+};
 
 export interface State {
   root: { id: string; name: string; displayPath: string; canParent: boolean } | null;
