@@ -98,7 +98,11 @@ TSV_SOURCE = "\t名\t🐈\t\r\n"
 WIDE_TSV_SOURCE = "x" * 1001 + "\t末尾\r\n"
 HTML_SOURCE = '<h2 title="3 > 2">HTML の原文 🐈</h2>\r\n'
 SVG_FENCE_SOURCE = '<svg xmlns="http://www.w3.org/2000/svg"><title>原文 🐈</title></svg>\r\n'
+CSHARP_SOURCE = 'public class Ledger { const string Text = "<tag>東京 🐈</tag>"; }\r\n'
+CSHARP_SCRIPT = '#r "nuget:Example.Package"\r\n#load "never-read.csx"\r\n// 覚え書き 🐈\r\nreturn 7;\r\n'
 EXTENDED_SOURCES = {
+    "Ledger.CS": CSHARP_SOURCE,
+    "script.csx": CSHARP_SCRIPT,
     ".gitignore": "*.skip\nignored-cache/*\nignored-deep/**\n",
     ".gitattributes": "*.note text eol=lf\r\n",
     ".env.sample": ENV_SOURCE,
@@ -118,6 +122,7 @@ EXTENDED_FENCES = (
     "> ~~~TSV options\r\n> " + TSV_SOURCE + "> ~~~\r\n\r\n"
     "~~~html\r\n" + HTML_SOURCE + "~~~\r\n\r\n"
     "~~~xml\r\n" + SVG_FENCE_SOURCE + "~~~\r\n"
+    "\r\n> ~~~C# example\r\n> " + CSHARP_SOURCE + "> ~~~\r\n"
     "\r\n![SVG の原文](source.svg)\r\n"
 )
 

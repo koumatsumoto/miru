@@ -1,0 +1,392 @@
+import { describe, expect, it } from "vite-plus/test";
+import {
+  createRegistry,
+  displayIntervals,
+  tokenize,
+  validTokens,
+  type TokenKind,
+} from "../src/index.ts";
+import { csharp } from "../src/languages/index.ts";
+
+const registry = createRegistry([csharp]);
+const read = (source: string, maxTokens = 4_000) =>
+  tokenize(registry, csharp, source, { maxTokens, maxEmbeddedDepth: 0 });
+
+function highlighted(source: string) {
+  const result = read(source);
+  if (result.status !== "ok") throw new Error(result.reason);
+  expect(validTokens(source, result.tokens)).toBe(true);
+  return result.tokens;
+}
+
+// Excerpts describe what is visible, without requiring adjacent annotations
+// of the same color to be split at an invisible lexical boundary.
+function expectSpans(source: string, spans: readonly (readonly [string, TokenKind | "plain"])[]) {
+  const tokens = highlighted(source);
+  let after = 0;
+  for (const [text, kind] of spans) {
+    const from = source.indexOf(text, after);
+    expect(from, "fixture excerpt: " + text).toBeGreaterThanOrEqual(after);
+    after = from + text.length;
+    const overlaps = tokens.filter((part) => part.from < after && from < part.to);
+    if (kind === "plain") expect(overlaps, text).toEqual([]);
+    else {
+      expect(
+        overlaps.every((part) => part.kind === kind),
+        text,
+      ).toBe(true);
+      const covered = overlaps.reduce(
+        (width, part) => width + Math.min(part.to, after) - Math.max(part.from, from),
+        0,
+      );
+      expect(covered, text).toBe(text.length);
+    }
+  }
+}
+
+describe("C# names and expressions", () => {
+  it("uses the same language for scripts, source files and explicit Markdown hints", () => {
+    for (const file of ["MyFile.cs", "notes/load.csx", "src\\Café.CS"])
+      expect(registry.forFilename(file)).toBe(csharp);
+    for (const info of ["csharp", "cs numbered", " C# title", "CSHARP"])
+      expect(registry.forFence(info)).toBe(csharp);
+    for (const file of ["site.cshtml", "Component.razor", "project.csproj", "copy.cs.bak"])
+      expect(registry.forFilename(file)).toBeUndefined();
+  });
+
+  it("distinguishes reserved words, built-in types, constants and unescaped operators", () => {
+    expectSpans("private bool Check(object item) => item is null || false && true;", [
+      ["private", "keyword"],
+      ["bool", "type"],
+      ["object", "type"],
+      ["=>", "operator"],
+      ["is", "keyword"],
+      ["null", "literal"],
+      ["||", "operator"],
+      ["false", "literal"],
+      ["&&", "operator"],
+      ["true", "literal"],
+    ]);
+  });
+
+  it("keeps escaped, contextual and Unicode names from turning into reserved words", () => {
+    expectSpans(
+      String.raw`int @class = 1; int record = 2; int 𐐀if = 3; int éreturn = 4; int cl\u0061ss = 5; return @class;`,
+      [
+        ["int", "type"],
+        ["@class", "plain"],
+        ["record", "plain"],
+        ["𐐀if", "plain"],
+        ["éreturn", "plain"],
+        [String.raw`cl\u0061ss`, "plain"],
+        ["return", "keyword"],
+        ["@class", "plain"],
+      ],
+    );
+  });
+
+  it("does not color a local named like a contextual declaration", () => {
+    expectSpans("record Pair(int Left); int record = 0; var name = 1; int var = 2;", [
+      ["record", "keyword"],
+      ["int", "type"],
+      ["record", "plain"],
+      ["var", "keyword"],
+      ["int", "type"],
+      ["var", "plain"],
+    ]);
+  });
+
+  it("distinguishes a record declaration from a variable used with is, switch, or with", () => {
+    expectSpans(
+      "record @class(int Count); bool Test(@class record) { return record is { Count: 0 }; } " +
+        "bool Read(@class record) { return record switch { _ => true }; } " +
+        "@class Clone(@class record) { return record with { Count = 1 }; }",
+      [
+        ["record", "keyword"],
+        ["@class", "plain"],
+        ["return", "keyword"],
+        ["record", "plain"],
+        ["is", "keyword"],
+        ["return", "keyword"],
+        ["record", "plain"],
+        ["switch", "keyword"],
+        ["return", "keyword"],
+        ["record", "plain"],
+      ],
+    );
+  });
+
+  it("keeps an ambiguous getter-like lambda name plain without hiding plain accessors", () => {
+    expectSpans("new Func<int, int>[] { get => get + 1 }; int Value { get; set; }", [
+      ["get", "plain"],
+      ["get", "plain"],
+      ["get", "keyword"],
+      ["set", "keyword"],
+    ]);
+  });
+
+  it("keeps radix prefixes, legal separators, exponents and typed suffixes with the value", () => {
+    const source = "0x_FaCEuL 0b__1010_0011LU 1__034L .5e-2m 1.25E+2F 2D 1m 1..3 1.ToString()";
+    const numbers = highlighted(source).filter((part) => part.kind === "number");
+    expect(numbers.map(({ from, to }) => source.slice(from, to))).toEqual([
+      "0x_FaCEuL",
+      "0b__1010_0011LU",
+      "1__034L",
+      ".5e-2m",
+      "1.25E+2F",
+      "2D",
+      "1m",
+      "1",
+      "3",
+      "1",
+    ]);
+    expectSpans(source, [["..", "operator"]]);
+  });
+});
+
+describe("C# text and interpolation", () => {
+  it("keeps escaped quotes and literal comment markers inside ordinary strings and characters", () => {
+    const quoted = String.raw`"note \" // 道 🐾"`;
+    const character = String.raw`'\''`;
+    expectSpans(`${quoted}; ${character}; return true;`, [
+      [quoted, "string"],
+      [character, "string"],
+      ["return", "keyword"],
+      ["true", "literal"],
+    ]);
+  });
+
+  it("preserves doubled verbatim quotes and CRLF, and recognizes the non-interpolated UTF-8 suffix", () => {
+    const literal = '@"C:\\root\\ ""note""\r\n次の行"U8';
+    expectSpans(`${literal}; "data"u8; return;`, [
+      [literal, "string"],
+      ['"data"u8', "string"],
+      ["return", "keyword"],
+    ]);
+  });
+
+  it("colors interpolation expressions, not the words or escaped braces around them", () => {
+    expectSpans('$"{{return}} {value ?? 0} {new[] { 23 }[0]} done"; return;', [
+      ["return", "string"],
+      ["??", "operator"],
+      ["0", "number"],
+      ["new", "keyword"],
+      ["23", "number"],
+      ["0", "number"],
+      ["done", "string"],
+      ["return", "keyword"],
+    ]);
+  });
+
+  it.each(["$@", "@$"])("reads multiline verbatim interpolation after the %s prefix", (prefix) => {
+    expectSpans(prefix + '"A ""B""\r\n{Format("🌟", 7)} tail"; return;', [
+      ['""B""', "string"],
+      ['"🌟"', "string"],
+      ["7", "number"],
+      ["tail", "string"],
+      ["return", "keyword"],
+    ]);
+  });
+
+  it("resumes an outer interpolation after a nested interpolated string", () => {
+    expectSpans('$"outer {Wrap($"inner {19}")} end"; return;', [
+      ["outer", "string"],
+      ["inner", "string"],
+      ["19", "number"],
+      ["end", "string"],
+      ["return", "keyword"],
+    ]);
+  });
+
+  it("uses the opening raw literal's quote count rather than ending at a shorter run", () => {
+    const literal = '""""\r\n    line """ // 🐾\r\n    """"';
+    expectSpans(literal + 'u8; return "next";', [
+      [literal + "u8", "string"],
+      ["return", "keyword"],
+      ['"next"', "string"],
+    ]);
+  });
+
+  it("counts dollars in raw interpolation, leaves shorter braces alone and highlights only holes", () => {
+    expectSpans('$$$"""{{return}} {{{(false ? 41 : 42)}}} tail"""; return;', [
+      ["{{return}}", "string"],
+      ["false", "literal"],
+      ["41", "number"],
+      ["42", "number"],
+      ["tail", "string"],
+      ["return", "keyword"],
+    ]);
+  });
+
+  it.each(['$"', '$@"', '@$"', '$"""', '$"""\r\n'])(
+    "starts a format at the first top-level colon after %s",
+    (opening) => {
+      const closing = opening.includes('"""') ? '"""' : '"';
+      const closeLine = opening.includes("\r\n") ? "\r\n" : "";
+      expectSpans(
+        opening +
+          "{global::HH} {(global::System.Int32.MaxValue):D}" +
+          closeLine +
+          closing +
+          "; return;",
+        [
+          ["global", "plain"],
+          [":HH", "string"],
+          ["global", "keyword"],
+          ["::", "operator"],
+          ["D", "string"],
+          ["return", "keyword"],
+        ],
+      );
+    },
+  );
+
+  it.each([1, 2])("keeps a format newline in a raw interpolation with %i delimiters", (count) => {
+    const source =
+      "$".repeat(count) +
+      '"""a ' +
+      "{".repeat(count) +
+      "1:hello\r\nworld" +
+      "}".repeat(count) +
+      ' b"""; return 3;';
+    expectSpans(source, [
+      ["1", "number"],
+      ["hello\r\nworld", "string"],
+      [" b", "string"],
+      ["return", "keyword"],
+      ["3", "number"],
+    ]);
+  });
+
+  it("distinguishes numeric alignment from the literal format in a hole", () => {
+    expectSpans('$"{amount,7:000}"; return;', [
+      ["7", "number"],
+      ["000", "string"],
+      ["return", "keyword"],
+    ]);
+  });
+});
+
+describe("C# trivia and incomplete documents", () => {
+  it("reads XML documentation and block comments as inert text without nested block comments", () => {
+    expectSpans("/// <see cref='Class'/>\r\n/* top /* nested */ return true;", [
+      ["/// <see cref='Class'/>", "comment"],
+      ["/* top /* nested */", "comment"],
+      ["return", "keyword"],
+      ["true", "literal"],
+    ]);
+  });
+
+  it.each(["\n", "\r", "\r\n", "\u0085", "\u2028", "\u2029"])(
+    "ends a line comment and recovers from an open regular quote on the next source line (%j)",
+    (newline) => {
+      expectSpans("// tail" + newline + '"unfinished' + newline + "return true;", [
+        ["// tail", "comment"],
+        ["unfinished", "string"],
+        ["return", "keyword"],
+        ["true", "literal"],
+      ]);
+    },
+  );
+
+  it("shows directives as text without evaluating their branches or following file references", () => {
+    expectSpans('  #if NEVER\nreturn 35;\n#endif\n  #load "local.csx"\n@"#if\n#r"\n// #nullable', [
+      ["#if", "keyword"],
+      ["return", "keyword"],
+      ["35", "number"],
+      ["#endif", "keyword"],
+      ["#load", "keyword"],
+      ["#if\n#r", "string"],
+      ["// #nullable", "comment"],
+    ]);
+  });
+
+  it("does not start a region directive after ordinary code on the same line", () => {
+    expectSpans("  #region title\nvalue; #region not_a_directive\n#endregion", [
+      ["#region", "keyword"],
+      ["region", "plain"],
+      ["#endregion", "keyword"],
+    ]);
+  });
+
+  it.each(["#line 12", "#load", "#r"])(
+    "reads %s filenames literally and resumes ordinary C# strings on the next line",
+    (directive) => {
+      const filename = String.raw`"C:\maps\"`;
+      const regular = String.raw`"escaped \"quote\""`;
+      expectSpans(
+        [
+          directive + " " + filename + " // actual comment",
+          directive + ' "file.dll"u8',
+          directive + ' // missing argument: "not a filename"',
+          "string note = " + regular + ";",
+        ].join("\n"),
+        [
+          [filename, "string"],
+          ["// actual comment", "comment"],
+          ['"file.dll"', "string"],
+          ["u8", "plain"],
+          ['// missing argument: "not a filename"', "comment"],
+          ["string", "type"],
+          [regular, "string"],
+        ],
+      );
+    },
+  );
+
+  it("keeps the file-based app's shebang and package directive inert without interpreting lookalikes", () => {
+    const shebang = "#!/usr/bin/env dotnet";
+    const directive = "#:package Widget@1.2.3";
+    expectSpans(
+      [shebang, directive, 'string text = "' + directive + '";', "// " + shebang, "return;"].join(
+        "\n",
+      ),
+      [
+        [shebang, "comment"],
+        [directive, "comment"],
+        ['"' + directive + '"', "string"],
+        ["// " + shebang, "comment"],
+        ["return", "keyword"],
+      ],
+    );
+    expectSpans('# ! "not a shebang"\n# :package "not a directive"\n# if DEBUG\n#endif', [
+      ['"not a shebang"', "string"],
+      ['"not a directive"', "string"],
+      ["# if", "keyword"],
+      ["#endif", "keyword"],
+    ]);
+  });
+
+  it("retains valid UTF-16 boundaries for every incomplete prefix of mixed source", () => {
+    const source = '𐐀; /*長🐾*/\r\n$@"{{🙂}} {42}"; $$"""🍊 {{true}}"""; return;';
+    for (let cut = 0; cut <= source.length; cut++) {
+      const input = source.slice(0, cut);
+      const tokens = highlighted(input);
+      let end = 0;
+      const slices: string[] = [];
+      for (const token of tokens) {
+        slices.push(input.slice(end, token.from), input.slice(token.from, token.to));
+        end = token.to;
+      }
+      expect(slices.join("") + input.slice(end)).toBe(input);
+    }
+  });
+
+  it("returns the whole source to plaintext when its display intervals exceed the budget", () => {
+    const source = "int qty = 21; // memo\r\n";
+    const tokens = highlighted(source);
+    const budget = displayIntervals(source, tokens);
+    expect(read(source, budget)).toEqual({ status: "ok", tokens });
+    expect(read(source, budget - 1)).toEqual({ status: "plain", reason: "limit" });
+    expect(read(source.repeat(1_200), 6)).toEqual({ status: "plain", reason: "limit" });
+  });
+
+  it("keeps deeply nested interpolation bounded without producing unusable offsets", () => {
+    const input = '$"{'.repeat(150) + "1" + '}"'.repeat(150);
+    const result = read(input);
+    if (result.status === "ok") {
+      expect(result.tokens.length).toBeGreaterThan(0);
+      expect(validTokens(input, result.tokens)).toBe(true);
+    } else expect(result.reason).toBe("limit");
+  });
+});

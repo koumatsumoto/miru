@@ -11,6 +11,7 @@ export const jsonc = jsonLanguage(true);
 export { python } from "./python.ts";
 export { yaml } from "./yaml.ts";
 
+export { csharp } from "./csharp.ts";
 export { css } from "./css.ts";
 export { csv, tsv } from "./delimited.ts";
 export { dotenv } from "./dotenv.ts";

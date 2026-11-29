@@ -176,6 +176,8 @@ do not navigate there expecting MIRU.
   not repaired into a browser DOM, and CSS Nesting is not fully classified. HTML
   and SVG remain source-only. CSV marks only commas
   between fields, and TSV marks every literal tab, even between quotes.
+  C# (`.cs .csx`, fences `csharp`/`cs`/`c#`) includes regular, verbatim, raw,
+  and interpolated strings. Compiler directives are shown as text without evaluation.
   Unknown and over-budget text remains plain within the normal file read limit.
 - The isolated Markdown preview supports GFM, disabled links, and up to 40
   eligible relative raster image lookups. Paths are resolved from the document

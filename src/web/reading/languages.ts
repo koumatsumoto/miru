@@ -17,6 +17,7 @@ import {
   html,
   xml,
   css,
+  csharp,
   csv,
   tsv,
 } from "@koumatsumoto/miru-highlight/languages";
@@ -40,6 +41,7 @@ export const languages = createRegistry([
   html,
   xml,
   css,
+  csharp,
   csv,
   tsv,
   markdownLanguage,
