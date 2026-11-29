@@ -2,6 +2,7 @@ import type { Er } from "./er.ts";
 import {
   cardHeaderHeight,
   cardInset,
+  cardOrder,
   cardRowHeight,
   endpoints,
   padding,
@@ -14,27 +15,6 @@ import {
   type Point,
 } from "./geometry.ts";
 
-// Prefer authored relationship order for the reading axis. In a cycle,
-// the first unplaced entity starts the next part; the relation still gets a line.
-function entityOrder(count: number, relationships: { start: number; end: number }[]) {
-  const pending = Array.from({ length: count }, (_, i) => i);
-  const incoming = Array<number>(count).fill(0);
-  const outgoing = pending.map((): number[] => []);
-  for (const { start, end } of relationships) {
-    if (start === end) continue;
-    incoming[end]++;
-    outgoing[start].push(end);
-  }
-  const order: number[] = [];
-  while (pending.length) {
-    const next = pending.findIndex((i) => incoming[i] === 0);
-    const [node] = pending.splice(Math.max(0, next), 1);
-    order.push(node);
-    for (const target of outgoing[node]) incoming[target]--;
-  }
-  return order;
-}
-
 const cardGap = 64;
 const portGap = 16;
 const labelGap = 10;
@@ -45,7 +25,7 @@ export function layoutEr(diagram: Er, measure: Measure): Layout {
     diagram.entities.map(({ id }) => id),
     diagram.relationships,
   );
-  const order = entityOrder(diagram.entities.length, links);
+  const order = cardOrder(diagram.entities.length, links);
   const indexes = new Map(order.map((entity, i) => [entity, i]));
   const boxes: Box[] = order.map((index) => {
     const entity = diagram.entities[index];

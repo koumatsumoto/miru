@@ -1,3 +1,4 @@
+import { classBody, type ClassDiagram } from "./class.ts";
 import { erBody, type Er } from "./er.ts";
 import { flowBody, flowDirection, type Flow } from "./flow.ts";
 import { diagramLimits } from "./limits.ts";
@@ -8,7 +9,7 @@ import { noConfiguration, row } from "./syntax.ts";
 import { parseTimeline, type Timeline } from "./timeline.ts";
 
 export { diagramLimits } from "./limits.ts";
-export type Diagram = Flow | Sequence | Er | Pie | State | Timeline;
+export type Diagram = Flow | Sequence | Er | Pie | State | Timeline | ClassDiagram;
 
 export function parseDiagram(source: string): Diagram {
   const tooLarge = "Mermaidが大きすぎます（12,000文字・200行まで）。";
@@ -19,17 +20,12 @@ export function parseDiagram(source: string): Diagram {
   if (lines.at(-1) === "") lines.pop();
   if (lines.length > diagramLimits.sourceLines) throw new Error(tooLarge);
 
-  let header: Pick<Flow, "kind" | "direction"> | Pick<Sequence | Er | State, "kind"> | undefined;
-  let er: ReturnType<typeof erBody> | undefined;
+  let header: Pick<Flow, "kind" | "direction"> | Pick<Sequence | State, "kind"> | undefined;
   const flow = flowBody();
   const sequence = sequenceBody();
   const state = stateBody();
 
   for (const [index, line] of lines.entries()) {
-    if (er) {
-      er.line(line, index + 1);
-      continue;
-    }
     const input = row(line, index + 1);
     while (!input.end()) {
       if (input.take(";")) continue;
@@ -51,12 +47,14 @@ export function parseDiagram(source: string): Diagram {
             direction,
             lines.slice(index + 1).map((text, i) => ({ text, number: index + i + 2 })),
           );
-        }
-        else if (kind === "erDiagram") {
-          if (!input.end() && (!input.take(";") || !input.end())) return input.invalid();
-          header = { kind: "er" };
-          er = erBody();
-          break;
+        } else if (kind === "erDiagram" || kind === "classDiagram" || kind === "classDiagram-v2") {
+          const isEr = kind === "erDiagram";
+          if (!input.end() && (!isEr || !input.take(";") || !input.end())) return input.invalid();
+          const body = isEr ? erBody() : classBody();
+          for (let next = index + 1; next < lines.length; next++) body.line(lines[next], next + 1);
+          const diagram = body.diagram();
+          if (!diagram) throw new Error("Mermaidに描画する項目がありません。");
+          return diagram;
         } else return input.invalid();
       }
       input.finish();
@@ -68,9 +66,7 @@ export function parseDiagram(source: string): Diagram {
       ? flow.diagram(header.direction)
       : header.kind === "sequence"
         ? sequence.diagram()
-        : header.kind === "state"
-          ? state.diagram()
-          : er?.diagram();
+        : state.diagram();
   if (diagram) return diagram;
   throw new Error("Mermaidに描画する項目がありません。");
 }

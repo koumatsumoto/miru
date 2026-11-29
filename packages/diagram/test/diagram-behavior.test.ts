@@ -246,7 +246,7 @@ describe("parseDiagram", () => {
   });
 
   describe("source handling and bounds", () => {
-    it.each(["flowchart", "graph XX", "Flowchart LR", "classDiagram"])(
+    it.each(["flowchart", "graph XX", "Flowchart LR", "gantt"])(
       "rejects unsupported or incomplete header %s on the first row",
       (header) => {
         expect(() => parseDiagram(header + "\nA")).toThrow("1行目");

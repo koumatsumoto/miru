@@ -1,3 +1,4 @@
+import { layoutClass } from "./class-layout.ts";
 import { layoutEr } from "./er-layout.ts";
 import { layoutFlow } from "./flow-layout.ts";
 import type { Layout, Measure } from "./geometry.ts";
@@ -14,6 +15,7 @@ export function layoutDiagram(diagram: Diagram, measure: Measure): Layout & { pi
   if (diagram.kind === "pie") return layoutPie(diagram, measure);
   if (diagram.kind === "state") return layoutState(diagram, measure);
   if (diagram.kind === "timeline") return layoutTimeline(diagram, measure);
+  if (diagram.kind === "class") return layoutClass(diagram, measure);
   if (diagram.kind === "er") return layoutEr(diagram, measure);
   const count =
     diagram.kind === "flow"

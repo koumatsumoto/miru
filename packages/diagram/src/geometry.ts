@@ -1,3 +1,4 @@
+import type { ClassMarker } from "./class.ts";
 import type { ErCardinality } from "./er.ts";
 import type { FlowNode } from "./flow.ts";
 
@@ -12,6 +13,7 @@ export type Box = Point & {
   shape: FlowNode["shape"];
   symbol?: "initial" | "final";
   rows?: Label[];
+  sections?: readonly (readonly Label[])[];
   behindCaptions?: true;
 };
 export type Path = {
@@ -22,6 +24,8 @@ export type Path = {
   muted?: boolean;
   cardinality?: readonly [ErCardinality, ErCardinality];
   caption?: Caption;
+  markers?: readonly [ClassMarker | undefined, ClassMarker | undefined];
+  endpointCaptions?: readonly [Caption | undefined, Caption | undefined];
 };
 export type GroupFrame = Point & { width: number; height: number; title: Caption };
 export type Layout = {
@@ -38,6 +42,8 @@ export const captionPadding = 4;
 export const cardInset = 12;
 export const cardHeaderHeight = (label: Label) => Math.max(44, label.height + 16);
 export const cardRowHeight = (label: Label) => label.height + 8;
+export const cardSectionHeight = (rows: readonly Label[]) =>
+  rows.reduce((height, row) => height + cardRowHeight(row), 0) || 12;
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 export const point = (x: number, y: number): Point => ({ x, y });
 
@@ -103,4 +109,25 @@ export function endpoints<T extends { from: string; to: string }>(
     if (start === undefined || end === undefined) throw new Error("図の接続先が見つかりません。");
     return { ...connection, start, end };
   });
+}
+
+// Prefer authored relationship order for the reading axis. In a cycle,
+// the first unplaced card starts the next part; the relation still gets a line.
+export function cardOrder(count: number, relationships: { start: number; end: number }[]) {
+  const pending = Array.from({ length: count }, (_, i) => i);
+  const incoming = Array<number>(count).fill(0);
+  const outgoing = pending.map((): number[] => []);
+  for (const { start, end } of relationships) {
+    if (start === end) continue;
+    incoming[end]++;
+    outgoing[start].push(end);
+  }
+  const order: number[] = [];
+  while (pending.length) {
+    const next = pending.findIndex((i) => incoming[i] === 0);
+    const [node] = pending.splice(Math.max(0, next), 1);
+    order.push(node);
+    for (const target of outgoing[node]) incoming[target]--;
+  }
+  return order;
 }

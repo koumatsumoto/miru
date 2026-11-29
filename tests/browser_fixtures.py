@@ -21,9 +21,15 @@ FLOW_ALTERNATE = FLOW_DIAGRAM.replace("開始", "受付")
 SEQUENCE_DIAGRAM = """sequenceDiagram
   participant A as 依頼者
   participant B as 作業者
-  A->>B: 確認を依頼
-  B->>B: 受付内容を確認
-  B-->>A: 結果を返答
+  autonumber
+  A->>+B: 確認を依頼
+  Note over B: 受付を確認
+  alt 承認済み
+    B->>B: 記録
+  else 要確認
+    B->>B: 受付内容を確認
+  end
+  B-->>-A: 結果を返答
 """
 ER_DIAGRAM = """erDiagram
   Order ||--o{ Item : contains
@@ -50,6 +56,13 @@ TIMELINE_DIAGRAM = """timeline TD
     2027 : プレビューを確認
          : 結果を読む
     2025 : 前の記録を確認
+"""
+CLASS_DIAGRAM = """classDiagram
+  class Reader {
+    +name: string
+    +open()
+  }
+  Viewer <|-- Reader : displays
 """
 UNSUPPORTED_DIAGRAM = "gantt\n  title 進捗\n"
 MALFORMED_DIAGRAM = "flowchart LR\n  A[閉じていないラベル\n"
@@ -248,10 +261,15 @@ def build_workspace(home: Path, external: str, git_env: dict[str, str]) -> Brows
     (folder / "diagrams.md").write_text(
         "# 作業の流れ\n\n" + "".join(map(_diagram_block, (
             FLOW_DIAGRAM, SEQUENCE_DIAGRAM, FLOW_ALTERNATE, ER_DIAGRAM, PIE_DIAGRAM,
-            STATE_DIAGRAM, TIMELINE_DIAGRAM, UNSUPPORTED_DIAGRAM,
-            MALFORMED_DIAGRAM, "flowchart LR\n  %% " + "x" * 12001 + "\n",
+            STATE_DIAGRAM, TIMELINE_DIAGRAM, CLASS_DIAGRAM,
         ))) + "## 図の後に読むメモ\n",
         encoding="utf-8",
+    )
+    (folder / "diagrams-rejected.md").write_text(
+        "".join(map(_diagram_block, (
+            UNSUPPORTED_DIAGRAM, MALFORMED_DIAGRAM,
+            "flowchart LR\n  %% " + "x" * 12001 + "\n", LIMIT_DIAGRAM,
+        ))), encoding="utf-8",
     )
     (folder / "diagram-limit.md").write_text(_diagram_block(LIMIT_DIAGRAM) * 9, encoding="utf-8")
     (folder / "one-diagram.md").write_text(

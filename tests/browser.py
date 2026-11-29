@@ -18,7 +18,7 @@ from playwright.sync_api import sync_playwright, expect
 
 from browser_fixtures import (
     build_workspace, FLOW_DIAGRAM, FLOW_ALTERNATE, SEQUENCE_DIAGRAM, ER_DIAGRAM, PIE_DIAGRAM,
-    STATE_DIAGRAM, TIMELINE_DIAGRAM,
+    STATE_DIAGRAM, TIMELINE_DIAGRAM, CLASS_DIAGRAM,
     UNSUPPORTED_DIAGRAM, MALFORMED_DIAGRAM, LIMIT_DIAGRAM, DIFF_WORKTREE,
     PYTHON_SOURCE, YAML_SOURCE, INCOMPLETE_PYTHON_SOURCE, LANGUAGE_FENCES,
     CSV_SOURCE, TSV_SOURCE, WIDE_TSV_SOURCE, HTML_SOURCE, SVG_FENCE_SOURCE,
@@ -165,23 +165,18 @@ def check_mermaid_previews(page, choose, settings_action, url, requested_paths):
     choose("diagrams.md")
     diagrams = page.frame_locator("iframe.document-preview")
     figures = diagrams.locator(".mermaid-figure")
-    expect(figures).to_have_count(7)
-    errors = diagrams.locator(".mermaid-error")
-    expect(errors).to_have_count(3)
-    for index in (0, 1):
-        expect(errors.nth(index)).to_contain_text(re.compile("対応|構文"))
-    expect(errors.last).to_contain_text("大きすぎます")
-    originals = diagrams.locator("pre").all_text_contents()
-    assert UNSUPPORTED_DIAGRAM in originals and MALFORMED_DIAGRAM in originals
+    expect(figures).to_have_count(8)
+    expect(diagrams.locator(".mermaid-error")).to_have_count(0)
     expect(diagrams.get_by_role("heading", name="図の後に読むメモ")).to_be_visible()
     expect(diagrams.locator("script, svg, canvas, iframe")).to_have_count(0)
 
-    for index, source in enumerate((FLOW_DIAGRAM, SEQUENCE_DIAGRAM, FLOW_ALTERNATE, ER_DIAGRAM, PIE_DIAGRAM, STATE_DIAGRAM, TIMELINE_DIAGRAM)):
+    for index, source in enumerate((FLOW_DIAGRAM, SEQUENCE_DIAGRAM, FLOW_ALTERNATE, ER_DIAGRAM, PIE_DIAGRAM, STATE_DIAGRAM, TIMELINE_DIAGRAM, CLASS_DIAGRAM)):
         assert figures.nth(index).locator("pre").text_content() == source
     expect(figures.nth(3).locator("img")).to_have_attribute("alt", re.compile("^ER図"))
     expect(figures.nth(4).locator("img")).to_have_attribute("alt", re.compile("^円グラフ"))
     expect(figures.nth(5).locator("img")).to_have_attribute("alt", re.compile("^状態図"))
     expect(figures.nth(6).locator("img")).to_have_attribute("alt", re.compile("^タイムライン"))
+    expect(figures.nth(7).locator("img")).to_have_attribute("alt", re.compile("^クラス図"))
     summary = figures.first.get_by_text("Mermaidソース", exact=True)
     expect(figures.first.locator("details[open]")).to_have_count(0)
     summary.press("Enter")
@@ -193,14 +188,26 @@ def check_mermaid_previews(page, choose, settings_action, url, requested_paths):
     page.screenshot(path=str(ROOT / ".cache" / "miru-mermaid-light.png"))
     settings_action("#theme")
     expect(diagrams.locator("html")).to_have_attribute("data-theme", "dark")
-    expect(figures).to_have_count(7)
+    expect(figures).to_have_count(8)
     dark = [read_png(figure) for figure in figures.all()]
     assert all(before != after for before, after in zip(light, dark))
     page.screenshot(path=str(ROOT / ".cache" / "miru-mermaid-dark.png"))
     settings_action("#theme")
     expect(diagrams.locator("html")).to_have_attribute("data-theme", "light")
-    expect(figures).to_have_count(7)
+    expect(figures).to_have_count(8)
     assert [read_png(figure) for figure in figures.all()] == light
+
+    choose("diagrams-rejected.md")
+    rejected = page.frame_locator("iframe.document-preview")
+    errors = rejected.locator(".mermaid-error")
+    expect(errors).to_have_count(3)
+    for index in (0, 1):
+        expect(errors.nth(index)).to_contain_text(re.compile("対応|構文"))
+    expect(errors.last).to_contain_text("大きすぎます")
+    originals = rejected.locator("pre").all_text_contents()
+    assert UNSUPPORTED_DIAGRAM in originals and MALFORMED_DIAGRAM in originals
+    expect(rejected.locator(".mermaid-figure")).to_have_count(1)
+    read_png(rejected.locator(".mermaid-figure"))
 
     choose("diagram-limit.md")
     limit = page.frame_locator("iframe.document-preview")

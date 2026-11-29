@@ -2,6 +2,7 @@ import {
   cardHeaderHeight,
   cardInset,
   cardRowHeight,
+  cardSectionHeight,
   cornerRadius,
   cylinderCap,
   point,
@@ -78,6 +79,44 @@ function drawCardinality(
   }
 }
 
+function drawClassMarker(
+  ctx: CanvasRenderingContext2D,
+  tip: Point,
+  next: Point,
+  mark: NonNullable<NonNullable<Path["markers"]>[number]>,
+  bg: string,
+) {
+  const dx = next.x - tip.x;
+  const dy = next.y - tip.y;
+  const run = Math.hypot(dx, dy);
+  if (run === 0) return;
+  const offset = (along: number, across: number) =>
+    point(tip.x + (along * dx - across * dy) / run, tip.y + (along * dy + across * dx) / run);
+  const move = ({ x, y }: Point) => ctx.moveTo(x, y);
+  const line = ({ x, y }: Point) => ctx.lineTo(x, y);
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  if (mark === "arrow") {
+    move(offset(11, -5));
+    line(offset(1, 0));
+    line(offset(11, 5));
+  } else {
+    move(offset(1, 0));
+    if (mark === "triangle") {
+      line(offset(14, -6));
+      line(offset(14, 6));
+    } else {
+      line(offset(8, -5.5));
+      line(offset(15, 0));
+      line(offset(8, 5.5));
+    }
+    ctx.closePath();
+    ctx.fillStyle = mark === "composition" ? ctx.strokeStyle : bg;
+    ctx.fill();
+  }
+  ctx.stroke();
+}
+
 function drawBox(ctx: CanvasRenderingContext2D, box: Box, colors: DiagramColors) {
   const { x, y, width, height, shape, symbol } = box;
   if (symbol) {
@@ -132,7 +171,8 @@ function drawBox(ctx: CanvasRenderingContext2D, box: Box, colors: DiagramColors)
     ctx.stroke();
   }
   ctx.fillStyle = colors.fg;
-  if (!box.rows?.length) {
+  const sections = box.sections ?? (box.rows?.length ? [box.rows] : []);
+  if (!sections.length) {
     drawLabel(ctx, box);
     return;
   }
@@ -140,15 +180,18 @@ function drawBox(ctx: CanvasRenderingContext2D, box: Box, colors: DiagramColors)
   const headerHeight = cardHeaderHeight(box.label);
   drawLabel(ctx, { x, y: top + headerHeight / 2, label: box.label });
   let nextRow = top + headerHeight;
-  ctx.beginPath();
-  ctx.moveTo(left, nextRow);
-  ctx.lineTo(left + width, nextRow);
-  ctx.stroke();
   ctx.textAlign = "left";
-  for (const label of box.rows) {
-    const rowHeight = cardRowHeight(label);
-    drawLabel(ctx, { x: left + cardInset, y: nextRow + rowHeight / 2, label });
-    nextRow += rowHeight;
+  for (const section of sections) {
+    ctx.beginPath();
+    ctx.moveTo(left, nextRow);
+    ctx.lineTo(left + width, nextRow);
+    ctx.stroke();
+    if (!section.length) nextRow += cardSectionHeight(section);
+    for (const row of section) {
+      const rowHeight = cardRowHeight(row);
+      drawLabel(ctx, { x: left + cardInset, y: nextRow + rowHeight / 2, label: row });
+      nextRow += rowHeight;
+    }
   }
   ctx.textAlign = "center";
 }
@@ -225,7 +268,7 @@ export function renderDiagramPng(
     ctx.fillStyle = colors.fg;
     drawLabel(ctx, frame.title);
   }
-  for (const { points, arrow, dashed, strokeWidth, muted, cardinality } of layout.paths) {
+  for (const { points, arrow, dashed, strokeWidth, muted, cardinality, markers } of layout.paths) {
     ctx.strokeStyle = muted ? colors.muted : colors.accent;
     ctx.lineWidth = strokeWidth ?? 1.5;
     ctx.setLineDash(dashed ? [5, 5] : []);
@@ -237,6 +280,8 @@ export function renderDiagramPng(
       drawCardinality(ctx, points[0], points[1], cardinality[0], colors.bg);
       drawCardinality(ctx, points.at(-1)!, points.at(-2)!, cardinality[1], colors.bg);
     }
+    if (markers?.[0]) drawClassMarker(ctx, points[0], points[1], markers[0], colors.bg);
+    if (markers?.[1]) drawClassMarker(ctx, points.at(-1)!, points.at(-2)!, markers[1], colors.bg);
     if (arrow) {
       const tip = points.at(-1)!;
       const previous = points.findLast(({ x, y }) => x !== tip.x || y !== tip.y);
@@ -254,19 +299,20 @@ export function renderDiagramPng(
   ctx.setLineDash([]);
   ctx.lineWidth = 1.5;
   for (const box of layout.boxes) if (box.behindCaptions) drawBox(ctx, box, colors);
-  for (const { caption } of layout.paths) {
-    if (!caption?.label.lines.length) continue;
-    const { x, y, label } = caption;
-    ctx.fillStyle = colors.bg;
-    ctx.fillRect(
-      x - label.width / 2 - captionPadding,
-      y - label.height / 2,
-      label.width + 2 * captionPadding,
-      label.height,
-    );
-    ctx.fillStyle = colors.fg;
-    drawLabel(ctx, caption);
-  }
+  for (const { caption, endpointCaptions } of layout.paths)
+    for (const item of [caption, ...(endpointCaptions ?? [])]) {
+      if (!item?.label.lines.length) continue;
+      const { x, y, label } = item;
+      ctx.fillStyle = colors.bg;
+      ctx.fillRect(
+        x - label.width / 2 - captionPadding,
+        y - label.height / 2,
+        label.width + 2 * captionPadding,
+        label.height,
+      );
+      ctx.fillStyle = colors.fg;
+      drawLabel(ctx, item);
+    }
   for (const box of layout.boxes) if (!box.behindCaptions) drawBox(ctx, box, colors);
   const png = canvas.toDataURL("image/png");
   if (!png.startsWith("data:image/png;base64,") || png.length > diagramLimits.imageCharacters)
