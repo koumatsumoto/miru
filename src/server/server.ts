@@ -32,7 +32,7 @@ export async function loadWebAssets(
 ): Promise<WebAssets> {
   const assets = new Map<string, Buffer>();
   const index = await readFile(path.join(webRoot, "index.html"), "utf8");
-  if (!index.includes("__EV_SESSION__")) throw new Error("The MIRU web bundle is incomplete.");
+  if (!index.includes("__EV_SESSION__")) throw new Error("The Miru web bundle is incomplete.");
   async function walk(directory: string, prefix: string): Promise<void> {
     for (const entry of await readdir(directory, { withFileTypes: true })) {
       if (!/^[\w.-]+$/u.test(entry.name)) continue;
@@ -48,7 +48,7 @@ export async function loadWebAssets(
 
 export async function startServer(options: ServerOptions = {}) {
   const secret = options.authToken ?? randomBytes(32).toString("hex");
-  if (!/^[a-f0-9]{64}$/u.test(secret)) throw new Error("Invalid MIRU session credential.");
+  if (!/^[a-f0-9]{64}$/u.test(secret)) throw new Error("Invalid Miru session credential.");
   const derive = (purpose: string) =>
     createHmac("sha256", Buffer.from(secret, "hex")).update(purpose).digest();
   const apiKey = derive("miru-api-v1");

@@ -49,7 +49,7 @@ function nonce(): string {
 
 async function runtimeDirectory(): Promise<string> {
   const uid = process.getuid?.();
-  if (uid === undefined) throw new Error("MIRU's resident server requires WSL, Linux, or macOS.");
+  if (uid === undefined) throw new Error("Miru's resident server requires WSL, Linux, or macOS.");
   const override = process.env.MIRU_RUNTIME_DIR;
   const xdg = process.platform === "linux" ? process.env.XDG_RUNTIME_DIR : undefined;
   let directory = override
@@ -99,7 +99,7 @@ async function locked<T>(directory: string, task: () => Promise<T>): Promise<T> 
       if (errorCode(error) !== "EEXIST") throw error;
       if (Date.now() >= deadline) {
         throw new Error(
-          "MIRU's server transition is locked. If no MIRU CLI is running, remove the empty transition.lock directory and try again.",
+          "Miru's server transition is locked. If no Miru CLI is running, remove the empty transition.lock directory and try again.",
         );
       }
       await delay(75);
@@ -109,14 +109,14 @@ async function locked<T>(directory: string, task: () => Promise<T>): Promise<T> 
     return await task();
   } finally {
     await rmdir(lock).catch(() => {
-      console.error("MIRU: サーバー切替のロックを解除できませんでした。");
+      console.error("Miru: サーバー切替のロックを解除できませんでした。");
     });
   }
 }
 
 function controlResponse(value: unknown): DaemonResponse {
   if (!value || typeof value !== "object" || !("ok" in value)) {
-    throw new Error("MIRU's server sent an invalid response.");
+    throw new Error("Miru's server sent an invalid response.");
   }
   if (value.ok === false && "error" in value && typeof value.error === "string") {
     return { ok: false, error: value.error };
@@ -157,7 +157,7 @@ function controlResponse(value: unknown): DaemonResponse {
       url: "url" in value && typeof value.url === "string" ? value.url : undefined,
     };
   }
-  throw new Error("MIRU's server sent an invalid response.");
+  throw new Error("Miru's server sent an invalid response.");
 }
 
 async function call(socketPath: string, input: DaemonRequest): Promise<DaemonStatus> {
@@ -180,7 +180,7 @@ async function call(socketPath: string, input: DaemonRequest): Promise<DaemonSta
         response.on("data", (chunk: Buffer) => {
           length += chunk.length;
           if (length > daemonControlLimit) {
-            response.destroy(new Error("MIRU's server response was too large."));
+            response.destroy(new Error("Miru's server response was too large."));
           } else {
             chunks.push(chunk);
           }
@@ -189,7 +189,7 @@ async function call(socketPath: string, input: DaemonRequest): Promise<DaemonSta
           try {
             const result = controlResponse(JSON.parse(Buffer.concat(chunks).toString("utf8")));
             if (!result.ok) throw new Error(result.error);
-            if (response.statusCode !== 200) throw new Error("MIRU's server rejected the request.");
+            if (response.statusCode !== 200) throw new Error("Miru's server rejected the request.");
             resolve(result);
           } catch (error) {
             reject(error);
@@ -240,7 +240,7 @@ async function boot(
     daemon.once("exit", (code, signal) => {
       exited = true;
       failure = new Error(
-        `MIRU の常駐サーバーが起動時に終了しました（${signal ?? code ?? "不明"}）。`,
+        `Miru の常駐サーバーが起動時に終了しました（${signal ?? code ?? "不明"}）。`,
       );
       resolve();
     });
@@ -276,12 +276,12 @@ async function boot(
       });
       if (status) {
         if (status.pid !== daemon.pid || status.port !== port || status.listening !== false)
-          throw new Error("起動した MIRU のサーバーを識別できませんでした。");
+          throw new Error("起動した Miru のサーバーを識別できませんでした。");
         return { socketPath, status, dispose };
       }
       await delay(50);
     }
-    throw new Error("MIRU の常駐サーバーの起動がタイムアウトしました。", { cause: lastError });
+    throw new Error("Miru の常駐サーバーの起動がタイムアウトしました。", { cause: lastError });
   } catch (error) {
     await dispose();
     throw error;
@@ -293,11 +293,11 @@ async function bind(endpoint: DaemonEndpoint): Promise<DaemonStatus> {
   try {
     status = await call(endpoint.socketPath, { action: "listen" });
   } catch (error) {
-    // This error is produced on MIRU's own private control socket, never in response to browser input.
+    // This error is produced on Miru's own private control socket, never in response to browser input.
     const text =
       error instanceof Error && error.message.startsWith("固定ポート ")
         ? error.message
-        : "MIRU の固定ポートを起動できませんでした。";
+        : "Miru の固定ポートを起動できませんでした。";
     throw new FixedPortError(text, { cause: error });
   }
   if (
@@ -305,7 +305,7 @@ async function bind(endpoint: DaemonEndpoint): Promise<DaemonStatus> {
     status.port !== endpoint.status.port ||
     !status.listening
   )
-    throw new FixedPortError("MIRU の固定ポートの起動を確認できませんでした。");
+    throw new FixedPortError("Miru の固定ポートの起動を確認できませんでした。");
   return status;
 }
 
@@ -344,7 +344,7 @@ export async function ensureResident(entryPath: string): Promise<DaemonStatus> {
 
 export async function openResident(entryPath: string, options: OpenOptions): Promise<ResidentView> {
   if (options.target !== undefined && !path.isAbsolute(options.target)) {
-    throw new Error("MIRU requires an absolute path for a background view.");
+    throw new Error("Miru requires an absolute path for a background view.");
   }
   const directory = await runtimeDirectory();
   // Prepare, bind and mint a launch grant under the same transition lock. Old
@@ -355,7 +355,7 @@ export async function openResident(entryPath: string, options: OpenOptions): Pro
     if (options.location && port === undefined)
       throw new Error("行を指定するには miru update するか --foreground で開いてください。");
     const result = await call(current.socketPath, { action: port ? "launch" : "open", ...options });
-    if (!result.url) throw new Error("MIRU から表示先の URL が返りませんでした。");
+    if (!result.url) throw new Error("Miru から表示先の URL が返りませんでした。");
     const url = new URL(result.url);
     const fragment = new URLSearchParams(url.hash.slice(1));
     if (
@@ -370,7 +370,7 @@ export async function openResident(entryPath: string, options: OpenOptions): Pro
           fragment.size !== 1
         : url.hostname !== "localhost" && url.hostname !== residentHost)
     )
-      throw new Error("MIRU からローカルの正しい表示先が返りませんでした。");
+      throw new Error("Miru からローカルの正しい表示先が返りませんでした。");
     return { ...result, url: result.url };
   });
 }
@@ -451,7 +451,7 @@ export async function replaceResident(
         } catch (recovery) {
           const detail = recovery instanceof FixedPortError ? ` ${recovery.message}` : "";
           throw new Error(
-            "MIRU の切替に失敗し、以前の固定ポートも再開できませんでした。" +
+            "Miru の切替に失敗し、以前の固定ポートも再開できませんでした。" +
               detail +
               " ポートが空いていることを確認して miru server を実行してください。",
             { cause: error },
@@ -478,7 +478,7 @@ export async function replaceResident(
     } catch {
       return {
         ...result,
-        warning: "MIRU's new server is ready, but the old server did not confirm shutdown.",
+        warning: "Miru's new server is ready, but the old server did not confirm shutdown.",
       };
     }
   });

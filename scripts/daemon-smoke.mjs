@@ -26,7 +26,7 @@ const deadline = 30_000;
 const updatedMarker = '<meta name="miru-test-generation" content="updated">';
 
 if (!["linux", "darwin"].includes(process.platform)) {
-  console.log("SKIP: detached MIRU daemon v1 is for WSL, Linux and macOS.");
+  console.log("SKIP: detached Miru daemon v1 is for WSL, Linux and macOS.");
 } else await run();
 
 async function run() {
@@ -441,7 +441,7 @@ if (process.env.MIRU_SMOKE_BUILD === "bad") {
 
 function urlOf(output) {
   const match = /\bhttp:\/\/127\.0\.0\.1:\d+\/#grant=[0-9a-f]{64}(?=\s|$)/u.exec(output);
-  assert(match, "MIRU did not return a manual fixed-origin launch link");
+  assert(match, "Miru did not return a manual fixed-origin launch link");
   return new URL(match[0]);
 }
 
@@ -462,7 +462,7 @@ async function verifyForegroundTermination(cli, cwd, env) {
       once(output, "line", { signal }),
       exited.then(() => assert.fail("Linked foreground CLI exited before startup.")),
     ]);
-    const origin = /^MIRU: (http:\/\/localhost:\d+)$/u.exec(line)?.[1];
+    const origin = /^Miru: (http:\/\/localhost:\d+)$/u.exec(line)?.[1];
     assert(origin, "Linked foreground CLI did not print its loopback origin.");
     const url = new URL(origin);
     const page = await get(url);

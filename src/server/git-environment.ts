@@ -16,7 +16,7 @@ const REPOSITORY_ENV = new Set([
   "GIT_DISCOVERY_ACROSS_FILESYSTEM",
   "GIT_SHALLOW_FILE",
 ]);
-// Do not inherit a calling repository (e.g. a git hook's index) for MIRU's
+// Do not inherit a calling repository (e.g. a git hook's index) for Miru's
 // viewer, explicitly linked updater checkout, or isolated build subprocesses.
 export function checkoutEnvironment(): NodeJS.ProcessEnv {
   return Object.fromEntries(

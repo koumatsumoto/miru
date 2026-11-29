@@ -92,7 +92,7 @@ async function readBrowserKey(file: string): Promise<string | undefined> {
     handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
     if (errorCode(error) === "ENOENT") return undefined;
-    throw new Error("MIRU のブラウザー認証ファイルを安全に読み込めません。", { cause: error });
+    throw new Error("Miru のブラウザー認証ファイルを安全に読み込めません。", { cause: error });
   }
   try {
     const info = await handle.stat();
@@ -102,13 +102,13 @@ async function readBrowserKey(file: string): Promise<string | undefined> {
       (info.mode & 0o777) !== 0o600 ||
       info.size !== 65
     ) {
-      throw new Error("MIRU のブラウザー認証ファイルは現在のユーザー専用（0600）にしてください。");
+      throw new Error("Miru のブラウザー認証ファイルは現在のユーザー専用（0600）にしてください。");
     }
     const buffer = Buffer.alloc(66);
     const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
     const value = buffer.toString("utf8", 0, 64);
     if (bytesRead !== 65 || buffer[64] !== 10 || !hexKey.test(value))
-      throw new Error("MIRU のブラウザー認証ファイルが壊れています。");
+      throw new Error("Miru のブラウザー認証ファイルが壊れています。");
     return value;
   } finally {
     await handle.close();
@@ -135,7 +135,7 @@ async function browserKey(directory: string): Promise<string> {
       if (errorCode(error) !== "EEXIST") throw error;
     }
     const key = await readBrowserKey(file);
-    if (!key) throw new Error("MIRU のブラウザー認証ファイルを初期化できません。");
+    if (!key) throw new Error("Miru のブラウザー認証ファイルを初期化できません。");
     return key;
   } finally {
     await rm(temp, { force: true }).catch(() => {});
@@ -153,7 +153,7 @@ export async function serveDaemon(
     !/^d-[a-f0-9]{16}\.sock$/u.test(path.basename(socketPath)) ||
     Buffer.byteLength(socketPath) > 103
   )
-    throw new Error("MIRU の常駐ソケットの場所が不正です。");
+    throw new Error("Miru の常駐ソケットの場所が不正です。");
   const directory = path.dirname(socketPath);
   await assertPrivateDaemonDirectory(directory);
   // A new candidate loads all assets and checks the persistent credential
@@ -189,7 +189,7 @@ export async function serveDaemon(
   }
 
   async function listen() {
-    if (stopping) throw new ControlError("MIRU は停止中です。");
+    if (stopping) throw new ControlError("Miru は停止中です。");
     if (listening) return;
     try {
       listening = await startServer({ port, loadedAssets, authToken, redeemGrant });
@@ -260,7 +260,7 @@ export async function serveDaemon(
       return;
     }
     if (stopping) {
-      reply(response, 503, { ok: false, error: "MIRU は停止中です。" });
+      reply(response, 503, { ok: false, error: "Miru は停止中です。" });
       return;
     }
     switch (command.action) {
@@ -284,11 +284,11 @@ export async function serveDaemon(
         // CLI for the fixed origin. Their status/stop/upgrade remain compatible.
         reply(response, 400, {
           ok: false,
-          error: "古い MIRU コマンドです。更新後の miru を使ってください。",
+          error: "古い Miru コマンドです。更新後の miru を使ってください。",
         });
         break;
       case "launch": {
-        if (!listening) throw new ControlError("MIRU の固定ポートは準備中です。");
+        if (!listening) throw new ControlError("Miru の固定ポートは準備中です。");
         const now = Date.now();
         for (const [grant, launch] of grants) if (launch.expires <= now) grants.delete(grant);
         if (grants.size >= maxGrants)
@@ -318,7 +318,7 @@ export async function serveDaemon(
         if (!response.headersSent)
           reply(response, 503, {
             ok: false,
-            error: error instanceof ControlError ? error.message : "MIRU の操作に失敗しました。",
+            error: error instanceof ControlError ? error.message : "Miru の操作に失敗しました。",
           });
         else response.destroy();
       });

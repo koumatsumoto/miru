@@ -31,7 +31,7 @@ export async function verifyUpstream({
     await inRepo("add", "-A");
     await inRepo(
       "-c",
-      "user.name=MIRU fixture",
+      "user.name=Miru fixture",
       "-c",
       "user.email=test@example.invalid",
       "commit",

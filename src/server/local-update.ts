@@ -43,7 +43,7 @@ async function ordinaryFile(filename: string, limit = Number.MAX_SAFE_INTEGER) {
     info.size > limit ||
     (await realpath(filename)) !== filename
   )
-    throw new Error("A required MIRU build file is invalid.");
+    throw new Error("A required Miru build file is invalid.");
   return info;
 }
 
@@ -59,13 +59,13 @@ async function readSmallFile(
   try {
     const info = await file.stat();
     if (!info.isFile() || info.size === 0 || info.size > limit)
-      throw new Error("A MIRU build file is invalid.");
+      throw new Error("A Miru build file is invalid.");
     if (privateFile && uid !== undefined && (info.uid !== uid || (info.mode & 0o077) !== 0))
-      throw new Error("The active MIRU build marker is not private.");
+      throw new Error("The active Miru build marker is not private.");
     // A bounded read, including if another build replaces/grows the file after lstat.
     const data = Buffer.alloc(limit + 1);
     const { bytesRead } = await file.read(data, 0, data.length, 0);
-    if (bytesRead > limit) throw new Error("A MIRU build file exceeds its size limit.");
+    if (bytesRead > limit) throw new Error("A Miru build file exceeds its size limit.");
     return data.toString("utf8", 0, bytesRead);
   } finally {
     await file.close();
@@ -75,7 +75,7 @@ async function readSmallFile(
 async function requiredDirectory(directory: string) {
   const info = await lstat(directory);
   if (!info.isDirectory() || (await realpath(directory)) !== directory)
-    throw new Error("A required MIRU directory is invalid.");
+    throw new Error("A required Miru directory is invalid.");
   return info;
 }
 
@@ -127,7 +127,7 @@ async function stateDirectory(root: string, create: boolean): Promise<string> {
     }
     const info = await requiredDirectory(directory);
     if (uid !== undefined && (info.uid !== uid || (info.mode & mask) !== 0))
-      throw new Error("The MIRU build cache is not private. Use a user-owned local checkout.");
+      throw new Error("The Miru build cache is not private. Use a user-owned local checkout.");
   }
   return builds;
 }
@@ -376,7 +376,7 @@ export async function updateLocalBuild(
   const lock = await open(lockPath, "wx", 0o600).catch((error: unknown) => {
     if (errorCode(error) === "EEXIST")
       throw new Error(
-        "A MIRU update is running, or an interrupted update left update.lock in the build cache.",
+        "A Miru update is running, or an interrupted update left update.lock in the build cache.",
       );
     throw error;
   });
@@ -391,7 +391,7 @@ export async function updateLocalBuild(
         return { ...result, revision };
       }
       console.log(
-        `MIRU: building official main ${upstream.revision.slice(0, 12)} in an isolated checkout…`,
+        `Miru: building official main ${upstream.revision.slice(0, 12)} in an isolated checkout…`,
       );
     }
 
@@ -408,7 +408,7 @@ export async function updateLocalBuild(
         throw new Error(
           upstream
             ? "The upstream dependency installation/build failed or is incomplete; the checkout and running server were not changed."
-            : "The local MIRU build failed or is incomplete; the existing background server was not changed.",
+            : "The local Miru build failed or is incomplete; the existing background server was not changed.",
           { cause: error },
         );
       }

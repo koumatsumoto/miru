@@ -27,7 +27,7 @@ $flags = [Reflection.BindingFlags]'Static, NonPublic'
 [Runtime.InteropServices.Marshal]::Prelink([Miru.Selection].GetMethod('SHOpenFolderAndSelectItems', $flags))
 [Miru.Selection]::WithItem($name, [Action[IntPtr]]{ param($item)
     if ($item -eq [IntPtr]::Zero) { throw 'No shell item' }
-    [Console]::WriteLine('MIRU-SHELL-OK')
+    [Console]::WriteLine('Miru-SHELL-OK')
 })`;
       const check = Buffer.from(program.slice(0, -show.length) + probe, "utf16le").toString(
         "base64",
@@ -38,7 +38,7 @@ $flags = [Reflection.BindingFlags]'Static, NonPublic'
         timeout: 30000,
         windowsHide: true,
       });
-      assert.match(output, /MIRU-SHELL-OK/u);
+      assert.match(output, /Miru-SHELL-OK/u);
       return output;
     },
   });
@@ -56,7 +56,7 @@ $flags = [Reflection.BindingFlags]'Static, NonPublic'
       const probe = [
         "$item = $shell.Namespace($name)",
         "if ($null -eq $item) { throw 'No shell folder' }",
-        "[Console]::WriteLine('MIRU-FOLDER-OK')",
+        "[Console]::WriteLine('Miru-FOLDER-OK')",
       ].join("\n");
       const check = Buffer.from(program.slice(0, -show.length) + probe, "utf16le").toString(
         "base64",
@@ -67,7 +67,7 @@ $flags = [Reflection.BindingFlags]'Static, NonPublic'
         timeout: 30000,
         windowsHide: true,
       });
-      assert.match(output, /MIRU-FOLDER-OK/u);
+      assert.match(output, /Miru-FOLDER-OK/u);
       return output;
     },
   });

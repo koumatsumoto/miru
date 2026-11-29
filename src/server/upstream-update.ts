@@ -128,7 +128,7 @@ export async function withUpstreamUpdate<T>(
       "+refs/heads/main:refs/remotes/origin/main",
     ).catch(() => {
       throw new Error(
-        "Cannot fetch official origin/main. Check the network and Git credentials; the running MIRU server was not changed.",
+        "Cannot fetch official origin/main. Check the network and Git credentials; the running Miru server was not changed.",
       );
     });
     const revision = await git(root, "rev-parse", "--verify", `${ref}^{commit}`);

@@ -21,7 +21,7 @@ async function run(file, args = []) {
   const [status] = await once(child, "exit");
   if (status !== 0)
     throw new Error(
-      `MIRU build step failed: ${path.basename(file)}${args.length ? " " + args.join(" ") : ""}`,
+      `Miru build step failed: ${path.basename(file)}${args.length ? " " + args.join(" ") : ""}`,
     );
 }
 
