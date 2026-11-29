@@ -162,13 +162,13 @@ def check_mermaid_previews(page, choose, settings_action, url, requested_paths):
     assert cr_diagrams.locator(".mermaid-figure pre").text_content() == "flowchart LR\r  A --> B\r"
     read_png(cr_diagrams.locator(".mermaid-figure"))
 
-    diagram_resource_requests = []
+    diagram_api_operations = []
 
     def record_diagram_resource(request):
         if request.url == url + "/api" and request.method == "POST":
             op = (request.post_data_json or {}).get("op")
-            if op in ("resource", "external"):
-                diagram_resource_requests.append(op)
+            if op is not None:
+                diagram_api_operations.append(op)
 
     page.on("request", record_diagram_resource)
     choose("diagrams.md")
@@ -218,7 +218,8 @@ def check_mermaid_previews(page, choose, settings_action, url, requested_paths):
     expect(rejected.locator(".mermaid-figure")).to_have_count(1)
     read_png(rejected.locator(".mermaid-figure"))
     page.remove_listener("request", record_diagram_resource)
-    assert diagram_resource_requests == [], "Mermaid must not use resource or external operations"
+    assert "read" in diagram_api_operations, "Diagram test must observe the file read"
+    assert not set(diagram_api_operations) & {"resource", "external"}, "Mermaid must not request resources"
 
     choose("diagram-limit.md")
     limit = page.frame_locator("iframe.document-preview")

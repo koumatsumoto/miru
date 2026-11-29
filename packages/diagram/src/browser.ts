@@ -268,7 +268,17 @@ export function renderDiagramPng(
     ctx.fillStyle = colors.fg;
     drawLabel(ctx, frame.title);
   }
+  const spans = layout.boxes.filter((box) => box.behindCaptions);
+  const drawSpans = () => {
+    if (!spans.length) return;
+    ctx.setLineDash([]);
+    ctx.lineWidth = 1.5;
+    for (const box of spans) drawBox(ctx, box, colors);
+    spans.length = 0;
+  };
   for (const { points, arrow, dashed, strokeWidth, muted, cardinality, markers } of layout.paths) {
+    // Sequence lifelines and frames come first; a message must stay visible across a span.
+    if (arrow) drawSpans();
     ctx.strokeStyle = muted ? colors.muted : colors.accent;
     ctx.lineWidth = strokeWidth ?? 1.5;
     ctx.setLineDash(dashed ? [5, 5] : []);
@@ -296,9 +306,9 @@ export function renderDiagramPng(
       ctx.fill();
     }
   }
+  drawSpans();
   ctx.setLineDash([]);
   ctx.lineWidth = 1.5;
-  for (const box of layout.boxes) if (box.behindCaptions) drawBox(ctx, box, colors);
   for (const { caption, endpointCaptions } of layout.paths)
     for (const item of [caption, ...(endpointCaptions ?? [])]) {
       if (!item?.label.lines.length) continue;

@@ -12,7 +12,7 @@
 | Shell・SQLite・CSV/TSV の原文                | [シェルとデータ形式](../packages/highlight/test/shell-data.test.ts)                                                                                                                             |
 | HTML / XML / CSS の原文の色付け              | [マークアップ](../packages/highlight/test/markup-source-highlighting.test.ts)                                                                                                                   |
 | Markdownの構造、フェンスと元の区間           | [文書構造](../packages/markdown/test/document-reading-behavior.test.ts)・[原文位置](../packages/markdown/test/ranges.test.ts)・[フェンス](../packages/highlight-markdown/test/markdown.test.ts) |
-| Mermaidの構文・配置・画像化                  | [図](../packages/diagram/test/diagram-behavior.test.ts)                                                                                                                                         |
+| Mermaidの構文・配置・画像化                  | [図](../packages/diagram/test/)                                                                                                                                                                 |
 | 改行を残す差分とGitの表示                    | [行差分](../packages/diff/test/line-comparison.test.ts)・[Gitからの取得](../tests/git.test.ts)・[差分の画面](../tests/diff-view.test.ts)                                                        |
 
 設計意図と責務は [アーキテクチャ](architecture.md)、操作は [README](../README.md)、

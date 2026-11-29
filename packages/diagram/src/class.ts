@@ -39,7 +39,7 @@ const idWord = /[\p{L}\p{N}_][\p{L}\p{M}\p{N}_]*(?:[.-][\p{L}\p{N}_][\p{L}\p{M}\
 const reserved =
   /^(?:classDiagram(?:-v2)?|class|namespace|direction|style|classDef|cssClass|click|call|href|callback|link|note|accTitle|accDescr)$/u;
 const leftAggregation = /o(?=[ \t]*(?:--|\.\.))/y;
-const rightAggregation = /o(?=$|[ \t"\x60]|%%)/y;
+const rightAggregation = /o(?=$|[ \t:"\x60]|%%)/y;
 
 function invalid(line: number): never {
   throw new Error("対応していないMermaid構文です（" + line + "行目）。");

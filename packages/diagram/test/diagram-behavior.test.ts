@@ -397,25 +397,42 @@ describe("renderDiagramPng", () => {
       expect(boxes).toHaveLength(3);
     });
 
-    it("keeps a message caption visible when it crosses an unrelated active participant", () => {
-      const { canvas } = canvasSurface();
+    it("keeps a message arrow and caption visible across an unrelated active participant", () => {
+      const { canvas, strokes } = canvasSurface();
       const context = canvas.getContext();
       const order: string[] = [];
-      const { roundRect, fillText } = context;
+      const { roundRect, fillText, stroke } = context;
       context.roundRect = (...args) => {
         if (args[2] < 20) order.push("activation");
         roundRect(...args);
       };
+      context.stroke = function () {
+        const before = strokes.length;
+        stroke.call(this);
+        const points = strokes.at(-1)?.points;
+        if (strokes.length > before && points?.length === 2 && points[0][1] === points[1][1])
+          order.push("arrow");
+      };
       context.fillText = (label) => {
-        if (label === "spans three actors") order.push("message");
+        if (label === "spans three actors") order.push("caption");
         fillText(label);
       };
       renderDiagramPng(
         "sequenceDiagram; participant A; participant B; participant C; " +
-          "activate B; A->>C: spans three actors; deactivate B",
+          "activate B; ".repeat(5) +
+          "A->>C: spans three actors; " +
+          "deactivate B; ".repeat(5),
         palette,
       );
-      expect(order).toEqual(["activation", "message"]);
+      expect(order).toEqual([...Array(5).fill("activation"), "arrow", "caption"]);
+    });
+
+    it("draws an active interval even with no messages", () => {
+      const { boxes } = canvasSurface();
+      expect(
+        renderDiagramPng("sequenceDiagram; participant A; activate A; deactivate A", palette).kind,
+      ).toBe("sequence");
+      expect(boxes).toHaveLength(2);
     });
 
     it("draws sequence ordinals and notes without replacing message text", () => {

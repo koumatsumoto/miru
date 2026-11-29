@@ -103,18 +103,22 @@ export function row(text: string, number: number) {
   function edgeLabel(arrow: string, line: string, markerMayFollowPrefix: boolean) {
     if (markerMayFollowPrefix) rejectAttachedMarker();
     if (peek() === '"') return quoted();
+    const stem = line.slice(0, -1);
+    function unsupportedEndMarker() {
+      const next = text[at + stem.length];
+      return markerMayFollowPrefix && (next === "o" || next === "x") && text.startsWith(stem, at);
+    }
     const content = plainUntil(
       () =>
         text[at] === ";" ||
         text.startsWith("%%", at) ||
         text.startsWith(arrow, at) ||
         text.startsWith(line, at) ||
-        (markerMayFollowPrefix &&
-          (text.startsWith("--", at) || text.startsWith("==", at)) &&
-          (text[at + 2] === "o" || text[at + 2] === "x")),
+        unsupportedEndMarker(),
     );
-    // A long dotted operator must not become a short one by moving its leading dots into the label.
-    if (!content || (line === ".-" && text[at - 1] === ".")) return invalid();
+    // Do not absorb an unsupported arrow marker or an extra dot into the label.
+    if (!content || unsupportedEndMarker() || (line === ".-" && text[at - 1] === "."))
+      return invalid();
     return content;
   }
   function alias() {

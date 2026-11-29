@@ -77,7 +77,11 @@ export function parseTimeline(
     if (continuation) {
       if (!period || (line[1] !== " " && line[1] !== "\t")) invalid();
     } else {
-      if (separator === -1 && line.endsWith(":") && !/(?:^|\s)[A-Za-z][\w+.-]*:\/\/\S+$/u.test(line))
+      if (
+        separator === -1 &&
+        line.endsWith(":") &&
+        !/(?:^|\s)[A-Za-z][\w+.-]*:\/\/\S+$/u.test(line)
+      )
         invalid();
       const label = line.slice(0, separator === -1 ? undefined : separator).trim() || invalid();
       takeItem(number);

@@ -46,7 +46,6 @@ describe("flowchart shapes and edge strokes", () => {
     ["-. breathe... .->", "breathe...", "arrow", "dotted"],
     ["-. wait .-", "wait", "line", "dotted"],
     ['== "a == b" ==>', "a == b", "arrow", "thick"],
-    ['== "a ==x B" ==>', "a ==x B", "arrow", "thick"],
     ["== hold ===", "hold", "line", "thick"],
   ] as const)(
     "keeps the middle label in %s without treating quoted delimiters as operators",
@@ -56,6 +55,21 @@ describe("flowchart shapes and edge strokes", () => {
       ]);
     },
   );
+
+  it.each([
+    "A -- reviewed --oB --> C",
+    "A -- reviewed --xB --> C",
+    "A == reviewed ==oB ==> C",
+    "A == reviewed ==xB ==> C",
+  ])("does not turn an unsupported marker and endpoint into a label: %s", (link) => {
+    expect(() => flow(link)).toThrow("2行目");
+  });
+
+  it("preserves marker-like characters within a quoted middle label", () => {
+    const label = "確認 --oB / ==xC";
+    expect(flow('A -- "' + label + '" --> D').edges[0].label).toBe(label);
+    expect(flow('A == "' + label + '" ==> D').edges[0].label).toBe(label);
+  });
 
   it("mixes line styles across grouped chains, a return link, and a self-link", () => {
     const result = flow("A & B -.-> C & D ==> E; E === A; D -.- D");
@@ -92,9 +106,6 @@ describe("flowchart shapes and edge strokes", () => {
     "A ====> B",
     "A===oB",
     "A-.-xB",
-    "A -- reviewed --oB --> C",
-    "A -- reviewed --xB --> C",
-    "A == verified ==xB ==> C",
     "A <==> B",
     "A -. one .->|two| B",
     'A == "" ===|two| B',
