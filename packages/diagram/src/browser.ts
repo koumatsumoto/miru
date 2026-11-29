@@ -1,3 +1,4 @@
+import { cornerRadius, cylinderCap, subroutineInset, type Box } from "./geometry.ts";
 import {
   captionPadding,
   diagramBitmapSize,
@@ -24,6 +25,48 @@ function drawLabel(ctx: CanvasRenderingContext2D, { x, y, label }: Caption) {
   );
 }
 
+function drawBox(ctx: CanvasRenderingContext2D, box: Box, colors: DiagramColors) {
+  const { x, y, width, height, shape } = box;
+  const left = x - width / 2;
+  const top = y - height / 2;
+
+  ctx.beginPath();
+  if (shape === "decision") {
+    ctx.moveTo(x, top);
+    ctx.lineTo(x + width / 2, y);
+    ctx.lineTo(x, top + height);
+    ctx.lineTo(left, y);
+    ctx.closePath();
+  } else if (shape === "circle") {
+    ctx.arc(x, y, width / 2, 0, 2 * Math.PI);
+    ctx.closePath();
+  } else if (shape === "cylinder") {
+    ctx.ellipse(x, top + cylinderCap, width / 2, cylinderCap, 0, Math.PI, 2 * Math.PI);
+    ctx.ellipse(x, top + height - cylinderCap, width / 2, cylinderCap, 0, 0, Math.PI);
+    ctx.closePath();
+  } else ctx.roundRect(left, top, width, height, cornerRadius(box));
+
+  ctx.fillStyle = shape === "decision" ? colors.selected : colors.canvas;
+  ctx.fill();
+  ctx.strokeStyle = colors.muted;
+  ctx.stroke();
+
+  if (shape === "cylinder") {
+    ctx.beginPath();
+    ctx.ellipse(x, top + cylinderCap, width / 2, cylinderCap, 0, 0, Math.PI);
+    ctx.stroke();
+  } else if (shape === "subroutine") {
+    ctx.beginPath();
+    for (const side of [left + subroutineInset, left + width - subroutineInset]) {
+      ctx.moveTo(side, top);
+      ctx.lineTo(side, top + height);
+    }
+    ctx.stroke();
+  }
+  ctx.fillStyle = colors.fg;
+  drawLabel(ctx, box);
+}
+
 export function renderDiagramPng(
   source: string,
   colors: DiagramColors,
@@ -44,13 +87,13 @@ export function renderDiagramPng(
   ctx.font = font;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.lineWidth = 1.5;
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
   ctx.fillStyle = colors.bg;
   ctx.fillRect(0, 0, layout.width, layout.height);
-  for (const { points, arrow, dashed, muted } of layout.paths) {
+  for (const { points, arrow, dashed, strokeWidth, muted } of layout.paths) {
     ctx.strokeStyle = muted ? colors.muted : colors.accent;
+    ctx.lineWidth = strokeWidth ?? 1.5;
     ctx.setLineDash(dashed ? [5, 5] : []);
     ctx.beginPath();
     ctx.moveTo(points[0].x, points[0].y);
@@ -71,6 +114,7 @@ export function renderDiagramPng(
     }
   }
   ctx.setLineDash([]);
+  ctx.lineWidth = 1.5;
   for (const { caption } of layout.paths) {
     if (!caption?.label.lines.length) continue;
     const { x, y, label } = caption;
@@ -84,30 +128,7 @@ export function renderDiagramPng(
     ctx.fillStyle = colors.fg;
     drawLabel(ctx, caption);
   }
-  for (const box of layout.boxes) {
-    const { x, y, width, height, shape } = box;
-    ctx.beginPath();
-    if (shape === "decision") {
-      ctx.moveTo(x, y - height / 2);
-      ctx.lineTo(x + width / 2, y);
-      ctx.lineTo(x, y + height / 2);
-      ctx.lineTo(x - width / 2, y);
-      ctx.closePath();
-    } else
-      ctx.roundRect(
-        x - width / 2,
-        y - height / 2,
-        width,
-        height,
-        shape === "round" ? height / 2 : 6,
-      );
-    ctx.fillStyle = shape === "decision" ? colors.selected : colors.canvas;
-    ctx.fill();
-    ctx.strokeStyle = colors.muted;
-    ctx.stroke();
-    ctx.fillStyle = colors.fg;
-    drawLabel(ctx, box);
-  }
+  for (const box of layout.boxes) drawBox(ctx, box, colors);
   const png = canvas.toDataURL("image/png");
   if (!png.startsWith("data:image/png;base64,") || png.length > diagramLimits.imageCharacters)
     throw new Error("図の画像を出力できないか、上限を超えました。");
