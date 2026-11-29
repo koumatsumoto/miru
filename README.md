@@ -1,27 +1,27 @@
-# MIRU
+# Miru
 
 When AI agents write code, people still need to read it, understand what changed,
 and decide whether it is right. You do not need an editor just to do that.
 
-MIRU is a **local, read-only file and Git viewer** for desktop browsers.
+Miru is a **local, read-only file and Git viewer** for desktop browsers.
 Run `miru` to open a folder, read the source, or review a diff. It is built to
 make that review quick and keep the viewing process on your machine.
 
-- **Zero external requests while viewing.** MIRU's pages contact only its local
+- **Zero external requests while viewing.** Miru's pages contact only its local
   loopback server. No CDN, telemetry, external images, or online service.
   Viewed files stay on your machine.
 - **Zero runtime npm dependencies.** Markdown, syntax highlighting, line
-  diffs, and basic diagrams use MIRU's own code and standard Node/browser APIs.
+  diffs, and basic diagrams use Miru's own code and standard Node/browser APIs.
   Fewer third-party code paths reduce supply-chain exposure and avoid loading
   unnecessary bundles.
 - **You choose when to go online.** The explicit `miru update` command fetches
   GitHub and installs locked build dependencies. An external app that you
-  choose to open is outside MIRU's network policy. Node and Git are still
+  choose to open is outside Miru's network policy. Node and Git are still
   needed for the corresponding local operations.
 
 ## Quick start: browser viewer
 
-MIRU runs locally and opens in a desktop browser on the same computer.
+Miru runs locally and opens in a desktop browser on the same computer.
 Smartphone browsers (iOS and Android) are not supported. On a Windows machine,
 run the commands in WSL to view WSL files and Git repositories without copying
 them to Windows.
@@ -52,9 +52,9 @@ miru update          # fetch official main, build and switch to it
 
 On Linux, WSL, and macOS, the first `miru <path>` starts the resident server if needed. Browser tabs use
 the same address (`http://127.0.0.1:41783/` by default) but retain their own folder
-and selection. If the port is occupied, MIRU reports an error rather than silently
+and selection. If the port is occupied, Miru reports an error rather than silently
 changing addresses. Use `MIRU_PORT` with a fixed value from 1024 to 65535 to choose
-a different port; stop MIRU before changing it. The resident process keeps running
+a different port; stop Miru before changing it. The resident process keeps running
 after the terminal closes but does not start at login or survive a WSL shutdown.
 To open the literal filename `update`, use `miru -- update`. The `ev` alias is unchanged.
 
@@ -62,7 +62,7 @@ To open the literal filename `update`, use `miru -- update`. The `ev` alias is u
 fetches only the official `koumatsumoto/miru` main branch, installs that commit's
 locked build dependencies (`npm ci` with dev dependencies and no lifecycle
 scripts) in a temporary worktree, and builds there. Once the new server starts
-successfully, MIRU fast-forwards the **linked checkout** and switches servers.
+successfully, Miru fast-forwards the **linked checkout** and switches servers.
 A fetch, install, build, or startup failure leaves the old server and its tabs
 running; your existing `dist` and `node_modules` are not replaced. After a
 successful switch, reload the same tabs to use the new build. When migrating
@@ -74,7 +74,7 @@ and the old server stays live. Fix the reported permissions and rerun the same
 command; there is no need to reset Git.
 
 The linked checkout must be on clean `main` with an official HTTPS or SSH
-`origin`. MIRU does not switch branches, reset, stash, or overwrite conflicting
+`origin`. Miru does not switch branches, reset, stash, or overwrite conflicting
 ignored files. If you develop on a feature branch or want to test uncommitted
 edits, run **`miru update --local`** instead: it rebuilds the linked working
 tree with its installed dependencies, without fetching or installing anything.
@@ -112,8 +112,8 @@ The Windows launcher receives the converted drive or UNC path as data. The
 command-construction tests cover Unicode, spaces, and punctuation.
 The viewer binds **127.0.0.1 only**. Use the printed address: the resident viewer
 expects `127.0.0.1`; the standalone foreground viewer expects `localhost`. Both
-reject other Host headers. If MIRU reports that another program owns the port,
-do not navigate there expecting MIRU.
+reject other Host headers. If Miru reports that another program owns the port,
+do not navigate there expecting Miru.
 
 ## Viewing
 
@@ -129,10 +129,10 @@ do not navigate there expecting MIRU.
   GFM tables, task lists (static checkmarks), strikethrough and fenced code are
   supported. Document links stay disabled to preserve the local safety boundary.
 - A `mermaid` fence can render a supported diagram as a static PNG using
-  MIRU's built-in Canvas renderer. It does not run Mermaid. No separate
+  Miru's built-in Canvas renderer. It does not run Mermaid. No separate
   renderer, external network request, external fonts, or SVG is needed.
   **Mermaidソース** reveals the exact fence content. If a diagram is unsupported
-  or too large, MIRU keeps the source visible with an explanation.
+  or too large, Miru keeps the source visible with an explanation.
   See [offline diagrams](#offline-diagrams) for examples.
 - The header search finds files and folders under the current top by name or partial
   relative path, using at least two characters. Use Down Arrow to reach the results
@@ -227,7 +227,7 @@ do not navigate there expecting MIRU.
   **編集する** opens a supported text file in Notepad on Windows/WSL or TextEdit
   on macOS. Miru does not edit or save the file itself.
   There is no filesystem watcher or automatic reload. Use **最新に同期** for changed
-  documents; `miru update --local` rebuilds changes to MIRU itself.
+  documents; `miru update --local` rebuilds changes to Miru itself.
 
 ## Security boundary
 
@@ -318,7 +318,7 @@ and explicit HTML and PDF opens with the OS file associations on each platform.
 
 ## Offline diagrams
 
-MIRU supports a reading-oriented subset of flowcharts, sequence diagrams, ER
+Miru supports a reading-oriented subset of flowcharts, sequence diagrams, ER
 diagrams, class diagrams, state diagrams, pie charts, and timelines. It does not
 apply Mermaid styling, links, or configuration. Two examples:
 
@@ -346,6 +346,6 @@ show the accepted syntax and resource limits.
 
 The npm tarball contains `dist/cli.mjs`, a versioned asset manifest, the web
 viewer and its reading worker, and notices for retained data assets. The five
-library workspaces build from one root lockfile and are bundled into MIRU, not
+library workspaces build from one root lockfile and are bundled into Miru, not
 installed separately. For their public entry points and responsibilities, see
 the [architecture guide](https://github.com/koumatsumoto/miru/blob/main/docs/architecture.md).

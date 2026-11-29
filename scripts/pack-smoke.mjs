@@ -38,11 +38,11 @@ try {
     const root = path.join(install, "node_modules", "@koumatsumoto", "miru");
     const manifest = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
     if (manifest.bin.miru !== "dist/cli.mjs" || manifest.bin.ev !== "dist/cli.mjs")
-      throw new Error("MIRU or compatibility CLI alias is missing.");
+      throw new Error("Miru or compatibility CLI alias is missing.");
     if (
       !execFileSync(process.execPath, [path.join(root, "dist", "cli.mjs"), "--help"], {
         encoding: "utf8",
-      }).includes("MIRU")
+      }).includes("Miru")
     )
       throw new Error("Packaged CLI help unavailable.");
     const licenses = await readFile(path.join(root, "dist", "THIRD_PARTY_LICENSES.txt"), "utf8");
@@ -119,6 +119,18 @@ try {
     const response = await fetch(url);
     if (!response.ok) throw new Error("Packaged HTML unavailable.");
     const html = await response.text();
+    const favicon = /<link rel="icon" type="image\/svg\+xml" href="([^"]+)"/u.exec(html)?.[1];
+    const brandIcon = /class="brand">\s*<img src="([^"]+)"/u.exec(html)?.[1];
+    if (!(html.includes("<title>Miru</title>") && favicon && favicon === brandIcon))
+      throw new Error("The Miru header and browser tab must share the brand icon.");
+    const iconResponse = await fetch(new URL(favicon, url));
+    const iconSource = await readFile(new URL("../src/web/miru.svg", import.meta.url), "utf8");
+    if (
+      iconResponse.headers.get("content-type") !== "image/svg+xml" ||
+      !iconResponse.ok ||
+      (await iconResponse.text()) !== iconSource
+    )
+      throw new Error("The packaged Miru icon did not match its source.");
     const token = /<meta name="ev-session" content="([a-f0-9]{64})"/u.exec(html)?.[1];
     if (!token) throw new Error("Packaged foreground session unavailable.");
     async function api(body) {

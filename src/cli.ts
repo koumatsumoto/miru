@@ -28,12 +28,12 @@ function printStatus(
   const detail = state?.port
     ? `port=${state.port}${state.listening ? "" : " (paused)"}`
     : `views=${state?.views ?? 0} (legacy)`;
-  console.log(state ? `MIRU server: pid=${state.pid} ${detail}` : "MIRU server: stopped");
+  console.log(state ? `Miru server: pid=${state.pid} ${detail}` : "Miru server: stopped");
 }
 
 async function show(url: string) {
   const manual = () => {
-    console.log(`MIRU: ${url}`);
+    console.log(`Miru: ${url}`);
     if (new URL(url).hash)
       console.error("起動リンクは2分間・1回限りです。開けなければ miru を実行し直してください。");
   };
@@ -46,8 +46,8 @@ async function show(url: string) {
     const { hostname, port, hash } = new URL(url);
     console.log(
       hash
-        ? `MIRU: ブラウザーで開きました (${residentHost}:${port})。`
-        : `MIRU: http://${hostname}:${port}/`,
+        ? `Miru: ブラウザーで開きました (${residentHost}:${port})。`
+        : `Miru: http://${hostname}:${port}/`,
     );
   } catch {
     manual();
@@ -62,7 +62,7 @@ async function main() {
         ? Number(raw[3])
         : undefined;
     if (!supportsResident || (raw.length !== 2 && !Number.isSafeInteger(parentPid)))
-      throw new Error("Invalid MIRU server startup.");
+      throw new Error("Invalid Miru server startup.");
     await serveDaemon(raw[1], entry, parentPid);
     return;
   }
@@ -91,7 +91,7 @@ async function main() {
 
   const command = parsePublicCommand(raw);
   if (command.kind === "help") {
-    console.log(`MIRU (read-only browser viewer)
+    console.log(`Miru (read-only browser viewer)
 
   miru [path]           Open HOME, a directory, or a file
   miru diff             Open the current repository in diff mode
@@ -127,14 +127,14 @@ Background server: WSL/Linux/macOS. Windows Node uses foreground mode.`);
         return;
       case "update": {
         const result = await updateLocalBuild(entry, command.mode, replaceResident);
-        if (result.warning) console.error(`MIRU: ${result.warning}`);
+        if (result.warning) console.error(`Miru: ${result.warning}`);
         const revision = result.revision ? ` (main ${result.revision.slice(0, 12)})` : "";
         console.log(
           result.unchanged
-            ? `MIRU: すでに最新版です${revision}。開いているタブはそのまま使えます。`
+            ? `Miru: すでに最新版です${revision}。開いているタブはそのまま使えます。`
             : result.migrated
-              ? `MIRU: 更新しました${revision}。旧方式のタブだけ一度 miru <path> で開き直してください。`
-              : `MIRU: 更新しました${revision}。同じ URL のタブを再読み込みできます。`,
+              ? `Miru: 更新しました${revision}。旧方式のタブだけ一度 miru <path> で開き直してください。`
+              : `Miru: 更新しました${revision}。同じ URL のタブを再読み込みできます。`,
         );
         return;
       }
@@ -170,6 +170,6 @@ Background server: WSL/Linux/macOS. Windows Node uses foreground mode.`);
 try {
   await main();
 } catch (error) {
-  console.error(`MIRU: ${error instanceof Error ? error.message : "起動できませんでした。"}`);
+  console.error(`Miru: ${error instanceof Error ? error.message : "起動できませんでした。"}`);
   process.exitCode = 1;
 }

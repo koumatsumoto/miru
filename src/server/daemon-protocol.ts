@@ -56,7 +56,7 @@ export async function assertPrivateDaemonDirectory(directory: string): Promise<v
     info.uid !== process.getuid() ||
     (info.mode & 0o777) !== 0o700
   ) {
-    throw new Error("MIRU の常駐ディレクトリは現在のユーザー専用（0700）にしてください。");
+    throw new Error("Miru の常駐ディレクトリは現在のユーザー専用（0700）にしてください。");
   }
 }
 
@@ -68,7 +68,7 @@ export async function assertPrivateDaemonSocket(socket: string): Promise<void> {
     info.uid !== process.getuid() ||
     (info.mode & 0o777) !== 0o600
   ) {
-    throw new Error("MIRU の常駐ソケットは現在のユーザー専用（0600）にしてください。");
+    throw new Error("Miru の常駐ソケットは現在のユーザー専用（0600）にしてください。");
   }
 }
 
@@ -91,13 +91,13 @@ export async function readPublishedDaemon(directory: string): Promise<string | u
       (stat.mode & 0o077) !== 0 ||
       stat.size > 32
     ) {
-      throw new Error("MIRU's active-server record is not a private regular file.");
+      throw new Error("Miru's active-server record is not a private regular file.");
     }
     const buffer = Buffer.alloc(33);
     const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
     const filename = buffer.subarray(0, bytesRead).toString("utf8").trimEnd();
     if (!socketNamePattern.test(filename) || bytesRead === buffer.length) {
-      throw new Error("MIRU's active-server record is invalid.");
+      throw new Error("Miru's active-server record is invalid.");
     }
     return path.join(directory, filename);
   } finally {
