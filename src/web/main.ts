@@ -81,14 +81,41 @@ const tree = createTree(
     if (result.gitMessage || (gitWarning && element("status").textContent === gitWarning))
       notify(result.gitMessage ?? "");
     gitWarning = result.gitMessage;
+    const view = tab.current();
+    const pending = currentState?.pendingSelection;
+    const restored = result.selected;
+    if (
+      selected ||
+      !pending ||
+      !view ||
+      view.context.selected !== pending ||
+      restored === undefined ||
+      (restored && restored.id !== pending) ||
+      ((!restored || restored.deleted) && result.git !== "ready")
+    )
+      return;
+    selected = restored;
+    const id = restored?.id ?? null;
+    tab.update({ context: { ...view.context, selected: id } });
+    updateFileControls();
+    if (restored) void show();
+    return id;
   },
 );
 const filters = bindTreeFilterControls(() => busy, renderTree, changeFilter);
 
-async function renderTree(query = filters.query(), current?: () => boolean) {
+async function renderTree(query = filters.query(), current = filters.currentQuery()) {
   const view = tab.current();
   if (currentState && view?.filters)
-    await tree.render(currentState, view.context, tab.expanded(), view.filters, query, current);
+    await tree.render(
+      currentState,
+      view.context,
+      tab.expanded(),
+      view.filters,
+      query,
+      current,
+      selected ? null : currentState.pendingSelection,
+    );
 }
 
 async function apply(state: State, keepMode = false) {
@@ -99,19 +126,20 @@ async function apply(state: State, keepMode = false) {
   updateFileControls();
   filters.reset(sameFolder);
   notify("");
-  // A Git/list error must not prevent an already selected file from being opened.
-  await Promise.all([renderTree(), show(keepContent)]);
+  // The reader owns its own pending state. A slow preview cannot disable the tree.
+  void show(keepContent);
+  await renderTree();
 }
 function setBusy(value: boolean, selectingFile = false) {
   busy = value;
   selecting = selectingFile;
-  if (value) tree.cancelExpansion();
   document.body.setAttribute("aria-busy", String(value));
   refreshButton.disabled = value;
   headerSearch.setBusy(value);
   for (const id of workspaceControls) element(id).inert = value;
   updateFileControls();
   filters.update(tab.current()?.filters);
+  if (!value) filters.resumePendingQuery();
 }
 async function changeFilter(key: keyof TreeFilters, input: HTMLInputElement) {
   const previous = tab.current()?.filters;

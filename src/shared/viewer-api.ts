@@ -31,15 +31,18 @@ export interface TreeFilterState {
 }
 
 export type ExternalKind = "html" | "pdf";
-export type SelectedFile = { id: string; name: string; externalKind?: ExternalKind | null };
+export type SelectedFile = {
+  id: string;
+  name: string;
+  externalKind?: ExternalKind | null;
+  deleted?: boolean;
+};
 
 export interface State {
   root: { id: string; name: string; displayPath: string; canParent: boolean } | null;
   selected: SelectedFile | null;
-  repository: string | null;
-  gitMessage: string | null;
+  pendingSelection?: string;
   diffMode: boolean;
-  changeCount: number;
 }
 
 export interface Entry extends SelectedFile {
@@ -50,10 +53,14 @@ export interface Entry extends SelectedFile {
   changed: boolean;
 }
 
+export type TreeGitStatus = "pending" | "ready" | "unavailable" | "error";
+export type TreeListOptions = TreeFilters & { phase?: "plain" };
 export interface TreeListing<E extends Entry = Entry> {
   entries: E[];
   filters: TreeFilterState;
+  git?: TreeGitStatus;
   gitMessage?: string;
+  selected?: SelectedFile | null;
 }
 export const viewerRequestByteLimit = 16 * 1024;
 export const treeBatchLimit = 32;
@@ -61,6 +68,15 @@ export const expansionRowLimit = 4000;
 export type FolderListing = { entries: Entry[] } | { error: string } | { limited: true };
 export interface TreeBatch extends Omit<TreeListing, "entries"> {
   folders: Record<string, FolderListing>;
+}
+export type DeletedTreeEntry = Pick<Entry, "id" | "name" | "directory">;
+export type TreeGitFolder =
+  | { changedIds: string[]; deleted: DeletedTreeEntry[] }
+  | { error: string }
+  | { limited: true };
+export interface TreeGit extends Omit<TreeListing, "entries" | "git"> {
+  git: Exclude<TreeGitStatus, "pending">;
+  folders: Record<string, TreeGitFolder>;
 }
 export type TreeSearch = TreeListing<Entry & { displayPath: string }> & { truncated: boolean };
 export interface HeaderSearch {
@@ -114,8 +130,9 @@ type ViewerOperations = {
   openEntry: Operation<Target, State>;
   search: Operation<{ query: string }, HeaderSearch>;
   openSearch: Operation<Target, State>;
-  list: Operation<Target & TreeFilters, TreeListing>;
-  "list-batch": Operation<{ ids: string[] } & TreeFilters, TreeBatch>;
+  list: Operation<Target & TreeListOptions, TreeListing>;
+  "list-batch": Operation<{ ids: string[] } & TreeListOptions, TreeBatch>;
+  "tree-git": Operation<{ ids: string[]; excludeGit: boolean }, TreeGit>;
   "tree-search": Operation<{ query: string } & TreeFilters, TreeSearch>;
   read: Operation<Target, Content>;
   resource: Operation<Target & { reference: string }, Resource>;

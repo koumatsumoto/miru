@@ -7,10 +7,7 @@ const token = "a".repeat(64);
 const state: State = {
   root: { id: "root-id", name: "work", displayPath: "/work", canParent: true },
   selected: { id: "file-id", name: "file.txt" },
-  repository: "repo",
-  gitMessage: null,
   diffMode: false,
-  changeCount: 0,
 };
 
 afterEach(() => vi.unstubAllGlobals());
@@ -89,4 +86,17 @@ it("connects and renders in memory when the browser denies tab storage", async (
     expanded: ["folder-id"],
     context: { selected: "file-id" },
   });
+});
+
+it("preserves a staged comparison for a deferred deleted selection without keeping stale content", () => {
+  const context = { root: "/work", selected: "missing-file-id", diffMode: false };
+  const save = vi.fn();
+  const tab = createTabView({ context, mode: "diff", stage: "staged", expanded: [] }, save);
+  const view = tab.apply({ ...state, selected: null, pendingSelection: "missing-file-id" }, true);
+  expect(view).toMatchObject({
+    sameFolder: true,
+    keepContent: false,
+    view: { context, mode: "diff", stage: "staged" },
+  });
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({ context }));
 });

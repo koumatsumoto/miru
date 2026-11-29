@@ -77,9 +77,14 @@ export function bindTreeFilterControls(
     const input = filterInputs[key];
     input.onchange = () => void change(key, input);
   }
+  function resumePendingQuery() {
+    const pending = pendingTreeQuery;
+    pendingTreeQuery = undefined;
+    if (pending !== undefined) void runTreeQuery(pending);
+  }
   async function runTreeQuery(current: number) {
-    if (isBusy() || current !== treeQueryGeneration) return;
-    if (runningTreeQuery) {
+    if (current !== treeQueryGeneration) return;
+    if (isBusy() || runningTreeQuery) {
       pendingTreeQuery = current;
       return;
     }
@@ -90,9 +95,7 @@ export function bindTreeFilterControls(
       if (current === treeQueryGeneration) notify((error as Error).message);
     } finally {
       runningTreeQuery = false;
-      const pending = pendingTreeQuery;
-      pendingTreeQuery = undefined;
-      if (pending !== undefined) void runTreeQuery(pending);
+      resumePendingQuery();
     }
   }
   function refreshTreeQuery() {
@@ -114,7 +117,12 @@ export function bindTreeFilterControls(
   }
   return {
     query: () => treeQuery.value,
+    currentQuery() {
+      const current = treeQueryGeneration;
+      return () => current === treeQueryGeneration;
+    },
     update: updateControls,
+    resumePendingQuery,
     reset(sameFolder: boolean) {
       invalidate();
       status = undefined;
