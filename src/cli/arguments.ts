@@ -1,11 +1,48 @@
+import { readLineLocation, type LineLocation } from "../shared/viewer-api.js";
+
 type PublicCommand =
   | { kind: "help" | "server" | "status" | "stop" }
   | { kind: "update"; mode: "upstream" | "local" }
-  | { kind: "view"; foreground: boolean; diff: boolean; target?: string };
+  | { kind: "view"; foreground: boolean; diff: boolean; target?: string; location?: LineLocation };
+
+function drivePrefixLength(target: string) {
+  const start = target.startsWith("\\\\?\\") ? 4 : 0;
+  return /^[a-z]:/iu.test(target.slice(start)) ? start + 2 : 0;
+}
+
+function pathAndLocation(target: string | undefined, literal: boolean, windows: boolean) {
+  if (!target) return { target: undefined };
+  const driveEnd = windows ? drivePrefixLength(target) : 0;
+  const colon = target.lastIndexOf(":");
+  const directoryEnd = Math.max(target.lastIndexOf("/"), windows ? target.lastIndexOf("\\") : -1);
+  let location: LineLocation | undefined;
+  if (!literal && colon > directoryEnd && colon !== driveEnd - 1) {
+    const tail = target.slice(colon + 1);
+    const suffix = /^([0-9]+)(?:-([0-9]+))?$/u.exec(tail);
+    if (suffix?.[0] === tail) {
+      const from = Number(suffix[1]);
+      location = readLineLocation({ from, to: suffix[2] === undefined ? from : Number(suffix[2]) });
+      target = target.slice(0, colon);
+      if (!location || !target)
+        throw new Error(
+          "行指定にはファイルと1以上の整数を昇順で指定してください。例: src/example.ts:42-48",
+        );
+    } else if (/[0-9]/u.test(tail) && /^[0-9.+\-\s]+$/u.test(tail)) {
+      throw new Error("行指定はファイル:42 または ファイル:42-48 の形式で指定してください。");
+    }
+  }
+  // A non-drive colon would be a stream name on Windows, even after --.
+  if (windows && target.slice(driveEnd).includes(":"))
+    throw new Error("Windowsのファイル名にドライブ名・行指定以外の「:」は使えません。");
+  return { target, ...(location ? { location } : {}) };
+}
 
 // The launcher handles private daemon startup and forwards raw argv to an active
 // build before interpreting public commands. Parsing here has no side effects.
-export function parsePublicCommand(argv: readonly string[]): PublicCommand {
+export function parsePublicCommand(
+  argv: readonly string[],
+  platform = process.platform,
+): PublicCommand {
   const [first, second] = argv;
   if (argv.length === 1) {
     switch (first) {
@@ -30,5 +67,10 @@ export function parsePublicCommand(argv: readonly string[]): PublicCommand {
   if (paths.length > 1 || (literal && paths.length !== 1))
     throw new Error("使い方: miru [path | diff | server | status | stop | update]");
   const diff = !literal && paths[0] === "diff";
-  return { kind: "view", foreground, diff, target: diff ? "." : paths[0] || undefined };
+  return {
+    kind: "view",
+    foreground,
+    diff,
+    ...pathAndLocation(diff ? "." : paths[0], literal, platform === "win32"),
+  };
 }

@@ -76,3 +76,83 @@ it("rejects missing literal paths and extra arguments instead of running a parti
     expect(() => parsePublicCommand(args)).toThrow("使い方: miru");
   }
 });
+
+it("opens an inclusive line or range at the end of a path in either startup mode", () => {
+  for (const foreground of [false, true]) {
+    const prefix = foreground ? ["--foreground"] : [];
+    for (const target of ["資料/report #1.ts", "diff", "--draft"]) {
+      const view = { kind: "view", target, diff: false, foreground };
+      expect(parsePublicCommand([...prefix, target + ":42"])).toEqual({
+        ...view,
+        location: { from: 42, to: 42 },
+      });
+      expect(parsePublicCommand([...prefix, target + ":42-48"])).toEqual({
+        ...view,
+        location: { from: 42, to: 48 },
+      });
+    }
+  }
+  expect(parsePublicCommand(["--", "report:42-48"], "linux")).toEqual({
+    kind: "view",
+    foreground: false,
+    diff: false,
+    target: "report:42-48",
+  });
+  expect(parsePublicCommand(["folder:42/report"], "linux")).toMatchObject({
+    target: "folder:42/report",
+  });
+  expect(parsePublicCommand(["report:2026 draft.txt"], "linux")).toEqual({
+    kind: "view",
+    foreground: false,
+    diff: false,
+    target: "report:2026 draft.txt",
+  });
+  expect(parsePublicCommand(["report:42:9"], "linux")).toMatchObject({
+    target: "report:42",
+    location: { from: 9, to: 9 },
+  });
+  expect(parsePublicCommand(["a:" + Number.MAX_SAFE_INTEGER], "linux")).toMatchObject({
+    location: { from: Number.MAX_SAFE_INTEGER, to: Number.MAX_SAFE_INTEGER },
+  });
+});
+
+it("rejects malformed, reversed, outsize or nonpositive lines rather than dispatching a partial command", () => {
+  for (const position of [
+    "0",
+    "48-42",
+    "1-0",
+    "1.2",
+    "-2",
+    "+2",
+    " 2",
+    "2\n",
+    "2-",
+    "9007199254740992",
+  ])
+    expect(() => parsePublicCommand(["notes.md:" + position], "linux")).toThrow("行指定");
+  expect(() => parsePublicCommand([":42"], "linux")).toThrow("ファイル");
+  expect(() => parsePublicCommand(["a:42", "b:4"], "linux")).toThrow("使い方: miru");
+});
+
+it("preserves native drive and UNC separators and does not interpret other colons as Windows streams", () => {
+  for (const target of [
+    "C:\\code\\項目.ts",
+    "C:/code/space name.ts",
+    "C:item.ts",
+    "\\\\machine\\share\\space name.ts",
+    "\\\\?\\C:\\code\\項目.ts",
+  ]) {
+    expect(parsePublicCommand([target + ":2-3"], "win32")).toMatchObject({
+      target,
+      location: { from: 2, to: 3 },
+    });
+  }
+  expect(parsePublicCommand(["C:42"], "win32")).toEqual({
+    kind: "view",
+    foreground: false,
+    diff: false,
+    target: "C:42",
+  });
+  for (const argv of [["C:\\file.txt:media"], ["C:\\file.txt:media:42"], ["--", "C:\\file.txt:42"]])
+    expect(() => parsePublicCommand(argv, "win32")).toThrow("Windowsのファイル名");
+});

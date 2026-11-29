@@ -156,6 +156,12 @@ do not navigate there expecting MIRU.
   you select a file. Choose Preview, Code, or Diff when available. Markdown
   and raster images have previews. SVG and HTML display their source. The text
   and individual resource read limit is **2 MiB**.
+- Open a source location with `miru src/example.ts:42` or select a range with
+  `miru src/example.ts:42-48`. Run from the viewing root for copied relative
+  references; quote arguments with spaces. Use `miru -- 'name:42'` for a literal
+  colon in a filename. In source views, drag over the line numbers to mark a
+  range. Right-click a line number to copy its location, or the whole selected
+  range when the line is within it. This copies the local reference, not the source text.
 - In a diff, use the previous/next change buttons to read consecutive change blocks.
   The file buttons move within changed files already shown in the Explorer, without
   expanding folders for you. The stage choice stays the same.

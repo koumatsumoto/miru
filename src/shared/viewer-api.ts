@@ -8,6 +8,17 @@ export interface ViewContext {
 
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
+export interface LineLocation {
+  from: number;
+  to: number;
+}
+const isViewLine = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+export function readLineLocation(value: unknown): LineLocation | undefined {
+  if (isRecord(value) && isViewLine(value.from) && isViewLine(value.to) && value.from <= value.to)
+    return { from: value.from, to: value.to };
+  return undefined;
+}
 
 export function readViewContext(value: unknown): ViewContext | undefined {
   if (
@@ -43,6 +54,8 @@ export interface State {
   selected: SelectedFile | null;
   pendingSelection?: string;
   diffMode: boolean;
+  /** A one-time opening hint, only for this response's selected file. */
+  location?: LineLocation;
 }
 
 export interface Entry extends SelectedFile {
@@ -85,6 +98,7 @@ export interface HeaderSearch {
 }
 
 export interface Content {
+  relativePath?: string;
   mime: string;
   binary: boolean;
   text: string;
@@ -121,7 +135,10 @@ type Target = { id: string };
 type Done = { ok: true };
 
 type ViewerOperations = {
-  connect: Operation<Empty, { token: string; target?: string; diff: boolean }>;
+  connect: Operation<
+    Empty,
+    { token: string; target?: string; diff: boolean; location?: LineLocation }
+  >;
   state: Operation<Launch, State>;
   refresh: Operation<Empty, State>;
   home: Operation<Empty, State>;

@@ -16,7 +16,9 @@ import { readDiff, repositoryState } from "./git.js";
 import { localResource } from "./preview-resources.js";
 import { listBatch, listTree, filterTree, treeGit } from "./tree-operations.js";
 import {
+  readLineLocation,
   readViewContext,
+  type LineLocation,
   type State,
   type ViewContext,
   type ViewerOperation,
@@ -28,6 +30,7 @@ import { editFile, EditorError, openDefaultFile, openDirectory, revealFile } fro
 export interface ViewerOptions {
   target?: string;
   diff?: boolean;
+  location?: LineLocation;
   home?: string;
   opener?: (target: string) => Promise<void>;
   directoryOpener?: (target: string) => Promise<void>;
@@ -128,6 +131,8 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
   const openFolder = options.directoryOpener ?? openDirectory;
   const reveal = options.revealer ?? revealFile;
   const edit = options.editor ?? editFile;
+  let initialLocation =
+    options.target && !options.diff ? readLineLocation(options.location) : undefined;
   // These operations can establish a root or run after a saved root disappears.
   const independent = {
     preferences: () => readPreferences(home),
@@ -141,7 +146,13 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
         const target = body.target !== undefined ? absolutePath(body.target) : options.target;
         if (target !== undefined) await workspace.open(target);
         else await workspace.openHome();
-        return state(workspace, diffMode);
+        const result = await state(workspace, diffMode);
+        // The foreground server has one launch selection. Only its first
+        // authenticated default state can carry the position bound to that file.
+        if (body.target !== undefined || context || !initialLocation) return result;
+        const location = initialLocation;
+        initialLocation = undefined;
+        return result.selected && !result.diffMode ? { ...result, location } : result;
       }
       await workspace.restoreRoot(context.root);
       return state(workspace, diffMode, context.selected);
@@ -172,8 +183,12 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
       await workspace.top(body.id);
       return state(workspace, diffMode);
     },
-    read: async ({ workspace, body }) =>
-      readContent(await workspace.resolve(body.id), workspace.root!),
+    read: async ({ workspace, body }) => {
+      const file = await readContent(await workspace.resolve(body.id), workspace.root!);
+      if (file.binary || (file.data && file.mime !== "image/svg+xml")) return file;
+      const relativePath = path.relative(workspace.root!, workspace.entryPath(body.id));
+      return { ...file, relativePath: relativePath.split(path.sep).join("/") };
+    },
     resource: ({ workspace, body }) => localResource(workspace, body.id, body.reference),
     diff: async ({ workspace, body }) => {
       if (body.stage !== "staged" && body.stage !== "unstaged")

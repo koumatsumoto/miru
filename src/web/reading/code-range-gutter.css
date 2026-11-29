@@ -1,0 +1,80 @@
+.code-range-view {
+  /* Whole CSS pixels keep long files aligned with the scrolling line-number strip. */
+  --code-range-step: 24px;
+  --code-range-gutter-width: calc(var(--code-range-digits) * 1ch + 2 * var(--space-control));
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--code-range-gutter-width) auto;
+  inline-size: max-content;
+  min-inline-size: 100%;
+  min-block-size: max(
+    100%,
+    calc(var(--code-range-lines) * var(--code-range-step) + 2 * var(--space-panel-inline))
+  );
+  font: var(--text-ui) / var(--code-range-step) var(--font-code);
+  background: var(--bg);
+  isolation: isolate;
+}
+.code-range-view > .code {
+  position: relative;
+  z-index: 1;
+  min-block-size: 0;
+  padding-inline-start: var(--space-control);
+  line-height: var(--code-range-step);
+  background: transparent;
+}
+.code-range-gutter {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 2;
+  cursor: default;
+  user-select: none;
+  overflow: clip;
+  padding-inline: var(--space-control);
+  color: var(--muted);
+  background: var(--canvas);
+}
+.code-range-gutter:focus-visible {
+  outline-offset: -2px;
+}
+.code-range-numbers {
+  position: absolute;
+  z-index: 1;
+  inset-inline-end: var(--space-control);
+  white-space: pre;
+  text-align: end;
+}
+.code-range-highlight {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-start: var(--code-range-start, 0px);
+  block-size: var(--code-range-size, 0px);
+  background: var(--selected);
+  pointer-events: none;
+}
+.code-range-view > .code-range-highlight {
+  inset-inline-start: var(--code-range-gutter-width);
+  /* Keep light-theme syntax colors legible over the range without changing the tokens. */
+  background: color-mix(in srgb, var(--selected) 12%, var(--bg));
+  box-shadow: inset 2px 0 var(--accent);
+}
+[data-theme="dark"] .code-range-view > .code-range-highlight {
+  background: var(--selected);
+}
+.code-range-status {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.code-range-menu {
+  position: fixed;
+}
+@media (forced-colors: active) {
+  .code-range-highlight {
+    forced-color-adjust: none;
+    background: transparent;
+    box-shadow: inset 2px 0 Highlight;
+  }
+}

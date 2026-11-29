@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open } from "node:fs/promises";
 import path from "node:path";
+import type { LineLocation } from "../shared/viewer-api.js";
 
 const socketNamePattern = /^d-[a-f0-9]{16}\.sock$/u;
 export const daemonActiveFile = "active";
@@ -32,7 +33,7 @@ export type DaemonRequest =
   | { action: "stop" }
   | { action: "pause" }
   | { action: "listen" }
-  | { action: "open" | "launch"; target?: string; diff?: boolean };
+  | { action: "open" | "launch"; target?: string; diff?: boolean; location?: LineLocation };
 
 export type DaemonResponse =
   | {

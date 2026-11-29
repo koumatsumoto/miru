@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import { chmod, link, open, rm } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
+import { readLineLocation, type LineLocation } from "../shared/viewer-api.js";
 import {
   assertPrivateDaemonDirectory,
   assertPrivateDaemonSocket,
@@ -63,7 +64,9 @@ async function readRequest(request: IncomingMessage): Promise<DaemonRequest> {
     return { action: value.action };
   if (
     (value.action !== "open" && value.action !== "launch") ||
-    Object.keys(value).some((key) => key !== "action" && key !== "target" && key !== "diff")
+    Object.keys(value).some(
+      (key) => key !== "action" && key !== "target" && key !== "diff" && key !== "location",
+    )
   )
     throw new ControlError("リクエストが不正です。");
   const target = "target" in value ? value.target : undefined;
@@ -77,7 +80,10 @@ async function readRequest(request: IncomingMessage): Promise<DaemonRequest> {
     (diff !== undefined && typeof diff !== "boolean")
   )
     throw new ControlError("正規化された絶対パスを指定してください。");
-  return { action: value.action, target, diff };
+  const location = "location" in value ? readLineLocation(value.location) : undefined;
+  if ("location" in value && (!location || !target || diff))
+    throw new ControlError("行指定にはテキストファイルと有効な行番号の範囲が必要です。");
+  return { action: value.action, target, diff, location };
 }
 
 async function readBrowserKey(file: string): Promise<string | undefined> {
@@ -156,7 +162,10 @@ export async function serveDaemon(
   const authToken = await browserKey(directory);
   const port = residentPort();
   const generation = entryGeneration(entry);
-  const grants = new Map<string, { expires: number; target?: string; diff: boolean }>();
+  const grants = new Map<
+    string,
+    { expires: number; target?: string; diff: boolean; location?: LineLocation }
+  >();
   let listening: Awaited<ReturnType<typeof startServer>> | undefined;
   let stopping = false;
   let closing = false;
@@ -175,8 +184,8 @@ export async function serveDaemon(
   function redeemGrant(grant: string) {
     const launch = grants.get(grant);
     grants.delete(grant);
-    if (launch && launch.expires > Date.now()) return { target: launch.target, diff: launch.diff };
-    return undefined;
+    if (!launch || launch.expires <= Date.now()) return undefined;
+    return { target: launch.target, diff: launch.diff, location: launch.location };
   }
 
   async function listen() {
@@ -291,6 +300,7 @@ export async function serveDaemon(
           expires: now + launchGrantTtlMs,
           target: command.target,
           diff: command.diff ?? false,
+          location: command.location,
         });
         reply(response, 200, {
           ...status(),

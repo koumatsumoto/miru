@@ -4,6 +4,7 @@ import { mkdir, realpath, rename, rm, rmdir, writeFile } from "node:fs/promises"
 import { request } from "node:http";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import type { LineLocation } from "../shared/viewer-api.js";
 import {
   assertPrivateDaemonDirectory,
   assertPrivateDaemonSocket,
@@ -20,7 +21,7 @@ import {
 
 type DaemonStatus = Extract<DaemonResponse, { ok: true }>;
 type ResidentView = DaemonStatus & { url: string };
-type OpenOptions = { target?: string; diff: boolean };
+type OpenOptions = { target?: string; diff: boolean; location?: LineLocation };
 type DaemonEndpoint = { socketPath: string; status: DaemonStatus };
 type Candidate = DaemonEndpoint & { dispose: () => Promise<void> };
 const grantPattern = /^[a-f0-9]{64}$/u;
@@ -351,6 +352,8 @@ export async function openResident(entryPath: string, options: OpenOptions): Pro
   return locked(directory, async () => {
     const current = await currentOrStart(directory, entryPath);
     const port = current.status.port;
+    if (options.location && port === undefined)
+      throw new Error("行を指定するには miru update するか --foreground で開いてください。");
     const result = await call(current.socketPath, { action: port ? "launch" : "open", ...options });
     if (!result.url) throw new Error("MIRU から表示先の URL が返りませんでした。");
     const url = new URL(result.url);

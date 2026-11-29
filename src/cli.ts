@@ -96,6 +96,8 @@ async function main() {
   miru [path]           Open HOME, a directory, or a file
   miru diff             Open the current repository in diff mode
   miru -- <path>        Open a literal name such as update
+  miru src/example.ts:42            Open a text file at its 1-based line
+  miru src/example.ts:42-48         Open and select an inclusive line range
   miru server           Start or reuse the local background server
   miru status           Show whether the server is running
   miru stop             Stop the fixed-port background server
@@ -139,11 +141,13 @@ Background server: WSL/Linux/macOS. Windows Node uses foreground mode.`);
     }
   }
 
-  const { target, diff, foreground } = command;
-  const options = { target: target ? path.resolve(target) : undefined, diff };
+  const { target, diff, foreground, location } = command;
+  const options = { target: target ? path.resolve(target) : undefined, diff, location };
   if (options.target) {
     const info = await stat(options.target).catch(() => undefined);
     if (!info) throw new Error("指定されたファイル・フォルダを開けません。");
+    if (location && !info.isFile())
+      throw new Error("行を指定する場合はテキストファイルを1つ指定してください。");
     if (!info.isFile() && !info.isDirectory())
       throw new Error("通常のファイル・フォルダだけを開けます。");
   }
