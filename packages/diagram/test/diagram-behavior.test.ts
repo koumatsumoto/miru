@@ -46,15 +46,23 @@ function sequence(source: string) {
 function canvasSurface(output = mockPng) {
   let dash: number[] = [];
   let points: Array<[number, number]> = [];
-  const strokes: Array<{ dash: number[]; points: Array<[number, number]> }> = [];
+  const strokes: Array<{ dash: number[]; points: Array<[number, number]>; width: number }> = [];
   const labels: string[] = [];
   const boxes: number[] = [];
+  const frames: Array<[number, number, number, number]> = [];
+  const corners: number[] = [];
+  const circles: number[] = [];
+  const circleCenters: Array<[number, number]> = [];
+  const ellipses: Array<[number, number]> = [];
   let arrowheads = 0;
   const addPoint = (x: number, y: number) => points.push([x, y]);
   const ctx = {
+    lineWidth: 0,
     measureText: vi.fn((text: string) => ({ width: [...text].length * 8 })),
     scale: () => {},
     fillRect: () => {},
+    strokeRect: (x: number, y: number, width: number, height: number) =>
+      frames.push([x, y, width, height]),
     setLineDash(next: number[]) {
       dash = [...next];
     },
@@ -66,12 +74,22 @@ function canvasSurface(output = mockPng) {
     closePath: () => {
       if (points.length === 3) arrowheads++;
     },
-    stroke: () => {
-      if (points.length) strokes.push({ dash, points });
+    stroke() {
+      if (points.length) strokes.push({ dash, points, width: this.lineWidth });
     },
     fill: () => {},
-    roundRect: (x: number, _y: number, width: number) => boxes.push(x + width / 2),
-    fillText: (label: string) => labels.push(label),
+    arc(x: number, y: number, radius: number) {
+      circleCenters.push([x, y]);
+      circles.push(radius);
+    },
+    ellipse: (_x: number, _y: number, rx: number, ry: number) => ellipses.push([rx, ry]),
+    roundRect(x: number, _y: number, width: number, _height: number, corner: number) {
+      boxes.push(x + width / 2);
+      corners.push(corner);
+    },
+    fillText(label: string) {
+      labels.push(label);
+    },
   };
   const canvas = {
     width: 0,
@@ -87,6 +105,11 @@ function canvasSurface(output = mockPng) {
     strokes,
     labels,
     boxes,
+    frames,
+    corners,
+    circles,
+    circleCenters,
+    ellipses,
     arrowheads: () => arrowheads,
     measureText: ctx.measureText,
   };
@@ -125,7 +148,7 @@ describe("parseDiagram", () => {
       ]);
     });
 
-    it.each(["D(-待機-)", "D[|kind:value|text]", "D((円))", "D{{六角}}"])(
+    it.each(["D(-待機-)", "D[|kind:value|text]", "D(((二重円)))", "D{{六角}}"])(
       "rejects unsupported node shape %s",
       (shape) => {
         expect(() => flow("flowchart TB\n" + shape)).toThrow("2行目");
@@ -144,7 +167,7 @@ describe("parseDiagram", () => {
       ]);
     });
 
-    it.each(["A---oB", "A---xB", "A -.-> B", "A ----> B"])(
+    it.each(["A---oB", "A---xB", "A-.-oB", "A ----> B"])(
       "rejects unsupported edge marker or length in %s",
       (edge) => {
         expect(() => flow("flowchart LR\n" + edge)).toThrow("2行目");
@@ -223,7 +246,7 @@ describe("parseDiagram", () => {
   });
 
   describe("source handling and bounds", () => {
-    it.each(["flowchart", "graph XX", "Flowchart LR", "classDiagram"])(
+    it.each(["flowchart", "graph XX", "Flowchart LR", "gantt"])(
       "rejects unsupported or incomplete header %s on the first row",
       (header) => {
         expect(() => parseDiagram(header + "\nA")).toThrow("1行目");
@@ -312,6 +335,44 @@ describe("parseDiagram", () => {
 });
 
 describe("renderDiagramPng", () => {
+  describe("entity relationship diagrams", () => {
+    it("draws entity headers and attribute details into a local PNG", () => {
+      const { boxes, labels } = canvasSurface();
+      const source = [
+        "erDiagram",
+        "direction LR",
+        'Project["企画"] { uuid id PK }',
+        'Note["記録"] { text? body "本文" }',
+        "Project ||--o{ Note : owns",
+      ].join("\n");
+      expect(renderDiagramPng(source, palette)).toEqual({ kind: "er", png: mockPng });
+      expect(boxes).toHaveLength(2);
+      expect(labels).toEqual(["owns", "企画", "PK uuid id", "記録", "text? body · 本文"]);
+    });
+
+    it.each(directions.filter(([direction]) => direction !== "TD"))(
+      "draws the optional circle at the authored first end of a %s edge",
+      (direction, _mapped, dx, dy) => {
+        const { arrowheads, circleCenters, strokes } = canvasSurface();
+        renderDiagramPng("erDiagram\ndirection " + direction + "\nA |o..|{ B : has", palette);
+        const [relation, one, many] = strokes;
+        const [from, to] = relation.points;
+        const [circle] = circleCenters;
+        expect(relation.dash).not.toEqual([]);
+        expect(one.dash).toEqual([]);
+        expect(many.dash).toEqual([]);
+        expect(circleCenters).toHaveLength(1);
+        expect(Math.sign(circle[0] - from[0])).toBe(dx);
+        expect(Math.sign(circle[1] - from[1])).toBe(dy);
+        expect(Math.hypot(circle[0] - from[0], circle[1] - from[1])).toBeLessThan(
+          Math.hypot(circle[0] - to[0], circle[1] - to[1]),
+        );
+        expect(many.points.length).toBeGreaterThan(one.points.length);
+        expect(arrowheads()).toBe(0);
+      },
+    );
+  });
+
   describe("layout and labels", () => {
     it.each(directions)(
       "draws edges along the declared %s direction",
@@ -325,6 +386,62 @@ describe("renderDiagramPng", () => {
         expect([Math.sign(endX - x), Math.sign(endY - y)]).toEqual([horizontal, vertical]);
       },
     );
+
+    it("draws a sequence branch, its alternative, and active spans without losing an arrow", () => {
+      const { arrowheads, labels, boxes } = canvasSurface();
+      const source =
+        "sequenceDiagram; alt 準備; Reader->>+Store: 要求; else 応答; Store-->>-Reader: 返却; end";
+      expect(renderDiagramPng(source, palette)).toEqual({ kind: "sequence", png: mockPng });
+      expect(labels).toEqual(expect.arrayContaining(["alt 準備", "else 応答", "要求", "返却"]));
+      expect(arrowheads()).toBe(2);
+      expect(boxes).toHaveLength(3);
+    });
+
+    it("keeps a message arrow and caption visible across an unrelated active participant", () => {
+      const { canvas, strokes } = canvasSurface();
+      const context = canvas.getContext();
+      const order: string[] = [];
+      const { roundRect, fillText, stroke } = context;
+      context.roundRect = (...args) => {
+        if (args[2] < 20) order.push("activation");
+        roundRect(...args);
+      };
+      context.stroke = function () {
+        const before = strokes.length;
+        stroke.call(this);
+        const points = strokes.at(-1)?.points;
+        if (strokes.length > before && points?.length === 2 && points[0][1] === points[1][1])
+          order.push("arrow");
+      };
+      context.fillText = (label) => {
+        if (label === "spans three actors") order.push("caption");
+        fillText(label);
+      };
+      renderDiagramPng(
+        "sequenceDiagram; participant A; participant B; participant C; " +
+          "activate B; ".repeat(5) +
+          "A->>C: spans three actors; " +
+          "deactivate B; ".repeat(5),
+        palette,
+      );
+      expect(order).toEqual([...Array(5).fill("activation"), "arrow", "caption"]);
+    });
+
+    it("draws an active interval even with no messages", () => {
+      const { boxes } = canvasSurface();
+      expect(
+        renderDiagramPng("sequenceDiagram; participant A; activate A; deactivate A", palette).kind,
+      ).toBe("sequence");
+      expect(boxes).toHaveLength(2);
+    });
+
+    it("draws sequence ordinals and notes without replacing message text", () => {
+      const { arrowheads, labels } = canvasSurface();
+      const source = "sequenceDiagram; autonumber; Reader->>Store: 要求; Note over Store: 注釈";
+      expect(renderDiagramPng(source, palette)).toEqual({ kind: "sequence", png: mockPng });
+      expect(labels).toEqual(expect.arrayContaining(["1", "要求", "注釈"]));
+      expect(arrowheads()).toBe(1);
+    });
 
     it("reuses text measurements inside one diagram but draws every label", () => {
       const { labels, measureText } = canvasSurface();
@@ -367,6 +484,35 @@ describe("renderDiagramPng", () => {
       expect(labels).toEqual(expect.arrayContaining(sequenceLabels));
     });
 
+    it("draws distinct database, subroutine, stadium and circle shapes with literal labels", () => {
+      const { labels, corners, circles, ellipses, strokes } = canvasSurface();
+      const source =
+        'flowchart TB\nStore[("/local/records (write)")]\nStep[[検証]]\nStart([開始])\nEnd((完了))\nWait(待機)';
+      expect(renderDiagramPng(source, palette).kind).toBe("flow");
+      expect(labels).toEqual(["/local/records (write)", "検証", "開始", "完了", "待機"]);
+      expect(ellipses.length).toBeGreaterThan(1);
+      expect(ellipses.every(([rx, ry]) => rx > ry && ry > 0)).toBe(true);
+      expect(circles).toHaveLength(1);
+      const [subroutine, stadium, round] = corners;
+      expect(stadium).toBeGreaterThan(round);
+      expect(round).toBeGreaterThan(subroutine);
+      expect(strokes[0].points).toHaveLength(4); // The subroutine's two inner vertical rules.
+    });
+
+    it("draws a dotted arrow, a thick line, and a normal arrow without carrying their style over", () => {
+      const { strokes, labels, arrowheads } = canvasSurface();
+      const source = "flowchart LR\nQueue -.延期.-> Wait ===|保留| Store --> Done";
+      renderDiagramPng(source, palette);
+      const [dotted, thick, solid] = strokes;
+      expect(dotted.dash.length).toBeGreaterThan(0);
+      expect(thick.dash).toEqual([]);
+      expect(solid.dash).toEqual([]);
+      expect(thick.width).toBeGreaterThan(solid.width);
+      expect(dotted.width).toBe(solid.width);
+      expect(arrowheads()).toBe(2);
+      expect(labels).toEqual(expect.arrayContaining(["延期", "保留"]));
+    });
+
     it("returns the flowchart PNG and labels without changing the source or palette", () => {
       const { labels } = canvasSurface();
       expect(renderDiagramPng(flowSource, palette)).toEqual({ kind: "flow", png: mockPng });
@@ -375,17 +521,41 @@ describe("renderDiagramPng", () => {
       expect(palette.selected).toBe("#ffdd8c");
     });
 
+    it("draws named and anonymous subgraph outlines as frames, not substitute nodes", () => {
+      const { frames, labels, boxes, arrowheads } = canvasSurface();
+      const source =
+        "flowchart TB; Before --> Scope; subgraph Scope [処理]; subgraph; Read --> Write; end; end";
+      expect(renderDiagramPng(source, palette)).toEqual({ kind: "flow", png: mockPng });
+      expect(frames).toHaveLength(2);
+      expect(labels).toEqual(expect.arrayContaining(["処理", "Before", "Read", "Write"]));
+      expect(labels).not.toContain("Scope");
+      expect(boxes).toHaveLength(3);
+      expect(arrowheads()).toBe(2);
+    });
+
     it.each([
-      ["a named subgraph", "graph LR\nA --> B\nsubgraph Outer\nA\nend"],
-      ["a bare subgraph after a semicolon", "flowchart LR;subgraph;A;end"],
+      ["an unclosed named subgraph", "graph LR\nA --> B\nsubgraph Outer\nA"],
+      ["an extra subgraph end", "flowchart LR;subgraph;A;end;end"],
       [
-        "an indented bare subgraph before a comment",
-        "graph TB\r\n subgraph %% unnamed\r\n A\r\nend",
+        "an unsupported setting after a subgraph",
+        "graph TB\r\n subgraph Scope\r\n A\r\nend\r\nScope@{view: collapsed}",
       ],
       ["a style command", "graph LR\nA\nstyle A fill:red"],
-      ["a sequence note", "sequenceDiagram\nA->>B: hi\nNote right of B: note"],
-      ["an activation marker", "sequenceDiagram\nA->>+B: hi"],
-      ["a sequence loop", "sequenceDiagram\nloop retry\nA->>B: hi\nend"],
+      [
+        "a shape configuration after supported rows",
+        "flowchart LR\nStart([開始]) -.-> Db[(台帳)]\nDb@{shape: icon}",
+      ],
+      [
+        "an unknown edge after supported rows",
+        "flowchart LR\nStart([開始]) ==> Db[(台帳)]\nDb -.-> extra;extra-.-xEnd",
+      ],
+      ["an incomplete sequence note", "sequenceDiagram\nA->>B: hi\nNote over B,: note"],
+      [
+        "a link after supported sequence statements",
+        "sequenceDiagram\nautonumber\nA->>B: hi\nNote right of B: note\nlink B: Reference",
+      ],
+      ["an inactive sender termination", "sequenceDiagram\nA->>B: hi\nB-->>-A: reply"],
+      ["a sequence loop without its end", "sequenceDiagram\nloop retry\nA->>B: hi"],
       ["a click command", "graph LR\nA --> B\nclick B info"],
       ["an init directive", '%%{init: {"theme":"base"}}%%\nflowchart LR\nA'],
       ["front matter", "---\ntitle: local example\n---\nflowchart LR\nA"],

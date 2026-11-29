@@ -128,9 +128,9 @@ do not navigate there expecting MIRU.
   a manual choice saved in `~/.miru/settings.json`. Document, code and diff colors change together.
   GFM tables, task lists (static checkmarks), strikethrough and fenced code are
   supported. Document links stay disabled to preserve the local safety boundary.
-- A `mermaid` fence can render a basic flowchart or sequence diagram as a static
-  PNG using MIRU's built-in Canvas renderer. It does not run Mermaid. No
-  separate diagram renderer, external network request, external fonts, or SVG is needed.
+- A `mermaid` fence can render a supported diagram as a static PNG using
+  MIRU's built-in Canvas renderer. It does not run Mermaid. No separate
+  renderer, external network request, external fonts, or SVG is needed.
   **Mermaidソース** reveals the exact fence content. If a diagram is unsupported
   or too large, MIRU keeps the source visible with an explanation.
   See [offline diagrams](#offline-diagrams) for examples.
@@ -301,7 +301,9 @@ and explicit HTML and PDF opens with the OS file associations on each platform.
 
 ## Offline diagrams
 
-Examples for the two supported forms:
+MIRU supports a reading-oriented subset of flowcharts, sequence diagrams, ER
+diagrams, class diagrams, state diagrams, pie charts, and timelines. It does not
+apply Mermaid styling, links, or configuration. Two examples:
 
 ````markdown
 ```mermaid
@@ -319,8 +321,8 @@ sequenceDiagram
 ```
 ````
 
-Only a subset of flowchart and sequence syntax is rendered. Use the source or
-a local raster image for other diagram types. The [diagram tests](https://github.com/koumatsumoto/miru/blob/main/packages/diagram/test/diagram-behavior.test.ts)
+Unrecognized syntax stays readable as source rather than rendering a partial
+diagram. The [diagram tests](https://github.com/koumatsumoto/miru/tree/main/packages/diagram/test)
 show the accepted syntax and resource limits.
 
 ## Distribution

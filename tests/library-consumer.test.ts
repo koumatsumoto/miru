@@ -103,6 +103,14 @@ it("uses the five library APIs outside the Miru application", () => {
           const flow = diagram.parseDiagram("flowchart LR\nA[下書き] --> B[公開]");
           assert.equal(flow.kind, "flow");
           assert.deepEqual(flow.nodes.map(node => node.label), ["下書き", "公開"]);
+          for (const [source, kind] of [
+            ["sequenceDiagram\nA->>B: hello", "sequence"],
+            ["erDiagram\nShelf", "er"],
+            ["classDiagram\nclass Reader", "class"],
+            ["stateDiagram-v2\n[*] --> Ready", "state"],
+            ['pie\n"ready": 1', "pie"],
+            ["timeline\n2027 : ready", "timeline"],
+          ]) assert.equal(diagram.parseDiagram(source).kind, kind);
           assert(!Object.hasOwn(diagram, "renderDiagramPng"));
           for (const name of ["document", "window", "OffscreenCanvas"]) {
             Object.defineProperty(globalThis, name, {

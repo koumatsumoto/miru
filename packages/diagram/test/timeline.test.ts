@@ -1,0 +1,123 @@
+import { expect, it } from "vite-plus/test";
+import { parseTimeline, type Timeline } from "../src/timeline.ts";
+
+function timeline(body: string, direction: Timeline["direction"] = "LR") {
+  return parseTimeline(
+    direction,
+    body.split(/\r\n|[\r\n]/u).map((text, index) => ({ text, number: index + 2 })),
+  );
+}
+
+it("keeps the supplied direction and orders sections and periods as written, not as dates", () => {
+  const body =
+    "title 取り組みの記録\r\n" +
+    "2028春 : 草案\r\nSection 調査\r" +
+    "2024冬\n2021秋 : 読み合わせ\n" +
+    "section 調査\n2024冬 : 判断";
+  const expected = [
+    { label: null, periods: [{ label: "2028春", events: ["草案"] }] },
+    {
+      label: "調査",
+      periods: [
+        { label: "2024冬", events: [] },
+        { label: "2021秋", events: ["読み合わせ"] },
+      ],
+    },
+    { label: "調査", periods: [{ label: "2024冬", events: ["判断"] }] },
+  ];
+  for (const direction of ["LR", "TD"] as const)
+    expect(timeline(body, direction)).toEqual({
+      kind: "timeline",
+      direction,
+      title: "取り組みの記録",
+      sections: expected,
+    });
+});
+
+it("adds inline and continued events to the same period in reading order", () => {
+  expect(
+    timeline(
+      "section 配備\n" +
+        "観測 : 先頭 : 次へ\n" +
+        "    %% 行全体のコメント\n\n" +
+        "    : 継続 :\t末尾\n" +
+        "終了\n    : 別の時期\n" +
+        "section 点検\n記録 : 保管",
+    ).sections,
+  ).toEqual([
+    {
+      label: "配備",
+      periods: [
+        { label: "観測", events: ["先頭", "次へ", "継続", "末尾"] },
+        { label: "終了", events: ["別の時期"] },
+      ],
+    },
+    { label: "点検", periods: [{ label: "記録", events: ["保管"] }] },
+  ]);
+});
+
+it("preserves time, URL colons, semicolons, and markup as literal text", () => {
+  expect(
+    timeline(
+      "title 予定; #週次\n" +
+        "section 08:00; 朝の確認\n" +
+        '09:30 JST : [記録](https://reports.invalid:8443/dir;a?at=09:30) : <b>style</b>; "click" %% text #タグ\n' +
+        " : https://reports.invalid/dir:\n" +
+        "10:20 : next; final",
+    ),
+  ).toEqual({
+    kind: "timeline",
+    direction: "LR",
+    title: "予定; #週次",
+    sections: [
+      {
+        label: "08:00; 朝の確認",
+        periods: [
+          {
+            label: "09:30 JST",
+            events: [
+              "[記録](https://reports.invalid:8443/dir;a?at=09:30)",
+              '<b>style</b>; "click" %% text #タグ',
+              "https://reports.invalid/dir:",
+            ],
+          },
+          { label: "10:20", events: ["next; final"] },
+        ],
+      },
+    ],
+  });
+});
+
+it("does not carry a continuation into another section or invent a period", () => {
+  expect(() => timeline(": 孤立したイベント")).toThrow("2行目");
+  expect(() => timeline("section 最初\n春 : 計画\nsection 次\n: 所属なし")).toThrow("5行目");
+});
+
+it("rejects incomplete statements rather than dropping part of the diagram", () => {
+  for (const last of ["section", "title", "翌月 :", "翌月:", "翌月 : : 候補", ":次の候補"])
+    expect(() => timeline("今月 : 確認\n" + last)).toThrow("3行目");
+  expect(() => timeline("title 計画\n今月 : 確認\ntitle 別の計画")).toThrow("4行目");
+  expect(() => timeline("section 配備\n%% no period")).toThrow("描画する項目がありません");
+});
+
+it("rejects late configuration, accessibility and appearance commands without yielding a partial model", () => {
+  for (const last of [
+    "%%{ word: value }%%",
+    "---",
+    "accTitle: 説明",
+    "accDescr { 説明 }",
+    'click 記録 href "https://reports.invalid"',
+    "classDef important fill:gold",
+    "style 記録 stroke:orange",
+    "linkStyle 0 stroke:blue",
+    "class overview important;",
+    "direction TD",
+  ])
+    expect(() => timeline("今日 : 確認\n" + last)).toThrow("3行目");
+});
+
+it("bounds sections, periods and events together even when many events occupy one row", () => {
+  const limit = "section 観測\n春" + " : 記録".repeat(198);
+  expect(timeline(limit).sections[0].periods[0].events.length).toEqual(198);
+  expect(() => timeline(limit + " : 追加")).toThrow("200件");
+});

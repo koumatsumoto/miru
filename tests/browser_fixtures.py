@@ -6,20 +6,65 @@ import subprocess
 
 
 FLOW_DIAGRAM = """flowchart LR
-  start[開始] --> check{結果は良好？}
-  check -->|はい| done[完了]
-  check -->|いいえ| retry[見直し]
-  retry --> check
+  start[開始] --> intake
+  subgraph intake [受付工程]
+    direction TB
+    subgraph Review [確認]
+      check{結果は良好？} -->|はい| done([完了])
+      check -->|いいえ| retry[見直し]
+      retry -.-> check
+    end
+  end
+  done ==> Record[(台帳)]
 """
 FLOW_ALTERNATE = FLOW_DIAGRAM.replace("開始", "受付")
 SEQUENCE_DIAGRAM = """sequenceDiagram
   participant A as 依頼者
   participant B as 作業者
-  A->>B: 確認を依頼
-  B->>B: 受付内容を確認
-  B-->>A: 結果を返答
+  autonumber
+  A->>+B: 確認を依頼
+  Note over B: 受付を確認
+  alt 承認済み
+    B->>B: 記録
+  else 要確認
+    B->>B: 受付内容を確認
+  end
+  B-->>-A: 結果を返答
 """
-UNSUPPORTED_DIAGRAM = "pie\n  title 進捗\n  完了: 3\n"
+ER_DIAGRAM = """erDiagram
+  Order ||--o{ Item : contains
+  Item {
+    string name
+    int id PK
+  }
+"""
+PIE_DIAGRAM = """pie showData
+  title 進捗
+  "完了": 3
+  "対応中": 2
+  "未着手": 0
+"""
+STATE_DIAGRAM = """stateDiagram-v2
+  [*] --> Ready
+  state "処理中" as Running
+  Ready --> Running : 開始
+  Running --> [*] : 完了
+"""
+TIMELINE_DIAGRAM = """timeline TD
+  title 変更の流れ
+  section 配備
+    2027 : プレビューを確認
+         : 結果を読む
+    2025 : <img src="pixel.png"> https://diagram.invalid/label
+"""
+CLASS_DIAGRAM = """classDiagram
+  class Reader {
+    +name: string
+    +open()
+  }
+  Viewer <|-- Reader : displays
+"""
+UNSUPPORTED_DIAGRAM = "gantt\n  title 進捗\n"
 MALFORMED_DIAGRAM = "flowchart LR\n  A[閉じていないラベル\n"
 LIMIT_DIAGRAM = "flowchart TD\n  A[準備] --> B[確認]\n"
 DIFF_BASE = FLOW_DIAGRAM.replace("開始", "未着手")
@@ -215,10 +260,16 @@ def build_workspace(home: Path, external: str, git_env: dict[str, str]) -> Brows
     ''')
     (folder / "diagrams.md").write_text(
         "# 作業の流れ\n\n" + "".join(map(_diagram_block, (
-            FLOW_DIAGRAM, SEQUENCE_DIAGRAM, FLOW_ALTERNATE, UNSUPPORTED_DIAGRAM,
-            MALFORMED_DIAGRAM, "flowchart LR\n  %% " + "x" * 12001 + "\n",
+            FLOW_DIAGRAM, SEQUENCE_DIAGRAM, FLOW_ALTERNATE, ER_DIAGRAM, PIE_DIAGRAM,
+            STATE_DIAGRAM, TIMELINE_DIAGRAM, CLASS_DIAGRAM,
         ))) + "## 図の後に読むメモ\n",
         encoding="utf-8",
+    )
+    (folder / "diagrams-rejected.md").write_text(
+        "".join(map(_diagram_block, (
+            UNSUPPORTED_DIAGRAM, MALFORMED_DIAGRAM,
+            "flowchart LR\n  %% " + "x" * 12001 + "\n", LIMIT_DIAGRAM,
+        ))), encoding="utf-8",
     )
     (folder / "diagram-limit.md").write_text(_diagram_block(LIMIT_DIAGRAM) * 9, encoding="utf-8")
     (folder / "one-diagram.md").write_text(
