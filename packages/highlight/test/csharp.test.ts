@@ -209,6 +209,39 @@ describe("C# text and interpolation", () => {
     ]);
   });
 
+
+  it.each(['$"', '$@"', '@$"', '$"""', '$"""\r\n'])(
+    "starts a format at the first top-level colon after %s",
+    (opening) => {
+      const closing = opening.includes('"""') ? '"""' : '"';
+      const closeLine = opening.includes("\r\n") ? "\r\n" : "";
+      expectSpans(
+        opening + "{global::HH} {(global::System.Int32.MaxValue):D}" + closeLine + closing + "; return;",
+        [
+          ["global", "plain"],
+          [":HH", "string"],
+          ["global", "keyword"],
+          ["::", "operator"],
+          ["D", "string"],
+          ["return", "keyword"],
+        ],
+      );
+    },
+  );
+
+  it.each([1, 2])("keeps a format newline in a raw interpolation with %i delimiters", (count) => {
+    const source =
+      "$".repeat(count) + '"""a ' + "{".repeat(count) +
+      "1:hello\r\nworld" + "}".repeat(count) + ' b"""; return 3;';
+    expectSpans(source, [
+      ["1", "number"],
+      ["hello\r\nworld", "string"],
+      [" b", "string"],
+      ["return", "keyword"],
+      ["3", "number"],
+    ]);
+  });
+
   it("distinguishes numeric alignment from the literal format in a hole", () => {
     expectSpans('$"{amount,7:000}"; return;', [
       ["7", "number"],

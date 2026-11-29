@@ -85,7 +85,13 @@ function isDirectiveStart(source: string, i: number) {
 }
 
 // Contextual words remain identifiers when a declaration/operator is not apparent locally.
-function contextual(source: string, end: number, word: string, previous: string) {
+function contextual(
+  source: string,
+  end: number,
+  word: string,
+  previous: string,
+  allowAlias: boolean,
+) {
   if (previous === "." || previous === "?." || previous === "::" || previous === "->") return false;
   if (word === "get" || word === "set" || word === "init") {
     const i = afterPadding(source, end);
@@ -97,7 +103,7 @@ function contextual(source: string, end: number, word: string, previous: string)
   if (!["record", "var", "yield", "global", "await", "partial", "file"].includes(word))
     return false;
   const i = afterPadding(source, end);
-  if (word === "global" && source.startsWith("::", i)) return true;
+  if (word === "global" && source.startsWith("::", i)) return allowAlias;
   const name = i + Number(source[i] === "@");
   const nextEnd = identifierEnd(source, name);
   if (nextEnd === name) return false;
@@ -274,7 +280,7 @@ function scan({ source, emit }: ScanContext) {
           return i + width;
         }
         i = end;
-      } else if (!t.multiline && lineBreak.test(c)) break;
+      } else if (!t.multiline && !t.raw && lineBreak.test(c)) break;
       else if (!t.raw && !t.verbatim && c === "\\") i = escaped(i);
       else if (c === t.quote) {
         const end = runEnd(source, i, c);
@@ -349,7 +355,7 @@ function scan({ source, emit }: ScanContext) {
       }
       continue;
     }
-    if (f.width && !f.braces && !f.grouping && c === ":" && next !== ":") {
+    if (f.width && !f.braces && !f.grouping && c === ":") {
       emit(i, i + 1, "punctuation");
       i = formatText(i + 1, f.width);
       continue;
@@ -359,7 +365,10 @@ function scan({ source, emit }: ScanContext) {
     if (wordEnd > name) {
       const word = source.slice(i, wordEnd);
       if (types.has(word)) emit(i, wordEnd, "type");
-      else if (keywords.has(word) || contextual(source, wordEnd, word, f.last))
+      else if (
+        keywords.has(word) ||
+        contextual(source, wordEnd, word, f.last, !f.width || !!f.braces || !!f.grouping)
+      )
         emit(i, wordEnd, "keyword");
       else if (word === "true" || word === "false" || word === "null") emit(i, wordEnd, "literal");
       f.last = word;
