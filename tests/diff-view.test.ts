@@ -70,10 +70,18 @@ describe("Git diff sources", () => {
         { removed: true, value: raw.before },
         { added: true, value: raw.after },
       ]);
-      const unified = git("diff", "--no-ext-diff", "--no-textconv", "-U0", "--", "price.txt");
-      expect(unified.split("\n").filter((row) => /^[+-](?![+-])/u.test(row))).toEqual(changed);
       expect(await readFile(index)).toEqual(indexBefore);
       expect(await readFile(file, "utf8")).toBe(lines(working));
+      const unified = git(
+        "--no-optional-locks",
+        "diff",
+        "--no-ext-diff",
+        "--no-textconv",
+        "-U0",
+        "--",
+        "price.txt",
+      );
+      expect(unified.split("\n").filter((row) => /^[+-](?![+-])/u.test(row))).toEqual(changed);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
