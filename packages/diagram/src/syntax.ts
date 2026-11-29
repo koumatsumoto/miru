@@ -59,39 +59,45 @@ export function row(text: string, number: number) {
   function label(close: string, opener?: string) {
     const start = at;
     const first = peek();
+    const compound = close.length > 1;
     // Rich shapes should fall back to source instead of becoming a basic node.
     // A quoted label can still contain these characters.
     if (
       opener &&
+      !compound &&
       (["[", "(", "{", "/", "\\"].includes(first ?? "") || (opener === "[" && text[start] === "|"))
     )
       return invalid();
     const content =
-      first === '"' ? quoted() : plainUntil(() => text[at] === close || text[at] === opener);
+      first === '"'
+        ? quoted()
+        : plainUntil(() =>
+            compound ? '[](){}|"'.includes(text[at]) : text[at] === close || text[at] === opener,
+          );
     // Mermaid reserves the adjacent delimiters (-…-) for an elliptical node.
     const ellipse = opener === "(" && text[start] === "-" && at > start + 2 && text[at - 1] === "-";
-    if (ellipse || !take(close)) return invalid();
+    if (ellipse || (compound && at === start) || !take(close)) return invalid();
     return content;
   }
   function rejectAttachedMarker() {
     // An adjacent o/x belongs to an unsupported link operator, not to a label or node ID.
     if (text[at] === "o" || text[at] === "x") invalid();
   }
-  function takeLine() {
-    if (!take("---")) return false;
+  function takeLine(line: string) {
+    if (!take(line)) return false;
     rejectAttachedMarker();
     return true;
   }
-  function edgeLabel() {
-    rejectAttachedMarker();
+  function edgeLabel(arrow: string, line: string, markerMayFollowPrefix: boolean) {
+    if (markerMayFollowPrefix) rejectAttachedMarker();
     if (peek() === '"') return quoted();
     return (
       plainUntil(
         () =>
           text[at] === ";" ||
           text.startsWith("%%", at) ||
-          text.startsWith("-->", at) ||
-          text.startsWith("---", at),
+          text.startsWith(arrow, at) ||
+          text.startsWith(line, at),
       ) || invalid()
     );
   }
