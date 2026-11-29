@@ -1,3 +1,4 @@
+import { layoutEr } from "./er-layout.ts";
 import { layoutFlow } from "./flow-layout.ts";
 import type { Layout, Measure } from "./geometry.ts";
 import { diagramLimits } from "./limits.ts";
@@ -7,6 +8,7 @@ import { layoutSequence } from "./sequence-layout.ts";
 export { captionPadding, lineHeight, type Caption } from "./geometry.ts";
 
 export function layoutDiagram(diagram: Diagram, measure: Measure): Layout {
+  if (diagram.kind === "er") return layoutEr(diagram, measure);
   const count =
     diagram.kind === "flow"
       ? diagram.nodes.length + (diagram.groups?.length ?? 0)
