@@ -1,0 +1,133 @@
+import type { ClassMarker } from "./class.ts";
+import type { ErCardinality } from "./er.ts";
+import type { FlowNode } from "./flow.ts";
+
+export type Measure = (text: string) => number;
+export type Point = { x: number; y: number };
+export type Label = { lines: string[]; width: number; height: number };
+export type Caption = Point & { label: Label };
+export type Box = Point & {
+  width: number;
+  height: number;
+  label: Label;
+  shape: FlowNode["shape"];
+  symbol?: "initial" | "final";
+  rows?: Label[];
+  sections?: readonly (readonly Label[])[];
+  behindCaptions?: true;
+};
+export type Path = {
+  points: Point[];
+  arrow?: boolean;
+  dashed?: boolean;
+  strokeWidth?: number;
+  muted?: boolean;
+  cardinality?: readonly [ErCardinality, ErCardinality];
+  caption?: Caption;
+  markers?: readonly [ClassMarker | undefined, ClassMarker | undefined];
+  endpointCaptions?: readonly [Caption | undefined, Caption | undefined];
+};
+export type GroupFrame = Point & { width: number; height: number; title: Caption };
+export type Layout = {
+  width: number;
+  height: number;
+  boxes: Box[];
+  paths: Path[];
+  frames?: GroupFrame[];
+};
+
+export const lineHeight = 20;
+export const padding = 26;
+export const captionPadding = 4;
+export const cardInset = 12;
+export const cardHeaderHeight = (label: Label) => Math.max(44, label.height + 16);
+export const cardRowHeight = (label: Label) => label.height + 8;
+export const cardSectionHeight = (rows: readonly Label[]) =>
+  rows.reduce((height, row) => height + cardRowHeight(row), 0) || 12;
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+export const point = (x: number, y: number): Point => ({ x, y });
+
+export function wrapLabel(text: string, measure: Measure, limit: number): Label {
+  if (!text) return { lines: [], width: 0, height: 0 };
+  const lines: string[] = [];
+  for (const row of text.split(/\r\n|[\r\n]/u)) {
+    let line = "";
+    for (const { segment } of graphemes.segment(row)) {
+      if (line && measure(line + segment) > limit) {
+        lines.push(line);
+        line = "";
+      }
+      line += segment;
+    }
+    lines.push(line);
+  }
+  return { lines, width: Math.max(...lines.map(measure)), height: lines.length * lineHeight };
+}
+
+export const cylinderCap = 7;
+export const subroutineInset = 10;
+
+export function cornerRadius({ shape, width, height }: Pick<Box, "shape" | "width" | "height">) {
+  if (shape === "stadium" || shape === "circle") return Math.min(width, height) / 2;
+  if (shape === "round") return 14;
+  if (shape === "subroutine") return 0;
+  return 6;
+}
+
+export function boxFor(
+  text: string,
+  shape: Box["shape"],
+  measure: Measure,
+): Omit<Box, keyof Point> {
+  const label = wrapLabel(text, measure, shape === "decision" || shape === "circle" ? 140 : 200);
+  if (shape === "circle") {
+    const diameter = Math.max(64, Math.ceil(Math.hypot(label.width + 22, label.height + 20)));
+    return { shape, label, width: diameter, height: diameter };
+  }
+
+  const factor = shape === "decision" ? 2 : 1;
+  const height = Math.max(
+    44,
+    label.height * factor + 20 + (shape === "cylinder" ? 4 * cylinderCap : 0),
+  );
+  const width = Math.max(
+    88,
+    label.width * factor + 30 + (shape === "subroutine" ? 2 * subroutineInset : 0),
+    shape === "stadium" ? height + label.width + 20 : 0,
+  );
+  return { shape, label, width, height };
+}
+
+export function endpoints<T extends { from: string; to: string }>(
+  ids: string[],
+  connections: T[],
+): (T & { start: number; end: number })[] {
+  const index = new Map(ids.map((id, i) => [id, i]));
+  return connections.map((connection) => {
+    const start = index.get(connection.from);
+    const end = index.get(connection.to);
+    if (start === undefined || end === undefined) throw new Error("図の接続先が見つかりません。");
+    return { ...connection, start, end };
+  });
+}
+
+// Prefer authored relationship order for the reading axis. In a cycle,
+// the first unplaced card starts the next part; the relation still gets a line.
+export function cardOrder(count: number, relationships: { start: number; end: number }[]) {
+  const pending = Array.from({ length: count }, (_, i) => i);
+  const incoming = Array<number>(count).fill(0);
+  const outgoing = pending.map((): number[] => []);
+  for (const { start, end } of relationships) {
+    if (start === end) continue;
+    incoming[end]++;
+    outgoing[start].push(end);
+  }
+  const order: number[] = [];
+  while (pending.length) {
+    const next = pending.findIndex((i) => incoming[i] === 0);
+    const [node] = pending.splice(Math.max(0, next), 1);
+    order.push(node);
+    for (const target of outgoing[node]) incoming[target]--;
+  }
+  return order;
+}

@@ -160,13 +160,13 @@ it("does not partially accept unsupported structures or configuration", () => {
     ["%% コメント\n ", "内容が空"],
     ["graph LR", "描画する項目"],
     ["flowchart XX\nA --> B", "1行目"],
-    ["pie\n title 記録", "1行目"],
+    ["gantt\n title 記録", "1行目"],
     ["\ufeff%% コメント\r\n---\r\nconfig: default\r\n---\r\ngraph LR\nA", "frontmatter"],
     ['%% {init: {theme: "default"}}%%\nflowchart LR\nA', "初期化指示"],
     ["graph LR\nA --> B %%{init: {}}%%", "初期化指示"],
-    ["flowchart LR\nA((説明))", "2行目"],
+    ["flowchart LR\nA{{説明}}", "2行目"],
     ["flowchart LR\nA:::strong", "2行目"],
-    ["flowchart LR\nA\nsubgraph part\nB\nend", "3行目"],
+    ["flowchart LR\nA\nsubgraph part\nB", "3行目"],
     ["flowchart LR\nA --> B\nclick A callback", "3行目"],
     ["flowchart LR\nA --> B\nclassDef important color:red", "3行目"],
     ["flowchart LR\nA[未閉じ", "2行目"],
@@ -177,8 +177,8 @@ it("does not partially accept unsupported structures or configuration", () => {
     ["flowchart LR\nA -- 仮のラベル %% C --> D", "2行目"],
     ["sequenceDiagram\nA->>B no colon", "2行目"],
     ["sequenceDiagram\nparticipant A as", "2行目"],
-    ["sequenceDiagram\nparticipant A\nNote right of A: 注釈", "3行目"],
-    ["sequenceDiagram\nA->>B: 送信; Note right of A: 注釈", "2行目"],
+    ["sequenceDiagram\nparticipant A\nNote right A: 注釈", "3行目"],
+    ["sequenceDiagram\nA->>B: 送信; Note right of A,B: 注釈", "2行目"],
     ["sequenceDiagram\nparticipant A\nloop 3x", "3行目"],
     ["sequenceDiagram\nA->B: 未対応の矢印", "2行目"],
   ]) {
@@ -214,6 +214,7 @@ it("checks input, physical rows, named entities and expanded connections at thei
   ]) {
     const source = [header, ...Array(diagramLimits.edges).fill(edge)].join("\n");
     const output = parseDiagram(source);
+    if (output.kind !== "flow" && output.kind !== "sequence") throw new Error("Unexpected diagram");
     expect(output.kind === "flow" ? output.edges : output.messages).toHaveLength(
       diagramLimits.edges,
     );

@@ -96,8 +96,15 @@ async function diagrams(nodes: HTMLPreElement[], theme: Theme, active: () => boo
       figure.className = "mermaid-figure";
       const image = doc.createElement("img");
       image.alt =
-        (kind === "flow" ? "フローチャート" : "シーケンス図") +
-        "（ソースを展開して内容を確認できます）";
+        {
+          flow: "フローチャート",
+          sequence: "シーケンス図",
+          er: "ER図",
+          pie: "円グラフ",
+          state: "状態図",
+          timeline: "タイムライン",
+          class: "クラス図",
+        }[kind] + "（ソースを展開して内容を確認できます）";
       image.src = png;
       const details = doc.createElement("details");
       const summary = doc.createElement("summary");
