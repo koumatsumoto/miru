@@ -2,7 +2,7 @@ import type { FlowNode } from "./flow.ts";
 
 export type Measure = (text: string) => number;
 export type Point = { x: number; y: number };
-type Label = { lines: string[]; width: number; height: number };
+export type Label = { lines: string[]; width: number; height: number };
 export type Caption = Point & { label: Label };
 export type Box = Point & {
   width: number;
