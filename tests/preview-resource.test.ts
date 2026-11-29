@@ -13,11 +13,11 @@ async function fixture() {
   const outside = path.join(root, "visible-neighbor");
   await mkdir(visible);
   await mkdir(outside);
-  await writeFile(path.join(visible, "page.html"), "<h1>Local</h1>");
+  await writeFile(path.join(visible, "page.md"), "# Local");
   await writeFile(path.join(outside, "secret.png"), "/* private outside scope */");
   const workspace = new Workspace(root);
   await workspace.open(visible);
-  return { visible, outside, workspace, id: workspace.id(path.join(visible, "page.html")) };
+  return { visible, outside, workspace, id: workspace.id(path.join(visible, "page.md")) };
 }
 afterEach(async () => {
   await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
@@ -54,24 +54,39 @@ it("rejects decoded traversal, remote schemes, controls and malformed references
     await expect(localResource(workspace, id, reference)).rejects.toBeInstanceOf(UserError);
 });
 
-it("allows URL-encoded literal names, local parent references and in-scope resource symlinks", async () => {
+it("returns only raster MIME and bytes for literal names, local parent references and in-scope symlinks", async () => {
   const { visible, workspace, id } = await fixture();
   const name = "日本語 #?%.png";
   const bytes = "image bytes";
+  const raster = { mime: "image/png", data: Buffer.from(bytes).toString("base64") };
   await writeFile(path.join(visible, name), bytes);
-  expect(
-    await localResource(workspace, id, `${encodeURIComponent(name)}?version=1#theme`),
-  ).toMatchObject({ mime: "image/png", text: "", data: Buffer.from(bytes).toString("base64") });
-  await mkdir(path.join(visible, "nested"));
-  await writeFile(path.join(visible, "nested", "page.md"), "# Nested");
-  const nestedId = workspace.id(path.join(visible, "nested", "page.md"));
-  expect((await localResource(workspace, nestedId, `../${encodeURIComponent(name)}`)).data).toBe(
-    Buffer.from(bytes).toString("base64"),
-  );
+  const reference = encodeURIComponent(name);
+  expect(await localResource(workspace, id, `${reference}?version=1#theme`)).toEqual(raster);
+
+  const nested = path.join(visible, "nested");
+  const document = path.join(nested, "page.MARKDOWN");
+  const alias = path.join(visible, "linked-document.txt");
+  await mkdir(nested);
+  await writeFile(document, "# Nested");
+  await symlink(document, alias);
+  for (const target of [document, alias])
+    expect(await localResource(workspace, workspace.id(target), `../${reference}`)).toEqual(raster);
+
   await symlink(path.join(visible, name), path.join(visible, "linked.png"));
-  expect((await localResource(workspace, id, "linked.png")).data).toBe(
-    Buffer.from(bytes).toString("base64"),
-  );
+  expect(await localResource(workspace, id, "linked.png")).toEqual(raster);
+});
+
+it("does not open a raster relative to an HTML file or a directory named like Markdown", async () => {
+  const { visible, workspace } = await fixture();
+  const html = path.join(visible, "page.html");
+  const directory = path.join(visible, "draft.md");
+  await writeFile(html, "<h1>Source only</h1>");
+  await mkdir(directory);
+  await writeFile(path.join(visible, "cover.png"), "image bytes");
+  for (const anchor of [html, directory])
+    await expect(
+      localResource(workspace, workspace.id(anchor), "cover.png"),
+    ).rejects.toBeInstanceOf(UserError);
 });
 
 it("decodes only once so double-encoded dot segments remain literal filenames", async () => {
@@ -88,9 +103,9 @@ it("revalidates resource and base paths after a directory is replaced by an esca
   const assets = path.join(visible, "assets");
   await mkdir(assets);
   await writeFile(path.join(assets, "secret.png"), "/* initially public */");
-  await writeFile(path.join(assets, "page.html"), "<h1>Initial</h1>");
-  await writeFile(path.join(outside, "page.html"), "<h1>Private</h1>");
-  const nestedId = workspace.id(path.join(assets, "page.html"));
+  await writeFile(path.join(assets, "page.md"), "# Initial");
+  await writeFile(path.join(outside, "page.md"), "# Private");
+  const nestedId = workspace.id(path.join(assets, "page.md"));
   expect((await localResource(workspace, id, "assets/secret.png")).mime).toBe("image/png");
   await rename(assets, path.join(visible, "old-assets"));
   await symlink(outside, assets);

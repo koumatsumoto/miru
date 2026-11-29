@@ -106,6 +106,7 @@ const filters = bindTreeFilterControls(() => busy, renderTree, changeFilter);
 
 async function renderTree(query = filters.query(), current = filters.currentQuery()) {
   const view = tab.current();
+  const pending = currentState?.pendingSelection;
   if (currentState && view?.filters)
     await tree.render(
       currentState,
@@ -114,7 +115,7 @@ async function renderTree(query = filters.query(), current = filters.currentQuer
       view.filters,
       query,
       current,
-      selected ? null : currentState.pendingSelection,
+      !selected && pending === view.context.selected ? pending : null,
     );
 }
 

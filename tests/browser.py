@@ -497,6 +497,28 @@ def check_filesystem_first_tree(browser, url, folder):
             # A focus transition may close the popover. Normalize its state for the next mode.
             if probe.locator("#tree-filters").is_visible():
                 probe.locator("#tree-query").press("Escape")
+
+        # Once Git confirms a missing saved file was not deleted from Git,
+        # later renders must not retransmit that discarded selection.
+        removed = folder / "discarded.txt"
+        removed.write_text("temporary selection", encoding="utf-8")
+        try:
+            probe.locator("#refresh").click()
+            probe.get_by_role("button", name=re.compile(r"^discarded\.txt")).click()
+            expect(probe.locator("#content")).to_contain_text("temporary selection")
+        finally:
+            removed.unlink()
+        with probe.expect_response(lambda response: scoped(response.request, "tree-git")) as git:
+            probe.reload(wait_until="domcontentloaded")
+        assert isinstance(body(git.value.request)["context"]["selected"], str)
+        assert git.value.json()["git"] == "ready"
+        assert git.value.json()["selected"] is None
+        expect(row.locator(".change-dot")).to_be_visible()
+        probe.get_by_role("button", name="絞り込み", exact=True).click()
+        with probe.expect_request(lambda request: scoped(request, "tree-search")) as search:
+            probe.locator("#tree-query").fill("test.txt")
+        assert body(search.value)["context"]["selected"] is None
+        expect(row).not_to_have_attribute("aria-current", "true")
     finally:
         context.close()
 

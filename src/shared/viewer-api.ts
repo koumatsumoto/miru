@@ -100,7 +100,7 @@ const rasterMimes = new Set([
   "image/x-icon",
 ]);
 export const isRasterMime = (mime: string) => rasterMimes.has(mime);
-export type Resource = Omit<Content, "binary"> & { id: string };
+export type Resource = Pick<Content, "mime" | "data">;
 
 export interface GitDiff {
   before: string;
