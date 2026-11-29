@@ -14,6 +14,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import path from "node:path";
+import { createInterface } from "node:readline";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -276,6 +277,12 @@ if (process.env.MIRU_SMOKE_BUILD === "bad") {
       "other scope text\n",
     );
 
+    await verifyForegroundTermination(cli, first, env);
+    assert.deepEqual(
+      await resident("status"),
+      updated,
+      "foreground shutdown leaves resident running",
+    );
     await command(["stop"]);
     await closed(a.url);
     await assert.rejects(stat(path.join(runtime, "browser.key")), { code: "ENOENT" });
@@ -438,9 +445,50 @@ function urlOf(output) {
   return new URL(match[0]);
 }
 
+async function verifyForegroundTermination(cli, cwd, env) {
+  const child = spawn(process.execPath, [cli, "--foreground", cwd], {
+    cwd,
+    env,
+    // Only for fixture cleanup: a failing launcher may leave its child alive.
+    detached: true,
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const signal = AbortSignal.timeout(deadline);
+  const exited = once(child, "exit", { signal });
+  const output = createInterface({ input: child.stdout });
+  let stopped = false;
+  try {
+    const [line] = await Promise.race([
+      once(output, "line", { signal }),
+      exited.then(() => assert.fail("Linked foreground CLI exited before startup.")),
+    ]);
+    const origin = /^MIRU: (http:\/\/localhost:\d+)$/u.exec(line)?.[1];
+    assert(origin, "Linked foreground CLI did not print its loopback origin.");
+    const url = new URL(origin);
+    const page = await get(url);
+    assert.equal(page.status, 200);
+    assert((await page.text()).includes(updatedMarker), "foreground serves the active build");
+
+    assert(child.kill("SIGTERM"), "signal only the linked launcher's PID");
+    const exit = await exited;
+    await closed(url);
+    assert.deepEqual(exit, [0, null]);
+    stopped = true;
+  } finally {
+    output.close();
+    if (!stopped && child.pid !== undefined) {
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch (error) {
+        if (error.code !== "ESRCH") throw error;
+      }
+    }
+  }
+}
+
 async function get(url) {
   assert.equal(url.protocol, "http:");
-  assert.equal(url.hostname, "127.0.0.1");
+  assert(["127.0.0.1", "localhost"].includes(url.hostname));
   assert.equal(url.username + url.password, "");
   return fetch(url.origin + url.pathname, { redirect: "error", signal: AbortSignal.timeout(3000) });
 }

@@ -75,8 +75,17 @@ async function main() {
   );
   if (activeEntry !== entry) {
     const activeCli = spawn(process.execPath, [activeEntry, ...raw], { stdio: "inherit" });
-    const [code] = await once(activeCli, "exit");
-    process.exitCode = typeof code === "number" ? code : 1;
+    // The foreground HTTP server belongs to the child, but a caller may
+    // terminate only this linked launcher's PID.
+    const forwardTermination = supportsResident && raw[0] === "--foreground";
+    const terminate = () => activeCli.kill("SIGTERM");
+    if (forwardTermination) process.once("SIGTERM", terminate);
+    try {
+      const [code] = await once(activeCli, "exit");
+      process.exitCode = typeof code === "number" ? code : 1;
+    } finally {
+      if (forwardTermination) process.off("SIGTERM", terminate);
+    }
     return;
   }
 

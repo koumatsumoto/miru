@@ -1,7 +1,7 @@
 import { lstat, opendir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { detectRepository, ignoredNames, type GitChange } from "./git.js";
-import { externalKind } from "./files.js";
+import { externalKind, isGitDeletion, missingPath } from "./files.js";
 import type { ExternalKind } from "../shared/viewer-api.js";
 import { inside, UserError, type Workspace } from "./workspace.js";
 
@@ -35,15 +35,13 @@ const resultLimit = 150;
 const pathKey = (value: string) => (process.platform === "win32" ? value.toLowerCase() : value);
 const slash = (value: string) => value.split(path.sep).join("/");
 const samePath = (a: string, b: string) => path.relative(a, b) === "";
-const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
 
 async function checkChange(root: string, change: GitChange): Promise<"file" | "deleted" | null> {
   try {
     if ((await lstat(change.path)).isFile() && samePath(change.path, await realpath(change.path)))
       return "file";
   } catch (error) {
-    if (!missing(error) || !(change.indexStatus === "D" || change.worktreeStatus === "D"))
-      return null;
+    if (!missingPath(error) || !isGitDeletion(change)) return null;
     // Deleted paths may have several missing ancestors, but never issue an ID
     // for a path under a replaced or broken link.
     for (
@@ -55,19 +53,27 @@ async function checkChange(root: string, change: GitChange): Promise<"file" | "d
         const info = await lstat(parent);
         return info.isDirectory() && samePath(parent, await realpath(parent)) ? "deleted" : null;
       } catch (parentError) {
-        if (!missing(parentError) || samePath(parent, root)) return null;
+        if (!missingPath(parentError) || samePath(parent, root)) return null;
       }
     }
   }
   return null;
 }
 
-export async function searchTree(workspace: Workspace, query: string, options: SearchOptions) {
-  const entries: SearchEntry[] = [];
-  const needle = query.trim().toLocaleLowerCase();
-  if (!needle) return { entries, truncated: false };
+export function parseTreeQuery(value: unknown) {
+  if (typeof value !== "string") throw new UserError("絞り込みの指定が不正です。");
+  const needle = value.trim().toLocaleLowerCase();
   if (needle.length > 256) throw new UserError("検索文字列が長すぎます。");
-  const portableNeedle = needle.replaceAll("\\", "/");
+  return { needle, portableNeedle: needle.replaceAll("\\", "/") };
+}
+
+export async function searchTree(
+  workspace: Workspace,
+  { needle, portableNeedle }: ReturnType<typeof parseTreeQuery>,
+  options: SearchOptions,
+) {
+  const entries: SearchEntry[] = [];
+  if (!needle) return { entries, truncated: false };
   const root = workspace.root;
   if (!root) throw new UserError("先にフォルダを開いてください。");
   const format = (target: string) => slash(path.relative(root, target));
@@ -127,8 +133,7 @@ export async function searchTree(workspace: Workspace, query: string, options: S
       }
     }
     if (!matches(change.path)) continue;
-    if (!options.changedOnly && change.indexStatus !== "D" && change.worktreeStatus !== "D")
-      continue;
+    if (!options.changedOnly && !isGitDeletion(change)) continue;
     const kind = await checkChange(root, change);
     if (kind === "deleted" || (options.changedOnly && kind === "file"))
       add(change.path, kind === "deleted");
@@ -195,7 +200,7 @@ export async function searchTree(workspace: Workspace, query: string, options: S
         }
       } catch (error) {
         // A disappearing or unreadable folder should not erase other matches.
-        if (!missing(error)) truncated = true;
+        if (!missingPath(error)) truncated = true;
       }
     }
     for (const [base, { repo: owner, candidates }] of groups) {

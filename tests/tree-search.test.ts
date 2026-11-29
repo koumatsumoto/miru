@@ -3,13 +3,19 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { searchTree } from "../src/server/tree-search.js";
+import { parseTreeQuery, searchTree as preparedSearchTree } from "../src/server/tree-search.js";
 import { Workspace } from "../src/server/workspace.js";
 
 const tempRoots: string[] = [];
 afterEach(async () => {
   for (const root of tempRoots.splice(0)) await rm(root, { recursive: true, force: true });
 });
+
+const searchTree = async (
+  workspace: Workspace,
+  query: string,
+  options: Parameters<typeof preparedSearchTree>[2],
+) => preparedSearchTree(workspace, parseTreeQuery(query), options);
 
 const defaultOptions = { repo: null, changes: [], excludeIgnored: false, changedOnly: false };
 async function setup() {
