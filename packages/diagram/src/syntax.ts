@@ -91,15 +91,16 @@ export function row(text: string, number: number) {
   function edgeLabel(arrow: string, line: string, markerMayFollowPrefix: boolean) {
     if (markerMayFollowPrefix) rejectAttachedMarker();
     if (peek() === '"') return quoted();
-    return (
-      plainUntil(
-        () =>
-          text[at] === ";" ||
-          text.startsWith("%%", at) ||
-          text.startsWith(arrow, at) ||
-          text.startsWith(line, at),
-      ) || invalid()
+    const content = plainUntil(
+      () =>
+        text[at] === ";" ||
+        text.startsWith("%%", at) ||
+        text.startsWith(arrow, at) ||
+        text.startsWith(line, at),
     );
+    // A long dotted operator must not become a short one by moving its leading dots into the label.
+    if (!content || (line === ".-" && text[at - 1] === ".")) return invalid();
+    return content;
   }
   function alias() {
     return peek() === '"'
