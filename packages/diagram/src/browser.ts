@@ -35,7 +35,7 @@ export function renderDiagramPng(
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("ブラウザーで図を描画できません。");
   ctx.font = font;
-  // The font is fixed until layout completes; measurements only live for this image.
+  // The font is fixed until layout completes. Keep at most 256 widths for this image.
   const widths = new Map<string, number>();
   const layout = layoutDiagram(diagram, (text) => {
     const cached = widths.get(text);
