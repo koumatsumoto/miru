@@ -332,26 +332,40 @@ it("allows opaque signed IDs only in the root where they were issued", async () 
   await api("parent");
   expect((await api("read", { id })).status).toBe(400);
 });
-it("serves scoped Markdown raster bytes and opens HTML only on explicit request", async () => {
+it("serves scoped raster bytes for .md, .markdown and .mdown and opens HTML only on explicit request", async () => {
   const { root, api, opened } = await fixture();
   const raster = Buffer.from("raster bytes");
+  const markdownNames = ["test.md", "notes.MARKDOWN", "notes.MDOWN"];
   await symlink(path.join(root, "other"), path.join(root, "files", "escape"));
   await writeFile(path.join(root, "files", "page.html"), "<h1>Page</h1>");
   await writeFile(path.join(root, "files", "cover.png"), raster);
+  await writeFile(path.join(root, "other", "secret.png"), raster);
+  for (const name of markdownNames.slice(1))
+    await writeFile(path.join(root, "files", name), "# Local");
   const state = await (await api("state")).json();
   const list = await (await api("list", { id: state.root.id })).json();
   const html = list.entries.find((entry: { name: string }) => entry.name === "page.html");
-  const markdown = list.entries.find((entry: { name: string }) => entry.name === "test.md");
-  const image = await api("resource", { id: markdown.id, reference: "cover.png" });
-  expect(image.status).toBe(200);
-  expect(await image.json()).toEqual({ mime: "image/png", data: raster.toString("base64") });
-  expect((await api("resource", { id: markdown.id, reference: "escape/secret" })).status).toBe(400);
-  expect((await api("external", { id: markdown.id })).status).toBe(400);
+  for (const name of markdownNames) {
+    const { id } = list.entries.find((entry: { name: string }) => entry.name === name);
+    const content = await api("read", { id });
+    expect(content.status, name).toBe(200);
+    expect(await content.json(), name).toEqual({
+      mime: "text/markdown",
+      binary: false,
+      text: "# Local",
+      data: "",
+    });
+    const image = await api("resource", { id, reference: "cover.png" });
+    expect(image.status, name).toBe(200);
+    expect(await image.json()).toEqual({ mime: "image/png", data: raster.toString("base64") });
+    expect((await api("resource", { id, reference: "escape/secret.png" })).status).toBe(400);
+    expect((await api("external", { id })).status).toBe(400);
+  }
+  expect((await api("resource", { id: html.id, reference: "cover.png" })).status).toBe(400);
   expect(opened).toEqual([]);
   expect((await api("external", { id: html.id, expectedKind: null })).status).toBe(400);
   expect((await api("external", { id: html.id })).status).toBe(200);
   expect(opened).toEqual([path.join(root, "files", "page.html")]);
-  expect((await api("read", { id: markdown.id })).status).toBe(200);
 });
 
 it("selects and explicitly opens a large PDF without returning document bytes", async () => {
