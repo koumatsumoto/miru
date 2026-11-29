@@ -58,7 +58,7 @@ function canvasSurface(output = mockPng) {
   const addPoint = (x: number, y: number) => points.push([x, y]);
   const ctx = {
     lineWidth: 0,
-    measureText: (text: string) => ({ width: [...text].length * 8 }),
+    measureText: vi.fn((text: string) => ({ width: [...text].length * 8 })),
     scale: () => {},
     fillRect: () => {},
     strokeRect: (x: number, y: number, width: number, height: number) =>
@@ -111,6 +111,7 @@ function canvasSurface(output = mockPng) {
     circleCenters,
     ellipses,
     arrowheads: () => arrowheads,
+    measureText: ctx.measureText,
   };
 }
 
@@ -423,6 +424,18 @@ describe("renderDiagramPng", () => {
       expect(renderDiagramPng(source, palette)).toEqual({ kind: "sequence", png: mockPng });
       expect(labels).toEqual(expect.arrayContaining(["1", "要求", "注釈"]));
       expect(arrowheads()).toBe(1);
+    });
+
+    it("reuses text measurements inside one diagram but draws every label", () => {
+      const { labels, measureText } = canvasSurface();
+      const source = "sequenceDiagram\nA->>B: repeat\nB->>A: repeat";
+      renderDiagramPng(source, palette);
+      expect(labels.filter((label) => label === "repeat")).toHaveLength(2);
+      expect(measureText.mock.calls.filter(([value]) => value === "repeat")).toHaveLength(1);
+
+      renderDiagramPng(source, palette);
+      expect(labels.filter((label) => label === "repeat")).toHaveLength(4);
+      expect(measureText.mock.calls.filter(([value]) => value === "repeat")).toHaveLength(2);
     });
 
     it("draws actors and participants as the same box in declaration order", () => {
