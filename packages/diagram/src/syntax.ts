@@ -1,0 +1,136 @@
+import { diagramLimits } from "./limits.ts";
+
+const identifier = /[A-Za-z0-9_][A-Za-z0-9_.]*(?:-[A-Za-z0-9_][A-Za-z0-9_.]*)*/y;
+export const noConfiguration = "Mermaidの初期化指示・frontmatterには対応していません。";
+
+export function row(text: string, number: number) {
+  let at = 0;
+  const invalid = (): never => {
+    throw new Error("対応していないMermaid構文です（" + number + "行目）。");
+  };
+  function peek() {
+    while (text[at] === " " || text[at] === "\t") at++;
+    return text[at];
+  }
+  function take(value: string) {
+    peek();
+    if (!text.startsWith(value, at)) return false;
+    at += value.length;
+    return true;
+  }
+  function name() {
+    peek();
+    identifier.lastIndex = at;
+    const token = identifier.exec(text);
+    if (!token) return invalid();
+    at = identifier.lastIndex;
+    return token[0];
+  }
+  function end() {
+    if (!peek()) return true;
+    if (!text.startsWith("%%", at)) return false;
+    if (/^%%[ \t]*\{/u.test(text.slice(at))) throw new Error(noConfiguration);
+    at = text.length;
+    return true;
+  }
+  function finish() {
+    if (!end() && !take(";")) invalid();
+  }
+  function quoted() {
+    if (!take('"')) return invalid();
+    let result = "";
+    let start = at;
+    while (at < text.length) {
+      const char = text[at++];
+      if (char === '"') return result + text.slice(start, at - 1);
+      if (char === "\\" && (text[at] === '"' || text[at] === "\\")) {
+        result += text.slice(start, at - 1) + text[at++];
+        start = at;
+      }
+    }
+    return invalid();
+  }
+  function plainUntil(delimiter: () => boolean) {
+    peek();
+    const start = at;
+    while (at < text.length && !delimiter()) at++;
+    return text.slice(start, at).trim();
+  }
+  function label(close: string, opener?: string) {
+    const start = at;
+    const first = peek();
+    // Rich shapes should fall back to source instead of becoming a basic node.
+    // A quoted label can still contain these characters.
+    if (
+      opener &&
+      (["[", "(", "{", "/", "\\"].includes(first ?? "") || (opener === "[" && text[start] === "|"))
+    )
+      return invalid();
+    const content =
+      first === '"' ? quoted() : plainUntil(() => text[at] === close || text[at] === opener);
+    // Mermaid reserves the adjacent delimiters (-…-) for an elliptical node.
+    const ellipse = opener === "(" && text[start] === "-" && at > start + 2 && text[at - 1] === "-";
+    if (ellipse || !take(close)) return invalid();
+    return content;
+  }
+  function rejectAttachedMarker() {
+    // An adjacent o/x belongs to an unsupported link operator, not to a label or node ID.
+    if (text[at] === "o" || text[at] === "x") invalid();
+  }
+  function takeLine() {
+    if (!take("---")) return false;
+    rejectAttachedMarker();
+    return true;
+  }
+  function edgeLabel() {
+    rejectAttachedMarker();
+    if (peek() === '"') return quoted();
+    return (
+      plainUntil(
+        () =>
+          text[at] === ";" ||
+          text.startsWith("%%", at) ||
+          text.startsWith("-->", at) ||
+          text.startsWith("---", at),
+      ) || invalid()
+    );
+  }
+  function alias() {
+    return peek() === '"'
+      ? quoted()
+      : plainUntil(() => text[at] === ";" || text.startsWith("%%", at));
+  }
+  function message() {
+    if (peek() === '"') return quoted();
+    // In plain sequence messages Mermaid uses these escapes for the statement
+    // separator and its escape prefix. Consume them before splitting statements.
+    let result = "";
+    let start = at;
+    while (at < text.length && text[at] !== ";") {
+      const code = text[at] === "#" ? text.slice(at + 1, at + 4) : "";
+      if (code === "59;" || code === "35;") {
+        result += text.slice(start, at) + (code === "59;" ? ";" : "#");
+        at += 4;
+        start = at;
+      } else at++;
+    }
+    return (result + text.slice(start, at)).trim();
+  }
+  return { peek, take, name, end, finish, label, takeLine, edgeLabel, alias, message, invalid };
+}
+
+export type Row = ReturnType<typeof row>;
+
+export function remember<T extends { id: string }>(items: Map<string, T>, item: T, explicit: boolean) {
+  if (items.has(item.id)) {
+    if (explicit) items.set(item.id, item);
+    return;
+  }
+  // Semicolon-delimited declarations cannot bypass the bound on named items.
+  if (items.size >= diagramLimits.sourceLines) throw new Error("Mermaidの項目は200件までです。");
+  items.set(item.id, item);
+}
+
+export function edgeBudget(total: number) {
+  if (total > diagramLimits.edges) throw new Error("Mermaidの接続・メッセージは150件までです。");
+}
