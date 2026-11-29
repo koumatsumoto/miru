@@ -79,7 +79,7 @@ it("stops at edit and memory limits or on request without returning partial runs
   expect(diffLines(atLimit + "extra\n", "")).toBeUndefined();
 
   // Without a caller deadline the backtrace still cannot grow unbounded.
-  const middle = (line: string) => line.repeat(550) + "shared\n" + line.repeat(550);
+  const middle = (line: string) => line.repeat(750) + "shared\n" + line.repeat(750);
   expect(diffLines(middle("left\n"), middle("right\n"))).toBeUndefined();
   expect(diffLines("left\n", "right\n", () => true)).toBeUndefined();
 });
