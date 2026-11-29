@@ -145,11 +145,34 @@
   max-width: 100%;
   max-height: 75vh;
 }
+#diff-options:not([hidden]),
+.diff-navigation {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-compact);
+}
 #diff-options {
+  column-gap: var(--space-control);
   background: var(--canvas);
   padding: 12px var(--space-panel-inline);
   font-size: var(--text-compact);
   border-bottom: 1px solid var(--border);
+}
+.diff-navigation button {
+  min-height: var(--toolbar-control-size);
+  padding: 2px 7px;
+  font: inherit;
+}
+.diff-navigation button[aria-disabled="true"] {
+  color: var(--muted);
+  cursor: default;
+}
+.diff-navigation-status {
+  min-width: 3.5em;
+  color: var(--muted);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 select {
   margin-left: 8px;
@@ -196,6 +219,15 @@ select {
   color: var(--muted);
   padding-right: 12px;
   user-select: none;
+}
+.diff-line[data-current-hunk] {
+  box-shadow: inset 2px 0 var(--accent);
+}
+@media (forced-colors: active) {
+  .diff-line[data-current-hunk] {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
 }
 .diff-line > span:last-child {
   padding-right: 20px;

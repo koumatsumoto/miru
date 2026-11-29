@@ -78,3 +78,29 @@ it("labels different final line endings without changing body text or numbering"
     ]);
   }
 });
+
+it("makes neighboring insertion and deletion one stop and separates changes at shared lines", async () => {
+  vi.stubGlobal("document", { createElement: () => new ElementFixture() });
+  const grid = (await renderDiff(
+    "one\r\nbefore\r\nshared\r\nremove\r\n\r\nlast",
+    "one\r\nafter\r\nshared\r\n\r\nlast\r\nappend",
+    async (before, after) => ({ status: "ok", parts: diffLines(before, after)! }),
+  )) as unknown as ElementFixture;
+  for (const side of grid.children) {
+    const stops = side.children
+      .slice(1)
+      .filter((row) => row.attributes.has("data-diff-hunk"))
+      .map((row) => row.attributes.get("data-diff-hunk"));
+    expect(stops).toEqual(["1", "1", "2", "3", "3"]);
+  }
+
+  const identical = (await renderDiff("one\n", "one\n", async () => ({
+    status: "ok",
+    parts: [{ value: "one\n" }],
+  }))) as unknown as ElementFixture;
+  expect(
+    identical.children.every((side) =>
+      side.children.every((row) => !row.attributes.has("data-diff-hunk")),
+    ),
+  ).toBe(true);
+});

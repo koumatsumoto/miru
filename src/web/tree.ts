@@ -92,7 +92,7 @@ function fileIcon(entry: Entry): Icon {
 
 export function createTree(
   api: ViewerClient,
-  select: (entry: Entry) => void,
+  select: (entry: Entry, keepDiff?: boolean) => void,
   navigate: (...args: NavigateArgs) => Promise<void>,
   fileAction: (op: FileAction, id: string) => Promise<void>,
   sync: () => Promise<void>,
@@ -231,6 +231,36 @@ export function createTree(
   }
   let generation = 0;
   let expansion = 0;
+  let currentRows = () => false;
+  const fileSelections = new WeakMap<HTMLButtonElement, (keepDiff?: boolean) => void>();
+
+  function changedNeighbours() {
+    let previous: HTMLButtonElement | undefined;
+    if (!currentRows()) return {};
+    let afterSelection = false;
+    for (const row of tree.querySelectorAll<HTMLButtonElement>(
+      ".tree-entry[aria-current], .tree-entry.changed:not([aria-expanded])",
+    )) {
+      if (!fileSelections.has(row) || row.closest(".tree-children[hidden]")) continue;
+      if (row.hasAttribute("aria-current")) afterSelection = true;
+      else if (afterSelection) return { previous, next: row };
+      else previous = row;
+    }
+    return afterSelection ? { previous } : {};
+  }
+
+  const changedFiles = {
+    availability() {
+      const { previous, next } = changedNeighbours();
+      return { previous: !!previous, next: !!next };
+    },
+    move(direction: "previous" | "next") {
+      const row = changedNeighbours()[direction];
+      if (!row) return;
+      fileSelections.get(row)?.(true);
+      row.scrollIntoView({ block: "nearest", inline: "nearest" });
+    },
+  };
   function cancelExpansion() {
     expansion++;
   }
@@ -252,6 +282,7 @@ export function createTree(
     close();
     tree.replaceChildren();
     const active = () => generation === current && currentQuery();
+    currentRows = active;
     const plain = !query.trim() && !filters.changedOnly && !filters.excludeIgnored;
     const phase = plain ? { phase: "plain" as const } : {};
     let selectedId = pendingId ? null : view.selected;
@@ -545,6 +576,15 @@ export function createTree(
           button.oncontextmenu = (event) => menu(event, entry, false, recursive());
           button.onkeydown = (event) => keyboardMenu(event, entry, false, recursive());
         }
+        function selectFile(keepDiff?: boolean) {
+          if (!active()) return;
+          selectedId = entry.id;
+          pendingId = null;
+          markSelected(button);
+          select(entry, keepDiff);
+        }
+        if (!folder) fileSelections.set(button, selectFile);
+
         let loading = false;
         let firstClickAt: number | undefined;
         button.onclick = async (event) => {
@@ -575,12 +615,7 @@ export function createTree(
                 expansionChanged(entry.id, true);
                 if (!dependency) await walk(descendants, () => folder.expanded);
               }
-            } else {
-              selectedId = entry.id;
-              pendingId = null;
-              markSelected(button);
-              select(entry);
-            }
+            } else selectFile();
           } catch (error) {
             if (active()) report(error);
           } finally {
@@ -760,5 +795,5 @@ export function createTree(
       else startMetadata();
     }
   }
-  return { render };
+  return { render, changedFiles };
 }
