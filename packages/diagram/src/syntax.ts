@@ -121,7 +121,11 @@ export function row(text: string, number: number) {
 
 export type Row = ReturnType<typeof row>;
 
-export function remember<T extends { id: string }>(items: Map<string, T>, item: T, explicit: boolean) {
+export function remember<T extends { id: string }>(
+  items: Map<string, T>,
+  item: T,
+  explicit: boolean,
+) {
   if (items.has(item.id)) {
     if (explicit) items.set(item.id, item);
     return;
