@@ -9,6 +9,7 @@ export type Box = Point & {
   height: number;
   label: Label;
   shape: FlowNode["shape"];
+  behindCaptions?: true;
 };
 export type Path = {
   points: Point[];
