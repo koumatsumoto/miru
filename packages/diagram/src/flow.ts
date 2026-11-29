@@ -47,7 +47,7 @@ const edgeForms: ReadonlyArray<{
 ];
 
 function edge(input: Row): Omit<FlowEdge, "from" | "to"> | undefined {
-  function operator(arrow: string, line: string) {
+  function operator(arrow: string, line: string): FlowEdge["style"] | undefined {
     if (input.take(arrow)) return "arrow";
     if (input.takeLine(line)) return "line";
   }
