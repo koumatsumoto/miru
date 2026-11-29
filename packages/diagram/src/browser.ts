@@ -91,6 +91,17 @@ export function renderDiagramPng(
   ctx.lineCap = "round";
   ctx.fillStyle = colors.bg;
   ctx.fillRect(0, 0, layout.width, layout.height);
+  for (const frame of layout.frames ?? []) {
+    const left = frame.x - frame.width / 2;
+    const top = frame.y - frame.height / 2;
+    ctx.fillStyle = colors.canvas;
+    ctx.fillRect(left, top, frame.width, frame.height);
+    ctx.strokeStyle = colors.muted;
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(left, top, frame.width, frame.height);
+    ctx.fillStyle = colors.fg;
+    drawLabel(ctx, frame.title);
+  }
   for (const { points, arrow, dashed, strokeWidth, muted } of layout.paths) {
     ctx.strokeStyle = muted ? colors.muted : colors.accent;
     ctx.lineWidth = strokeWidth ?? 1.5;
