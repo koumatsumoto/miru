@@ -135,11 +135,11 @@ it("composes ignore and changed-only filters, preserving tracked files and remov
   await put(root, "keep/hit.ts", "original");
   git(home, "add", ".");
   git(home, "commit", "-qm", "base");
-  await put(home, ".gitignore", "*.log\nnode_modules/\n!keep-hit.log\n");
+  await put(home, ".gitignore", "*.log\ncache-deps/\n!keep-hit.log\n");
   await put(root, "scoped/.gitignore", "tmp/\n");
   await put(root, "scoped/temp-hit.log");
   await put(root, "scoped/tmp/hit.ts");
-  await put(root, "node_modules/pkg/hit.ts");
+  await put(root, "cache-deps/pkg/hit.ts");
   await put(root, "scoped/work-hit.ts", "new");
   await put(root, "scoped/keep-hit.log", "modified");
   git(home, "rm", "-q", "scope/scoped/gone/hit.log");
