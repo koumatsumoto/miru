@@ -35,7 +35,15 @@ export function renderDiagramPng(
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("ブラウザーで図を描画できません。");
   ctx.font = font;
-  const layout = layoutDiagram(diagram, (text) => ctx.measureText(text).width);
+  // The font is fixed until layout completes; measurements only live for this image.
+  const widths = new Map<string, number>();
+  const layout = layoutDiagram(diagram, (text) => {
+    const cached = widths.get(text);
+    if (cached !== undefined) return cached;
+    const width = ctx.measureText(text).width;
+    if (widths.size < 256) widths.set(text, width);
+    return width;
+  });
   const size = diagramBitmapSize(layout.width, layout.height);
   canvas.width = size.width;
   canvas.height = size.height;
