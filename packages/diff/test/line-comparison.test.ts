@@ -189,9 +189,38 @@ describe("diffLines", () => {
       expect(diffLines(before, after + "余分")).toBeUndefined();
     });
 
+    it("preserves one shared line between large insertions or deletions on both sides", () => {
+      const middle = "marker\n";
+      const head = "before\n".repeat(1_000);
+      const tail = "after\n".repeat(1_000);
+      expect(diffLines(middle, head + middle + tail)).toEqual([
+        added(head),
+        same(middle),
+        added(tail),
+      ]);
+      expect(diffLines(head + middle + tail, middle)).toEqual([
+        removed(head),
+        same(middle),
+        removed(tail),
+      ]);
+    });
+
+    it("keeps the shared line of a balanced rewrite which fits the reachable trace", () => {
+      const left = "left\n".repeat(520);
+      const right = "right\n".repeat(520);
+      const middle = "common\n";
+      expect(diffLines(left + middle + left, right + middle + right)).toEqual([
+        removed(left),
+        added(right),
+        same(middle),
+        removed(left),
+        added(right),
+      ]);
+    });
+
     it("distinguishes a cheap rewrite from a costly alignment with the same row count", () => {
       const rows = (name: string) =>
-        Array.from({ length: 520 }, (_, i) => name + i + "\r\n").join("");
+        Array.from({ length: 750 }, (_, i) => name + i + "\r\n").join("");
       const left = rows("左");
       const right = rows("右");
       const before = left + "common\n" + left;
@@ -199,7 +228,7 @@ describe("diffLines", () => {
       const costly = right + "common\n" + right;
       expect(countDiffLines(cheap)).toBe(countDiffLines(costly));
       expect(diffLines(before, cheap)).toEqual([removed(before), added(cheap)]);
-      // Preserving the shared row would still need over 2,000 edits and exceed the trace budget.
+      // Preserving the shared row would still exceed two million reachable trace cells.
       expect(diffLines(before, costly)).toBeUndefined();
     });
 
