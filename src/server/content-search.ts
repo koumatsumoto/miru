@@ -2,8 +2,8 @@ import { isUtf8 } from "node:buffer";
 import { lstat, opendir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { dependencyFolderKind } from "../shared/dependency-folders.js";
-import type { ContentSearch } from "../shared/viewer-api.js";
-import { readRegular } from "./files.js";
+import { isRasterMime, type ContentSearch } from "../shared/viewer-api.js";
+import { mediaType, readRegular } from "./files.js";
 import { searchWorktreePaths } from "./git.js";
 import { inside, UserError, type Workspace } from "./workspace.js";
 
@@ -105,13 +105,19 @@ export async function searchContents(
   let bytes = 0;
   const seen = new Set<string>();
   const shouldStop = () => signal.aborted || bytes >= totalLimit || results.length >= resultLimit;
+  const batchLimit = () =>
+    Math.min(workers, Math.max(1, Math.floor((totalLimit - bytes) / fileLimit)));
   async function read(target: string) {
+    const mime = mediaType(target);
+    if (mime === "application/pdf" || isRasterMime(mime)) return null;
     try {
       // Check mode before opening, so a regular search never opens a named pipe
       // or symbolic link; readRegular repeats the scope and identity checks.
       const file = await lstat(target);
       if (signal.aborted || !file.isFile() || file.size > fileLimit) return null;
-      const body = await readRegular(target, fileLimit, root, true);
+      const remaining = Math.min(fileLimit, totalLimit - bytes);
+      if (file.size > remaining) return "budget";
+      const body = await readRegular(target, remaining, root, true);
       return body;
     } catch {
       return null;
@@ -127,7 +133,7 @@ export async function searchContents(
           return;
         }
         if (!body) continue;
-        if (body.length > totalLimit - bytes) {
+        if (body === "budget") {
           bytes = totalLimit;
           truncated = true;
           return;
@@ -155,7 +161,7 @@ export async function searchContents(
       if (seen.has(target)) continue;
       seen.add(target);
       batch.push(target);
-      if (batch.length === workers) {
+      if (batch.length === batchLimit()) {
         await consume();
         batch = [];
       }

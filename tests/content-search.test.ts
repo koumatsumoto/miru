@@ -207,3 +207,14 @@ it("does not bypass Git ignore rules when Git finds a damaged local configuratio
     truncated: true,
   });
 });
+
+it("returns SVG source lines but skips PDF and raster files that cannot be opened in Code", async () => {
+  const { root, workspace } = await fixture();
+  const text = "SourceMarker";
+  await put(root, "source.svg", `<svg><text>${text}</text></svg>`);
+  await put(root, "picture.gif", text);
+  await put(root, "solid.pdf", text);
+  expect(
+    (await searchContents(workspace, text)).results.map(({ displayPath }) => displayPath),
+  ).toEqual(["source.svg"]);
+});
