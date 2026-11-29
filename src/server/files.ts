@@ -227,11 +227,7 @@ export async function searchInRoot(workspace: Workspace, query: string): Promise
       for await (const entry of await opendir(directory)) {
         visited++;
         const target = path.join(directory, entry.name);
-        if (
-          entry.name === ".git" ||
-          entry.isSymbolicLink() ||
-          (entry.isDirectory() && dependencyFolderKind(target))
-        ) {
+        if (entry.name === ".git" || entry.isSymbolicLink()) {
           if (budgetReached()) {
             interrupted = true;
             break;
@@ -252,7 +248,7 @@ export async function searchInRoot(workspace: Workspace, query: string): Promise
             directory: entry.isDirectory(),
           });
         }
-        if (entry.isDirectory()) pending.push(target);
+        if (entry.isDirectory() && !dependencyFolderKind(target)) pending.push(target);
         if (budgetReached()) {
           interrupted = true;
           break;

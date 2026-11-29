@@ -72,6 +72,10 @@ it("keeps install folders visible while parent search does not consume their fil
       path.join("dist", "needle.txt"),
       path.join("packages", "needle.ts"),
     ]);
+    const namedFolder = await searchInRoot(workspace, "node_modules");
+    expect(namedFolder.results.map(({ name, directory }) => [name, directory])).toEqual([
+      ["node_modules", true],
+    ]);
     const changedOnly = await searchTree(workspace, query, { ...options, changedOnly: true });
     expect(changedOnly.entries.map(({ path }) => path).sort()).toEqual([removed, changed]);
     await workspace.open(nodeRoot, root);
