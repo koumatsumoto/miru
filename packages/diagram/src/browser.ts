@@ -115,6 +115,7 @@ export function renderDiagramPng(
   }
   ctx.setLineDash([]);
   ctx.lineWidth = 1.5;
+  for (const box of layout.boxes) if (box.behindCaptions) drawBox(ctx, box, colors);
   for (const { caption } of layout.paths) {
     if (!caption?.label.lines.length) continue;
     const { x, y, label } = caption;
@@ -128,7 +129,7 @@ export function renderDiagramPng(
     ctx.fillStyle = colors.fg;
     drawLabel(ctx, caption);
   }
-  for (const box of layout.boxes) drawBox(ctx, box, colors);
+  for (const box of layout.boxes) if (!box.behindCaptions) drawBox(ctx, box, colors);
   const png = canvas.toDataURL("image/png");
   if (!png.startsWith("data:image/png;base64,") || png.length > diagramLimits.imageCharacters)
     throw new Error("図の画像を出力できないか、上限を超えました。");
