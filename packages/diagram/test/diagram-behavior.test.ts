@@ -337,6 +337,14 @@ describe("renderDiagramPng", () => {
       },
     );
 
+    it("draws sequence ordinals and notes without replacing message text", () => {
+      const { arrowheads, labels } = canvasSurface();
+      const source = "sequenceDiagram; autonumber; Reader->>Store: 要求; Note over Store: 注釈";
+      expect(renderDiagramPng(source, palette)).toEqual({ kind: "sequence", png: mockPng });
+      expect(labels).toEqual(expect.arrayContaining(["1", "要求", "注釈"]));
+      expect(arrowheads()).toBe(1);
+    });
+
     it("draws actors and participants as the same box in declaration order", () => {
       const { boxes, labels } = canvasSurface();
       expect(renderDiagramPng(participantsSource, palette).kind).toBe("sequence");
@@ -419,7 +427,11 @@ describe("renderDiagramPng", () => {
         "an unknown edge after supported rows",
         "flowchart LR\nStart([開始]) ==> Db[(台帳)]\nDb -.-> extra;extra-.-xEnd",
       ],
-      ["a sequence note", "sequenceDiagram\nA->>B: hi\nNote right of B: note"],
+      ["an incomplete sequence note", "sequenceDiagram\nA->>B: hi\nNote over B,: note"],
+      [
+        "a link after supported sequence statements",
+        "sequenceDiagram\nautonumber\nA->>B: hi\nNote right of B: note\nlink B: Reference",
+      ],
       ["an activation marker", "sequenceDiagram\nA->>+B: hi"],
       ["a sequence loop", "sequenceDiagram\nloop retry\nA->>B: hi\nend"],
       ["a click command", "graph LR\nA --> B\nclick B info"],
