@@ -5,7 +5,9 @@ interface HeaderSearchOptions {
   form: HTMLFormElement;
   query: HTMLInputElement;
   panel: HTMLElement;
+  paths: HTMLButtonElement;
   contents: HTMLButtonElement;
+  summary: HTMLElement;
   results: HTMLElement;
   loading: HTMLElement;
   isBusy: () => boolean;
@@ -20,7 +22,9 @@ export function bindHeaderSearch({
   form,
   query,
   panel,
+  paths,
   contents,
+  summary,
   results,
   loading,
   isBusy,
@@ -37,20 +41,30 @@ export function bindHeaderSearch({
   let active = false;
   let pending: Search | undefined;
   let contentRequest: AbortController | undefined;
+  let modeOnScreen: Search["mode"] = "path";
+
+  function setMode(mode: Search["mode"]) {
+    modeOnScreen = mode;
+    paths.setAttribute("aria-pressed", String(mode === "path"));
+    contents.setAttribute("aria-pressed", String(mode === "content"));
+  }
 
   function hideLoading() {
     loading.hidden = true;
     form.removeAttribute("aria-busy");
   }
 
-  function dismissResults() {
+  function dismissResults(close = true) {
     clearTimeout(timer);
     pending = undefined;
     contentRequest?.abort();
-    panel.hidden = true;
+    if (close) {
+      panel.hidden = true;
+      setMode("path");
+    }
+    summary.textContent = "";
     results.hidden = true;
     results.replaceChildren();
-    contents.disabled = false;
     hideLoading();
     return ++generation;
   }
@@ -61,12 +75,15 @@ export function bindHeaderSearch({
   }
 
   function queueSearch(mode: Search["mode"], delay = 220) {
-    const current = dismissResults();
     const value = query.value.trim();
-    if (value.length < 2 || composing || isBusy()) return;
+    if (value.length < 2 || composing || isBusy()) {
+      dismissResults();
+      return;
+    }
+    const current = dismissResults(false);
     panel.hidden = false;
-    contents.disabled = mode === "content";
-    if (mode === "content" && document.activeElement !== query) query.focus();
+    setMode(mode);
+    if (mode === "content") summary.textContent = "検索中…";
     timer = setTimeout(() => {
       void showSearch({ value, generation: current, mode });
     }, delay);
@@ -107,6 +124,7 @@ export function bindHeaderSearch({
         if (current !== generation) return;
         for (const item of result.results)
           resultButton(`${item.displayPath}:${item.line}`, item.id, item.line, item.snippet);
+        summary.textContent = `${result.results.length}行${result.truncated ? " · 途中まで" : ""}`;
         notify(
           result.truncated
             ? `全文検索 ${result.results.length}件（途中まで。語句またはトップフォルダを絞ってください。）`
@@ -117,6 +135,7 @@ export function bindHeaderSearch({
         if (current !== generation) return;
         for (const item of result.results)
           resultButton(`${item.directory ? "▸" : "·"} ${item.displayPath}`, item.id);
+        summary.textContent = `${result.results.length}件${result.truncated ? " · 途中まで" : ""}`;
         notify(
           result.truncated
             ? "検索の上限に達しました。名前やパスを絞り込んでください。"
@@ -125,14 +144,14 @@ export function bindHeaderSearch({
       }
       results.hidden = !results.childElementCount;
     } catch (error) {
-      if (current === generation) notify((error as Error).message);
+      if (current === generation) {
+        summary.textContent = "";
+        notify((error as Error).message);
+      }
     } finally {
       clearTimeout(loadingTimer);
       contentRequest = undefined;
-      if (current === generation) {
-        hideLoading();
-        contents.disabled = false;
-      }
+      if (current === generation) hideLoading();
       active = false;
       const waiting = pending;
       pending = undefined;
@@ -153,10 +172,15 @@ export function bindHeaderSearch({
     if (query.value.trim().length < 2) notify("");
     queueSearch("path");
   });
-  contents.onclick = () => queueSearch("content", 0);
+  paths.onclick = () => {
+    if (modeOnScreen !== "path") queueSearch("path", 0);
+  };
+  contents.onclick = () => {
+    if (modeOnScreen !== "content") queueSearch("content", 0);
+  };
   form.onsubmit = (event) => {
     event.preventDefault();
-    if (!composing && panel.hidden) queueSearch("path", 0);
+    if (!composing && results.hidden && modeOnScreen === "path") queueSearch("path", 0);
   };
   query.addEventListener("focus", () => {
     if (panel.hidden && query.value.trim().length >= 2 && !composing) queueSearch("path");

@@ -141,7 +141,7 @@ do not navigate there expecting MIRU.
   approximately 1.8 seconds. Narrow a truncated search. A new query clears the
   previous results. Selecting a folder result makes it the top. Selecting a file
   result makes its containing folder the top and opens the file in regular mode.
-- Click **全文検索** above the path suggestions to search text in the same top
+- Select **全文** in the switch above the path suggestions to search text in the same top
   folder. Typing never reads file contents. Select a result to open its line in
   Code. The local search skips Git-ignored untracked files, dependency folders,
   `.env` variants, symbolic links, and binary files. It reads at most 512 KiB per

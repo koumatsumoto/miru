@@ -1,4 +1,4 @@
-"""The header never searches bodies until the button is used."""
+"""Only the explicitly selected content mode reads bodies for the given query."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -27,21 +27,32 @@ def check_content_search(browser, build, home, env):
                 page.goto(origin)
                 query = page.locator("#query")
                 results = page.locator("#results")
-                button = page.get_by_role("button", name="全文検索", exact=True)
+                button = page.get_by_role("button", name="全文", exact=True)
                 query.fill(marker)
                 expect(page.locator("#status")).to_have_text("0件")
                 expect(results).to_be_hidden()
+                paths = page.get_by_role("button", name="ファイル名・パス", exact=True)
                 expect(button).to_be_visible()
+                expect(paths).to_have_attribute("aria-pressed", "true")
+                expect(button).to_have_attribute("aria-pressed", "false")
                 assert not any(r["op"] == "content-search" for r in observed)
                 query.press("ArrowDown")
                 expect(button).to_be_focused()
                 button.press("Enter")
                 expect(page.locator("#status")).to_have_text("全文検索 1件")
+                expect(button).to_have_attribute("aria-pressed", "true")
+                expect(page.locator("#search-summary")).to_have_text("1行")
                 expect(results.locator(".result")).to_have_count(1)
                 expect(results.locator(".result")).to_contain_text(f"{name}:3")
                 expect(results.locator(".content-snippet")).to_have_text(line)
                 expect(results.locator("em")).to_have_count(0)
                 assert sum(r["op"] == "content-search" for r in observed) == 1
+                paths.click()
+                expect(page.locator("#status")).to_have_text("0件")
+                expect(button).to_have_attribute("aria-pressed", "false")
+                (scope / f"{marker}-new.txt").write_text("not a result in contents", encoding="utf-8")
+                query.press("Enter")
+                expect(results.locator(".result")).to_have_text(f"· {marker}-new.txt")
 
                 # A pending old content response cannot overwrite a new path query.
                 page.evaluate("""() => {
@@ -61,10 +72,12 @@ def check_content_search(browser, build, home, env):
                 }""")
                 button.click()
                 expect(page.locator("body")).to_have_attribute("data-full-search", "waiting")
+                expect(page.locator("#search-summary")).to_have_text("検索中…")
                 query.fill("日本")
                 expect(page.locator("body")).to_have_attribute("data-full-search", "cancelled")
                 page.evaluate("window.finishSearch()")
                 expect(results.locator(".result")).to_have_text(f"· {name}")
+                expect(paths).to_have_attribute("aria-pressed", "true")
                 expect(results.get_by_text("stale.txt", exact=False)).to_have_count(0)
                 page.evaluate("window.fetch = window.originalSearchFetch")
                 query.fill(marker)
