@@ -18,13 +18,25 @@ export function row(text: string, number: number) {
     at += value.length;
     return true;
   }
-  function name() {
+  function optionalName() {
     peek();
     identifier.lastIndex = at;
     const token = identifier.exec(text);
-    if (!token) return invalid();
+    if (!token) return;
     at = identifier.lastIndex;
     return token[0];
+  }
+  function name() {
+    return optionalName() ?? invalid();
+  }
+  function spaceAhead() {
+    return text[at] === " " || text[at] === "\t";
+  }
+  function checkpoint() {
+    const position = at;
+    return () => {
+      at = position;
+    };
   }
   function end() {
     if (!peek()) return true;
@@ -128,6 +140,9 @@ export function row(text: string, number: number) {
     peek,
     take,
     name,
+    optionalName,
+    spaceAhead,
+    checkpoint,
     end,
     finish,
     label,
