@@ -7,7 +7,10 @@ import { layoutSequence } from "./sequence-layout.ts";
 export { captionPadding, lineHeight, type Caption } from "./geometry.ts";
 
 export function layoutDiagram(diagram: Diagram, measure: Measure): Layout {
-  const count = diagram.kind === "flow" ? diagram.nodes.length : diagram.participants.length;
+  const count =
+    diagram.kind === "flow"
+      ? diagram.nodes.length + (diagram.groups?.length ?? 0)
+      : diagram.participants.length;
   const connections = diagram.kind === "flow" ? diagram.edges : diagram.messages;
   if (!count) throw new Error("描画する図の内容がありません。");
   if (connections.length > diagramLimits.edges) throw new Error("図の接続数が上限を超えました。");
