@@ -5,6 +5,7 @@ import type {
   HeaderSearch,
   SelectedFile,
 } from "../shared/viewer-api.js";
+import { dependencyFolderKind } from "../shared/dependency-folders.js";
 import { lstat, opendir, open, realpath } from "node:fs/promises";
 import path from "node:path";
 import { constants } from "node:fs";
@@ -225,14 +226,18 @@ export async function searchInRoot(workspace: Workspace, query: string): Promise
       if (path.relative(directory, await realpath(directory)) !== "") continue;
       for await (const entry of await opendir(directory)) {
         visited++;
-        if (entry.name === "node_modules" || entry.name === ".git" || entry.isSymbolicLink()) {
+        const target = path.join(directory, entry.name);
+        if (
+          entry.name === ".git" ||
+          entry.isSymbolicLink() ||
+          (entry.isDirectory() && dependencyFolderKind(target))
+        ) {
           if (budgetReached()) {
             interrupted = true;
             break;
           }
           continue;
         }
-        const target = path.join(directory, entry.name);
         const relative = path.relative(root, target);
         const value = relative.toLocaleLowerCase().split(path.sep).join("/");
         if (

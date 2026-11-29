@@ -187,6 +187,21 @@ aside {
 .tree-icon-folder {
   fill: color-mix(in srgb, var(--accent) 16%, transparent);
 }
+.tree-entry.dependency-folder .tree-icon-folder,
+.tree-entry.dependency-folder .tree-label {
+  color: var(--muted);
+}
+.tree-entry.dependency-folder .tree-icon-folder {
+  fill: color-mix(in srgb, currentColor 12%, transparent);
+}
+.tree-package-badge {
+  display: none;
+}
+.tree-entry.dependency-folder .tree-package-badge {
+  display: inline;
+  fill: var(--canvas);
+  stroke-width: 1;
+}
 .tree-entry.changed .tree-label {
   color: var(--changed);
 }

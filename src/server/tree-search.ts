@@ -2,6 +2,7 @@ import { lstat, opendir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { detectRepository, ignoredNames, type GitChange } from "./git.js";
 import { externalKind, isGitDeletion, missingPath } from "./files.js";
+import { dependencyFolderKind } from "../shared/dependency-folders.js";
 import type { ExternalKind } from "../shared/viewer-api.js";
 import { inside, UserError, type Workspace } from "./workspace.js";
 
@@ -81,6 +82,16 @@ export async function searchTree(
     const value = format(target).toLocaleLowerCase();
     return value.includes(portableNeedle) || value.includes(needle);
   };
+  function insideDependency(target: string) {
+    for (
+      let folder = path.dirname(target);
+      !samePath(folder, root!);
+      folder = path.dirname(folder)
+    ) {
+      if (dependencyFolderKind(folder)) return true;
+    }
+    return false;
+  }
   const changes = new Set<string>();
   const changedParents = new Set<string>();
   const seen = new Set<string>();
@@ -133,7 +144,7 @@ export async function searchTree(
       }
     }
     if (!matches(change.path)) continue;
-    if (!options.changedOnly && !isGitDeletion(change)) continue;
+    if (!options.changedOnly && (!isGitDeletion(change) || insideDependency(change.path))) continue;
     const kind = await checkChange(root, change);
     if (kind === "deleted" || (options.changedOnly && kind === "file"))
       add(change.path, kind === "deleted");
@@ -176,6 +187,7 @@ export async function searchTree(
           if (options.excludeGit && dirent.name === ".git") continue;
           const target = path.join(folder.target, dirent.name);
           const directory = dirent.isDirectory();
+          if (directory && dependencyFolderKind(target)) continue;
           if (!directory && !(dirent.isFile() && matches(target))) continue;
           const include = () => {
             if (directory) queue.push({ target, repo: owner });
