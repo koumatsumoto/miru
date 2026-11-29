@@ -1,4 +1,4 @@
-import type { Flow } from "./flow.ts";
+import type { Flow, FlowDirection, FlowEdge, FlowGroup, FlowNode } from "./flow.ts";
 import {
   boxFor,
   captionPadding,
@@ -9,6 +9,7 @@ import {
   point,
   wrapLabel,
   type Box,
+  type GroupFrame,
   type Label,
   type Layout,
   type Measure,
@@ -19,6 +20,12 @@ import {
 type Rect = { left: number; top: number; right: number; bottom: number };
 type Arm = { from: Point; to: Point };
 const captionLane = 28;
+const frameInset = 22;
+const portalInset = 8;
+
+type BoardBox = Box & { id: string; frame?: true };
+type BoardEdge = FlowEdge & { fromInside?: boolean; toInside?: boolean };
+type Guides = { from: Point; to: Point };
 
 // Ignore DFS back edges only while assigning ranks. They still get drawn.
 function rankFlow(count: number, connections: { start: number; end: number }[]) {
@@ -89,7 +96,12 @@ function* captionPositions(arms: Arm[], label: Label) {
   }
 }
 
-function frameFlow(boxes: Box[], paths: Path[], labels: Label[]): Layout | undefined {
+function frameFlow(
+  boxes: Box[],
+  paths: Path[],
+  labels: Label[],
+  guides: Guides[],
+): Layout | undefined {
   const occupied = boxes.map((box) => rectangle(box, box.width + 4, box.height + 4));
   const arms = paths.map(({ points }) =>
     points
@@ -129,6 +141,7 @@ function frameFlow(boxes: Box[], paths: Path[], labels: Label[]): Layout | undef
   const top = Math.min(...occupied.map((r) => r.top));
   for (const p of [
     ...boxes,
+    ...guides.flatMap(({ from, to }) => [from, to]),
     ...paths.flatMap(({ points, caption }) => (caption ? [...points, caption] : points)),
   ]) {
     p.x += padding - left;
@@ -142,26 +155,71 @@ function frameFlow(boxes: Box[], paths: Path[], labels: Label[]): Layout | undef
   };
 }
 
-export function layoutFlow(diagram: Flow, measure: Measure, spacious = false): Layout | undefined {
-  const connections = endpoints(
-    diagram.nodes.map(({ id }) => id),
-    diagram.edges,
+function flowAxes(direction: FlowDirection) {
+  const horizontal = direction === "LR" || direction === "RL";
+  const sign = direction === "LR" || direction === "TB" ? 1 : -1;
+  return {
+    horizontal,
+    sign,
+    xy: (main: number, cross: number) => (horizontal ? point(main, cross) : point(cross, main)),
+    main: (p: Point) => (horizontal ? p.x : p.y),
+    cross: (p: Point) => (horizontal ? p.y : p.x),
+    mainSize: (box: Box) => (horizontal ? box.width : box.height),
+    crossSize: (box: Box) => (horizontal ? box.height : box.width),
+  };
+}
+
+type Axes = ReturnType<typeof flowAxes>;
+
+function nodeBox({ id, label, shape }: FlowNode, measure: Measure): BoardBox {
+  return { id, ...boxFor(label, shape, measure), x: 0, y: 0 };
+}
+
+function edgeAt(box: BoardBox, axis: Axes, offset: number) {
+  const mainRadius = axis.mainSize(box) / 2;
+  const crossRadius = axis.crossSize(box) / 2;
+  if (box.frame) return mainRadius;
+  if (box.shape === "decision") return mainRadius * (1 - Math.abs(offset) / crossRadius);
+  if (box.shape === "cylinder") {
+    if (axis.horizontal) {
+      const capOffset = Math.max(0, Math.abs(offset) - crossRadius + cylinderCap);
+      return mainRadius * Math.sqrt(1 - (capOffset / cylinderCap) ** 2);
+    }
+    return mainRadius - cylinderCap + cylinderCap * Math.sqrt(1 - (offset / crossRadius) ** 2);
+  }
+  const radius = cornerRadius(box);
+  const curve = Math.max(0, Math.abs(offset) - crossRadius + radius);
+  return mainRadius - radius + Math.sqrt(radius ** 2 - curve ** 2);
+}
+
+function boundaryOffset(box: BoardBox, axis: Axes) {
+  // A vertical connector into a frame passes its title in the left gutter.
+  return box.frame && !axis.horizontal ? portalInset - axis.crossSize(box) / 2 : 0;
+}
+
+function port(box: BoardBox, axis: Axes, side: "from" | "to", offset: number) {
+  return axis.xy(
+    axis.main(box) + (side === "from" ? axis.sign : -axis.sign) * edgeAt(box, axis, offset),
+    axis.cross(box) + offset,
   );
-  const boxes: Box[] = diagram.nodes.map(({ label, shape }) => ({
-    ...boxFor(label, shape, measure),
-    x: 0,
-    y: 0,
-  }));
+}
+
+function arrange(
+  boxes: BoardBox[],
+  edges: BoardEdge[],
+  direction: FlowDirection,
+  measure: Measure,
+  spacious: boolean,
+): { layout: Layout; guides: Guides[] } | undefined {
+  if (!boxes.length) return { layout: { width: 0, height: 0, boxes: [], paths: [] }, guides: [] };
+  const connections = endpoints(
+    boxes.map(({ id }) => id),
+    edges,
+  );
   const captions = connections.map(({ label }) => wrapLabel(label, measure, 160));
   const ranks = rankFlow(boxes.length, connections);
-  const horizontal = diagram.direction === "LR" || diagram.direction === "RL";
-  const sign = diagram.direction === "LR" || diagram.direction === "TB" ? 1 : -1;
-  const xy = (main: number, cross: number) =>
-    horizontal ? point(main, cross) : point(cross, main);
-  const main = (p: Point) => (horizontal ? p.x : p.y);
-  const cross = (p: Point) => (horizontal ? p.y : p.x);
-  const mainSize = (box: Box) => (horizontal ? box.width : box.height);
-  const crossSize = (box: Box) => (horizontal ? box.height : box.width);
+  const axis = flowAxes(direction);
+  const { horizontal, sign, xy, main, cross, mainSize, crossSize } = axis;
 
   const groups: number[][] = Array.from({ length: Math.max(...ranks) + 1 }, () => []);
   ranks.forEach((rank, index) => groups[rank].push(index));
@@ -198,16 +256,16 @@ export function layoutFlow(diagram: Flow, measure: Measure, spacious = false): L
     return parallel || ranks[end] !== ranks[start] + 1;
   });
   const railGap = captionsAcross + captionLane;
-  let axis = 0;
+  let along = 0;
   groups.forEach((group, rank) => {
-    const middle = axis + groupSizes[rank] / 2;
+    const middle = along + groupSizes[rank] / 2;
     let lane = (span - groupSpans[rank]) / 2;
     for (const i of group) {
       const size = crossSize(boxes[i]);
       Object.assign(boxes[i], xy(sign > 0 ? middle : length - middle, lane + size / 2));
       lane += size + gutter;
     }
-    axis += groupSizes[rank] + gap;
+    along += groupSizes[rank] + gap;
   });
 
   function portOffsets(near: "start" | "end", far: "start" | "end") {
@@ -223,50 +281,37 @@ export function layoutFlow(diagram: Flow, measure: Measure, spacious = false): L
     return offsets;
   }
 
-  function edgeAt(box: Box, offset: number) {
-    if (box.shape === "decision") return mainSize(box) * (0.5 - Math.abs(offset) / crossSize(box));
-    const mainRadius = mainSize(box) / 2;
-    const crossRadius = crossSize(box) / 2;
-    if (box.shape === "cylinder") {
-      if (horizontal) {
-        const capOffset = Math.max(0, Math.abs(offset) - crossRadius + cylinderCap);
-        return mainRadius * Math.sqrt(1 - (capOffset / cylinderCap) ** 2);
-      }
-      return mainRadius - cylinderCap + cylinderCap * Math.sqrt(1 - (offset / crossRadius) ** 2);
-    }
-    const radius = cornerRadius(box);
-    const curve = Math.max(0, Math.abs(offset) - crossRadius + radius);
-    return mainRadius - radius + Math.sqrt(radius ** 2 - curve ** 2);
-  }
-
   const starts = portOffsets("start", "end");
   const ends = portOffsets("end", "start");
   let rail = -14;
-  const paths = connections.map(({ start, end, style, stroke }, i): Path => {
+  const guides = boxes.map((box, i) => {
+    const radius = groupSizes[ranks[i]] / 2 + 14;
+    return {
+      from: xy(main(box) + sign * radius, cross(box)),
+      to: xy(main(box) - sign * radius, cross(box)),
+    };
+  });
+  const paths = connections.map(({ start, end, style, stroke, fromInside, toInside }, i): Path => {
     const a = boxes[start];
     const b = boxes[end];
-    const aMain = main(a) + sign * edgeAt(a, starts[i]);
-    const bMain = main(b) - sign * edgeAt(b, ends[i]);
-    const out = main(a) + (sign * groupSizes[ranks[start]]) / 2;
-    const into = main(b) - (sign * groupSizes[ranks[end]]) / 2;
-    const aCross = cross(a) + starts[i];
-    const bCross = cross(b) + ends[i];
+    const aPort = port(
+      a,
+      axis,
+      "from",
+      fromInside && !horizontal ? boundaryOffset(a, axis) : starts[i],
+    );
+    const bPort = port(b, axis, "to", toInside && !horizontal ? boundaryOffset(b, axis) : ends[i]);
+    const aCross = cross(aPort);
+    const bCross = cross(bPort);
+    const exit = main(guides[start].from);
+    const entry = main(guides[end].to);
     let route: Point[];
     if (outer[i]) {
-      const exit = out + sign * 14;
-      const entry = into - sign * 14;
-      route = [
-        xy(aMain, aCross),
-        xy(exit, aCross),
-        xy(exit, rail),
-        xy(entry, rail),
-        xy(entry, bCross),
-        xy(bMain, bCross),
-      ];
+      route = [aPort, xy(exit, aCross), xy(exit, rail), xy(entry, rail), xy(entry, bCross), bPort];
       rail -= railGap;
     } else {
-      const middle = (out + into) / 2;
-      route = [xy(aMain, aCross), xy(middle, aCross), xy(middle, bCross), xy(bMain, bCross)];
+      const middle = (exit + entry) / 2;
+      route = [aPort, xy(middle, aCross), xy(middle, bCross), bPort];
     }
     return {
       points: route,
@@ -275,5 +320,223 @@ export function layoutFlow(diagram: Flow, measure: Measure, spacious = false): L
       ...(stroke === "thick" && { strokeWidth: 3 }),
     };
   });
-  return frameFlow(boxes, paths, captions);
+  const layout = frameFlow(boxes, paths, captions, guides);
+  return layout && { layout, guides };
+}
+
+type ProjectedEdge = BoardEdge & { index: number; fromChain: string[]; toChain: string[] };
+type Scope = {
+  direction: FlowDirection;
+  items: BoardBox[];
+  links: ProjectedEdge[];
+  layout: Layout;
+  guides: Guides[];
+  children: Map<string, Scope>;
+};
+
+function layoutGroups(diagram: Flow, measure: Measure, spacious: boolean): Layout | undefined {
+  const groups = diagram.groups!;
+  const parents = new Map(groups.map(({ id, parent }) => [id, parent]));
+  for (const node of diagram.nodes) parents.set(node.id, node.group);
+
+  function chain(id: string) {
+    const result = [id];
+    for (let parent = parents.get(id); parent; parent = parents.get(parent)) result.push(parent);
+    return result.reverse();
+  }
+
+  const nested = new Map<string | undefined, (FlowNode | FlowGroup)[]>();
+  function add(owner: string | undefined, item: FlowNode | FlowGroup) {
+    const children = nested.get(owner) ?? [];
+    children.push(item);
+    nested.set(owner, children);
+  }
+  for (const node of diagram.nodes) add(node.group, node);
+  for (const group of groups) add(group.parent, group);
+
+  const projected = new Map<string | undefined, ProjectedEdge[]>();
+  const inherits = new Set<string>();
+  diagram.edges.forEach((edge, index) => {
+    const from = chain(edge.from);
+    const to = chain(edge.to);
+    let common = 0;
+    // The endpoint of a group edge is its frame, not any of its children.
+    while (common < Math.min(from.length, to.length) - 1 && from[common] === to[common]) common++;
+    const owner = from[common - 1];
+    const fromChain = from.slice(common);
+    const toChain = to.slice(common);
+    for (const side of [fromChain, toChain])
+      for (const inside of side.slice(0, -1)) inherits.add(inside);
+    const links = projected.get(owner) ?? [];
+    links.push({
+      ...edge,
+      index,
+      from: fromChain[0],
+      to: toChain[0],
+      fromInside: fromChain.length > 1,
+      toInside: toChain.length > 1,
+      fromChain,
+      toChain,
+    });
+    projected.set(owner, links);
+  });
+
+  function arrangeScope(owner: string | undefined, direction: FlowDirection): Scope | undefined {
+    const items: BoardBox[] = [];
+    const children = new Map<string, Scope>();
+    for (const item of nested.get(owner) ?? []) {
+      if ("shape" in item) {
+        items.push(nodeBox(item, measure));
+        continue;
+      }
+      const inside = arrangeScope(
+        item.id,
+        inherits.has(item.id) ? direction : (item.direction ?? direction),
+      );
+      if (!inside) return;
+      children.set(item.id, inside);
+      const label = wrapLabel(item.label, measure, 200);
+      items.push({
+        id: item.id,
+        frame: true,
+        shape: "box",
+        x: 0,
+        y: 0,
+        label,
+        width: Math.max(88, Math.max(inside.layout.width, label.width) + 2 * frameInset),
+        height: inside.layout.height + label.height + 2 * frameInset,
+      });
+    }
+    const links = projected.get(owner) ?? [];
+    const result = arrange(items, links, direction, measure, spacious);
+    return result && { ...result, direction, items, links, children };
+  }
+
+  const root = arrangeScope(undefined, diagram.direction);
+  if (!root) return;
+  const boxes: Box[] = [];
+  const frames: GroupFrame[] = [];
+  const placements = new Map<string, { box: BoardBox; guide: Guides; inside?: FlowDirection }>();
+  const paths: Path[] = Array(diagram.edges.length);
+  const links: ProjectedEdge[] = Array(diagram.edges.length);
+
+  function place(scope: Scope, left: number, top: number) {
+    function shift(p: Point) {
+      p.x += left;
+      p.y += top;
+    }
+    scope.items.forEach((box, i) => {
+      shift(box);
+      const guide = scope.guides[i];
+      shift(guide.from);
+      shift(guide.to);
+      const inside = scope.children.get(box.id);
+      placements.set(box.id, { box, guide, inside: inside?.direction });
+      if (inside) {
+        frames.push({
+          x: box.x,
+          y: box.y,
+          width: box.width,
+          height: box.height,
+          title: {
+            x: box.x,
+            y: box.y - box.height / 2 + 6 + box.label.height / 2,
+            label: box.label,
+          },
+        });
+        place(
+          inside,
+          box.x - inside.layout.width / 2,
+          box.y - box.height / 2 + box.label.height + frameInset,
+        );
+      } else boxes.push(box);
+    });
+    scope.links.forEach((link, i) => {
+      const path = scope.layout.paths[i];
+      path.points.forEach(shift);
+      if (path.caption) shift(path.caption);
+      paths[link.index] = path;
+      links[link.index] = link;
+    });
+  }
+  place(root, 0, 0);
+
+  function continuation(first: Point, chain: string[], side: "from" | "to") {
+    const points: Point[] = [first];
+    for (let i = 0; i + 1 < chain.length; i++) {
+      const host = placements.get(chain[i])!;
+      const child = placements.get(chain[i + 1])!;
+      const axis = flowAxes(host.inside!);
+      const { xy, main, cross, horizontal, sign } = axis;
+      const edge = points.at(-1)!;
+      const inside = main(edge) + portalInset * (side === "to" ? sign : -sign);
+      // Use frame padding, clear of the heading and children. A horizontal
+      // route can also take the lower lane to avoid a nearby internal caption.
+      const rails = horizontal
+        ? [
+            host.box.y - host.box.height / 2 + host.box.label.height + 2 * portalInset,
+            host.box.y + host.box.height / 2 - portalInset,
+          ]
+        : [host.box.x - host.box.width / 2 + portalInset];
+      const entrance = main(child.guide[side]);
+      const next = port(
+        child.box,
+        axis,
+        side,
+        i + 2 < chain.length ? boundaryOffset(child.box, axis) : 0,
+      );
+      const branch = rails
+        .flatMap((rail) =>
+          [0, -6, 6].map((offset) => [
+            xy(inside, cross(edge)),
+            xy(inside, rail),
+            xy(entrance + offset, rail),
+            xy(entrance + offset, cross(next)),
+            next,
+          ]),
+        )
+        .find((candidate) => !crossesCaption([edge, ...candidate]));
+      if (!branch) return;
+      points.push(...branch);
+    }
+    return points;
+  }
+
+  const occupied = paths.flatMap(({ caption }) =>
+    caption
+      ? [rectangle(caption, caption.label.width + captionPadding * 2, caption.label.height)]
+      : [],
+  );
+  function crossesCaption(points: Point[]) {
+    return points.slice(1).some((to, index) => {
+      const from = points[index];
+      if (to.x === from.x && to.y === from.y) return false;
+      const segment = rectangle(
+        point((from.x + to.x) / 2, (from.y + to.y) / 2),
+        Math.abs(to.x - from.x) + 4,
+        Math.abs(to.y - from.y) + 4,
+      );
+      return occupied.some((rect) => overlaps(segment, rect));
+    });
+  }
+  for (const [i, { fromChain, toChain }] of links.entries()) {
+    const path = paths[i];
+    const from = continuation(path.points[0], fromChain, "from");
+    const to = continuation(path.points.at(-1)!, toChain, "to");
+    if (!from || !to) return;
+    path.points = [...from.slice(1).reverse(), ...path.points, ...to.slice(1)];
+  }
+
+  return { width: root.layout.width, height: root.layout.height, boxes, frames, paths };
+}
+
+export function layoutFlow(diagram: Flow, measure: Measure, spacious = false): Layout | undefined {
+  if (diagram.groups?.length) return layoutGroups(diagram, measure, spacious);
+  return arrange(
+    diagram.nodes.map((node) => nodeBox(node, measure)),
+    diagram.edges,
+    diagram.direction,
+    measure,
+    spacious,
+  )?.layout;
 }
