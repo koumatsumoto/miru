@@ -80,7 +80,7 @@ function fileIcon(entry: Entry): Icon {
   if (entry.symlink) return "link";
   const ext = entry.name.split(".").pop()?.toLowerCase();
   if (
-    /^(?:ts|tsx|mts|cts|js|jsx|mjs|cjs|py[iw]?|rb|rs|go|java|sh|html|htm|css|jsonc?|ya?ml|toml|xml|sql)$/.test(
+    /^(?:ts|tsx|mts|cts|js|jsx|mjs|cjs|py[iw]?|rb|rs|go|java|csx?|sh|html|htm|css|jsonc?|ya?ml|toml|xml|sql)$/.test(
       ext ?? "",
     )
   )

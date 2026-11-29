@@ -5,11 +5,12 @@ import {
   tokenize,
   validTokens,
 } from "@koumatsumoto/miru-highlight";
-import { dotenv, json, jsonc, sql, yaml } from "@koumatsumoto/miru-highlight/languages";
+import { csharp, dotenv, json, jsonc, sql, yaml } from "@koumatsumoto/miru-highlight/languages";
 import { markdownLanguage } from "@koumatsumoto/miru-highlight-markdown";
 import { parseMarkdown, originalCodeWithMap } from "@koumatsumoto/miru-markdown";
+import { languages as appLanguages } from "../src/web/reading/languages";
 
-const registry = createRegistry([dotenv, json, jsonc, sql, yaml, markdownLanguage]);
+const registry = createRegistry([csharp, dotenv, json, jsonc, sql, yaml, markdownLanguage]);
 const budget = { maxTokens: 300, maxEmbeddedDepth: 1 };
 
 // Start at language selection, then follow the public pipeline through the original source.
@@ -22,6 +23,28 @@ describe("the reading pipeline", () => {
     expect(registry.forFilename("sample.jsonc")).toBe(jsonc);
     expect(registry.forFilename(".env..sample.json")).toBeUndefined();
     expect(registry.forFence("unknown")).toBeUndefined();
+  });
+
+  it("selects C# files and fence labels without claiming related project or template formats", () => {
+    for (const path of ["src/Report.g.cs", "C:\\work\\Script.CSX"]) {
+      expect(appLanguages.forFilename(path)).toBe(csharp);
+    }
+    for (const label of ["csharp", "CS options", " C# example"]) {
+      expect(appLanguages.forFence(label)).toBe(csharp);
+    }
+    for (const path of ["Report.cs.bak", "Build.csproj", "Page.cshtml", "Page.razor"]) {
+      expect(appLanguages.forFilename(path)).not.toBe(csharp);
+    }
+    expect(appLanguages.forFence("c#-other")).toBeUndefined();
+  });
+
+  it("projects a C# fence onto the unmodified quoted Markdown source", () => {
+    const source = '\uFEFF> ~~~C# notes\r\n> // 🐈\r\n> return "東京";\r\n> ~~~\r\n';
+    const result = tokenize(registry, markdownLanguage, source, budget);
+    if (result.status !== "ok") throw new Error(result.reason);
+    const from = source.indexOf("return");
+    expect(result.tokens).toContainEqual({ from, to: from + 6, kind: "keyword" });
+    expect(validTokens(source, result.tokens)).toBe(true);
   });
 
   it("reports original UTF-16 intervals in YAML with an astral string and CRLF", () => {
