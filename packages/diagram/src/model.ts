@@ -1,6 +1,6 @@
 import { flowStatement, type Flow, type FlowEdge, type FlowNode } from "./flow.ts";
 import { diagramLimits } from "./limits.ts";
-import { sequenceStatement, type Message, type Participant, type Sequence } from "./sequence.ts";
+import { sequenceBody, type Sequence } from "./sequence.ts";
 import { noConfiguration, row } from "./syntax.ts";
 
 export { diagramLimits } from "./limits.ts";
@@ -17,16 +17,15 @@ export function parseDiagram(source: string): Diagram {
 
   let header: Pick<Flow, "kind" | "direction"> | Pick<Sequence, "kind"> | undefined;
   const nodes = new Map<string, FlowNode>();
-  const participants = new Map<string, Participant>();
   const edges: FlowEdge[] = [];
-  const messages: Message[] = [];
+  const sequence = sequenceBody();
 
   for (const [index, line] of lines.entries()) {
     const input = row(line, index + 1);
     while (!input.end()) {
       if (input.take(";")) continue;
       if (header?.kind === "flow") flowStatement(input, nodes, edges);
-      else if (header?.kind === "sequence") sequenceStatement(input, participants, messages);
+      else if (header?.kind === "sequence") sequence.statement(input);
       else {
         if (input.take("---")) throw new Error(noConfiguration);
         const kind = input.name();
@@ -44,7 +43,9 @@ export function parseDiagram(source: string): Diagram {
   }
   if (!header) throw new Error("Mermaidの内容が空です。");
   if (header.kind === "flow" && nodes.size) return { ...header, nodes: [...nodes.values()], edges };
-  if (header.kind === "sequence" && participants.size)
-    return { ...header, participants: [...participants.values()], messages };
+  if (header.kind === "sequence") {
+    const diagram = sequence.diagram();
+    if (diagram) return diagram;
+  }
   throw new Error("Mermaidに描画する項目がありません。");
 }
