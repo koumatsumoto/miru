@@ -177,8 +177,8 @@ it("does not partially accept unsupported structures or configuration", () => {
     ["flowchart LR\nA -- 仮のラベル %% C --> D", "2行目"],
     ["sequenceDiagram\nA->>B no colon", "2行目"],
     ["sequenceDiagram\nparticipant A as", "2行目"],
-    ["sequenceDiagram\nparticipant A\nNote right of A: 注釈", "3行目"],
-    ["sequenceDiagram\nA->>B: 送信; Note right of A: 注釈", "2行目"],
+    ["sequenceDiagram\nparticipant A\nNote right A: 注釈", "3行目"],
+    ["sequenceDiagram\nA->>B: 送信; Note right of A,B: 注釈", "2行目"],
     ["sequenceDiagram\nparticipant A\nloop 3x", "3行目"],
     ["sequenceDiagram\nA->B: 未対応の矢印", "2行目"],
   ]) {
