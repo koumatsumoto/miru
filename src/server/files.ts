@@ -138,7 +138,8 @@ export function* changedChildren(folder: string, changes: readonly GitChange[]) 
 export async function listDirectory(
   workspace: Workspace,
   target: string,
-  changes: GitChange[],
+  changes: readonly GitChange[],
+  allowMissing = false,
 ): Promise<Entry[]> {
   const entries = new Map<
     string,
@@ -181,13 +182,13 @@ export async function listDirectory(
         );
     }
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    if (!allowMissing || !missingPath(error)) throw error;
   }
-  for (const { name, directory } of changedChildren(target, changes)) {
+  for (const { name, directory, removed } of changedChildren(target, changes)) {
     const child = key(name);
     const item = entries.get(child);
     if (item) item.changed = true;
-    else
+    else if (removed)
       entries.set(child, {
         name,
         directory,

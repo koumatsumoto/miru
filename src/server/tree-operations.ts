@@ -21,7 +21,7 @@ import {
   missingPath,
 } from "./files.js";
 import { type GitChange, ignoredNames, repositoryState } from "./git.js";
-import { searchTree } from "./tree-search.js";
+import { parseTreeQuery, searchTree } from "./tree-search.js";
 import { UserError, type Workspace } from "./workspace.js";
 
 function requestedFilters(body: Record<string, unknown>): TreeFilters {
@@ -64,7 +64,6 @@ function effectiveFilters(
 
 type Snapshot = Awaited<ReturnType<typeof repositoryState>>;
 type CompleteTree = { filters: TreeFilterState; git: TreeGit["git"]; gitMessage?: string };
-type FolderTarget = { id: string; target: string };
 
 function gitMetadata(requested: TreeFilters, { repo, gitMessage }: Snapshot): CompleteTree {
   return {
@@ -147,10 +146,10 @@ export async function listTree(
 ): Promise<TreeListing> {
   const requested = requestedFilters(body);
   const plain = plainPhase(body.phase, requested);
-  const target = await resolveFolder(workspace, body.id);
+  const target = await resolveFolder(workspace, body.id, !plain);
   if (plain)
     return {
-      entries: await filteredEntries(workspace, target, null, [], requested),
+      entries: await filteredEntries(workspace, target, null, [], requested, false),
       filters: { applied: requested, unavailable: {} },
       git: "pending",
     };
@@ -171,20 +170,24 @@ export async function listBatch(
   workspace: Workspace,
   body: Record<string, unknown>,
 ): Promise<TreeBatch> {
-  const ids = folderIds(body.ids);
+  const ids = [...new Set(folderIds(body.ids))];
   const requested = requestedFilters(body);
   const plain = plainPhase(body.phase, requested);
   const folders: TreeBatch["folders"] = Object.create(null);
-  const checked: FolderTarget[] = [];
-  for (const id of new Set(ids)) {
-    try {
-      checked.push({ id, target: await resolveFolder(workspace, id) });
-    } catch (error) {
-      folders[id] = folderError(error);
+  const walkIds = plain ? ids : [];
+  // The plain batch has no Git wait; resolve each folder only when it is walked.
+  if (!plain) {
+    for (const id of ids) {
+      try {
+        await resolveFolder(workspace, id);
+        walkIds.push(id);
+      } catch (error) {
+        folders[id] = folderError(error);
+      }
     }
   }
 
-  const snapshot = !plain && checked.length ? await repositoryState(workspace.root!) : null;
+  const snapshot = !plain && walkIds.length ? await repositoryState(workspace.root!) : null;
   const meta = snapshot
     ? gitMetadata(requested, snapshot)
     : {
@@ -193,7 +196,7 @@ export async function listBatch(
       };
   let remaining = expansionRowLimit;
   const deadline = Date.now() + 5000;
-  for (const { id, target } of checked) {
+  for (const id of walkIds) {
     if (!remaining || Date.now() >= deadline) {
       folders[id] = { limited: true };
       continue;
@@ -201,10 +204,11 @@ export async function listBatch(
     try {
       const entries = await filteredEntries(
         workspace,
-        snapshot ? await resolveFolder(workspace, id) : target,
+        await resolveFolder(workspace, id, !plain),
         snapshot?.repo ?? null,
         snapshot?.changes ?? [],
         meta.filters.applied,
+        !plain,
       );
       if (entries.length > remaining) folders[id] = { limited: true };
       else {
@@ -325,10 +329,11 @@ async function filteredEntries(
   workspace: Workspace,
   target: string,
   repo: string | null,
-  changes: GitChange[],
+  changes: readonly GitChange[],
   { excludeGit, excludeIgnored, changedOnly }: TreeFilters,
+  allowMissing = true,
 ) {
-  let entries = (await listDirectory(workspace, target, changes)).filter(
+  let entries = (await listDirectory(workspace, target, changes, allowMissing)).filter(
     (entry) => (!excludeGit || entry.name !== ".git") && (!changedOnly || entry.changed),
   );
   if (excludeIgnored && repo && !changedOnly) {
@@ -352,12 +357,12 @@ export async function filterTree(
   body: Record<string, unknown>,
   selected?: string | null,
 ): Promise<TreeSearch> {
-  if (typeof body.query !== "string") throw new UserError("絞り込みの指定が不正です。");
+  const query = parseTreeQuery(body.query);
   const requested = requestedFilters(body);
   const snapshot = await repositoryState(workspace.root!);
   const { repo, changes } = snapshot;
   const meta = gitMetadata(requested, snapshot);
-  const result = await searchTree(workspace, body.query, {
+  const result = await searchTree(workspace, query, {
     repo,
     changes,
     ...meta.filters.applied,

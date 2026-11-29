@@ -1,6 +1,6 @@
 import { isRasterMime, type Resource } from "../shared/viewer-api.js";
 import path from "node:path";
-import { realpath } from "node:fs/promises";
+import { lstat, realpath } from "node:fs/promises";
 import { mediaType, readRegular } from "./files.js";
 import { inside, UserError, Workspace } from "./workspace.js";
 export async function localResource(
@@ -28,6 +28,8 @@ export async function localResource(
   )
     throw new UserError("無効な資源パスです。");
   const base = await workspace.resolve(id);
+  if (mediaType(base) !== "text/markdown" || !(await lstat(base)).isFile())
+    throw new UserError("ローカル資源は通常の Markdown ファイルからだけ読み込めます。");
   const candidate = path.resolve(path.dirname(base), relative);
   if (!workspace.root || !inside(workspace.root, candidate))
     throw new UserError("資源が表示範囲外です。");
@@ -36,10 +38,5 @@ export async function localResource(
   const mime = mediaType(actual);
   if (!isRasterMime(mime)) throw new UserError("この種類の資源はプレビューに読み込めません。");
   const bytes = await readRegular(actual, 2 * 1024 * 1024, workspace.root);
-  return {
-    id: workspace.id(actual),
-    mime,
-    data: bytes.toString("base64"),
-    text: "",
-  };
+  return { mime, data: bytes.toString("base64") };
 }

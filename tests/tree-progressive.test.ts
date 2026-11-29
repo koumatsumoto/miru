@@ -102,6 +102,61 @@ it("rejects a plain request with a Git filter and validates folder IDs before st
   expect(git).not.toHaveBeenCalled();
 });
 
+it("rejects an overlong tree query before Git and accepts the same query after trimming", async () => {
+  const { context, api } = await setup();
+  await expect(api("tree-search", { ...filters, query: "x".repeat(257) }, context)).rejects.toThrow(
+    "検索文字列が長すぎます",
+  );
+  expect(git).not.toHaveBeenCalled();
+
+  const result = await api(
+    "tree-search",
+    { ...filters, query: " ".repeat(257) + " NOTE.TXT " },
+    context,
+  );
+  expect(result.entries.map(({ name }) => name)).toEqual(["note.txt"]);
+  expect(git).toHaveBeenCalledTimes(1);
+});
+
+it("does not show an absent modification or addition as a Git deletion", async () => {
+  const { root, state, context, api } = await setup();
+  const id = state.root!.id;
+  git.mockResolvedValue({
+    repo: root,
+    gitMessage: null,
+    changes: [
+      ["changed-absent.txt", "M", " "],
+      ["added-absent.txt", "A", " "],
+      ["removed.txt", " ", "D"],
+      ["note.txt", "M", " "],
+    ].map(([name, indexStatus, worktreeStatus]) => ({
+      path: path.join(root, name),
+      indexStatus,
+      worktreeStatus,
+    })),
+  });
+
+  const normalize = (entries: { name: string; changed: boolean; deleted: boolean }[]) =>
+    entries.map(({ name, changed, deleted }) => ({ name, changed, deleted }));
+  const scopes = { ...filters, changedOnly: true };
+  const expected = [
+    { name: "note.txt", deleted: false, changed: true },
+    { name: "removed.txt", deleted: true, changed: true },
+  ];
+  expect(normalize((await api("list", { id, ...scopes }, context)).entries)).toEqual(expected);
+  const batch = await api("list-batch", { ids: [id], ...scopes }, context);
+  const folder = batch.folders[id];
+  expect(folder).toHaveProperty("entries");
+  if (!("entries" in folder)) throw Error("Expected a complete folder listing");
+  expect(normalize(folder.entries)).toEqual(expected);
+  const search = await api("tree-search", { ...scopes, query: ".txt" }, context);
+  expect(normalize(search.entries)).toEqual(expected);
+  const overlay = await api("tree-git", { ids: [id], excludeGit: true }, context);
+  expect(overlay.folders[id]).toHaveProperty("deleted", [
+    expect.objectContaining({ name: "removed.txt" }),
+  ]);
+});
+
 it("settles saved selections against the filesystem before projecting Git deletions", async () => {
   const { root, state, context, api } = await setup();
   const id = state.root!.id;
@@ -257,6 +312,14 @@ it("discards a missing overlay directory while a valid folder and complete virtu
     ],
   });
   await expect(api("tree-git", { ids: [folder], excludeGit: true }, context)).rejects.toThrow();
+  await expect(api("list", { id: folder, ...filters, phase: "plain" }, context)).rejects.toThrow(
+    "見つかりません",
+  );
+  const plain = await api("list-batch", { ids: [folder, id], ...filters, phase: "plain" }, context);
+  expect(plain.folders[folder]).toHaveProperty("error");
+  expect(plain.folders[id]).toMatchObject({
+    entries: expect.arrayContaining([expect.objectContaining({ name: "note.txt" })]),
+  });
   expect(git).not.toHaveBeenCalled();
 
   const mixed = await api("tree-git", { ids: [folder, id], excludeGit: true }, context);

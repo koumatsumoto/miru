@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { once } from "node:events";
@@ -94,14 +94,13 @@ try {
       throw new Error("Invalid packed layout.");
     const viewRoot = path.join(directory, "view");
     await mkdir(viewRoot);
-    child = spawn(
-      process.execPath,
-      [path.join(root, "dist", "cli.mjs"), "--foreground", viewRoot],
-      {
-        env: { ...process.env, EV_NO_OPEN: "1" },
-        stdio: ["ignore", "pipe", "pipe"],
-      },
-    );
+    const fixture = path.join(viewRoot, "sample.txt");
+    const expectedText = "日本語のテキスト\r\nMIRU の配布テスト\r\n";
+    await writeFile(fixture, expectedText, "utf8");
+    child = spawn(process.execPath, [path.join(root, "dist", "cli.mjs"), "--foreground", fixture], {
+      env: { ...process.env, EV_NO_OPEN: "1" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
     const url = await Promise.race([
       new Promise((resolve, reject) => {
         let output = "";
@@ -120,6 +119,30 @@ try {
     const response = await fetch(url);
     if (!response.ok) throw new Error("Packaged HTML unavailable.");
     const html = await response.text();
+    const token = /<meta name="ev-session" content="([a-f0-9]{64})"/u.exec(html)?.[1];
+    if (!token) throw new Error("Packaged foreground session unavailable.");
+    async function api(body) {
+      const response = await fetch(new URL("/api", url), {
+        method: "POST",
+        headers: { Origin: url, "X-Ev-Session": token, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        redirect: "error",
+        signal: AbortSignal.timeout(3000),
+      });
+      if (!response.ok) throw new Error(`Packaged ${body.op} failed: HTTP ${response.status}.`);
+      return response.json();
+    }
+    const { root: view, selected, diffMode } = await api({ op: "state" });
+    if (selected?.name !== path.basename(fixture))
+      throw new Error("Packaged CLI did not select the fixture file.");
+    const content = await api({
+      op: "read",
+      id: selected.id,
+      context: { root: view.displayPath, selected: selected.id, diffMode },
+    });
+    if (content.mime !== "text/plain" || content.binary !== false || content.text !== expectedText)
+      throw new Error("Packaged CLI did not return the original UTF-8 text.");
+
     const renderer = await fetch(url + "/renderer/mermaid");
     if (renderer.status !== 404)
       throw new Error("Obsolete Mermaid renderer route is still served.");
@@ -131,7 +154,7 @@ try {
         throw new Error("Packaged asset missing: " + asset);
     }
     console.log(
-      "PASS: packed CLI installed without runtime dependencies; HTML, assets, worker and licenses present.",
+      "PASS: offline-installed CLI reads the selected file; HTML, assets, worker and licenses present.",
     );
   } finally {
     await rm(tarball, { force: true });
