@@ -164,7 +164,7 @@ it("does not partially accept unsupported structures or configuration", () => {
     ["\ufeff%% コメント\r\n---\r\nconfig: default\r\n---\r\ngraph LR\nA", "frontmatter"],
     ['%% {init: {theme: "default"}}%%\nflowchart LR\nA', "初期化指示"],
     ["graph LR\nA --> B %%{init: {}}%%", "初期化指示"],
-    ["flowchart LR\nA((説明))", "2行目"],
+    ["flowchart LR\nA{{説明}}", "2行目"],
     ["flowchart LR\nA:::strong", "2行目"],
     ["flowchart LR\nA\nsubgraph part\nB\nend", "3行目"],
     ["flowchart LR\nA --> B\nclick A callback", "3行目"],
