@@ -1,5 +1,12 @@
 import "./styles.css";
-import type { Entry, FileAction, State, TreeFilters } from "../shared/viewer-api";
+import {
+  readLineLocation,
+  type Entry,
+  type FileAction,
+  type LineLocation,
+  type State,
+  type TreeFilters,
+} from "../shared/viewer-api";
 import { openBrowserTab } from "./tab-session";
 import { element, notify } from "./dom";
 import { createTree, type NavigateArgs } from "./tree";
@@ -51,9 +58,9 @@ function updateFileControls() {
   filePane.updateControls(selected, tab.current()?.mode, busy);
   setExternalBusy();
 }
-function show(keepContent = false) {
+function show(keepContent = false, location?: LineLocation) {
   const view = tab.current();
-  if (view) return filePane.show(selected, view, keepContent);
+  if (view) return filePane.show(selected, view, keepContent, location);
 }
 
 let gitWarning: string | undefined;
@@ -121,14 +128,17 @@ async function renderTree(query = filters.query(), current = filters.currentQuer
 
 async function apply(state: State, keepMode = false) {
   const { sameFolder, keepContent } = tab.apply(state, keepMode);
-  currentState = state;
+  const { location: launchLocation, ...openedState } = state;
+  currentState = openedState;
   selected = state.selected;
+  const location = selected ? readLineLocation(launchLocation) : undefined;
+  if (location && availableModes(selected).includes("code")) tab.update({ mode: "code" });
   selecting = false;
   updateFileControls();
   filters.reset(sameFolder);
   notify("");
   // The reader owns its own pending state. A slow preview cannot disable the tree.
-  void show(keepContent);
+  void show(keepContent, location);
   await renderTree();
 }
 function setBusy(value: boolean, selectingFile = false) {

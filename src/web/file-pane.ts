@@ -1,17 +1,20 @@
-import type { State } from "../shared/viewer-api";
+import type { LineLocation, State } from "../shared/viewer-api";
 import type { ViewerClient } from "./api";
 import { availableModes, displayMode, externalKind } from "./file-modes";
 import { renderDiff } from "./diff";
-import { element } from "./dom";
+import { element, notify } from "./dom";
 import { createLoadingSkeleton, skeletonDelay } from "./loading-skeleton";
 import { disposePreview, renderPreview, renderSource } from "./preview/document";
 import type { Mode, TabView } from "./tab-view";
 import { currentTheme } from "./theme";
+import { createCodeRangeGutter } from "./reading/code-range-gutter";
+import { sourceLines } from "./reading/source-locations";
 
 export function createFilePane(api: ViewerClient) {
   const content = element("content");
   let generation = 0;
   let themedPreview = false;
+  let rangeGutter: ReturnType<typeof createCodeRangeGutter> | undefined;
   function message(text: string) {
     const p = document.createElement("p");
     p.className = "message";
@@ -29,8 +32,15 @@ export function createFilePane(api: ViewerClient) {
     }
     element("diff-options").hidden = mode !== "diff" || !entry;
   }
-  async function show(entry: State["selected"], view: TabView, keepContent = false) {
+  async function show(
+    entry: State["selected"],
+    view: TabView,
+    keepContent = false,
+    location?: LineLocation,
+  ) {
     const current = ++generation;
+    rangeGutter?.dispose();
+    rangeGutter = undefined;
     themedPreview = false;
     const { context, stage } = view;
     const mode = displayMode(entry, view.mode);
@@ -43,6 +53,7 @@ export function createFilePane(api: ViewerClient) {
     }
     element("file-name").textContent = entry.name;
     if (!mode) {
+      if (location) notify("行番号はUTF-8のコード表示でのみ指定できます。");
       content.replaceChildren();
       content.removeAttribute("aria-busy");
       return;
@@ -54,6 +65,7 @@ export function createFilePane(api: ViewerClient) {
     }, skeletonDelay);
     try {
       let view: HTMLElement;
+      let lineSource: { text: string; relativePath: string } | undefined;
       if (mode === "diff") {
         const result = await api("diff", { id: entry.id, stage }, context);
         if (current !== generation) return;
@@ -83,8 +95,33 @@ export function createFilePane(api: ViewerClient) {
             api("resource", { id: entry.id, reference }, context),
           );
         }
+        if (
+          view instanceof HTMLPreElement &&
+          !file.binary &&
+          file.relativePath &&
+          (!file.data || file.mime === "image/svg+xml") &&
+          (mode === "code" || file.mime !== "text/markdown")
+        )
+          lineSource = { text: view.textContent ?? "", relativePath: file.relativePath };
       }
-      if (current === generation) content.replaceChildren(view);
+      if (current !== generation) return;
+      if (lineSource && view instanceof HTMLPreElement) {
+        if (location && !sourceLines(lineSource.text, location)) {
+          notify("指定された行はファイルの範囲外です。");
+          location = undefined;
+        }
+        rangeGutter = createCodeRangeGutter(view, {
+          source: lineSource.text,
+          relativePath: lineSource.relativePath,
+          ...(location ? { location } : {}),
+          clipboard: (text) => navigator.clipboard.writeText(text),
+        });
+        content.replaceChildren(rangeGutter.element);
+        rangeGutter.reveal();
+      } else {
+        content.replaceChildren(view);
+        if (location) notify("行番号はUTF-8のコード表示でのみ指定できます。");
+      }
     } catch (error) {
       if (current === generation) message((error as Error).message);
     } finally {

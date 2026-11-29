@@ -1,4 +1,11 @@
-import type { Launch, ViewerInput, ViewerOperation, ViewContext } from "../shared/viewer-api";
+import {
+  readLineLocation,
+  type Launch,
+  type LineLocation,
+  type ViewerInput,
+  type ViewerOperation,
+  type ViewContext,
+} from "../shared/viewer-api";
 import { ApiError, reconnect, request } from "./api";
 import { canReadToken, readTab, writeTab, type TabStorage } from "./tab-storage";
 import type { TabView } from "./tab-view";
@@ -16,6 +23,7 @@ export function createTabSession(
   let launch: Launch = (sameTab ? stored.launch : undefined) ?? {};
   const restoredView = sameTab ? stored.view : undefined;
   let connecting: Promise<string> | undefined;
+  let pendingLocation: LineLocation | undefined;
 
   function session() {
     if (token) return Promise.resolve(token);
@@ -26,12 +34,14 @@ export function createTabSession(
         if (
           !canReadToken(result.token) ||
           (result.target !== undefined && typeof result.target !== "string") ||
-          typeof result.diff !== "boolean"
+          typeof result.diff !== "boolean" ||
+          (result.location !== undefined && (!result.target || !readLineLocation(result.location)))
         )
           throw new Error("MIRUの接続情報を取得できませんでした。");
         token = result.token;
         pendingGrant = undefined;
         launch = { target: result.target, diffMode: result.diff || undefined };
+        pendingLocation = readLineLocation(result.location);
         writeTab(storage, { token, launch });
         return token;
       })
@@ -51,9 +61,13 @@ export function createTabSession(
     },
     async initialState() {
       const credential = await session();
-      return restoredView
-        ? request(credential, "state", {}, restoredView.context)
-        : request(credential, "state", launch);
+      if (restoredView) return request(credential, "state", {}, restoredView.context);
+      // Consume the request before awaiting the state so another initialization
+      // cannot reuse a launch location. It never enters tab storage.
+      const location = pendingLocation;
+      pendingLocation = undefined;
+      const state = await request(credential, "state", launch);
+      return location && state.selected ? { ...state, location } : state;
     },
     async api<K extends ViewerOperation>(
       op: K,

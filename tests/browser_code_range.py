@@ -1,0 +1,124 @@
+"""Source line selection remains bounded and independent of native text selection."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from playwright.sync_api import expect
+
+
+def check_code_ranges(browser, url, home):
+    with TemporaryDirectory(prefix="code-gutter-", dir=home) as directory:
+        root = Path(directory)
+        lines = 60_000
+        source = "first " + "wide " * 260 + "\r\n" + "".join(
+            f"source row {line}\r\n" for line in range(2, lines + 1)
+        )
+        (root / "wide.txt").write_bytes(source.encode())
+        (root / "blank.txt").touch()
+        context = browser.new_context(viewport={"width": 1050, "height": 720})
+        context.grant_permissions(["clipboard-read", "clipboard-write"], origin=url)
+        page = context.new_page()
+        try:
+            page.goto(url)
+            tree = page.locator("#tree")
+            tree.get_by_text(root.name, exact=True).click(button="right")
+            page.get_by_role("menuitem", name="ここをトップにして表示").click()
+            tree.get_by_text("wide.txt", exact=True).click()
+            pane = page.locator("#content")
+            code = pane.locator("pre.code")
+            gutter = page.get_by_role("group", name="コードの行番号")
+            numbers = gutter.locator(".code-range-numbers")
+            selection = gutter.locator(".code-range-status")
+            menu = page.get_by_role("menu", name="行の操作")
+            expect(gutter).to_be_visible()
+            assert code.text_content() == source
+
+            gutter.focus()
+            gutter.press("End")
+            expect(selection).to_have_text(f"{lines + 1}行を選択")
+            page.wait_for_function(
+                r"""last => document.querySelector('.code-range-numbers').textContent
+                    .endsWith('\n' + last)""",
+                arg=lines + 1,
+            )
+            scroll = pane.evaluate("el => ({left:el.scrollLeft, top:el.scrollTop, height:el.clientHeight})")
+            assert scroll["top"] > 1_000_000
+            pitch = code.evaluate("pre => parseFloat(getComputedStyle(pre).lineHeight)")
+            assert len(numbers.text_content().splitlines()) <= scroll["height"] / pitch + 5
+
+            left = gutter.bounding_box()["x"]
+            pane.evaluate("el => {el.scrollLeft=600}")
+            assert pane.evaluate("el => el.scrollLeft") > 0
+            assert gutter.bounding_box()["x"] == left
+
+            gutter.press("Shift+ArrowUp")
+            expect(selection).to_have_text(f"{lines}〜{lines + 1}行を選択")
+            gutter.press("Shift+F10")
+            copy = menu.get_by_role("menuitem", name="行の範囲をコピー", exact=True)
+            expect(copy).to_be_focused()
+            expect(menu.get_by_role("menuitem")).to_have_count(1)
+            page.keyboard.press("Escape")
+            expect(menu).to_be_hidden()
+            expect(gutter).to_be_focused()
+            expect(selection).to_have_text(f"{lines}〜{lines + 1}行を選択")
+
+            page.evaluate(
+                """async () => {
+                  await navigator.clipboard.writeText('unchanged');
+                  window.writeWithoutOverride = navigator.clipboard.writeText.bind(navigator.clipboard);
+                  navigator.clipboard.writeText = () => Promise.reject(new Error('test rejection'));
+                }"""
+            )
+            gutter.press("Shift+F10")
+            copy.click()
+            expect(page.locator("#status")).to_have_text("行の参照をコピーできませんでした。")
+            assert page.evaluate("navigator.clipboard.readText()") == "unchanged"
+            expect(selection).to_have_text(f"{lines}〜{lines + 1}行を選択")
+
+            pane.evaluate("el => {el.scrollLeft=0}")
+            gutter.press("Home")
+            assert pane.evaluate("el => el.scrollTop") == 0
+            page.evaluate(
+                """() => {
+                   navigator.clipboard.writeText = window.writeWithoutOverride;
+                   document.querySelector('#content pre.code').addEventListener(
+                     'contextmenu', event => queueMicrotask(() => {
+                       window.codeUsedNativeMenu = !event.defaultPrevented;
+                     })
+                   );
+                 }"""
+            )
+            def first_text_position():
+                return code.evaluate(
+                    """pre => {
+                      const range = document.createRange();
+                      range.setStart(pre.firstChild, 0);
+                      range.setEnd(pre.firstChild, 1);
+                      const rect = range.getBoundingClientRect();
+                      return [rect.left + 1, (rect.top + rect.bottom) / 2];
+                    }"""
+                )
+
+            page.mouse.click(*first_text_position(), button="right")
+            assert page.evaluate("window.codeUsedNativeMenu") is True
+            expect(menu).to_be_hidden()
+            page.keyboard.press("Escape")
+            x, y = first_text_position()
+            page.mouse.move(x, y)
+            page.mouse.down()
+            page.mouse.move(x + 83, y, steps=5)
+            page.mouse.up()
+            native = page.evaluate("window.getSelection().toString()")
+            assert native.startswith("first wide"), native
+            page.keyboard.press("Control+C")
+            page.wait_for_function("(value) => navigator.clipboard.readText().then(text => text === value)",
+                                   arg=native)
+
+            gutter.focus()
+            gutter.press("Shift+F10")
+            expect(menu).to_be_visible()
+            tree.get_by_text("blank.txt", exact=True).click()
+            expect(menu).to_be_hidden()
+            expect(numbers).to_have_text("1")
+            expect(selection).to_have_text("")
+        finally:
+            context.close()

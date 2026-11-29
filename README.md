@@ -156,6 +156,12 @@ do not navigate there expecting MIRU.
   you select a file. Choose Preview, Code, or Diff when available. Markdown
   and raster images have previews. SVG and HTML display their source. The text
   and individual resource read limit is **2 MiB**.
+- Open a source location with `miru src/example.ts:42` or select a range with
+  `miru src/example.ts:42-48`. Run from the viewing root for copied relative
+  references; quote arguments with spaces. Use `miru -- 'name:42'` for a literal
+  colon in a filename. In source views, drag over the line numbers to mark a
+  range. Right-click a line number to copy its location, or the whole selected
+  range when the line is within it. This copies the local reference, not the source text.
 - Source files and Markdown code fences use offline syntax highlighting for
   TypeScript (`.ts .mts .cts`), JavaScript (`.js .mjs .cjs`), TSX, JSX,
   Markdown, JSON (including `.webmanifest`), JSONC, Python 3 (`.py .pyi .pyw`), and YAML (`.yaml .yml`).

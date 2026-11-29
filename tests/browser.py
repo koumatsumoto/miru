@@ -16,6 +16,8 @@ import time
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright, expect
 
+from browser_code_location import check_code_location
+from browser_code_range import check_code_ranges
 from browser_dependency_folders import check_dependency_folders
 from browser_fixtures import (
     build_workspace, FLOW_DIAGRAM, FLOW_ALTERNATE, SEQUENCE_DIAGRAM, ER_DIAGRAM, PIE_DIAGRAM,
@@ -1618,6 +1620,9 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             expect(page.locator("#content")).to_be_empty()
             page.locator("#tree").get_by_role("button", name="child.txt", exact=True).click()
             expect(page.locator("#content")).to_contain_text("child file")
+
+            check_code_ranges(browser, url, home)
+            check_code_location(browser, build, home, env)
 
             diff_process = subprocess.Popen(
                 ["node", str(build / "cli.mjs"), "--foreground", "diff"],

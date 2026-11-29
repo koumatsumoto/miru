@@ -1,0 +1,325 @@
+import { notify } from "../dom";
+import { locationReference, type LineLocation } from "./source-locations";
+import "./code-range-gutter.css";
+
+interface Options {
+  source: string;
+  relativePath: string;
+  location?: LineLocation;
+  clipboard(text: string): void | Promise<void>;
+}
+
+export function createCodeRangeGutter(pre: HTMLPreElement, options: Options) {
+  const doc = pre.ownerDocument;
+  const window = doc.defaultView!;
+  const scope = new AbortController();
+  const { signal } = scope;
+
+  let lineCount = 1;
+  for (let newline = options.source.indexOf("\n"); newline >= 0;) {
+    lineCount++;
+    newline = options.source.indexOf("\n", newline + 1);
+  }
+  const location = options.location;
+  const initial =
+    location &&
+    Number.isSafeInteger(location.from) &&
+    Number.isSafeInteger(location.to) &&
+    location.from > 0 &&
+    location.from <= location.to &&
+    location.to <= lineCount
+      ? location
+      : undefined;
+
+  const element = doc.createElement("div");
+  element.className = "code-range-view";
+  element.style.setProperty("--code-range-lines", String(lineCount));
+  element.style.setProperty("--code-range-digits", String(lineCount).length.toString());
+
+  const gutter = doc.createElement("div");
+  gutter.className = "code-range-gutter";
+  gutter.tabIndex = 0;
+  gutter.setAttribute("role", "group");
+  gutter.setAttribute("aria-label", "コードの行番号");
+  gutter.setAttribute(
+    "aria-description",
+    "上下キーで行を選択、Shiftキーで範囲を変更、Shift+F10キーでコピー操作を開きます。",
+  );
+  gutter.setAttribute("aria-haspopup", "menu");
+
+  const numbers = doc.createElement("div");
+  numbers.className = "code-range-numbers";
+  numbers.setAttribute("aria-hidden", "true");
+  const status = doc.createElement("span");
+  status.className = "code-range-status";
+  status.setAttribute("aria-live", "polite");
+  function highlight() {
+    const layer = doc.createElement("div");
+    layer.className = "code-range-highlight";
+    layer.setAttribute("aria-hidden", "true");
+    return layer;
+  }
+  gutter.append(highlight(), numbers, status);
+  element.append(gutter, highlight(), pre);
+
+  const menu = doc.createElement("div");
+  menu.className = "popover-surface navigation-popover code-range-menu";
+  menu.setAttribute("role", "menu");
+  menu.setAttribute("aria-label", "行の操作");
+  menu.hidden = true;
+  const copy = doc.createElement("button");
+  copy.className = "navigation-item";
+  copy.type = "button";
+  copy.tabIndex = -1;
+  copy.setAttribute("role", "menuitem");
+  menu.append(copy);
+
+  let scroller: HTMLElement | undefined;
+  let observer: ResizeObserver | undefined;
+  let step = 0;
+  let padding = 0;
+  let frame = 0;
+  let firstDrawn = 0;
+  let lastDrawn = 0;
+  let menuScrollTop = 0;
+  let menuScrollLeft = 0;
+  let anchor = initial?.to ?? 0;
+  let active = initial?.from ?? 0;
+  let drag: { pointer: number; anchor: number; y: number } | undefined;
+  const clampLine = (value: number) => Math.max(1, Math.min(value, lineCount));
+  const selected = (): LineLocation | undefined =>
+    active ? { from: Math.min(anchor, active), to: Math.max(anchor, active) } : undefined;
+
+  function offset(line: number) {
+    return padding + (line - 1) * step;
+  }
+  function paintSelection() {
+    const range = selected();
+    element.style.setProperty("--code-range-start", range ? offset(range.from) + "px" : "0px");
+    element.style.setProperty(
+      "--code-range-size",
+      range ? (range.to - range.from + 1) * step + "px" : "0px",
+    );
+    status.textContent = range
+      ? range.from === range.to
+        ? `${range.from}行を選択`
+        : `${range.from}〜${range.to}行を選択`
+      : "";
+  }
+  function select(start: number, end: number) {
+    if (anchor === start && active === end) return;
+    anchor = start;
+    active = end;
+    paintSelection();
+  }
+  function viewport() {
+    if (!scroller) return;
+    const top = scroller.getBoundingClientRect().top + scroller.clientTop;
+    return { top, bottom: top + scroller.clientHeight };
+  }
+  function lineAt(y: number) {
+    return Math.floor((y - element.getBoundingClientRect().top - padding) / step) + 1;
+  }
+  function pointerLine(y: number, duringDrag = false) {
+    const view = viewport();
+    if (!step || !view) return;
+    if (duringDrag) return clampLine(lineAt(Math.max(view.top, Math.min(y, view.bottom - 1))));
+    if (y < view.top || y >= view.bottom) return;
+    const line = lineAt(y);
+    if (line >= 1 && line <= lineCount) return line;
+  }
+  function draw() {
+    frame = 0;
+    const view = viewport();
+    if (!step || !view) return;
+    if (drag) {
+      const line = pointerLine(drag.y, true);
+      if (line !== undefined) select(drag.anchor, line);
+    }
+    // Reuse one white-space-preserving text block and materialize only the viewport.
+    const first = clampLine(lineAt(view.top) - 1);
+    const last = clampLine(lineAt(view.bottom) + 1);
+    if (first === firstDrawn && last === lastDrawn) return;
+    firstDrawn = first;
+    lastDrawn = last;
+    numbers.style.top = offset(first) + "px";
+    const labels = [];
+    for (let line = first; line <= last; line++) labels.push(line);
+    numbers.textContent = labels.join("\n");
+  }
+
+  function closeMenu(restoreFocus = false) {
+    if (menu.hidden) return;
+    menu.hidden = true;
+    menu.remove();
+    if (restoreFocus && gutter.isConnected) gutter.focus({ preventScroll: true });
+  }
+  function menuFor(x: number, y: number) {
+    const range = selected();
+    if (!range) return;
+    copy.textContent = range.from === range.to ? "行をコピー" : "行の範囲をコピー";
+    doc.body.append(menu);
+    menu.hidden = false;
+    menuScrollTop = scroller?.scrollTop ?? 0;
+    menuScrollLeft = scroller?.scrollLeft ?? 0;
+    menu.style.left = Math.max(4, Math.min(x, window.innerWidth - menu.offsetWidth - 4)) + "px";
+    menu.style.top = Math.max(4, Math.min(y, window.innerHeight - menu.offsetHeight - 4)) + "px";
+    copy.focus({ preventScroll: true });
+  }
+  copy.addEventListener(
+    "click",
+    async () => {
+      const range = selected();
+      closeMenu(true);
+      if (!range) return;
+      try {
+        await options.clipboard(locationReference(options.relativePath, range));
+        if (!signal.aborted) notify("行の参照をコピーしました。");
+      } catch {
+        if (!signal.aborted) notify("行の参照をコピーできませんでした。");
+      }
+    },
+    { signal },
+  );
+  menu.addEventListener(
+    "keydown",
+    (event) => {
+      if (event.key === "Escape") event.preventDefault();
+      if (event.key === "Escape" || event.key === "Tab") closeMenu(true);
+    },
+    { signal },
+  );
+
+  function scrollToLine(line: number, align = false) {
+    const view = viewport();
+    if (!scroller || !view) return;
+    const top = element.getBoundingClientRect().top + offset(line);
+    if (align || top < view.top) scroller.scrollTop += top - view.top - (align ? padding : 0);
+    else if (top + step > view.bottom) scroller.scrollTop += top + step - view.bottom;
+  }
+
+  gutter.addEventListener(
+    "pointerdown",
+    (event) => {
+      if (event.button !== 0 || event.ctrlKey || drag) return;
+      const line = pointerLine(event.clientY);
+      if (line === undefined) return;
+      event.preventDefault();
+      gutter.focus({ preventScroll: true });
+      const start = event.shiftKey && anchor ? anchor : line;
+      select(start, line);
+      drag = { pointer: event.pointerId, anchor: start, y: event.clientY };
+      gutter.setPointerCapture(event.pointerId);
+    },
+    { signal },
+  );
+  gutter.addEventListener(
+    "pointermove",
+    (event) => {
+      if (drag?.pointer !== event.pointerId) return;
+      drag.y = event.clientY;
+      const line = pointerLine(event.clientY, true);
+      if (line !== undefined) select(drag.anchor, line);
+    },
+    { signal },
+  );
+  const endDrag = (event: PointerEvent) => {
+    if (drag?.pointer === event.pointerId) drag = undefined;
+  };
+  gutter.addEventListener("pointerup", endDrag, { signal });
+  gutter.addEventListener("pointercancel", endDrag, { signal });
+  gutter.addEventListener("lostpointercapture", endDrag, { signal });
+
+  gutter.addEventListener(
+    "contextmenu",
+    (event) => {
+      const line = pointerLine(event.clientY);
+      if (line === undefined) return;
+      event.preventDefault();
+      const range = selected();
+      if (!range || line < range.from || line > range.to) select(line, line);
+      menuFor(event.clientX, event.clientY);
+    },
+    { signal },
+  );
+
+  gutter.addEventListener(
+    "keydown",
+    (event) => {
+      const current = active || clampLine(lineAt(viewport()?.top ?? 0));
+      if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+        event.preventDefault();
+        if (!active) select(current, current);
+        scrollToLine(current);
+        const rect = gutter.getBoundingClientRect();
+        menuFor(rect.right, rect.top + offset(current) + step);
+        return;
+      }
+      const next =
+        event.key === "ArrowUp"
+          ? (active || current + 1) - 1
+          : event.key === "ArrowDown"
+            ? (active || current - 1) + 1
+            : event.key === "Home"
+              ? 1
+              : event.key === "End"
+                ? lineCount
+                : undefined;
+      if (next !== undefined) {
+        event.preventDefault();
+        const line = clampLine(next);
+        select(event.shiftKey ? anchor || current : line, line);
+        scrollToLine(line, line === 1);
+      } else if (event.key === "Escape" && active) {
+        event.preventDefault();
+        select(0, 0);
+      }
+    },
+    { signal },
+  );
+
+  doc.addEventListener(
+    "pointerdown",
+    (event) => {
+      if (!(event.target instanceof Node) || !menu.contains(event.target)) closeMenu();
+    },
+    { signal },
+  );
+  window.addEventListener("blur", () => closeMenu(), { signal });
+
+  return {
+    element,
+    reveal() {
+      if (signal.aborted || scroller || !element.parentElement) return;
+      scroller = element.parentElement;
+      const style = window.getComputedStyle(pre);
+      step = Number.parseFloat(style.lineHeight);
+      padding = Number.parseFloat(style.paddingTop);
+      paintSelection();
+      if (initial) scrollToLine(initial.from, true);
+      draw();
+      const schedule = () => {
+        if (!frame) frame = window.requestAnimationFrame(draw);
+      };
+      scroller.addEventListener(
+        "scroll",
+        () => {
+          if (menuScrollTop !== scroller?.scrollTop || menuScrollLeft !== scroller.scrollLeft)
+            closeMenu(menu.contains(doc.activeElement));
+          schedule();
+        },
+        { signal, passive: true },
+      );
+      observer = new ResizeObserver(schedule);
+      observer.observe(scroller);
+    },
+    dispose() {
+      scope.abort();
+      observer?.disconnect();
+      if (frame) window.cancelAnimationFrame(frame);
+      if (drag && gutter.hasPointerCapture(drag.pointer))
+        gutter.releasePointerCapture(drag.pointer);
+      closeMenu();
+    },
+  };
+}

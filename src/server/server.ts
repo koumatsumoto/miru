@@ -1,4 +1,8 @@
-import { viewerRequestByteLimit, type ViewerOutput } from "../shared/viewer-api.js";
+import {
+  viewerRequestByteLimit,
+  type LineLocation,
+  type ViewerOutput,
+} from "../shared/viewer-api.js";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
@@ -15,7 +19,9 @@ export interface ServerOptions extends ViewerOptions {
   port?: number;
   // Daemon-private persistent secret; only a domain-separated bearer leaves the server.
   authToken?: string;
-  redeemGrant?: (grant: string) => { target?: string; diff: boolean } | undefined;
+  redeemGrant?: (
+    grant: string,
+  ) => { target?: string; diff: boolean; location?: LineLocation } | undefined;
   webRoot?: string;
   loadedAssets?: WebAssets;
   onActivity?: () => void;
@@ -104,6 +110,7 @@ export async function startServer(options: ServerOptions = {}) {
               token,
               target: launch.target,
               diff: launch.diff,
+              location: launch.location,
             };
             return json(response, 200, result);
           }

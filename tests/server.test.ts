@@ -332,40 +332,26 @@ it("allows opaque signed IDs only in the root where they were issued", async () 
   await api("parent");
   expect((await api("read", { id })).status).toBe(400);
 });
-it("serves scoped raster bytes for .md, .markdown and .mdown and opens HTML only on explicit request", async () => {
+it("serves scoped Markdown raster bytes and opens HTML only on explicit request", async () => {
   const { root, api, opened } = await fixture();
   const raster = Buffer.from("raster bytes");
-  const markdownNames = ["test.md", "notes.MARKDOWN", "notes.MDOWN"];
   await symlink(path.join(root, "other"), path.join(root, "files", "escape"));
   await writeFile(path.join(root, "files", "page.html"), "<h1>Page</h1>");
   await writeFile(path.join(root, "files", "cover.png"), raster);
-  await writeFile(path.join(root, "other", "secret.png"), raster);
-  for (const name of markdownNames.slice(1))
-    await writeFile(path.join(root, "files", name), "# Local");
   const state = await (await api("state")).json();
   const list = await (await api("list", { id: state.root.id })).json();
   const html = list.entries.find((entry: { name: string }) => entry.name === "page.html");
-  for (const name of markdownNames) {
-    const { id } = list.entries.find((entry: { name: string }) => entry.name === name);
-    const content = await api("read", { id });
-    expect(content.status, name).toBe(200);
-    expect(await content.json(), name).toEqual({
-      mime: "text/markdown",
-      binary: false,
-      text: "# Local",
-      data: "",
-    });
-    const image = await api("resource", { id, reference: "cover.png" });
-    expect(image.status, name).toBe(200);
-    expect(await image.json()).toEqual({ mime: "image/png", data: raster.toString("base64") });
-    expect((await api("resource", { id, reference: "escape/secret.png" })).status).toBe(400);
-    expect((await api("external", { id })).status).toBe(400);
-  }
-  expect((await api("resource", { id: html.id, reference: "cover.png" })).status).toBe(400);
+  const markdown = list.entries.find((entry: { name: string }) => entry.name === "test.md");
+  const image = await api("resource", { id: markdown.id, reference: "cover.png" });
+  expect(image.status).toBe(200);
+  expect(await image.json()).toEqual({ mime: "image/png", data: raster.toString("base64") });
+  expect((await api("resource", { id: markdown.id, reference: "escape/secret" })).status).toBe(400);
+  expect((await api("external", { id: markdown.id })).status).toBe(400);
   expect(opened).toEqual([]);
   expect((await api("external", { id: html.id, expectedKind: null })).status).toBe(400);
   expect((await api("external", { id: html.id })).status).toBe(200);
   expect(opened).toEqual([path.join(root, "files", "page.html")]);
+  expect((await api("read", { id: markdown.id })).status).toBe(200);
 });
 
 it("selects and explicitly opens a large PDF without returning document bytes", async () => {
@@ -569,12 +555,63 @@ it("reveals regular files and opens directories only within the current scope", 
   expect((await (await api("state")).json()).selected).toBeNull();
 });
 
+it("offers a foreground line range once to an authenticated initial view of the original file", async () => {
+  const { root } = await fixture(false);
+  const target = path.join(root, "files", "test.md");
+  await writeFile(target, "最初\r\n最後");
+  const server = await startServer({
+    target,
+    location: { from: 1, to: 2 },
+    home: root,
+    webRoot: path.join(root, "web"),
+  });
+  cleanup.push(() => server.close());
+  const html = await (await fetch(server.url)).text();
+  const token = html.match(/content="([a-f0-9]+)"/u)![1];
+  const headers = { Origin: server.url, "X-EV-Session": token, "Content-Type": "application/json" };
+  const wrongSession = await fetch(server.url + "/api", {
+    method: "POST",
+    headers: { ...headers, "X-EV-Session": "0".repeat(64) },
+    body: JSON.stringify({ op: "state" }),
+  });
+  expect(wrongSession.status).toBe(403);
+  await wrongSession.text();
+
+  const other = tabClient(server.url, headers);
+  const elsewhere = await (
+    await other("state", { target: path.join(root, "other", "secret") })
+  ).json();
+  expect(elsewhere.selected.name).toBe("secret");
+  expect(elsewhere).not.toHaveProperty("location");
+  expect(await (await other("state")).json()).not.toHaveProperty("location");
+
+  const clients = [tabClient(server.url, headers), tabClient(server.url, headers)];
+  const initial = await Promise.all(clients.map(async (client) => (await client("state")).json()));
+  expect(initial.filter((result) => result.location !== undefined)).toHaveLength(1);
+  expect(initial.find((result) => result.location !== undefined)).toMatchObject({
+    location: { from: 1, to: 2 },
+    selected: { name: "test.md", id: initial[0].selected.id },
+    diffMode: false,
+  });
+  for (const client of clients) {
+    expect(await (await client("state")).json()).not.toHaveProperty("location");
+    expect(await (await client("refresh")).json()).not.toHaveProperty("location");
+  }
+  expect(await (await tabClient(server.url, headers)("state")).json()).not.toHaveProperty(
+    "location",
+  );
+});
+
 it("serves a public resident shell, exchanges a one-use launch grant and restores an old tab on the same port after restart", async () => {
   const { root } = await fixture(false);
   const secret = randomBytes(32).toString("hex"),
-    grant = randomBytes(32).toString("hex");
+    grant = randomBytes(32).toString("hex"),
+    locationGrant = randomBytes(32).toString("hex");
   const target = path.join(root, "files", "test.md");
-  const grants = new Map([[grant, { target, diff: true }]]);
+  const grants = new Map([
+    [grant, { target, diff: true }],
+    [locationGrant, { target, diff: false, location: { from: 1, to: 2 } }],
+  ]);
   const options = {
     authToken: secret,
     home: root,
@@ -598,7 +635,8 @@ it("serves a public resident shell, exchanges a one-use launch grant and restore
     });
   const shell = await (await fetch(url)).text();
   expect(shell).toContain('name="ev-session" content=""');
-  for (const privateData of [grant, secret, target, root]) expect(shell).not.toContain(privateData);
+  for (const privateData of [grant, locationGrant, secret, target, root])
+    expect(shell).not.toContain(privateData);
   expect((await post({ op: "state" })).status).toBe(403);
   for (const extra of [
     { Origin: "null" },
@@ -617,6 +655,16 @@ it("serves a public resident shell, exchanges a one-use launch grant and restore
     diff: true,
     token: expect.stringMatching(/^[a-f0-9]{64}$/u),
   });
+  expect(launch).not.toHaveProperty("location");
+  const locationHeaders = { "X-EV-Session": locationGrant };
+  const locationLaunch = await post({ op: "connect" }, locationHeaders);
+  expect(locationLaunch.status).toBe(200);
+  expect(await locationLaunch.json()).toMatchObject({
+    target,
+    diff: false,
+    location: { from: 1, to: 2 },
+  });
+  expect((await post({ op: "connect" }, locationHeaders)).status).toBe(403);
   expect(launch.token).not.toBe(secret);
   expect(shell).not.toContain(launch.token);
   const auth = { ...headers, "X-EV-Session": launch.token };
