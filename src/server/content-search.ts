@@ -35,16 +35,19 @@ async function* regularCandidates(root: string, signal: AbortSignal, visit: () =
       repository = await searchWorktreePaths(dir, signal);
     if (repository) {
       for (const name of repository) {
-        if (!visit()) return;
+        if (signal.aborted) return;
         const target = path.resolve(dir, name);
-        if (target !== dir && inside(dir, target) && !excludes(root, target)) yield target;
+        if (target === dir || !inside(dir, target) || excludes(root, target)) continue;
+        if (!visit()) return;
+        yield target;
       }
       continue;
     }
     for await (const entry of await opendir(dir)) {
-      if (!visit()) return;
+      if (signal.aborted) return;
       const target = path.join(dir, entry.name);
-      if (excludes(root, target)) continue;
+      if (excludes(root, target) || entry.isSymbolicLink()) continue;
+      if (!visit()) return;
       if (entry.isDirectory()) pending.push(target);
       else if (entry.isFile()) yield target;
     }

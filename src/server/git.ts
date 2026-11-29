@@ -123,7 +123,23 @@ export async function searchWorktreePaths(
   }
   const data = await git(
     top,
-    ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "."],
+    [
+      "ls-files",
+      "-z",
+      "--cached",
+      "--others",
+      "--exclude-standard",
+      // Prune ordinary untracked dependencies before Git lists their contents.
+      "--exclude=node_modules/",
+      "--exclude=.venv/",
+      "--exclude=**/.nuget/packages/",
+      "--exclude=.env",
+      "--exclude=.env.*",
+      "--exclude=.env-*",
+      "--exclude=.env_*",
+      "--",
+      ".",
+    ],
     undefined,
     bounds,
   );

@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:f
 import os from "node:os";
 import path from "node:path";
 import { searchContents } from "../src/server/content-search";
+import { searchWorktreePaths } from "../src/server/git";
 import { createViewerOperation } from "../src/server/viewer-operations";
 import { Workspace } from "../src/server/workspace";
 import type { ContentSearch } from "../src/shared/viewer-api";
@@ -71,6 +72,10 @@ it("honors the top folder in a Git worktree and skips ignored, tracked secret, d
   await put(root, "opaque", Buffer.from("ContentMarker\0"));
   await put(root, "oversize.txt", "ContentMarker".repeat(55_000));
   git(home, "add", "scope/code.ts", "scope/.env.local");
+  const inventory = await searchWorktreePaths(root, AbortSignal.timeout(1_000));
+  expect(inventory).not.toEqual(expect.arrayContaining(["node_modules/pkg/index.js"]));
+  expect(inventory).not.toEqual(expect.arrayContaining([".venv/lib/code.py"]));
+  expect(inventory).not.toEqual(expect.arrayContaining([".nuget/packages/folder/manifest.txt"]));
   const result = await searchContents(workspace, "ContentMarker");
   expect(result.truncated).toBe(false);
   expect(result.results.map(({ displayPath }) => displayPath).sort()).toEqual([
