@@ -6,10 +6,16 @@ import subprocess
 
 
 FLOW_DIAGRAM = """flowchart LR
-  start[開始] --> check{結果は良好？}
-  check -->|はい| done[完了]
-  check -->|いいえ| retry[見直し]
-  retry --> check
+  start[開始] --> intake
+  subgraph intake [受付工程]
+    direction TB
+    subgraph Review [確認]
+      check{結果は良好？} -->|はい| done([完了])
+      check -->|いいえ| retry[見直し]
+      retry -.-> check
+    end
+  end
+  done ==> Record[(台帳)]
 """
 FLOW_ALTERNATE = FLOW_DIAGRAM.replace("開始", "受付")
 SEQUENCE_DIAGRAM = """sequenceDiagram
