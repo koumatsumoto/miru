@@ -8,11 +8,17 @@ export function tableRow(line: Line) {
     if (text[i] === "|" && text[i - 1] !== "\\") cuts.push(i);
   }
   let start = 0;
+  let previous = line;
+  let previousStart = 0;
   const out: Line[] = [];
   for (const end of [...cuts, text.length]) {
     const value = text.slice(start, end);
     const content = trimIndent(value);
-    const part = sliceLine(line, start + value.length - content.length);
+    const target = start + value.length - content.length;
+    // Reuse the previous cell's column instead of recounting tabs from the row start.
+    const part = sliceLine(previous, target - previousStart);
+    previous = part;
+    previousStart = target;
     const boundary = sourceOffset(line, end);
     out.push({ ...part, text: trimLineEnd(content), end: boundary, after: boundary });
     start = end + 1;
