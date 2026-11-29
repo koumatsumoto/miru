@@ -43,6 +43,7 @@ describe("flowchart shapes and edge strokes", () => {
   it.each([
     ["-. ready .->", "ready", "arrow", "dotted"],
     ["-.observe.->", "observe", "arrow", "dotted"],
+    ["-. breathe... .->", "breathe...", "arrow", "dotted"],
     ["-. wait .-", "wait", "line", "dotted"],
     ['== "a == b" ==>', "a == b", "arrow", "thick"],
     ["== hold ===", "hold", "line", "thick"],
@@ -85,6 +86,8 @@ describe("flowchart shapes and edge strokes", () => {
     "A([閉じない]",
     "A((閉じない)",
     "A -..-> B",
+    "A -. later ..-> B",
+    "A -. later ...- B",
     "A ====> B",
     "A===oB",
     "A-.-xB",
