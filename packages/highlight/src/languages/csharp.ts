@@ -111,7 +111,9 @@ function contextual(source: string, end: number, word: string, previous: string)
   if (word === "record") {
     // A type also named "record" can be used in many declaration-shaped places.
     // Limit the heuristic to explicit record forms and a visible type body/header.
-    return next === "struct" || next === "class" || ["(", "{", ":", "<"].includes(source[tail]);
+    if (next === "struct" || next === "class") return true;
+    if (next === "with" && source[tail] === "{") return false;
+    return !keywords.has(next) && !types.has(next) && ["(", "{", ":", "<"].includes(source[tail]);
   }
   return (
     ["", "{", "}", ";", "(", "using", "ref", "out"].includes(previous) &&
@@ -139,6 +141,49 @@ function scan({ source, emit }: ScanContext) {
   const markString = (start: number, end: number) => {
     if (start < end) emit(start, end, "string");
   };
+  // A directive is its own single-line language. In particular, "C:\" is an
+  // entire quoted filename, not an escape followed by the next line of C#.
+  function directiveTail(i: number, kind: string) {
+    if (directiveText.has(kind)) return lineEnd(source, i);
+    while (i < source.length && !lineBreak.test(source[i])) {
+      const start = i,
+        c = source[i];
+      if (source.startsWith("//", i)) {
+        i = lineEnd(source, i + 2);
+        emit(start, i, "comment");
+        break;
+      }
+      if (c === '"') {
+        i++;
+        while (i < source.length && source[i] !== '"' && !lineBreak.test(source[i])) i++;
+        if (source[i] === '"') i++;
+        emit(start, i, "string");
+      } else if (c >= "0" && c <= "9") {
+        do {
+          i++;
+        } while (source[i] >= "0" && source[i] <= "9");
+        emit(start, i, "number");
+      } else {
+        const end = identifierEnd(source, i);
+        if (end > i) {
+          const word = source.slice(i, end);
+          if ((kind === "if" || kind === "elif") && (word === "true" || word === "false"))
+            emit(i, end, "literal");
+          else if (kind === "line" && (word === "default" || word === "hidden"))
+            emit(i, end, "keyword");
+          i = end;
+        } else if ("(),:".includes(c)) emit(i, ++i, "punctuation");
+        else {
+          operator.lastIndex = i;
+          if (operator.test(source)) {
+            i = operator.lastIndex;
+            emit(start, i, "operator");
+          } else i += source.codePointAt(i)! > 0xffff ? 2 : 1;
+        }
+      }
+    }
+    return i;
+  }
   function leaveField(i: number) {
     frames.pop();
     (frames[frames.length - 1] as Text).start = i;
@@ -261,21 +306,17 @@ function scan({ source, emit }: ScanContext) {
       continue;
     }
     if (c === "#" && isDirectiveStart(source, i)) {
-      const kindStart = afterPadding(source, i + 1);
-      if (
-        (source[kindStart] === "!" && (i === 0 || (i === 1 && source[0] === "\ufeff"))) ||
-        source[kindStart] === ":"
-      ) {
-        i = lineEnd(source, kindStart + 1);
+      if ((next === "!" && (i === 0 || (i === 1 && source[0] === "\ufeff"))) || next === ":") {
+        i = lineEnd(source, i + 2);
         emit(start, i, "comment");
         continue;
       }
+      const kindStart = afterPadding(source, i + 1);
       const end = identifierEnd(source, kindStart);
       const kind = source.slice(kindStart, end);
       if (directives.has(kind)) {
         emit(i, end, "keyword");
-        i = directiveText.has(kind) ? lineEnd(source, end) : end;
-        f.last = "#";
+        i = directiveTail(end, kind);
         continue;
       }
     }

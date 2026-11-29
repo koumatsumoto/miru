@@ -96,6 +96,26 @@ describe("C# names and expressions", () => {
     ]);
   });
 
+  it("distinguishes a record declaration from a variable used with is, switch, or with", () => {
+    expectSpans(
+      "record @class(int Count); bool Test(@class record) { return record is { Count: 0 }; } " +
+        "bool Read(@class record) { return record switch { _ => true }; } " +
+        "@class Clone(@class record) { return record with { Count = 1 }; }",
+      [
+        ["record", "keyword"],
+        ["@class", "plain"],
+        ["return", "keyword"],
+        ["record", "plain"],
+        ["is", "keyword"],
+        ["return", "keyword"],
+        ["record", "plain"],
+        ["switch", "keyword"],
+        ["return", "keyword"],
+        ["record", "plain"],
+      ],
+    );
+  });
+
   it("keeps radix prefixes, legal separators, exponents and typed suffixes with the value", () => {
     const source = "0x_FaCEuL 0b__1010_0011LU 1__034L .5e-2m 1.25E+2F 2D 1m 1..3 1.ToString()";
     const numbers = highlighted(source).filter((part) => part.kind === "number");
@@ -237,6 +257,54 @@ describe("C# trivia and incomplete documents", () => {
       ["#region", "keyword"],
       ["region", "plain"],
       ["#endregion", "keyword"],
+    ]);
+  });
+
+  it.each(["#line 12", "#load", "#r"])(
+    "reads %s filenames literally and resumes ordinary C# strings on the next line",
+    (directive) => {
+      const filename = String.raw`"C:\maps\"`;
+      const regular = String.raw`"escaped \"quote\""`;
+      expectSpans(
+        [
+          directive + " " + filename + " // actual comment",
+          directive + ' "file.dll"u8',
+          directive + ' // missing argument: "not a filename"',
+          "string note = " + regular + ";",
+        ].join("\n"),
+        [
+          [filename, "string"],
+          ["// actual comment", "comment"],
+          ['"file.dll"', "string"],
+          ["u8", "plain"],
+          ['// missing argument: "not a filename"', "comment"],
+          ["string", "type"],
+          [regular, "string"],
+        ],
+      );
+    },
+  );
+
+  it("keeps the file-based app's shebang and package directive inert without interpreting lookalikes", () => {
+    const shebang = "#!/usr/bin/env dotnet";
+    const directive = "#:package Widget@1.2.3";
+    expectSpans(
+      [shebang, directive, 'string text = "' + directive + '";', "// " + shebang, "return;"].join(
+        "\n",
+      ),
+      [
+        [shebang, "comment"],
+        [directive, "comment"],
+        ['"' + directive + '"', "string"],
+        ["// " + shebang, "comment"],
+        ["return", "keyword"],
+      ],
+    );
+    expectSpans('# ! "not a shebang"\n# :package "not a directive"\n# if DEBUG\n#endif', [
+      ['"not a shebang"', "string"],
+      ['"not a directive"', "string"],
+      ["# if", "keyword"],
+      ["#endif", "keyword"],
     ]);
   });
 
