@@ -21,17 +21,39 @@ it("places left, right, single and shared notes among messages with implicit par
     { id: "Reader", label: "Reader" },
     { id: "Store", label: "記録" },
   ]);
-  expect(diagram.notes).toEqual([
-    { from: "Reader", to: "Reader", placement: "left", label: "受付#1;再確認", afterMessages: 0 },
+  expect(diagram.annotations).toEqual([
     {
+      kind: "note",
+      from: "Reader",
+      to: "Reader",
+      placement: "left",
+      label: "受付#1;再確認",
+      afterMessages: 0,
+    },
+    {
+      kind: "note",
       from: "Store",
       to: "Store",
       placement: "right",
       label: "https://example.test:443; <補足> #59;",
       afterMessages: 1,
     },
-    { from: "Store", to: "Reader", placement: "over", label: "共有", afterMessages: 1 },
-    { from: "Reader", to: "Reader", placement: "over", label: "完了", afterMessages: 2 },
+    {
+      kind: "note",
+      from: "Store",
+      to: "Reader",
+      placement: "over",
+      label: "共有",
+      afterMessages: 1,
+    },
+    {
+      kind: "note",
+      from: "Reader",
+      to: "Reader",
+      placement: "over",
+      label: "完了",
+      afterMessages: 2,
+    },
   ]);
   expect(diagram.messages.map(({ label }) => label)).toEqual(["依頼", "応答"]);
 });
@@ -99,7 +121,7 @@ it.each([".", ". 1", "-1", "1.001", "1e3", "2 3 4", "off 1", '"1"', "12345678901
 
 it("still allows note and autonumber names as participants in messages", () => {
   const diagram = sequence("Note->>autonumber: メモ; autonumber-->>Note: 確認");
-  expect(diagram.notes).toBeUndefined();
+  expect(diagram.annotations).toBeUndefined();
   expect(diagram.messages.map(({ from, to }) => [from, to])).toEqual([
     ["Note", "autonumber"],
     ["autonumber", "Note"],
@@ -111,7 +133,7 @@ it("bounds semicolon-delimited notes independently of the message count", () => 
   const notes = "Note over A: 注釈;".repeat(200);
   const diagram = sequence(messages + notes);
   expect(diagram.messages).toHaveLength(150);
-  expect(diagram.notes).toHaveLength(200);
+  expect(diagram.annotations).toHaveLength(200);
   expect(() => sequence(messages + notes + "Note over A: 注釈")).toThrow("200件");
 });
 
@@ -171,4 +193,179 @@ it("places ordinals below their arrows, including a self message, separate from 
     );
     expect(badge.y + badge.height / 2).toBeLessThan(layout.height);
   });
+});
+
+it("opens the receiver for plus, closes the sender for minus, and keeps one stack per actor", () => {
+  const diagram = sequence(
+    "activate Cache; Reader->>+Cache: 別の活性へ\n" +
+      "Cache-->>-Reader: 受信者ではなく送信者が終了\n" +
+      "Note over Cache: 続き; deactivate Cache; actor Cache as 記録",
+  );
+  expect(diagram.participants.map(({ id }) => id)).toEqual(["Reader", "Cache"]);
+  expect(diagram.annotations).toEqual([
+    { kind: "activation", actor: "Cache", change: "start", depth: 1, afterMessages: 0 },
+    {
+      kind: "activation",
+      actor: "Cache",
+      change: "start",
+      depth: 2,
+      afterMessages: 1,
+      inline: true,
+    },
+    {
+      kind: "activation",
+      actor: "Cache",
+      change: "end",
+      depth: 2,
+      afterMessages: 2,
+      inline: true,
+    },
+    {
+      kind: "note",
+      from: "Cache",
+      to: "Cache",
+      placement: "over",
+      label: "続き",
+      afterMessages: 2,
+    },
+    { kind: "activation", actor: "Cache", change: "end", depth: 1, afterMessages: 2 },
+  ]);
+  expect(diagram.messages.map(({ from, to }) => [from, to])).toEqual([
+    ["Reader", "Cache"],
+    ["Cache", "Reader"],
+  ]);
+});
+
+it("independently deactivates two senders when both receive nested calls", () => {
+  const { annotations } = sequence("A->>+B: 開始; B->>+C: 引き継ぎ; B-->>-A: 返却; C-->>-B: 完了");
+  expect(
+    annotations?.map((event) => event.kind === "activation" && [event.actor, event.change]),
+  ).toEqual([
+    ["B", "start"],
+    ["C", "start"],
+    ["B", "end"],
+    ["C", "end"],
+  ]);
+});
+
+it.each([
+  ["A->>+B: 開始\nA-->>-B: 送信者が非活性", "非活性"],
+  ["A->>B: 開始\ndeactivate B", "非活性"],
+  ["A->>B: 開始\nactivate Ghost", "参加者"],
+  ["A->>B: 開始\nactivate A, B", "構文"],
+  ["A->>B: 開始\nA->>+-B: 余分な演算子", "構文"],
+])("reports the physical row and reason for a malformed activation: %s", (statements, reason) => {
+  expect(() => sequence(statements)).toThrow(new RegExp(reason + ".*3行目", "u"));
+});
+
+it("draws stacked activations with arrow endpoints touching the correct bars", () => {
+  const diagram = sequence(
+    "activate A; A->>+B: 呼び出し\nA->>+B: 入れ子\nB-->>-A: 内側の完了\n" +
+      "B-->>-A: 外側の完了\nA->>A: 活性が続く",
+  );
+  const layout = layoutDiagram(diagram, measure);
+  const [a, b, aOpen, outer, inner] = layout.boxes;
+  const [aLife] = layout.paths;
+  const [call, nested, innerReply, outerReply] = layout.paths.filter(({ arrow }) => arrow);
+  const top = ({ y, height }: { y: number; height: number }) => y - height / 2;
+  const bottom = ({ y, height }: { y: number; height: number }) => y + height / 2;
+  expect(aOpen.x).toBe(a.x);
+  expect(outer.x).toBe(b.x);
+  expect(inner.x).toBeGreaterThan(outer.x);
+  expect(bottom(aOpen)).toBe(aLife.points.at(-1)?.y);
+  expect(top(outer)).toBe(call.points.at(-1)?.y);
+  expect(top(inner)).toBe(nested.points.at(-1)?.y);
+  expect(bottom(inner)).toBe(innerReply.points[0].y);
+  expect(bottom(outer)).toBe(outerReply.points[0].y);
+  expect(top(inner)).toBeGreaterThan(top(outer));
+  expect(bottom(inner)).toBeLessThan(bottom(outer));
+  expect(call.points[0].x).toBe(aOpen.x + aOpen.width / 2);
+  expect(call.points.at(-1)?.x).toBe(outer.x - outer.width / 2);
+  expect(innerReply.points[0].x).toBe(outer.x - outer.width / 2);
+  expect(innerReply.points.at(-1)?.x).toBe(aOpen.x + aOpen.width / 2);
+});
+
+it("starts a self activation on receipt and ends it when the returning self arrow completes", () => {
+  const layout = layoutDiagram(sequence("A->>+A: 開く; A-->>-A: 閉じる; A->>A: 元に戻る"), measure);
+  const [a, active] = layout.boxes;
+  const [start, stop, plain] = layout.paths.filter(({ arrow }) => arrow);
+  expect(active.y - active.height / 2).toBe(start.points.at(-1)?.y);
+  expect(active.y + active.height / 2).toBe(stop.points.at(-1)?.y);
+  expect(start.points[0].x).toBe(a.x);
+  expect(start.points.at(-1)?.x).toBeGreaterThan(a.x);
+  expect(stop.points.at(-1)?.x).toBeGreaterThan(a.x);
+  expect(plain.points.at(-1)?.x).toBe(a.x);
+});
+
+it("preserves multiple else branches and nested opt and loop frames in the original order", () => {
+  const diagram = sequence(
+    "autonumber; alt 条件#59;A; opt; A->>B: 依頼; end; else 条件B\n" +
+      "loop 再送 %% コメント\nB-->>A: 応答; end; else; Note over A: 完了; end",
+  );
+  expect(diagram.annotations).toMatchObject([
+    { kind: "open", frame: "alt", label: "条件;A", afterMessages: 0 },
+    { kind: "open", frame: "opt", label: "", afterMessages: 0 },
+    { kind: "end", afterMessages: 1 },
+    { kind: "else", label: "条件B", afterMessages: 1 },
+    { kind: "open", frame: "loop", label: "再送", afterMessages: 1 },
+    { kind: "end", afterMessages: 2 },
+    { kind: "else", label: "", afterMessages: 2 },
+    { kind: "note", afterMessages: 2 },
+    { kind: "end", afterMessages: 2 },
+  ]);
+  expect(diagram.messages.map(({ number }) => number)).toEqual(["1", "2"]);
+  expect(sequence("alt; A->>A: 条件; end").annotations).toHaveLength(2);
+});
+
+it.each([
+  ["A->>B: 正常\nelse フレームなし", /else.*3行目/u],
+  ["A->>B: 正常\nend", /end.*3行目/u],
+  ["A->>B: 正常\nopt 未完", /opt.*3行目/u],
+  ["alt 条件; loop 別の区画; else 同じ階層ではない; end; end", /else.*2行目/u],
+  ["A->>B: 正常\nloop 枠; end 余計なラベル", /構文.*3行目/u],
+])("rejects an invalid frame even after valid statements: %s", (statements, error) => {
+  expect(() => sequence(statements)).toThrow(error);
+});
+
+it("keeps section titles, nested content and branch dividers within the frame bounds", () => {
+  const layout = layoutDiagram(
+    sequence(
+      "participant A; participant B; participant Unrelated\n" +
+        "alt 処理\nA->>B: call\nNote right of B: details\n" +
+        "else 再試行\nopt 準備\nB-->>B: retry\nend\nend",
+    ),
+    measure,
+  );
+  const [a, b, unrelated, note] = layout.boxes;
+  const pathFor = (text: string) =>
+    layout.paths.find(({ caption }) => caption?.label.lines.join("") === text)!;
+  const outer = pathFor("alt 処理").points;
+  const inner = pathFor("opt 準備").points;
+  const divider = pathFor("else 再試行");
+  const [call, retry] = layout.paths.filter(({ arrow }) => arrow);
+  expect(outer[0].x).toBeLessThan(a.x);
+  expect(outer[1].x).toBeGreaterThan(note.x + note.width / 2);
+  expect(outer[1].x).toBeLessThan(unrelated.x);
+  expect(inner[0].x).toBeGreaterThan(outer[0].x);
+  expect(inner[1].x).toBeLessThan(outer[1].x);
+  expect(inner[1].x).toBeGreaterThan(b.x);
+  expect(divider.points.map(({ x }) => x)).toEqual([outer[0].x, outer[1].x]);
+  expect(outer[0].y).toBeLessThan(call.points[0].y);
+  expect(call.points[0].y).toBeLessThan(divider.points[0].y);
+  expect(divider.dashed).toBe(true);
+  expect(divider.points[0].y).toBeLessThan(inner[0].y);
+  expect(inner[0].y).toBeLessThan(retry.points[0].y);
+  expect(retry.points.at(-1)?.y).toBeLessThan(inner[2].y);
+  expect(inner[2].y).toBeLessThan(outer[2].y);
+  expect(outer[0].x).toBeGreaterThan(0);
+  expect(outer[1].x).toBeLessThan(layout.width);
+  expect(outer[2].y).toBeLessThan(layout.height);
+});
+
+it("limits activation depth and frame depth independently, including semicolon-packed rows", () => {
+  const start = "participant A;";
+  expect(sequence(start + "activate A;".repeat(16)).annotations).toHaveLength(16);
+  expect(() => sequence(start + "activate A;".repeat(17))).toThrow(/16段.*2行目/u);
+  expect(sequence(start + "loop;".repeat(16) + "end;".repeat(16)).annotations).toHaveLength(32);
+  expect(() => sequence(start + "loop;".repeat(17) + "end;".repeat(17))).toThrow(/16段.*2行目/u);
 });
