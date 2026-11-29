@@ -55,6 +55,9 @@ export function diffLines(
   // Each frontier slot is the furthest old-line coordinate on one diagonal.
   // Pick a legal edge inside the grid. A tie prefers an insertion as the
   // latest edge; duplicate lines still have a deterministic alignment.
+  // A slot counts deletions. At depth d, insertions = d - slot cannot
+  // exceed the new middle and deletions cannot exceed the old middle.
+  const firstSlotAt = (depth: number) => Math.max(0, depth - newLength);
   function nextEdit(row: Int32Array, slot: number, diagonal: number) {
     const insertion = row[slot] ?? -1;
     const deletion = row[slot - 1] ?? -1;
@@ -92,7 +95,7 @@ export function diffLines(
     for (let edits = trace.length - 1; edits > 0; edits--) {
       if (!spend()) return;
       const diagonal = x - y;
-      const slot = (diagonal + edits) / 2;
+      const slot = (diagonal + edits) / 2 - firstSlotAt(edits - 1);
       const previous = trace[edits - 1];
       const edit = nextEdit(previous, slot, diagonal)!;
       const previousX = previous[edit === "added" ? slot : slot - 1];
@@ -138,18 +141,22 @@ export function diffLines(
   const trace = [Int32Array.of(0)];
   let cells = 1;
   for (let edits = 1; edits <= maxEdits; edits++) {
-    cells += edits + 1;
+    const firstSlot = firstSlotAt(edits);
+    const width = Math.min(edits, oldLength) - firstSlot + 1;
+    cells += width;
     if (cells > maxTraceCells || shouldStop()) return;
-    const row = new Int32Array(edits + 1).fill(-1);
+    const row = new Int32Array(width).fill(-1);
     const previous = trace[edits - 1];
     trace.push(row);
-    // At edit depth d, only diagonals -d, -d+2, …, d are reachable.
-    for (let slot = 0; slot <= edits; slot++) {
+    const previousFirst = firstSlotAt(edits - 1);
+    for (let index = 0; index < width; index++) {
       if (!spend()) return;
+      const slot = firstSlot + index;
       const diagonal = 2 * slot - edits;
-      const edit = nextEdit(previous, slot, diagonal);
+      const previousSlot = slot - previousFirst;
+      const edit = nextEdit(previous, previousSlot, diagonal);
       if (!edit) continue;
-      let x = edit === "added" ? previous[slot] : previous[slot - 1] + 1;
+      let x = edit === "added" ? previous[previousSlot] : previous[previousSlot - 1] + 1;
       let y = x - diagonal;
       while (x < oldLength && y < newLength) {
         if (!spend()) return;
@@ -157,7 +164,7 @@ export function diffLines(
         x++;
         y++;
       }
-      row[slot] = x;
+      row[index] = x;
       if (x === oldLength && y === newLength) return finish(trace);
     }
   }
