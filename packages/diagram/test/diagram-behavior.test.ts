@@ -49,6 +49,7 @@ function canvasSurface(output = mockPng) {
   const strokes: Array<{ dash: number[]; points: Array<[number, number]>; width: number }> = [];
   const labels: string[] = [];
   const boxes: number[] = [];
+  const frames: Array<[number, number, number, number]> = [];
   const corners: number[] = [];
   const circles: number[] = [];
   const ellipses: Array<[number, number]> = [];
@@ -59,6 +60,8 @@ function canvasSurface(output = mockPng) {
     measureText: (text: string) => ({ width: [...text].length * 8 }),
     scale: () => {},
     fillRect: () => {},
+    strokeRect: (x: number, y: number, width: number, height: number) =>
+      frames.push([x, y, width, height]),
     setLineDash(next: number[]) {
       dash = [...next];
     },
@@ -96,6 +99,7 @@ function canvasSurface(output = mockPng) {
     strokes,
     labels,
     boxes,
+    frames,
     corners,
     circles,
     ellipses,
@@ -442,12 +446,24 @@ describe("renderDiagramPng", () => {
       expect(palette.selected).toBe("#ffdd8c");
     });
 
+    it("draws named and anonymous subgraph outlines as frames, not substitute nodes", () => {
+      const { frames, labels, boxes, arrowheads } = canvasSurface();
+      const source =
+        "flowchart TB; Before --> Scope; subgraph Scope [処理]; subgraph; Read --> Write; end; end";
+      expect(renderDiagramPng(source, palette)).toEqual({ kind: "flow", png: mockPng });
+      expect(frames).toHaveLength(2);
+      expect(labels).toEqual(expect.arrayContaining(["処理", "Before", "Read", "Write"]));
+      expect(labels).not.toContain("Scope");
+      expect(boxes).toHaveLength(3);
+      expect(arrowheads()).toBe(2);
+    });
+
     it.each([
-      ["a named subgraph", "graph LR\nA --> B\nsubgraph Outer\nA\nend"],
-      ["a bare subgraph after a semicolon", "flowchart LR;subgraph;A;end"],
+      ["an unclosed named subgraph", "graph LR\nA --> B\nsubgraph Outer\nA"],
+      ["an extra subgraph end", "flowchart LR;subgraph;A;end;end"],
       [
-        "an indented bare subgraph before a comment",
-        "graph TB\r\n subgraph %% unnamed\r\n A\r\nend",
+        "an unsupported setting after a subgraph",
+        "graph TB\r\n subgraph Scope\r\n A\r\nend\r\nScope@{view: collapsed}",
       ],
       ["a style command", "graph LR\nA\nstyle A fill:red"],
       [
