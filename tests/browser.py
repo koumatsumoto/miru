@@ -278,7 +278,8 @@ def check_mermaid_previews(page, choose, settings_action, url, requested_paths):
     assert "/renderer/mermaid" not in requested_paths
 
 
-def check_filesystem_first_tree(context, url, folder):
+def check_filesystem_first_tree(browser, url, folder):
+    context = browser.new_context(viewport={"width": 1440, "height": 1000}, color_scheme="light")
     probe = context.new_page()
     endpoint = url + "/api"
     held_git = []
@@ -386,7 +387,7 @@ def check_filesystem_first_tree(context, url, folder):
             if probe.locator("#tree-filters").is_visible():
                 probe.locator("#tree-query").press("Escape")
     finally:
-        probe.close()
+        context.close()
 
 
 def check_pending_diff(page, choose):
@@ -726,7 +727,7 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             expect(page.locator("aside #repo")).to_have_count(0)
             expect(page.locator("aside")).to_have_css("scrollbar-width", "thin")
             expect(page.locator("aside")).not_to_contain_text("件の変更（表示範囲内）")
-            check_filesystem_first_tree(page.context, url, folder)
+            check_filesystem_first_tree(browser, url, folder)
             expect(page.locator("#tree")).to_contain_text("node_modules")
             git_row = page.locator("#tree .tree-label").filter(has_text=re.compile(r"^\.git$"))
             expect(git_row).to_have_count(0)
