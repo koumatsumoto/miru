@@ -27,6 +27,9 @@ code {
   padding: 0.15em 0.4em;
   border-radius: 6px;
 }
+:not(pre) > code {
+  white-space: pre-wrap;
+}
 pre code {
   font-size: 100%;
   padding: 0;
