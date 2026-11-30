@@ -217,6 +217,20 @@ it("keeps the match in the excerpt after Unicode case folding expands earlier ch
   expect(results[0].snippet).toContain("ResultMarker");
 });
 
+it("keeps emoji intact at both excerpt boundaries as well as inside the excerpt", async () => {
+  const { root, workspace } = await fixture();
+  const beforeMatch = "x".repeat(6) + "🐈" + "y".repeat(35) + "Match" + "z".repeat(140);
+  const afterMatch = "Match" + "z".repeat(154) + "🦀" + "z".repeat(10);
+  const fits = "Match" + "z".repeat(153) + "🐈";
+  await put(root, "unicode.txt", [beforeMatch, afterMatch, fits].join("\r\n"));
+  const { results } = await searchContents(workspace, "match");
+  expect(results.map(({ line, snippet }) => [line, snippet])).toEqual([
+    [1, "…" + "y".repeat(35) + "Match" + "z".repeat(120) + "…"],
+    [2, "Match" + "z".repeat(154) + "…"],
+    [3, fits],
+  ]);
+});
+
 it("does not bypass Git ignore rules when Git finds a damaged local configuration", async () => {
   const { root, workspace } = await fixture();
   git(root, "init", "-q");

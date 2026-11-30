@@ -65,6 +65,10 @@ function originalOffset(line: string, index: number) {
   return original;
 }
 
+function isLowSurrogate(code: number) {
+  return code >= 0xdc00 && code <= 0xdfff;
+}
+
 function* matchingLines(source: string, needle: string) {
   for (let offset = 0, n = 1; offset < source.length; n++) {
     const newline = source.indexOf("\n", offset);
@@ -74,11 +78,16 @@ function* matchingLines(source: string, needle: string) {
     const match = lowered.indexOf(needle);
     if (match >= 0) {
       const origin = lowered.length === line.length ? match : originalOffset(line, match);
-      const start = Math.max(0, origin - 36);
-      const limit = start + snippetLimit;
+      let start = Math.max(0, origin - 36);
+      if (isLowSurrogate(line.charCodeAt(start))) start++;
+      let snippetEnd = start + snippetLimit;
+      if (isLowSurrogate(line.charCodeAt(snippetEnd))) snippetEnd--;
       yield {
         line: n,
-        snippet: (start ? "…" : "") + line.slice(start, limit) + (line.length > limit ? "…" : ""),
+        snippet:
+          (start ? "…" : "") +
+          line.slice(start, snippetEnd) +
+          (line.length > snippetEnd ? "…" : ""),
       };
     }
     offset = end + 1;
