@@ -20,7 +20,17 @@ let child;
 try {
   const info = JSON.parse(
     runNpm(
-      ["pack", "--json", "--ignore-scripts", "--pack-destination", directory, "--cache", npmCache],
+      [
+        "pack",
+        "--json",
+        "--offline",
+        "--no-update-notifier",
+        "--ignore-scripts",
+        "--pack-destination",
+        directory,
+        "--cache",
+        npmCache,
+      ],
       { encoding: "utf8" },
     ),
   )[0];
@@ -34,6 +44,7 @@ try {
         install,
         "--omit=dev",
         "--offline",
+        "--no-update-notifier",
         "--cache",
         npmCache,
         "--ignore-scripts",
