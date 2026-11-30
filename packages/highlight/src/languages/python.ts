@@ -337,7 +337,14 @@ export const python: Language = {
         }
         const head = first;
         const simpleHead = simple;
-        if (head) while (matches.length && matches.at(-1)!.indent >= indent) matches.pop();
+        if (head) {
+          for (
+            let parent = matches.at(-1);
+            parent && parent.indent >= indent;
+            parent = matches.at(-1)
+          )
+            matches.pop();
+        }
         first = simple = false;
         const declared = definition;
         definition = undefined;

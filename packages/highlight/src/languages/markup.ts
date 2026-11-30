@@ -149,11 +149,11 @@ function scanMarkup({ source, emit }: ScanContext, xml: boolean) {
       }
       emit(i, attr, "attribute");
       i = attr;
-      while (i < source.length && space.test(source[i])) i++;
+      while (i < source.length && space.test(source.charAt(i))) i++;
       if (source[i] !== "=") continue;
       emit(i, i + 1, "operator");
       i++;
-      while (i < source.length && space.test(source[i])) i++;
+      while (i < source.length && space.test(source.charAt(i))) i++;
       const quote = source[i];
       if (quote === '"' || quote === "'") {
         const end = delimiterEnd(source, quote, i + 1);
@@ -161,7 +161,7 @@ function scanMarkup({ source, emit }: ScanContext, xml: boolean) {
         i = end;
       } else if (!xml) {
         const start = i;
-        while (i < source.length && source[i] !== ">" && !space.test(source[i])) i++;
+        while (i < source.length && source[i] !== ">" && !space.test(source.charAt(i))) i++;
         references(start, i, true);
       }
     }

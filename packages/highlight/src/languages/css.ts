@@ -41,7 +41,7 @@ function keywordName(value: string) {
 // partial URL at EOF) are opaque until their first unescaped closing parenthesis.
 function unquotedUrlEnd(source: string, open: number) {
   let i = open + 1;
-  while (i < source.length && space.test(source[i])) i++;
+  while (i < source.length && space.test(source.charAt(i))) i++;
   if (source[i] === "'" || source[i] === '"') return open;
   while (i < source.length && source[i] !== ")") {
     if (source[i] === "\\" && i + 1 < source.length) i++;
@@ -70,7 +70,7 @@ function commentEnd(source: string, from: number) {
 function colonAfterTrivia(source: string, from: number) {
   let at = from;
   while (at < source.length) {
-    if (space.test(source[at])) at++;
+    if (space.test(source.charAt(at))) at++;
     else if (source.startsWith("/*", at)) at = commentEnd(source, at);
     else return source[at] === ":" ? at : -1;
   }
@@ -85,7 +85,7 @@ function scan({ source, emit }: ScanContext) {
   let atRule = "";
   let propertyColon = -1;
   for (let i = Number(source.charCodeAt(0) === 0xfeff); i < source.length;) {
-    const c = source[i];
+    const c = source.charAt(i);
     if (space.test(c)) {
       i++;
       continue;

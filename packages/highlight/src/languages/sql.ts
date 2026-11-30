@@ -40,8 +40,8 @@ export const sql: Language = {
     let at = 0;
     while (at < source.length) {
       const start = at;
-      const c = source[at++];
-      const next = source[at];
+      const c = source.charAt(at++);
+      const next = source.charAt(at);
       if (c === "\ufeff") continue;
       if (c === "-" && next === "-") {
         // In SQLite a lone CR is still part of the comment.
@@ -75,7 +75,7 @@ export const sql: Language = {
           // SQLite's named bind token can include namespaces and one opaque index.
           if (source[at] === "(") {
             at++;
-            while (at < source.length && !") \t\n\r\v\f\0".includes(source[at])) at++;
+            while (at < source.length && !") \t\n\r\v\f\0".includes(source.charAt(at))) at++;
             if (source[at] !== ")") continue;
             at++;
           }

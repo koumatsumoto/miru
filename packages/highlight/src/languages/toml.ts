@@ -102,7 +102,7 @@ export const toml: Language = {
           emit(start, at, "property");
         }
       } else {
-        while (at < source.length && !valueDelimiters.includes(source[at])) at++;
+        while (at < source.length && !valueDelimiters.includes(source.charAt(at))) at++;
         const value = source.slice(start, at);
         if (localDate.test(value)) {
           if (source[at] === " ") {
@@ -110,7 +110,7 @@ export const toml: Language = {
             if (
               clockAt.test(source) &&
               (clockAt.lastIndex === source.length ||
-                valueDelimiters.includes(source[clockAt.lastIndex]))
+                valueDelimiters.includes(source.charAt(clockAt.lastIndex)))
             ) {
               at = clockAt.lastIndex;
             }

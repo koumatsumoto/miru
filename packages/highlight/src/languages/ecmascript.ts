@@ -39,7 +39,7 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
     /(?:0[xX][\da-fA-F](?:_?[\da-fA-F])*n?|0[bB][01](?:_?[01])*n?|0[oO][0-7](?:_?[0-7])*n?|(?:\d(?:_?\d)*(?:\.(?:\d(?:_?\d)*)?)?|\.\d(?:_?\d)*)(?:[eE][+-]?\d(?:_?\d)*)?n?)/y;
   const operators = new RegExp(operator);
   function lineEnd(at: number) {
-    while (at < source.length && !lineTerminator.test(source[at])) at++;
+    while (at < source.length && !lineTerminator.test(source.charAt(at))) at++;
     return at;
   }
   function quoted(at: number, quote: string) {
@@ -72,7 +72,7 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
   function regexp(at: number) {
     let set = false;
     for (let i = at + 1; i < source.length; i++) {
-      const c = source[i];
+      const c = source.charAt(i);
       if (lineTerminator.test(c)) break;
       if (c === "\\") {
         if (lineTerminator.test(source[i + 1] ?? "")) break;
@@ -107,7 +107,7 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
     }
     while (i < source.length) {
       const at = i;
-      const char = source[i++];
+      const char = source.charAt(i++);
       const next = source[i];
       if (/\s/u.test(char)) {
         lineBreak ||= lineTerminator.test(char);

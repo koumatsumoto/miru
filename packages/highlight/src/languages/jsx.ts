@@ -9,7 +9,7 @@ function commentEnd(source: string, start: number) {
   }
   if (source.startsWith("//", start)) {
     let at = start + 2;
-    while (at < source.length && !lineTerminator.test(source[at])) at++;
+    while (at < source.length && !lineTerminator.test(source.charAt(at))) at++;
     return at;
   }
   return undefined;
@@ -22,7 +22,7 @@ function skipTrivia(
 ): number {
   let at = start;
   while (at < source.length) {
-    if (/\s/u.test(source[at])) at++;
+    if (/\s/u.test(source.charAt(at))) at++;
     else {
       const end = commentEnd(source, at);
       if (end === undefined) break;
@@ -74,7 +74,7 @@ function typeArgumentEnd(source: string, from: number) {
   if (source[from] !== "<") return;
   const end = Math.min(source.length, from + 4096);
   const grouped: string[] = [];
-  const close: Record<string, string> = { "(": ")", "[": "]", "{": "}" };
+  const close = { "(": ")", "[": "]", "{": "}" } as const;
   let angle = 1;
   for (let at = from + 1; at < end; at++) {
     const char = source[at];
@@ -86,8 +86,8 @@ function typeArgumentEnd(source: string, from: number) {
       if (stop < 0 || stop >= end) return;
       at = stop + 1;
     } else if (source.startsWith("//", at)) {
-      while (at + 1 < end && !lineTerminator.test(source[at + 1])) at++;
-    } else if (Object.hasOwn(close, char)) grouped.push(close[char]);
+      while (at + 1 < end && !lineTerminator.test(source.charAt(at + 1))) at++;
+    } else if (char === "(" || char === "[" || char === "{") grouped.push(close[char]);
     else if (char === grouped.at(-1)) grouped.pop();
     else if (grouped.length === 0) {
       if (char === "<") angle++;
@@ -132,7 +132,7 @@ export function scanJsx(
       let selfClosed = false;
       while (next < source.length) {
         const at = next;
-        const char = source[next++];
+        const char = source.charAt(next++);
         if (/\s/u.test(char)) continue;
         // Unlike JSX child text, a tag's trivia can contain JS comments.
         const comment = char === "/" ? commentEnd(source, at) : undefined;

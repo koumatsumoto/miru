@@ -39,9 +39,10 @@ const operator =
 
 function identifierEnd(source: string, from: number) {
   let i = from;
-  while (i < source.length) {
+  for (;;) {
+    let point = source.codePointAt(i);
+    if (point === undefined) break;
     const first = i === from;
-    let point = source.codePointAt(i)!;
     let end = i + (point > 0xffff ? 2 : 1);
     if (point === 92) {
       escapedPoint.lastIndex = i;
@@ -67,21 +68,25 @@ function identifierEnd(source: string, from: number) {
   return i;
 }
 
+function nextCharacter(source: string, i: number) {
+  const point = source.codePointAt(i);
+  return point === undefined ? source.length : i + (point > 0xffff ? 2 : 1);
+}
 function runEnd(source: string, i: number, c: string) {
   while (source[i] === c) i++;
   return i;
 }
 function lineEnd(source: string, i: number) {
-  while (i < source.length && !lineBreak.test(source[i])) i++;
+  while (i < source.length && !lineBreak.test(source.charAt(i))) i++;
   return i;
 }
 function afterPadding(source: string, i: number) {
-  while (i < source.length && horizontal.test(source[i])) i++;
+  while (i < source.length && horizontal.test(source.charAt(i))) i++;
   return i;
 }
 function isDirectiveStart(source: string, i: number) {
-  while (i > 0 && horizontal.test(source[i - 1])) i--;
-  return i === 0 || (i === 1 && source[0] === "\ufeff") || lineBreak.test(source[i - 1]);
+  while (i > 0 && horizontal.test(source.charAt(i - 1))) i--;
+  return i === 0 || (i === 1 && source[0] === "\ufeff") || lineBreak.test(source.charAt(i - 1));
 }
 
 // Contextual words remain identifiers when a declaration/operator is not apparent locally.
@@ -116,7 +121,9 @@ function contextual(
     // Limit the heuristic to explicit record forms and a visible type body/header.
     if (next === "struct" || next === "class") return true;
     if (next === "with" && source[tail] === "{") return false;
-    return !keywords.has(next) && !types.has(next) && ["(", "{", ":", "<"].includes(source[tail]);
+    return (
+      !keywords.has(next) && !types.has(next) && ["(", "{", ":", "<"].includes(source.charAt(tail))
+    );
   }
   return (
     ["", "{", "}", ";", "(", "using", "ref", "out"].includes(previous) &&
@@ -125,7 +132,13 @@ function contextual(
   );
 }
 
-type Code = { mode: "code"; width: number; braces: number; grouping: number; last: string };
+type Code = {
+  mode: "code";
+  owner: Text | undefined;
+  braces: number;
+  grouping: number;
+  last: string;
+};
 type Text = {
   mode: "text";
   quote: string;
@@ -136,11 +149,12 @@ type Text = {
   multiline: boolean;
   start: number;
 };
-const code = (width: number): Code => ({ mode: "code", width, braces: 0, grouping: 0, last: "" });
+const code = (owner?: Text): Code => ({ mode: "code", owner, braces: 0, grouping: 0, last: "" });
 
 function scan({ source, emit }: ScanContext) {
   // Iterative frames: nesting interpolation never consumes the JavaScript call stack.
-  const frames: (Code | Text)[] = [code(0)];
+  const root = code();
+  const frames: (Code | Text)[] = [];
   const markString = (start: number, end: number) => {
     if (start < end) emit(start, end, "string");
   };
@@ -148,9 +162,9 @@ function scan({ source, emit }: ScanContext) {
   // entire quoted filename, not an escape followed by the next line of C#.
   function directiveTail(i: number, kind: string) {
     if (directiveText.has(kind)) return lineEnd(source, i);
-    while (i < source.length && !lineBreak.test(source[i])) {
+    while (i < source.length && !lineBreak.test(source.charAt(i))) {
       const start = i,
-        c = source[i];
+        c = source.charAt(i);
       if (source.startsWith("//", i)) {
         i = lineEnd(source, i + 2);
         emit(start, i, "comment");
@@ -158,13 +172,13 @@ function scan({ source, emit }: ScanContext) {
       }
       if (c === '"') {
         i++;
-        while (i < source.length && source[i] !== '"' && !lineBreak.test(source[i])) i++;
+        while (i < source.length && source[i] !== '"' && !lineBreak.test(source.charAt(i))) i++;
         if (source[i] === '"') i++;
         emit(start, i, "string");
       } else if (c >= "0" && c <= "9") {
         do {
           i++;
-        } while (source[i] >= "0" && source[i] <= "9");
+        } while (source.charAt(i) >= "0" && source.charAt(i) <= "9");
         emit(start, i, "number");
       } else {
         const end = identifierEnd(source, i);
@@ -181,24 +195,24 @@ function scan({ source, emit }: ScanContext) {
           if (operator.test(source)) {
             i = operator.lastIndex;
             emit(start, i, "operator");
-          } else i += source.codePointAt(i)! > 0xffff ? 2 : 1;
+          } else i = nextCharacter(source, i);
         }
       }
     }
     return i;
   }
-  function leaveField(i: number) {
+  function leaveField(owner: Text, i: number) {
     frames.pop();
-    (frames[frames.length - 1] as Text).start = i;
+    owner.start = i;
   }
   function beginText(at: number, quoteAt: number, dollars: number, verbatim: boolean) {
-    const q = source[quoteAt];
+    const q = source.charAt(quoteAt);
     const run = !verbatim && q === '"' ? runEnd(source, quoteAt, q) - quoteAt : 1;
     const raw = run >= 3;
     const quotes = raw ? run : 1;
     const openEnd = quoteAt + quotes;
     const multiline =
-      verbatim || (raw && lineBreak.test(source[afterPadding(source, openEnd)] ?? ""));
+      verbatim || (raw && lineBreak.test(source.charAt(afterPadding(source, openEnd))));
     frames.push({
       mode: "text",
       quote: q,
@@ -213,12 +227,12 @@ function scan({ source, emit }: ScanContext) {
   }
   function escaped(i: number) {
     const next = i + 1;
-    if (next >= source.length || lineBreak.test(source[next])) return next;
-    return next + (source.codePointAt(next)! > 0xffff ? 2 : 1);
+    if (next >= source.length || lineBreak.test(source.charAt(next))) return next;
+    return nextCharacter(source, next);
   }
   function textChunk(t: Text, i: number) {
     while (i < source.length) {
-      const c = source[i];
+      const c = source.charAt(i);
       if (!t.multiline && lineBreak.test(c)) {
         markString(t.start, i);
         frames.pop();
@@ -252,7 +266,7 @@ function scan({ source, emit }: ScanContext) {
         if (t.raw ? n >= t.holes : n % 2 === 1) {
           markString(t.start, end - t.holes);
           emit(end - t.holes, end, "punctuation");
-          frames.push(code(t.holes));
+          frames.push(code(t));
           return end;
         }
         i = end;
@@ -263,17 +277,17 @@ function scan({ source, emit }: ScanContext) {
     }
     return i;
   }
-  function formatText(i: number, width: number) {
+  function formatText(i: number, t: Text) {
     const start = i;
-    const t = frames[frames.length - 2] as Text;
+    const width = t.holes;
     while (i < source.length) {
-      const c = source[i];
+      const c = source.charAt(i);
       if (c === "}") {
         const end = runEnd(source, i, c);
         if (end - i >= width) {
           markString(start, i);
           emit(i, i + width, "punctuation");
-          leaveField(i + width);
+          leaveField(t, i + width);
           return i + width;
         }
         i = end;
@@ -286,19 +300,19 @@ function scan({ source, emit }: ScanContext) {
       } else i++;
     }
     markString(start, i);
-    leaveField(i);
+    leaveField(t, i);
     return i;
   }
 
   for (let i = 0; i < source.length;) {
-    const f = frames[frames.length - 1];
+    const f = frames.at(-1) ?? root;
     if (f.mode === "text") {
       i = textChunk(f, i);
       continue;
     }
     const start = i,
-      c = source[i],
-      next = source[i + 1];
+      c = source.charAt(i),
+      next = source.charAt(i + 1);
     if (c === "/" && (next === "/" || next === "*")) {
       if (next === "/") i = lineEnd(source, i + 2);
       else {
@@ -340,21 +354,21 @@ function scan({ source, emit }: ScanContext) {
       i = beginText(i, quoteAt, c === "@" && next === "$" ? 1 : 0, c === "@");
       continue;
     }
-    if (f.width && c === "}" && f.braces === 0) {
+    if (f.owner && c === "}" && f.braces === 0) {
       const end = runEnd(source, i, c);
-      if (end - i >= f.width) {
-        i += f.width;
+      if (end - i >= f.owner.holes) {
+        i += f.owner.holes;
         emit(start, i, "punctuation");
-        leaveField(i);
+        leaveField(f.owner, i);
       } else {
         emit(i, end, "punctuation");
         i = end;
       }
       continue;
     }
-    if (f.width && !f.braces && !f.grouping && c === ":") {
+    if (f.owner && !f.braces && !f.grouping && c === ":") {
       emit(i, i + 1, "punctuation");
-      i = formatText(i + 1, f.width);
+      i = formatText(i + 1, f.owner);
       continue;
     }
     const name = i + Number(c === "@");
@@ -364,7 +378,7 @@ function scan({ source, emit }: ScanContext) {
       if (types.has(word)) emit(i, wordEnd, "type");
       else if (
         keywords.has(word) ||
-        contextual(source, wordEnd, word, f.last, !f.width || !!f.braces || !!f.grouping)
+        contextual(source, wordEnd, word, f.last, !f.owner || !!f.braces || !!f.grouping)
       )
         emit(i, wordEnd, "keyword");
       else if (word === "true" || word === "false" || word === "null") emit(i, wordEnd, "literal");
@@ -387,7 +401,7 @@ function scan({ source, emit }: ScanContext) {
       f.last = source.slice(start, i);
       emit(start, i, "operator");
     } else if ("()[]{}:;,.".includes(c)) {
-      if (f.width) {
+      if (f.owner) {
         if (c === "{") f.braces++;
         if (c === "}") f.braces--;
         if (c === "(" || c === "[") f.grouping++;
@@ -395,11 +409,11 @@ function scan({ source, emit }: ScanContext) {
       }
       f.last = c;
       emit(i, ++i, "punctuation");
-    } else i += source.codePointAt(i)! > 0xffff ? 2 : 1;
+    } else i = nextCharacter(source, i);
   }
   // An opening delimiter at EOF is a visible range even if no text loop ran.
-  const last = frames[frames.length - 1];
-  if (last.mode === "text") markString(last.start, source.length);
+  const last = frames.at(-1);
+  if (last?.mode === "text") markString(last.start, source.length);
 }
 
 export const csharp: Language = {

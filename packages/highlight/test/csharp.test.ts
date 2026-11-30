@@ -390,3 +390,20 @@ describe("C# trivia and incomplete documents", () => {
     } else expect(result.reason).toBe("limit");
   });
 });
+
+it("resumes each enclosing interpolated literal after a nested formatted field ends", () => {
+  const source = '$$"""outer {{Format($"inner {value,3:X2} end"):D3}} tail"""; return 7;';
+  expectSpans(source, [
+    ["outer ", "string"],
+    ["{{", "punctuation"],
+    ["inner ", "string"],
+    ["3", "number"],
+    ["X2", "string"],
+    [" end", "string"],
+    ["D3", "string"],
+    ["}}", "punctuation"],
+    [" tail", "string"],
+    ["return", "keyword"],
+    ["7", "number"],
+  ]);
+});

@@ -60,7 +60,7 @@ function operatorAt(source: string, start: number) {
     }
     if (index === operator.length) return [operator, at] as const;
   }
-  return [source[start], start + 1] as const;
+  return [source.charAt(start), start + 1] as const;
 }
 
 type Group = ")" | "}" | '"' | "'" | "`" | "ansi";
@@ -69,13 +69,13 @@ type Group = ")" | "}" | '"' | "'" | "`" | "ansi";
 function groupEnd(source: string, at: number, close: Group) {
   const stack = [{ close, wordStart: true }];
   while (at < source.length) {
-    const state = stack[stack.length - 1];
+    const state = stack.at(-1);
+    if (!state) break;
     const top = state.close;
-    const c = source[at];
+    const c = source.charAt(at);
     const next = source[at + 1];
     if (c === (top === "ansi" ? "'" : top)) {
       stack.pop();
-      if (!stack.length) return at + 1;
     } else if (top === "'") {
       // Single quotes make every intervening character literal.
     } else if (c === "\\" && (top !== '"' || isDoubleEscape(next))) {
@@ -120,7 +120,7 @@ function doubleQuoted({ source, emit }: ScanContext, start: number) {
   let at = start + 1;
   let plain = start;
   while (at < source.length) {
-    const c = source[at];
+    const c = source.charAt(at);
     const next = source[at + 1];
     if (c === "\\" && isDoubleEscape(next)) {
       at = escapeEnd(source, at);
@@ -161,7 +161,7 @@ function hereDelimiter(source: string, start: number, stripTabs: boolean) {
   let quoted = false;
   if (source[at] === "#") return;
   while (at < source.length) {
-    const c = source[at];
+    const c = source.charAt(at);
     if (!quote && isBoundary(c)) break;
     if (c === quote) quote = undefined;
     else if (!quote && (c === '"' || c === "'")) {
@@ -248,7 +248,7 @@ export const shell: Language = {
     let at = source[0] === "\ufeff" ? 1 : 0;
     while (at < source.length) {
       const start = at;
-      const c = source[at];
+      const c = source.charAt(at);
       const next = source[at + 1];
       if (isBlank(c)) {
         at++;
