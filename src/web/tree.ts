@@ -808,8 +808,7 @@ export function createTree(
           appendEmpty(tree, 0, message);
           if (!result.truncated && !result.gitMessage) notify(message);
         }
-        if (result.truncated)
-          report(new Error("表示の上限に達しました。ファイル名を絞り込んでください。"));
+        if (result.truncated) report(new Error("すべての検索結果を確認できませんでした。"));
         return;
       }
       const entries = await list(rootEntry.id);

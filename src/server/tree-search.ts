@@ -1,4 +1,4 @@
-import { missingPath } from "./node-errors.js";
+import { missingPath, nodeErrorCode } from "./node-errors.js";
 import { lstat, opendir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { detectRepository, ignoredNames, type GitChange } from "./git.js";
@@ -38,12 +38,16 @@ const pathKey = (value: string) => (process.platform === "win32" ? value.toLower
 const slash = (value: string) => value.split(path.sep).join("/");
 const samePath = (a: string, b: string) => path.relative(a, b) === "";
 
-async function checkChange(root: string, change: GitChange): Promise<"file" | "deleted" | null> {
+async function checkChange(
+  root: string,
+  change: GitChange,
+): Promise<"file" | "deleted" | "unavailable" | null> {
   try {
     if ((await lstat(change.path)).isFile() && samePath(change.path, await realpath(change.path)))
       return "file";
   } catch (error) {
-    if (!missingPath(error) || !isGitDeletion(change)) return null;
+    if (!missingPath(error)) return nodeErrorCode(error) === "ENOTDIR" ? null : "unavailable";
+    if (!isGitDeletion(change)) return null;
     // Deleted paths may have several missing ancestors, but never issue an ID
     // for a path under a replaced or broken link.
     for (
@@ -55,7 +59,9 @@ async function checkChange(root: string, change: GitChange): Promise<"file" | "d
         const info = await lstat(parent);
         return info.isDirectory() && samePath(parent, await realpath(parent)) ? "deleted" : null;
       } catch (parentError) {
-        if (!missingPath(parentError) || samePath(parent, root)) return null;
+        if (!missingPath(parentError))
+          return nodeErrorCode(parentError) === "ENOTDIR" ? null : "unavailable";
+        if (samePath(parent, root)) return null;
       }
     }
   }
@@ -147,7 +153,8 @@ export async function searchTree(
     if (!matches(change.path)) continue;
     if (!options.changedOnly && (!isGitDeletion(change) || insideDependency(change.path))) continue;
     const kind = await checkChange(root, change);
-    if (kind === "deleted" || (options.changedOnly && kind === "file"))
+    if (kind === "unavailable") truncated = true;
+    else if (kind === "deleted" || (options.changedOnly && kind === "file"))
       add(change.path, kind === "deleted");
   }
 

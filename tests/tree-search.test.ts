@@ -1,6 +1,16 @@
 import { afterEach, expect, it } from "vite-plus/test";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  lstat,
+  mkdtemp,
+  mkdir,
+  realpath,
+  rm,
+  symlink,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { parseTreeQuery, searchTree as preparedSearchTree } from "../src/server/tree-search.js";
@@ -214,6 +224,36 @@ it("batches repository-relative candidates without mixing parent and submodule r
     (await searchTree(workspace, "hit", opts)).entries.map((entry) => entry.displayPath),
   ).toEqual(["module/blocked-hit.ts"]);
 });
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "marks a changed-path search partial when matching evidence is unavailable, not merely missing",
+  async () => {
+    const { root, workspace } = await setup();
+    await put(root, "shared/hit-note.txt");
+    await put(root, "hit-visible.txt");
+    const blocked = path.join(root, "shared", "hit-note.txt");
+    const visible = path.join(root, "hit-visible.txt");
+    const options = {
+      ...defaultOptions,
+      repo: root,
+      changedOnly: true,
+      changes: [blocked, visible].map((path) => ({ path, indexStatus: " ", worktreeStatus: "M" })),
+    };
+    await chmod(path.dirname(blocked), 0);
+    try {
+      await expect(lstat(blocked)).rejects.toHaveProperty("code", "EACCES");
+      const partial = await searchTree(workspace, "hit", options);
+      expect(partial.entries.map(({ displayPath }) => displayPath)).toEqual(["hit-visible.txt"]);
+      expect(partial.truncated).toBe(true);
+    } finally {
+      await chmod(path.dirname(blocked), 0o700);
+    }
+    await unlink(blocked);
+    const complete = await searchTree(workspace, "hit", options);
+    expect(complete.entries.map(({ displayPath }) => displayPath)).toEqual(["hit-visible.txt"]);
+    expect(complete.truncated).toBe(false);
+  },
+);
 
 it("limits large results while keeping a complete short result untruncated", async () => {
   const { root, workspace } = await setup();
