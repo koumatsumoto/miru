@@ -5,6 +5,7 @@ import { dependencyFolderKind } from "../shared/dependency-folders.js";
 import { isRasterMime, type ContentSearch } from "../shared/viewer-api.js";
 import { mediaType, readRegular } from "./files.js";
 import { searchWorktreePaths } from "./git.js";
+import { nodeErrorCode } from "./node-errors.js";
 import { inside, UserError, type Workspace } from "./workspace.js";
 
 const fileLimit = 512 * 1024;
@@ -128,7 +129,10 @@ export async function searchContents(
       if (file.size > remaining) return "budget";
       const body = await readRegular(target, remaining, root, true);
       return body;
-    } catch {
+    } catch (error) {
+      // Git's inventory can contain a path whose file or parent no longer exists.
+      const code = nodeErrorCode(error);
+      if (code !== "ENOENT" && code !== "ENOTDIR") truncated = true;
       return null;
     }
   }

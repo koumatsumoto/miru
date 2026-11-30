@@ -1,6 +1,17 @@
 import { afterEach, expect, it } from "vite-plus/test";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { searchContents } from "../src/server/content-search";
@@ -174,6 +185,60 @@ it("reuses root-bound search IDs and the existing one-time opening hint", async 
     }),
   ).rejects.toThrow("範囲");
 });
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "reports a partial search when a regular file cannot be read, without discarding visible matches",
+  async () => {
+    const { home, root } = await fixture();
+    const blocked = path.join(root, "unreadable.txt");
+    await put(root, "unreadable.txt", "SearchMarker");
+    await put(root, "readable.txt", "SearchMarker");
+    const operation = createViewerOperation({ home }, Buffer.alloc(32, 12));
+    const request = {
+      op: "content-search",
+      context: { root, selected: null, diffMode: false },
+      query: "SearchMarker",
+    };
+    await chmod(blocked, 0);
+    try {
+      await expect(readFile(blocked)).rejects.toHaveProperty("code", "EACCES");
+      const partial = (await operation(request)) as ContentSearch;
+      expect(partial.results.map(({ displayPath }) => displayPath)).toEqual(["readable.txt"]);
+      expect(partial.truncated).toBe(true);
+    } finally {
+      await chmod(blocked, 0o600);
+    }
+    const complete = (await operation(request)) as ContentSearch;
+    expect(complete.results.map(({ displayPath }) => displayPath).sort()).toEqual([
+      "readable.txt",
+      "unreadable.txt",
+    ]);
+    expect(complete.truncated).toBe(false);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "keeps normally deleted Git paths from marking the search partial",
+  async () => {
+    const { root, workspace } = await fixture();
+    git(root, "init", "-q");
+    await put(root, "removed.txt", "SearchMarker");
+    await put(root, "retired/report.txt", "SearchMarker");
+    git(root, "add", "removed.txt", "retired/report.txt");
+    await rm(path.join(root, "removed.txt"));
+    await rm(path.join(root, "retired"), { recursive: true });
+    await put(root, "retired", "no match");
+    await put(root, "readable.txt", "SearchMarker");
+    await expect(lstat(path.join(root, "removed.txt"))).rejects.toHaveProperty("code", "ENOENT");
+    await expect(lstat(path.join(root, "retired/report.txt"))).rejects.toHaveProperty(
+      "code",
+      "ENOTDIR",
+    );
+    const result = await searchContents(workspace, "SearchMarker");
+    expect(result.results.map(({ displayPath }) => displayPath)).toEqual(["readable.txt"]);
+    expect(result.truncated).toBe(false);
+  },
+);
 
 it("caps the result list and excerpt, and doesn't continue a cancelled request", async () => {
   const { root, workspace } = await fixture();
