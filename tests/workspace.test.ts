@@ -9,6 +9,7 @@ import {
   realpath,
   rename,
 } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { Workspace } from "../src/server/workspace";
@@ -207,3 +208,20 @@ it("enforces the search time budget even for directories containing only exclude
     clock.mockRestore();
   }
 });
+
+it.skipIf(process.platform === "win32")(
+  "keeps only openable files and folders in path search when a local tool has a named pipe",
+  async () => {
+    const { ws } = await fixture();
+    const visible = ws.root!;
+    await writeFile(path.join(visible, "service.txt"), "configuration");
+    await mkdir(path.join(visible, "service-docs"));
+    execFileSync("mkfifo", [path.join(visible, "service.fifo")]);
+    const { results, truncated } = await searchInRoot(ws, "service");
+    expect(truncated).toBe(false);
+    expect(results.map(({ name }) => name).sort()).toEqual(["service-docs", "service.txt"]);
+    const file = results.find(({ name }) => name === "service.txt")!;
+    await openSearchResult(ws, file.id);
+    expect(ws.selected).toBe(path.join(visible, "service.txt"));
+  },
+);
