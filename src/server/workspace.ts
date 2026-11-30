@@ -1,4 +1,4 @@
-import { missingPath } from "./node-errors.js";
+import { missingPath, nodeErrorCode } from "./node-errors.js";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { lstat, realpath, stat } from "node:fs/promises";
 import path from "node:path";
@@ -86,12 +86,19 @@ export class Workspace {
   // The UI sends back a *canonical* root, not a new launch target. Don't
   // silently rebase a tab if its former root was replaced with a symlink.
   async restoreRoot(root: string): Promise<void> {
-    const actual = await realpath(absolutePath(root));
-    if (path.relative(root, actual) !== "" || !(await stat(actual)).isDirectory())
-      throw new UserError(
+    const changed = () =>
+      new UserError(
         "表示中のフォルダが変わりました。ターミナルから miru <path> で開き直してください。",
       );
-    this.root = actual;
+    try {
+      const actual = await realpath(absolutePath(root));
+      if (path.relative(root, actual) !== "" || !(await stat(actual)).isDirectory())
+        throw changed();
+      this.root = actual;
+    } catch (error) {
+      if (missingPath(error) || nodeErrorCode(error) === "ENOTDIR") throw changed();
+      throw error;
+    }
   }
   async resolve(id: unknown, missing = false): Promise<string> {
     const target = this.entryPath(id);

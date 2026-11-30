@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rename, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createViewerOperation } from "../src/server/viewer-operations";
@@ -24,12 +24,31 @@ async function fixture() {
   return { home, folder, file, opener, operation };
 }
 
-it("keeps preferences and HOME navigation available after a tab directory vanishes", async () => {
-  const { home, operation } = await fixture();
-  const context = { root: path.join(home, "removed"), selected: null, diffMode: true };
-  await expect(operation({ op: "refresh", context })).rejects.toThrow();
+it("directs a tab to reopen a renamed or replaced directory without disabling preferences", async () => {
+  const { home, folder, operation } = await fixture();
+  const nested = path.join(folder, "nested");
+  await mkdir(nested);
+  const context = { root: nested, selected: null, diffMode: true };
+  await expect(operation({ op: "state", context })).resolves.toMatchObject({
+    root: { displayPath: nested },
+  });
+
+  const moved = path.join(home, "moved");
+  await rename(folder, moved);
+  const reopen = "ターミナルから miru <path> で開き直してください。";
+  await expect(operation({ op: "state", context })).rejects.toThrow(reopen);
+  await expect(operation({ op: "refresh", context })).rejects.toThrow(reopen);
+  await expect(operation({ op: "search", query: "page", context })).rejects.toThrow(reopen);
+
+  // A parent component may now be an ordinary file rather than a directory.
+  await writeFile(folder, "new file");
+  await expect(operation({ op: "state", context })).rejects.toThrow(reopen);
+  await expect(
+    operation({ op: "state", target: path.join(moved, "nested") }),
+  ).resolves.toMatchObject({
+    root: { displayPath: path.join(moved, "nested") },
+  });
   await expect(operation({ op: "preferences", context })).resolves.toEqual({});
-  await expect(operation({ op: "search", query: "page", context })).rejects.toThrow();
   await expect(operation({ op: "home", context })).resolves.toMatchObject({
     root: { displayPath: home },
     diffMode: false,
