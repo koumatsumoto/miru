@@ -43,6 +43,7 @@ function expectTokens(
   expect(parts.join("") + source.slice(from)).toBe(source);
   for (const [kind, values] of Object.entries(expected))
     expect(spans.get(kind as TokenKind) ?? [], kind).toEqual(values);
+  return r.tokens;
 }
 
 describe("configuration language routing", () => {
@@ -111,9 +112,11 @@ describe("configuration source intervals", () => {
 });
 
 describe("JSON and JSONC", () => {
+  const blockComment = '/* "fake": null */';
+  const lineComment = "// exported";
   const comments = crlf(
-    '{"report": "a // b", /* "fake": null */',
-    '  "ready": true, // exported',
+    '{"report": "a // b", ' + blockComment,
+    '  "ready": true, ' + lineComment,
     '  "last": 4,}',
   );
 
@@ -128,12 +131,21 @@ describe("JSON and JSONC", () => {
   });
 
   it("leaves comments and their apparent keys and values uncolored in JSON", () => {
-    expectTokens(json, comments, {
+    const tokens = expectTokens(json, comments, {
       property: ['"report"', '"ready"', '"last"'],
       string: ['"a // b"'],
       literal: ["true"],
       comment: [],
     });
+    for (const comment of [blockComment, lineComment]) {
+      const from = comments.indexOf(comment);
+      const to = from + comment.length;
+      expect(from, comment).toBeGreaterThanOrEqual(0);
+      expect(
+        tokens.find((token) => token.from < to && from < token.to),
+        comment,
+      ).toBeUndefined();
+    }
   });
 
   it("keeps JSONC comments separate from strings and object keys", () => {
@@ -141,7 +153,7 @@ describe("JSON and JSONC", () => {
       property: ['"report"', '"ready"', '"last"'],
       string: ['"a // b"'],
       literal: ["true"],
-      comment: ['/* "fake": null */', "// exported"],
+      comment: [blockComment, lineComment],
     });
   });
 });
