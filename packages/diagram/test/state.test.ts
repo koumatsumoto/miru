@@ -1,18 +1,10 @@
 import { expect, it } from "vite-plus/test";
-import { stateBody } from "../src/state.ts";
-import { row } from "../src/syntax.ts";
+import { parseDiagram } from "../src/index.ts";
 
 function parseState(body: string) {
-  const parser = stateBody();
-  for (const [i, line] of body.split(/\r\n|[\r\n]/u).entries()) {
-    const input = row(line, i + 2);
-    while (!input.end()) {
-      if (input.take(";")) continue;
-      parser.statement(input);
-      input.finish();
-    }
-  }
-  return parser.diagram();
+  const result = parseDiagram("stateDiagram-v2\n" + body);
+  if (result.kind !== "state") throw new Error("Expected a state diagram");
+  return result;
 }
 
 it("keeps implicit state identities when aliases and descriptions are defined later", () => {
@@ -39,7 +31,7 @@ it("reads aliases and transition text as literal labels with URLs, colons, and s
     'state "https://example.test:443; <注記> %% 原文" as Portal\n' +
       'Portal-->Complete: "完了; 次の段階"\n' +
       "Complete --> Portal: 12:30に再開#59;手動 %% コメント",
-  )!;
+  );
   expect(diagram.nodes[0].label).toBe("https://example.test:443; <注記> %% 原文");
   expect(diagram.edges.map(({ label }) => label)).toEqual(["完了; 次の段階", "12:30に再開;手動"]);
 });
@@ -50,7 +42,7 @@ it("distinguishes initial and final markers in each scope and never collides wit
       "state Review {\n" +
       "[*] --> Inner; Inner --> [*]; [*] --> Extra; Extra --> [*]\n" +
       "}\nReview --> [*]",
-  )!;
+  );
   const markers = diagram.nodes.filter(({ kind }) => kind === "initial" || kind === "final");
   expect(markers.map(({ kind, parent }) => [kind, parent])).toEqual([
     ["initial", undefined],
@@ -73,7 +65,7 @@ it("distinguishes initial and final markers in each scope and never collides wit
 });
 
 it("can transition directly from an initial marker to a distinct final marker", () => {
-  const { nodes, edges } = parseState("[*] --> [*]: 何もしない")!;
+  const { nodes, edges } = parseState("[*] --> [*]: 何もしない");
   expect(nodes.map(({ kind }) => kind)).toEqual(["initial", "final"]);
   expect(edges).toEqual([{ from: nodes[0].id, to: nodes[1].id, label: "何もしない" }]);
   expect(nodes[0].id).not.toBe(nodes[1].id);
@@ -91,7 +83,7 @@ it("allows transitions to compound containers and among states in the same paren
       "Waiting: 受付\n" +
       "}\n" +
       'state "公開処理" as Publish {\nWork --> [*]\n}',
-  )!;
+  );
   expect(diagram.nodes).toEqual(
     expect.arrayContaining([
       { id: "Review", kind: "compound", label: "レビュー室" },
@@ -110,9 +102,7 @@ it("allows transitions to compound containers and among states in the same paren
 });
 
 it("accepts empty compound declarations and semicolon-separated states", () => {
-  const diagram = parseState(
-    "state Soon {}; state Working {; Input --> Output; }; Soon-->Working",
-  )!;
+  const diagram = parseState("state Soon {}; state Working {; Input --> Output; }; Soon-->Working");
   expect(diagram.nodes.map(({ id, kind, parent }) => [id, kind, parent])).toEqual([
     ["Soon", "compound", undefined],
     ["Working", "compound", undefined],
@@ -169,19 +159,45 @@ it.each([
   expect(() => parseState("Ready --> Running\n" + source)).toThrow("3行目");
 });
 
+it.each([
+  "accTitle: 公開フロー",
+  "accDescr : 下書きを公開する手順",
+  "ACCDESCR: 下書きを公開する手順",
+])("falls back at the original row instead of turning %s into a state", (metadata) => {
+  const source = ["\uFEFF%% reading", "stateDiagram-v2", "Draft --> Published", metadata].join(
+    "\r\n",
+  );
+  expect(() => parseDiagram(source)).toThrow(/対応していないMermaid構文.*4行目/u);
+});
+
+it("keeps similarly named states and reserved words used as literal transition labels", () => {
+  const diagram = parseState(
+    "state accTitle\n" +
+      'Draft --> accTitle: "accDescr: 作業の説明"\n' +
+      "accTitle --> accTitleDraft\n" +
+      "accTitleDraft: 下書き",
+  );
+  expect(diagram.nodes.map(({ id, label }) => [id, label])).toEqual([
+    ["accTitle", "accTitle"],
+    ["Draft", "Draft"],
+    ["accTitleDraft", "下書き"],
+  ]);
+  expect(diagram.edges.map(({ label }) => label)).toEqual(["accDescr: 作業の説明", ""]);
+});
+
 it("rejects an initialization directive even after plain state labels", () => {
   expect(() => parseState("A --> B: 繰り返す %%{init: {}}%%")).toThrow("初期化指示");
 });
 
 it("sets independent state, transition and nesting limits on semicolon-separated bodies", () => {
   const nodes = (count: number) => Array.from({ length: count }, (_, i) => "State" + i).join(";");
-  expect(parseState(nodes(200))?.nodes).toHaveLength(200);
+  expect(parseState(nodes(200)).nodes).toHaveLength(200);
   expect(() => parseState(nodes(201))).toThrow("200件");
-  expect(parseState("A --> B;".repeat(150))?.edges).toHaveLength(150);
+  expect(parseState("A --> B;".repeat(150)).edges).toHaveLength(150);
   expect(() => parseState("A --> B;".repeat(151))).toThrow("150件");
   const nested = (depth: number) =>
     Array.from({ length: depth }, (_, i) => "state Scope" + i + " {;").join("") +
     "};".repeat(depth);
-  expect(parseState(nested(16))?.nodes).toHaveLength(16);
+  expect(parseState(nested(16)).nodes).toHaveLength(16);
   expect(() => parseState(nested(17))).toThrow(/16段.*2行目/u);
 });

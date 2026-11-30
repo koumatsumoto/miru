@@ -586,6 +586,7 @@ describe("renderDiagramPng", () => {
       ["an inactive sender termination", "sequenceDiagram\nA->>B: hi\nB-->>-A: reply"],
       ["a sequence loop without its end", "sequenceDiagram\nloop retry\nA->>B: hi"],
       ["a click command", "graph LR\nA --> B\nclick B info"],
+      ["state diagram metadata", "stateDiagram-v2\nStart --> Finish\naccTitle: Publishing flow"],
       ["an init directive", '%%{init: {"theme":"base"}}%%\nflowchart LR\nA'],
       ["front matter", "---\ntitle: local example\n---\nflowchart LR\nA"],
       ["an unterminated quoted label", 'graph LR\nA["unterminated]'],

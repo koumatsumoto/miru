@@ -111,6 +111,8 @@ export function stateBody() {
       const target = input.name();
       return declare(target, undefined, input.take("{"), input);
     }
+    // Accessibility metadata describes the diagram, not a state.
+    if (input.peek() === ":" && /^acc(?:title|descr)$/iu.test(id)) return input.invalid();
     declare(id, label(input), false, input);
   }
 
