@@ -13,7 +13,25 @@ import os from "node:os";
 import path from "node:path";
 import { expect, it } from "vite-plus/test";
 import { preferredEntry, updateLocalBuild } from "../src/server/local-update";
-import { linkedLauncher, writeUpdateSources } from "./fixtures/update-source";
+import { fixturePackage, linkedLauncher, writeUpdateSources } from "./fixtures/update-source";
+
+it("points a packed install to the new tarball without starting an update", async () => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-packed-update-test-")));
+  try {
+    await writeFile(path.join(root, "package.json"), JSON.stringify(fixturePackage));
+    const entry = await linkedLauncher(root, 3);
+    const activate = async () => {
+      throw new Error("A packed install must not activate a build.");
+    };
+    for (const mode of ["upstream", "local"] as const)
+      await expect(updateLocalBuild(entry, mode, activate)).rejects.toThrow(
+        "For a packed install, install the new tarball instead.",
+      );
+    await expect(access(path.join(root, ".cache"))).rejects.toHaveProperty("code", "ENOENT");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 it("rolls back a failed server publication; preserves backup and both builds if rollback itself fails", async () => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-publish-test-")));

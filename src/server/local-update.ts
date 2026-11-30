@@ -369,7 +369,7 @@ export async function updateLocalBuild(
   const root = await sourceRoot(originalEntry);
   if (!root)
     throw new Error(
-      "miru update needs a local source checkout registered with npm link. A packed install cannot build itself.",
+      "miru update needs a Miru source checkout. For a packed install, install the new tarball instead.",
     );
   const builds = await stateDirectory(root, true);
   const lockPath = path.join(builds, "update.lock");
