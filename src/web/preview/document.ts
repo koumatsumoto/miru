@@ -167,7 +167,7 @@ async function renderCode(source: string, filename: string) {
 }
 
 export function renderSource(content: Content, filename: string) {
-  if (content.mime === "image/svg+xml") {
+  if (!content.binary && content.mime === "image/svg+xml") {
     // SVG is still delivered as image bytes; only the selected file's source is displayed.
     const bytes = Uint8Array.from(atob(content.data), (char) => char.charCodeAt(0));
     return renderCode(new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes), filename);

@@ -354,6 +354,34 @@ it("serves scoped Markdown raster bytes and opens HTML only on explicit request"
   expect((await api("read", { id: markdown.id })).status).toBe(200);
 });
 
+it("reads UTF-8 SVG source and reports unsupported SVG encodings as binary", async () => {
+  const { root, api } = await fixture();
+  const source =
+    '\uFEFF<?xml version="1.0" encoding="UTF-8"?>\r\n<svg><text>週報🐈</text></svg>\r\n';
+  const valid = Buffer.from(source, "utf8");
+  const unsupported = Buffer.from(source.replace("UTF-8", "UTF-16"), "utf16le");
+  await writeFile(path.join(root, "files", "report.svg"), valid);
+  await writeFile(path.join(root, "files", "legacy.svg"), unsupported);
+  const state = await (await api("state")).json();
+  const { entries } = (await (await api("list", { id: state.root.id })).json()) as {
+    entries: { name: string; id: string }[];
+  };
+  const id = (name: string) => entries.find((entry) => entry.name === name)?.id;
+  expect(await (await api("read", { id: id("report.svg") })).json()).toEqual({
+    mime: "image/svg+xml",
+    binary: false,
+    text: "",
+    data: valid.toString("base64"),
+    relativePath: "report.svg",
+  });
+  expect(await (await api("read", { id: id("legacy.svg") })).json()).toEqual({
+    mime: "image/svg+xml",
+    binary: true,
+    text: "",
+    data: "",
+  });
+});
+
 it("selects and explicitly opens a large PDF without returning document bytes", async () => {
   const { root, api, opened } = await fixture();
   const file = path.join(root, "files", "資料 #%.PDF");

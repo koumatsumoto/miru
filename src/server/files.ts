@@ -1,10 +1,11 @@
 import { missingPath } from "./node-errors.js";
-import type {
-  Content,
-  Entry,
-  ExternalKind,
-  HeaderSearch,
-  SelectedFile,
+import {
+  isRasterMime,
+  type Content,
+  type Entry,
+  type ExternalKind,
+  type HeaderSearch,
+  type SelectedFile,
 } from "../shared/viewer-api.js";
 import { dependencyFolderKind } from "../shared/dependency-folders.js";
 import { lstat, opendir, open, realpath } from "node:fs/promises";
@@ -114,12 +115,14 @@ export async function readContent(target: string, root?: string): Promise<Conten
     return { mime, binary: true, text: "", data: "" };
   }
   const bytes = await readRegular(target, MAX_BYTES, root);
-  const binary = (bytes.includes(0) || !isUtf8(bytes)) && !mime.startsWith("image/");
+  const raster = isRasterMime(mime);
+  const image = raster || mime === "image/svg+xml";
+  const binary = !raster && (bytes.includes(0) || !isUtf8(bytes));
   return {
     mime,
     binary,
-    text: binary || mime.startsWith("image/") ? "" : bytes.toString("utf8"),
-    data: mime.startsWith("image/") ? bytes.toString("base64") : "",
+    text: binary || image ? "" : bytes.toString("utf8"),
+    data: image && !binary ? bytes.toString("base64") : "",
   };
 }
 export const isGitDeletion = (change: GitChange) =>
