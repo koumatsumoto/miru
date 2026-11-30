@@ -87,6 +87,54 @@ describe("dialect selection and block structure", () => {
   });
 });
 
+describe("HTML block boundaries", () => {
+  it.each([
+    ["commonmark", "search", "source"],
+    ["gfm", "source", "search"],
+  ] as const)("%s lets only its block tag interrupt a paragraph", (dialect, block, inline) => {
+    for (const slash of ["", "/"]) {
+      const line = (name: string) => `before\n<${slash}${name.toUpperCase()}>\n*after*`;
+      expect(parseMarkdown(line(block), { dialect }).children.map((node) => node.kind)).toEqual([
+        "paragraph",
+        "rawHtml",
+      ]);
+      expect(parseMarkdown(line(inline), { dialect }).children.map((node) => node.kind)).toEqual([
+        "paragraph",
+      ]);
+    }
+  });
+
+  it("ends a raw HTML block on a terminator from its own dialect", () => {
+    const source = "<PRE>\r\n</TEXTAREA>\r\n# One\r\n";
+    expect(parseMarkdown(source, { dialect: "commonmark" }).children).toMatchObject([
+      { kind: "rawHtml", range: { from: 0, to: source.indexOf("# One") } },
+      { kind: "heading", children: [{ value: "One" }] },
+    ]);
+    expect(parseMarkdown(source, { dialect: "gfm" }).children).toMatchObject([
+      { kind: "rawHtml", range: { from: 0, to: source.length } },
+    ]);
+  });
+
+  it.each(dialects)("%s keeps a self-closing pre tag inline", (dialect) => {
+    expect(parseMarkdown("<pre/>\n# next", { dialect }).children.map((node) => node.kind)).toEqual([
+      "paragraph",
+      "heading",
+    ]);
+  });
+
+  it("keeps GFM tag whitespace in the source of a block that interrupts a paragraph", () => {
+    const tag = "<SECTION\fclass=outline>";
+    const source = "before\r\n" + tag + "\r\n*raw*";
+    expect(parseMarkdown(source, { dialect: "gfm" }).children).toMatchObject([
+      { kind: "paragraph" },
+      { kind: "rawHtml", value: tag + "\n*raw*" },
+    ]);
+    expect(
+      parseMarkdown(source, { dialect: "commonmark" }).children.map((node) => node.kind),
+    ).toEqual(["paragraph"]);
+  });
+});
+
 describe("fenced code and exact source recovery", () => {
   it.each([
     [

@@ -35,25 +35,41 @@ const fence = /^[ \t]*(\x60{3,}|~{3,})(.*)$/u;
 const fenceEnd = /^[ \t]*(\x60+|~+)[ \t]*$/u;
 const list = /^[ \t]*([-+*]|\d{1,9}[.)])(?=[ \t]|$)/u;
 const setext = /^[ \t]*(=+|-+)[ \t]*$/u;
-const tagBlock =
-  /^<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?=[ \t]|\/?>|$)/iu;
+const blockTags = new Set(
+  `address article aside base basefont blockquote body caption center col colgroup dd details dialog
+dir div dl dt fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header hr
+html iframe legend li link main menu menuitem nav noframes ol optgroup option p param section summary
+table tbody td tfoot th thead title tr track ul`.split(/\s+/u),
+);
+const tagName = /^<\/?[A-Za-z][A-Za-z0-9-]*(?=[ \t]|\/?>|$)/u;
 const standaloneTag =
-  /^(?:<\/[a-z][a-z0-9-]*[ \t]*>|<[a-z][a-z0-9-]*(?:[ \t]+[a-z_:][a-z0-9_.:-]*(?:[ \t]*=[ \t]*(?:[^ \t"'=<>\x60]+|"[^"]*"|'[^']*'))?)*[ \t]*\/?>)[ \t]*$/iu;
+  /^(?:<\/[A-Za-z][A-Za-z0-9-]*[ \t]*>|<[A-Za-z][A-Za-z0-9-]*(?:[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t]*=[ \t]*(?:[^ \t"'=<>\x60]+|"[^"]*"|'[^']*'))?)*[ \t]*\/?>)[ \t]*$/u;
 
 function htmlBlock(text: string, gfm: boolean): { end?: RegExp; paragraph: boolean } | undefined {
-  if (
-    (gfm
-      ? /^<(?:pre|script|style)(?=[ \t>]|$)/iu
-      : /^<(?:pre|script|style|textarea)(?=[ \t>]|$)/iu
-    ).test(text)
-  )
-    return { end: /<\/(?:pre|script|style|textarea)>/iu, paragraph: true };
+  if (!text.startsWith("<")) return;
   if (text.startsWith("<!--")) return { end: /-->/u, paragraph: true };
   if (text.startsWith("<?")) return { end: /\?>/u, paragraph: true };
   if ((gfm ? /^<![A-Z]/u : /^<![A-Za-z]/u).test(text)) return { end: />/u, paragraph: true };
   if (text.startsWith("<![CDATA[")) return { end: /\]\]>/u, paragraph: true };
-  if (tagBlock.test(text)) return { paragraph: true };
-  if (standaloneTag.test(text)) return { paragraph: false };
+
+  // GFM 0.29 also accepts form feed and vertical tab as tag whitespace.
+  // Normalize only for classification: raw value and source ranges still use the original text.
+  const syntax = gfm ? text.replace(/[\v\f]/gu, " ") : text;
+  const tag = tagName.exec(syntax);
+  if (!tag) return;
+  const closing = syntax[1] === "/";
+  const name = tag[0].slice(closing ? 2 : 1).toLowerCase();
+  const raw =
+    name === "pre" || name === "script" || name === "style" || (!gfm && name === "textarea");
+  if (raw && !closing) {
+    if (syntax[tag[0].length] === "/") return;
+    return {
+      end: gfm ? /<\/(?:pre|script|style)>/i : /<\/(?:pre|script|style|textarea)>/i,
+      paragraph: true,
+    };
+  }
+  if (blockTags.has(name) || name === (gfm ? "source" : "search")) return { paragraph: true };
+  if (standaloneTag.test(syntax)) return { paragraph: false };
   return undefined;
 }
 // Container prefixes can leave a literal tab representing fewer than four
