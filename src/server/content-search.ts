@@ -2,7 +2,7 @@ import { isUtf8 } from "node:buffer";
 import { lstat, opendir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { dependencyFolderKind } from "../shared/dependency-folders.js";
-import { isRasterMime, type ContentSearch } from "../shared/viewer-api.js";
+import { hasTwoSearchCharacters, isRasterMime, type ContentSearch } from "../shared/viewer-api.js";
 import { mediaType, readRegular } from "./files.js";
 import { searchWorktreePaths } from "./git.js";
 import { nodeErrorCode } from "./node-errors.js";
@@ -103,8 +103,9 @@ export async function searchContents(
   if (!workspace.root) throw new UserError("先にフォルダを開いてください。");
   const root = workspace.root;
   if (excludes(path.parse(root).root, root)) return { results: [], truncated: false };
-  const needle = typeof query === "string" ? query.trim().toLowerCase() : "";
-  if (needle.length < 2) return { results: [], truncated: false };
+  const value = typeof query === "string" ? query.trim() : "";
+  if (!hasTwoSearchCharacters(value)) return { results: [], truncated: false };
+  const needle = value.toLowerCase();
   if (needle.length > 256 || /[\r\n\0]/u.test(needle))
     throw new UserError("本文の検索語は256文字以内の1行にしてください。");
   const clock = AbortSignal.timeout(2_000);

@@ -94,6 +94,13 @@ export interface TreeGit extends Omit<TreeListing, "entries" | "git"> {
   folders: Record<string, TreeGitFolder>;
 }
 export type TreeSearch = TreeListing<Entry & { displayPath: string }> & { truncated: boolean };
+// Count original Unicode code points before case folding; the input limit stays in UTF-16 units.
+export function hasTwoSearchCharacters(trimmed: string): boolean {
+  const characters = trimmed[Symbol.iterator]();
+  characters.next();
+  return characters.next().done !== true;
+}
+
 export interface HeaderSearch {
   results: { id: string; name: string; displayPath: string; directory: boolean }[];
   truncated: boolean;

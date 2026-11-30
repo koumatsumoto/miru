@@ -15,6 +15,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { searchContents } from "../src/server/content-search";
+import { searchInRoot } from "../src/server/files";
 import { searchWorktreePaths } from "../src/server/git";
 import { createViewerOperation } from "../src/server/viewer-operations";
 import { Workspace } from "../src/server/workspace";
@@ -65,6 +66,24 @@ it("searches literal Unicode text, counts CRLF lines like the code pane, and pro
   expect(await searchContents(workspace, " ")).toEqual({ results: [], truncated: false });
   await expect(searchContents(workspace, "x".repeat(257))).rejects.toThrow("256");
   await expect(searchContents(workspace, "two\nlines")).rejects.toThrow("1行");
+});
+
+it("requires two original Unicode code points for both name and full-text search", async () => {
+  const { root, workspace } = await fixture();
+  const name = "𠮷野-İz-か\u3099.txt";
+  await put(root, name, name);
+  for (const search of [searchInRoot, searchContents]) {
+    for (const single of [" 𠮷 ", "İ", "か"]) {
+      expect(await search(workspace, single)).toEqual({ results: [], truncated: false });
+    }
+    // A combining mark is a second code point, not a normalization instruction.
+    for (const pair of [" 𠮷野 ", "İz", "か\u3099"]) {
+      expect((await search(workspace, pair)).results.map(({ displayPath }) => displayPath)).toEqual(
+        [name],
+      );
+    }
+    await expect(search(workspace, "x".repeat(257))).rejects.toThrow();
+  }
 });
 
 it("keeps each matching body paired with its file and line after another file is skipped", async () => {

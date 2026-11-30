@@ -1,5 +1,9 @@
 import { errorMessage } from "./dom";
-import type { ContentSearch, HeaderSearch } from "../shared/viewer-api";
+import {
+  hasTwoSearchCharacters,
+  type ContentSearch,
+  type HeaderSearch,
+} from "../shared/viewer-api";
 import { createLoadingSkeleton, skeletonDelay } from "./loading-skeleton";
 
 interface HeaderSearchOptions {
@@ -86,7 +90,7 @@ export function bindHeaderSearch({
 
   function queueSearch(mode: Search["mode"], delay = 220) {
     const value = query.value.trim();
-    if (value.length < 2 || composing || isBusy()) {
+    if (!hasTwoSearchCharacters(value) || composing || isBusy()) {
       dismissResults();
       return;
     }
@@ -192,7 +196,8 @@ export function bindHeaderSearch({
     if (!composing && results.hidden && modeOnScreen === "path") queueSearch("path", 0);
   };
   query.addEventListener("focus", () => {
-    if (panel.hidden && query.value.trim().length >= 2 && !composing) queueSearch("path");
+    if (panel.hidden && !composing && hasTwoSearchCharacters(query.value.trim()))
+      queueSearch("path");
   });
   document.addEventListener("pointerdown", (event) => {
     if (event.target instanceof Node && !form.contains(event.target)) dismissResults();

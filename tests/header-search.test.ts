@@ -39,6 +39,53 @@ function node() {
   };
 }
 
+it("keeps a committed single supplementary character closed until a second character is typed", async () => {
+  const doc = { createElement: node, addEventListener() {} };
+  const form = Object.assign(node(), { ownerDocument: doc });
+  const query = node();
+  const panel = node();
+  const none = { results: [], truncated: false };
+  const search = vi.fn(async () => none);
+  const searchContents = vi.fn(async () => none);
+  vi.useFakeTimers();
+  vi.stubGlobal("document", doc);
+  try {
+    bindHeaderSearch({
+      form: form as unknown as HTMLFormElement,
+      query: query as unknown as HTMLInputElement,
+      panel: panel as unknown as HTMLElement,
+      paths: node() as unknown as HTMLButtonElement,
+      contents: node() as unknown as HTMLButtonElement,
+      summary: node() as unknown as HTMLElement,
+      results: node() as unknown as HTMLElement,
+      loading: node() as unknown as HTMLElement,
+      isBusy: () => false,
+      search,
+      searchContents,
+      open: async () => {},
+      notify: () => () => {},
+    });
+    query.emit("compositionstart");
+    query.value = "𠮷";
+    query.emit("input", { isComposing: true });
+    query.emit("compositionend");
+    query.emit("focus");
+    await vi.advanceTimersByTimeAsync(220);
+    expect(panel.hidden).toBe(true);
+    expect(search).not.toHaveBeenCalled();
+
+    query.value += "野";
+    query.emit("input");
+    await vi.advanceTimersByTimeAsync(220);
+    expect(panel.hidden).toBe(false);
+    expect(search).toHaveBeenCalledExactlyOnceWith("𠮷野");
+    expect(searchContents).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
 it("retries a failed full-text search from the selected mode without duplicating an active retry", async () => {
   const doc = { createElement: node, addEventListener() {} };
   const form = Object.assign(node(), { ownerDocument: doc });

@@ -152,9 +152,9 @@ do not navigate there expecting Miru.
   or too large, Miru keeps the source visible with an explanation.
   See [offline diagrams](#offline-diagrams) for examples.
 - The header search finds files and folders under the current top by name or partial
-  relative path, using at least two characters. Use Down Arrow to reach the results
-  and Escape to clear the search. Search waits briefly after input and skips
-  `.git` and symlinks. Dependency folders such as `node_modules` can appear as
+  relative path, using at least two Unicode code points after trimming whitespace.
+  Use Down Arrow to reach the results and Escape to clear the search. Search waits
+  briefly after input and skips `.git` and symlinks. Dependency folders such as `node_modules` can appear as
   results, but the search does not enter them from a parent folder. It stops at
   100 results, 30,000 entries, or approximately 1.8 seconds. Narrow a truncated
   search. A new query clears the previous results. Selecting a folder result

@@ -1,5 +1,6 @@
 import { missingPath } from "./node-errors.js";
 import {
+  hasTwoSearchCharacters,
   isRasterMime,
   type Content,
   type Entry,
@@ -219,8 +220,9 @@ export async function listDirectory(
 export async function searchInRoot(workspace: Workspace, query: string): Promise<HeaderSearch> {
   const root = workspace.root;
   if (!root) throw new UserError("先にフォルダを開いてください。");
-  const needle = query.trim().toLocaleLowerCase();
-  if (needle.length < 2) return { results: [], truncated: false };
+  const value = query.trim();
+  if (!hasTwoSearchCharacters(value)) return { results: [], truncated: false };
+  const needle = value.toLocaleLowerCase();
   if (needle.length > 256) throw new UserError("検索文字列が長すぎます。");
   const portableNeedle = needle.replaceAll("\\", "/");
   const pending = [root];
