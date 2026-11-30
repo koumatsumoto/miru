@@ -186,13 +186,65 @@ describe("CSS source", () => {
     );
   });
 
-  it("keeps nested rules readable and marks a property inside a nested selector", () => {
-    const of = annotated(
-      ".panel { @media (width > 2px) { color: #abc; & > p { margin: 1rem; } } }",
-      css,
-    );
-    expect(of("keyword")).toEqual(["@media"]);
-    expect(of("property")).toEqual(expect.arrayContaining(["margin"]));
+  it.each([
+    ["media", "(width > 2px)", "(pointer: fine)"],
+    ["supports", "(display: grid)", "(color: red)"],
+    ["container", "(width > 2px)", "(height > 3px)"],
+  ] as const)(
+    "marks declarations and keeps selectors in nested @%s groups",
+    (rule, prelude, inside) => {
+      const source =
+        ".panel { @" + rule + " " + prelude + " { color: #abc; --tone: #08f; " +
+        "p:hover { margin: 1rem; } & > strong { padding: 2px; } " +
+        "@" + rule + " " + inside + " { background: var(--tone); } } }";
+      const of = annotated(source, css);
+      expect(of("keyword")).toEqual(["@" + rule, "@" + rule]);
+      expect(of("property")).toEqual(["color", "--tone", "margin", "padding", "background"]);
+      expect(of("literal")).toEqual(["#abc", "#08f"]);
+      expect(of("tag")).toEqual(["p", "hover", "strong"]);
+    },
+  );
+
+  it("retains ordinary declarations through quoted braces and incomplete strings", () => {
+    const source =
+      '.panel { @media (pointer: fine) { p:where([data-mark="{;"]) { padding: 1rem; } ' +
+      '--metadata: var(--preset, "{;"); content: "途中\r\n; color: #abc; } }';
+    const of = annotated(source, css);
+    expect(of("property")).toEqual(["padding", "--metadata", "content", "color"]);
+    expect(of("string")).toEqual(['"{;"', '"{;"', '"途中']);
+    expect(of("literal")).toEqual(["#abc"]);
+  });
+
+  it.each(["url", "URL", "u\\72l", "\\75 rl"])(
+    "keeps local %s arguments opaque before a nested selector",
+    (url) => {
+      const source =
+        '@font-face { font-family: "Stars"; src: local("Stars"); font-display: swap; }\r\n' +
+        ".panel { @media (width > 2px) { background-image: " + url + "(/icons/*star.svg); " +
+        "p:nth-child(2 /* note */) { margin: 1rem; } } }";
+      const of = annotated(source, css);
+      expect(of("property")).toEqual([
+        "font-family",
+        "src",
+        "font-display",
+        "background-image",
+        "margin",
+      ]);
+      expect(of("comment")).toEqual(["/* note */"]);
+      expect(of("string")).toEqual(['"Stars"', '"Stars"', "/icons/*star.svg"]);
+      expect(of("tag")).toEqual(["p"]);
+    },
+  );
+
+  it("keeps top-level conditional groups as rule lists and preserves descriptors", () => {
+    const source =
+      "@media (width > 2px) { p:hover { margin: 1rem; } }\r\n" +
+      "@supports (display: grid) { p { color: #abc; } }\r\n" +
+      '@font-face { font-family: "Example"; src: local(Example); }';
+    const of = annotated(source, css);
+    expect(of("keyword")).toEqual(["@media", "@supports", "@font-face"]);
+    expect(of("property")).toEqual(["margin", "color", "font-family", "src"]);
+    expect(of("literal")).toEqual(["#abc"]);
   });
 });
 
