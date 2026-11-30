@@ -4,6 +4,7 @@ const space = /[\t\n\f\r ]/u;
 const nameStart = /(?:[_a-z\u0080-\u{10ffff}]|-(?=[-_a-z\u0080-\u{10ffff}\\])|\\[^\r\n\f])/iuy;
 const name =
   /(?:[-_a-z0-9\u0080-\u{10ffff}]|\\(?:[0-9a-f]{1,6}(?:\r\n|[\t\n\f\r ])?|[^\r\n\f]))+/iuy;
+const hexEscape = /[0-9a-fA-F]{1,6}(?:\r\n|[\t\n\f\r ])?/y;
 const number = /[+-]?(?:[0-9]*\.[0-9]+|[0-9]+)(?:[eE][+-]?[0-9]+)?/y;
 const hexColor = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/iu;
 const declarationAtRules = new Set([
@@ -57,7 +58,11 @@ function stringEnd(source: string, from: number) {
     const c = source[i++];
     if (c === quote) return i;
     if (c === "\r" || c === "\n" || c === "\f") return i - 1;
-    if (c === "\\" && i < source.length) i += source.startsWith("\r\n", i) ? 2 : 1;
+    if (c === "\\" && i < source.length) {
+      // The single whitespace after a hex escape may be a newline.
+      const end = matchEnd(hexEscape, source, i);
+      i = end > i ? end : i + (source.startsWith("\r\n", i) ? 2 : 1);
+    }
   }
   return i;
 }
