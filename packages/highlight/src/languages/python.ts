@@ -170,12 +170,12 @@ export const python: Language = {
     }
 
     function decoratorEnd(start: number) {
-      let i = spaces(start + 1);
+      let i = logicalSpaces(start + 1);
       let id = word(i);
       if (!id || keywords.has(id) || literals.has(id)) return start;
       i += id.length;
-      while (at(spaces(i)) === ".") {
-        const next = spaces(spaces(i) + 1);
+      for (let dot = logicalSpaces(i); at(dot) === "."; dot = logicalSpaces(i)) {
+        const next = logicalSpaces(dot + 1);
         id = word(next);
         if (!id) break;
         i = next + id.length;

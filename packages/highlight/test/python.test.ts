@@ -370,6 +370,44 @@ it("marks a decorator expression without changing its tokens or the infix matrix
   expect(texts(source, "function")).toEqual(["checked"]);
 });
 
+it.each(["\n", "\r\n", "\r"])(
+  "keeps a dotted decorator colored across explicit line joins %j",
+  (eol) => {
+    const join = "\\" + eol;
+    const decorators = [
+      "@registry" + join + "  .checked",
+      "@registry." + join + "  checked",
+      "@" + join + "  𐐀計測" + join + "  .記録",
+    ];
+    const source =
+      "\uFEFF" +
+      [
+        "# 🐈",
+        ...decorators,
+        "@first # the backslash does not join a comment \\",
+        "@second",
+        "@(fallback",
+        "    .checked)",
+        "def check(left, right):",
+        "    return left @ \\",
+        "        right",
+      ].join(eol);
+    const marks = scan(source);
+    expect(marks.filter(({ kind }) => kind === "attribute")).toEqual(
+      [...decorators, "@first", "@second", "@"].map((text) => {
+        const from = text === "@" ? source.indexOf("@(fallback") : source.indexOf(text);
+        return { from, to: from + text.length, kind: "attribute", text };
+      }),
+    );
+    expect(texts(source, "comment")).toEqual([
+      "# 🐈",
+      "# the backslash does not join a comment \\",
+    ]);
+    expect(texts(source, "function")).toEqual(["check"]);
+    expect(texts(source, "operator")).toEqual(["@"]);
+  },
+);
+
 it("recognizes sibling cases using only the indentation before the first line join", () => {
   const source = [
     "match price:",
