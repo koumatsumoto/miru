@@ -1,6 +1,6 @@
 import { caseFold, unescape } from "./characters.ts";
 
-const angleDestination = /<((?:\\[<>\\]|[^<>\n\\]|\\(?![<>\\]))*)>/y;
+const angleDestination = /<(?:\\[<>\\]|[^<>\n\\]|\\(?![<>\\]))*>/y;
 const blankLine = /\n[ \t]*\n/y;
 
 export interface Destination {
@@ -32,14 +32,16 @@ export function destinationAt(text: string, at: number, empty: boolean) {
   if (text[at] === "<") {
     angleDestination.lastIndex = at;
     const match = angleDestination.exec(text);
-    if (match) return { value: unescape(match[1]), end: at + match[0].length };
-    return;
+    if (!match) return;
+    const raw = match[0];
+    return { value: unescape(raw.slice(1, -1)), end: at + raw.length };
   }
   let depth = 0;
   let i = at;
   for (; i < text.length; i++) {
-    const char = text[i];
-    if (char.charCodeAt(0) <= 32 || char.charCodeAt(0) === 127) break;
+    const char = text.charAt(i);
+    const code = char.charCodeAt(0);
+    if (code <= 32 || code === 127) break;
     if (char === "\\" && /[()\\]/u.test(text[i + 1] ?? "")) {
       i++;
       continue;
@@ -63,7 +65,7 @@ function titleAt(text: string, at: number) {
   const close = open === "(" ? ")" : open;
   for (let i = at + 1; i < text.length; i++) {
     const char = text[i];
-    if (char === "\\" && [open, close, "\\"].includes(text[i + 1])) {
+    if (char === "\\" && [open, close, "\\"].includes(text.charAt(i + 1))) {
       i++;
       continue;
     }
@@ -119,16 +121,18 @@ export function definitionAt(text: string, from: number, gfm: boolean) {
   const firstTitle = space(text, target.end, gfm);
   if (firstTitle > target.end && text.slice(target.end, firstTitle).split("\n").length <= 2) {
     const title = titleAt(text, firstTitle);
-    const end = title && endOfLine(title.end);
-    if (end !== undefined)
-      return {
-        label: key,
-        labelFrom,
-        labelTo,
-        destination: target.value,
-        title: title!.value,
-        end,
-      };
+    if (title) {
+      const end = endOfLine(title.end);
+      if (end !== undefined)
+        return {
+          label: key,
+          labelFrom,
+          labelTo,
+          destination: target.value,
+          title: title.value,
+          end,
+        };
+    }
   }
   if (targetEnd !== undefined)
     return {
