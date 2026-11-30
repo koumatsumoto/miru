@@ -65,6 +65,45 @@ it("maps the original code value after mixed line endings, partial tabs and virt
   expect(original(value.indexOf("最後"), value.length + 1)).toEqual(["最後,行"]);
 });
 
+it.each(["\n", "\r\n"])("excludes list indentation from blank fenced code lines (%j)", (eol) => {
+  const source = [
+    "- note",
+    "",
+    "  ~~~csv",
+    '  "東京😀',
+    " ",
+    "  ",
+    "",
+    "    ",
+    "\t",
+    "  \t",
+    '  続き",欄',
+    "  ~~~",
+    "",
+  ].join(eol);
+  const expectedLines = ['"東京😀', "", "", "", "  ", "  ", "\t", '続き",欄', ""];
+  for (const dialect of ["commonmark", "gfm"] as const) {
+    const [list] = parseMarkdown(source, { dialect }).children;
+    if (list?.kind !== "list") throw new Error("list missing");
+    const code = list.children[0]?.children[1];
+    if (code?.kind !== "codeBlock") throw new Error("list fence missing");
+    expect(code.value).toBe(expectedLines.join("\n"));
+    const original = originalCodeWithMap(code, source);
+    expect(original.value).toBe(expectedLines.join(eol));
+    expect(originalCodeText(code, source)).toBe(original.value);
+    expect(code.marks.map(({ range }) => source.slice(range.from, range.to))).toEqual([
+      "~~~",
+      "csv",
+      "~~~",
+    ]);
+    expect(
+      originalRanges(original.sourceMap, 0, original.value.length).map(({ from, to }) =>
+        source.slice(from, to),
+      ),
+    ).toEqual(['"東京😀', eol, eol, eol, eol, "  ", eol, "\t", eol, "\t", eol, '続き",欄', eol]);
+  }
+});
+
 it("recognizes block markers at a short logical tab indent inside quotes", () => {
   const match = (source: string, dialect: "commonmark" | "gfm") => {
     const quoted = parseMarkdown(source, { dialect }).children[0];

@@ -173,9 +173,8 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
   }
   function continueContainer(line: Line, prefix: ContainerPrefix) {
     if (prefix.kind === "quote") return quoteContent(line);
-    // The first blank after an empty marker is outside that item. A later blank
-    // may be inside an item without carrying its indentation.
-    if (blank(line)) return prefix.empty ? undefined : line;
+    // A later blank may continue an item with less than its indentation.
+    if (blank(line)) return prefix.empty ? undefined : removeIndent(line, prefix.width);
     if (indent(line) < prefix.width) return undefined;
     prefix.empty = false;
     return removeIndent(line, prefix.width);
@@ -463,9 +462,11 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
                 while (i < lines.length && blank(lines[i])) i++;
                 break;
               }
+              // List padding is not code, even on a line containing only whitespace.
+              const child = removeIndent(candidate, current.width);
               endedWithBlank = true;
-              lazy = inParagraph(candidate);
-              content.push(candidate);
+              lazy = inParagraph(child);
+              content.push(child);
               i++;
               continue;
             }
