@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rename, rm, stat, readdir } from "
 import os from "node:os";
 import path from "node:path";
 import { detectRepository, getStatus, ignoredNames, readDiff } from "../src/server/git";
-import { listDirectory } from "../src/server/files";
+import { listDirectory, readContent } from "../src/server/files";
 import { Workspace } from "../src/server/workspace";
 const dirs: string[] = [];
 // Fixtures must not inherit runner/user filters (Git LFS is preinstalled on CI).
@@ -99,6 +99,22 @@ it("handles unborn HEAD, binary and Git-free folders", async () => {
   const other = await mkdtemp(path.join(os.tmpdir(), "ev-no-git-"));
   dirs.push(other);
   expect(await detectRepository(other)).toBeNull();
+});
+it("explains an oversized Git comparison without blocking ordinary file reading", async () => {
+  const root = await repo();
+  const name = "large-generated.txt";
+  const target = path.join(root, name);
+  await writeFile(target, "x".repeat(2 * 1024 * 1024 + 1));
+  git(root, "add", name);
+  git(root, "commit", "-qm", "large generated text");
+  await writeFile(target, "current file\n");
+  git(root, "add", name);
+  const index = path.join(root, ".git", "index");
+  const unchanged = await readFile(index);
+  const changes = await getStatus(root, root);
+  await expect(readDiff(root, target, "staged", changes, root)).rejects.toThrow("上限 2 MiB");
+  expect(await readContent(target, root)).toMatchObject({ text: "current file\n" });
+  expect(await readFile(index)).toEqual(unchanged);
 });
 it("uses metadata for PDF renames and only reports changes in the selected stage", async () => {
   const root = await repo();

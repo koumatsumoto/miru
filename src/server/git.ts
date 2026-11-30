@@ -363,6 +363,10 @@ async function blob(repo: string, rev: string, target: string): Promise<Buffer> 
     return await git(repo, ["cat-file", "blob", oid]);
   } catch (error) {
     const code = nodeErrorCode(error);
+    if (code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
+      throw new UserError(
+        `Gitの比較元が大きすぎるため差分表示できません（上限 ${LIMIT / 1024 / 1024} MiB）。`,
+      );
     if (code === 128 || code === 1)
       throw new UserError(
         "Gitオブジェクトがローカルにないか破損しています。自動取得はしません。通常のファイル閲覧を利用してください。",
