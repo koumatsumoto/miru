@@ -3,14 +3,23 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { once } from "node:events";
+const windows = process.platform === "win32";
+const npmCli = windows ? process.env.npm_execpath : undefined;
+if (windows && (!npmCli || !path.isAbsolute(npmCli))) {
+  throw new Error("Run npm run test:pack to use npm's JavaScript entry point on Windows.");
+}
+function runNpm(args, options) {
+  return npmCli
+    ? execFileSync(process.execPath, [npmCli, ...args], options)
+    : execFileSync("npm", args, options);
+}
+
 const directory = await mkdtemp(path.join(os.tmpdir(), "ev-package-"));
 const npmCache = path.join(directory, "npm-cache");
-const npm = process.platform === "win32" ? "npm.cmd" : "npm";
 let child;
 try {
   const info = JSON.parse(
-    execFileSync(
-      npm,
+    runNpm(
       ["pack", "--json", "--ignore-scripts", "--pack-destination", directory, "--cache", npmCache],
       { encoding: "utf8" },
     ),
@@ -18,8 +27,7 @@ try {
   const tarball = path.join(directory, info.filename);
   try {
     const install = path.join(directory, "install");
-    execFileSync(
-      npm,
+    runNpm(
       [
         "install",
         "--prefix",

@@ -289,6 +289,9 @@ node scripts/pack-smoke.mjs   # pack, install into temp dir, start packaged CLI
 npm pack                     # distributable tarball, builds via prepack
 ```
 
+On native Windows, use `npm run test:pack` after building to run the package smoke
+through npm's JavaScript entry point instead of launching `npm.cmd` directly.
+
 Browser acceptance uses Python 3.12+, Playwright **1.62.0**, and Chromium. Install
 those separately in a test environment, then run `npm run build && npm run test:browser`.
 The test uses `/usr/bin/chromium` if present, otherwise Playwright's installed
