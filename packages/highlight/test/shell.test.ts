@@ -224,3 +224,62 @@ it("joins continued heredoc operators without highlighting variables in their bo
   ]);
   expect(marks.filter(([kind]) => kind === "property")).toEqual([["property", "$outside"]]);
 });
+
+it.each(["cat <<'NOTE'", " (cat <<'NOTE')"])(
+  "keeps heredoc data opaque inside a command substitution, including grouped commands (%s)",
+  (command) => {
+    const source = [
+      "printf '%s' \"$(" + command,
+      "1) weekly summary",
+      'A literal "quote" and $heading 🐈',
+      "NOTE",
+      ') $outside"',
+      "echo $after # later",
+    ].join("\n");
+    const marks = ranges(source);
+    expect(marks).toContainEqual([
+      "string",
+      source.slice(source.indexOf('"$('), source.indexOf("$outside")),
+    ]);
+    expect(marks.filter(([kind]) => kind === "property")).toEqual([
+      ["property", "$outside"],
+      ["property", "$after"],
+    ]);
+    expect(marks.filter(([kind]) => kind === "comment")).toEqual([["comment", "# later"]]);
+  },
+);
+
+it("consumes a nested command's heredoc before the pending document in its enclosing command", () => {
+  const source = [
+    "note=$(printf '%s' <<'OUTER' \"$(cat <<-INNER",
+    '\t2) an inner "quote" and $heading 🐈',
+    "\tINNER",
+    ')"',
+    '1) an outer "quote" and $summary',
+    "OUTER",
+    ")",
+    'printf "%s" "$after"',
+  ].join("\n");
+  const marks = ranges(source);
+  expect(marks).toContainEqual([
+    "string",
+    source.slice(source.indexOf("$("), source.lastIndexOf("\n")),
+  ]);
+  expect(marks.filter(([kind]) => kind === "property")).toEqual([
+    ["property", "note"],
+    ["property", "$after"],
+  ]);
+  expect(marks.some(([kind]) => kind === "marker")).toBe(false);
+});
+
+it("does not search for heredoc bodies after arithmetic shifts or a here-string in a substitution", () => {
+  const source = [
+    'printf "%s" "$(printf "%s" "$((1 << 2))"',
+    "  (( value = (2 << 1) ))",
+    '  printf "%s" <<< text',
+    ') $outside"',
+  ].join("\n");
+  expect(ranges(source).filter(([kind]) => kind === "property")).toEqual([
+    ["property", "$outside"],
+  ]);
+});

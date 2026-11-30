@@ -65,9 +65,20 @@ function operatorAt(source: string, start: number) {
 
 type Group = ")" | "}" | '"' | "'" | "`" | "ansi";
 
+interface GroupFrame {
+  close: Group;
+  wordStart: boolean;
+  hereDocs: HereDoc[] | undefined;
+}
+
+function substitutionHereDocs(source: string, contentStart: number): HereDoc[] | undefined {
+  // $( starts a new command scope; $(( uses << as a shift.
+  return source[contentStart] === "(" ? undefined : [];
+}
+
 // Only locate the end of a group. Do not evaluate parameter or command text.
-function groupEnd(source: string, at: number, close: Group) {
-  const stack = [{ close, wordStart: true }];
+function groupEnd(source: string, at: number, close: Group, hereDocs?: HereDoc[]) {
+  const stack: GroupFrame[] = [{ close, wordStart: true, hereDocs }];
   while (at < source.length) {
     const state = stack.at(-1);
     if (!state) break;
@@ -88,24 +99,54 @@ function groupEnd(source: string, at: number, close: Group) {
         at = lineEnd(source, at);
         continue;
       }
+      if (state.hereDocs && isNewline(c)) {
+        at = nextLine(source, at);
+        for (const doc of state.hereDocs) at = hereBodyEnd(source, at, doc).next;
+        state.hereDocs.length = 0;
+        state.wordStart = true;
+        continue;
+      }
+      if (state.hereDocs && c === "<") {
+        const [operator, end] = operatorAt(source, at);
+        const delimiter =
+          operator === "<<" || operator === "<<-"
+            ? hereDelimiter(source, end, operator === "<<-")
+            : undefined;
+        if (delimiter) {
+          if (state.hereDocs.length >= maxPendingHereDocs) return source.length;
+          state.hereDocs.push(delimiter.doc);
+        }
+        at = delimiter?.to ?? end;
+        state.wordStart = !delimiter;
+        continue;
+      }
       let nested: Group | undefined;
+      let nestedHereDocs: HereDoc[] | undefined;
       if (c === "$" && (next === "{" || next === "(" || (!inQuote && next === "'"))) {
         nested = next === "{" ? "}" : next === "(" ? ")" : "ansi";
+        if (next === "(") nestedHereDocs = substitutionHereDocs(source, at + 2);
         at++;
       } else if (c === "`" || (!inQuote && (c === '"' || c === "'"))) {
         nested = c;
       } else if (top === ")" && c === "(") {
         nested = ")";
+        // Parenthesized commands share the same pending redirections until newline.
+        if (!(next === "(" && state.wordStart)) nestedHereDocs = state.hereDocs;
       }
       if (nested) {
         if (stack.length >= maxGroupDepth) return source.length;
         state.wordStart = c === "(";
-        stack.push({ close: nested, wordStart: true });
+        stack.push({ close: nested, wordStart: true, hereDocs: nestedHereDocs });
       } else if (top === ")") state.wordStart = isBoundary(c);
     }
     at++;
   }
   return at;
+}
+
+function substitutionEnd(source: string, start: number) {
+  const at = start + 2;
+  return groupEnd(source, at, ")", substitutionHereDocs(source, at));
 }
 
 function parameterEnd(source: string, at: number) {
@@ -125,7 +166,7 @@ function doubleQuoted({ source, emit }: ScanContext, start: number) {
     if (c === "\\" && isDoubleEscape(next)) {
       at = escapeEnd(source, at);
     } else if (c === "`" || (c === "$" && next === "(")) {
-      at = groupEnd(source, at + (c === "$" ? 2 : 1), c === "$" ? ")" : "`");
+      at = c === "$" ? substitutionEnd(source, at) : groupEnd(source, at + 1, "`");
     } else if (c === "$") {
       const end = parameterEnd(source, at);
       if (end > at) {
@@ -187,11 +228,7 @@ function hereDelimiter(source: string, start: number, stripTabs: boolean) {
   return { from, to: at, doc: { delimiter: parts.join(""), stripTabs, quoted } };
 }
 
-function hereBody(
-  { source, emit }: ScanContext,
-  start: number,
-  { delimiter, stripTabs, quoted }: HereDoc,
-) {
+function hereBodyEnd(source: string, start: number, { delimiter, stripTabs, quoted }: HereDoc) {
   let at = start;
   let logicalStart = start;
   let prefixLength = 0;
@@ -217,9 +254,7 @@ function hereBody(
     }
     if (!continued) {
       if (matching && prefixLength === delimiter.length) {
-        if (logicalStart > start) emit(start, logicalStart, "string");
-        if (end > logicalStart) emit(logicalStart, end, "marker");
-        return nextLine(source, end);
+        return { bodyEnd: logicalStart, markerEnd: end, next: nextLine(source, end) };
       }
       logicalStart = nextLine(source, end);
       prefixLength = 0;
@@ -227,8 +262,14 @@ function hereBody(
     }
     at = nextLine(source, end);
   }
-  if (at > start) emit(start, at, "string");
-  return at;
+  return { bodyEnd: at, markerEnd: at, next: at };
+}
+
+function hereBody({ source, emit }: ScanContext, start: number, doc: HereDoc) {
+  const { bodyEnd, markerEnd, next } = hereBodyEnd(source, start, doc);
+  if (bodyEnd > start) emit(start, bodyEnd, "string");
+  if (markerEnd > bodyEnd) emit(bodyEnd, markerEnd, "marker");
+  return next;
 }
 
 export const shell: Language = {
@@ -273,8 +314,9 @@ export const shell: Language = {
       ) {
         if (c === '"') at = doubleQuoted(context, at);
         else {
-          const close = c === "$" ? (next === "'" ? "ansi" : ")") : c;
-          at = groupEnd(source, at + (c === "$" ? 2 : 1), close);
+          if (c !== "$") at = groupEnd(source, at + 1, c);
+          else if (next === "'") at = groupEnd(source, at + 2, "ansi");
+          else at = substitutionEnd(source, at);
           emit(start, at, "string");
         }
         takeWord();
