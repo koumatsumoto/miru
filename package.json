@@ -24,7 +24,7 @@
     "dev": "vp build --watch",
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit && node scripts/typecheck-packages.mjs && node scripts/check-package-boundaries.mjs",
-    "lint": "vp lint",
+    "lint": "vp lint && vp lint --type-aware -A all -D typescript/no-floating-promises",
     "format": "vp fmt",
     "format:check": "vp fmt --check",
     "test": "vp test run",
