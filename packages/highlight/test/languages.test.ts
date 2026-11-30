@@ -13,7 +13,7 @@ function colored(source: string, id: string) {
 it("uses the same rules for extensions and code fences", () => {
   expect(registry.forFilename("src/API.d.MTS")).toBe(typescript);
   expect(registry.forFence("TS linenums")).toBe(typescript);
-  expect(registry.forFilename("tsconfig.json")).toBe(json);
+  expect(registry.forFilename("package.json")).toBe(json);
   expect(registry.forFilename("main.py")).toBeUndefined();
   expect(() => createRegistry([javascript, { ...tsx, aliases: ["js"] }])).toThrow("Duplicate");
 });

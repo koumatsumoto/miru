@@ -193,7 +193,8 @@ do not navigate there expecting Miru.
   expanding folders for you. The stage choice stays the same.
 - Source files and Markdown code fences use offline syntax highlighting for
   TypeScript (`.ts .mts .cts`), JavaScript (`.js .mjs .cjs`), TSX, JSX,
-  Markdown, JSON (including `.webmanifest`), JSONC, Python 3 (`.py .pyi .pyw`), and YAML (`.yaml .yml`).
+  Markdown, JSON (including `.webmanifest`), JSONC (including `tsconfig.json` and `jsconfig.json`),
+  Python 3 (`.py .pyi .pyw`), and YAML (`.yaml .yml`).
   Fence labels include `python`/`py` and `yaml`/`yml`. Python includes interpolated
   strings and common declaration and pattern forms.
   YAML uses 1.2 scalar colors and recognizes comments, properties, and block/flow

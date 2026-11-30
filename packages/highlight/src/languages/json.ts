@@ -4,6 +4,7 @@ export function jsonLanguage(comments: boolean): Language {
   const id = comments ? "jsonc" : "json";
   return {
     id,
+    ...(comments ? { filenames: ["tsconfig.json", "jsconfig.json"] } : {}),
     extensions: comments ? [".jsonc"] : [".json", ".webmanifest"],
     aliases: [],
     scan({ source, emit }) {
