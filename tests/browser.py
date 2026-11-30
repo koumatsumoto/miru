@@ -498,6 +498,37 @@ def check_filesystem_first_tree(browser, url, folder):
         expect(probe.locator("#tree")).to_contain_text("readme.md")
         expect(row.locator(".change-dot")).to_be_visible()
 
+        # An unmatched filter does not mean the real directory is empty.
+        probe.get_by_role("button", name="絞り込み", exact=True).click()
+        query = probe.locator("#tree-query")
+        empty = probe.locator("#tree .tree-empty")
+        query.fill("このツリーに存在しない名前")
+        expect(empty).to_have_text("一致する項目はありません")
+        expect(probe.locator("#status")).to_have_text("一致する項目はありません")
+        expect(query).to_be_focused()
+
+        def truncate_empty_search(route):
+            if not scoped(route.request, "tree-search"):
+                route.fallback()
+                return
+            response = route.fetch()
+            results = response.json()
+            assert not results["entries"]
+            results["truncated"] = True
+            route.fulfill(response=response, json=results)
+
+        probe.route(endpoint, truncate_empty_search)
+        try:
+            query.fill("このツリーに存在しない別の名前")
+            expect(empty).to_have_text("検索は途中までです")
+            expect(probe.locator("#status")).to_contain_text("表示の上限に達しました")
+            expect(query).to_be_focused()
+        finally:
+            probe.unroute(endpoint, truncate_empty_search)
+        query.fill("")
+        expect(probe.locator("#tree")).to_contain_text("readme.md")
+        query.press("Escape")
+
         # Later expansion asks only for the child. A partial Git reply keeps its filesystem rows.
         nested = probe.locator("#tree .tree-entry").filter(has=probe.locator(".tree-label", has_text=re.compile("^nested$")))
         pause_git = True

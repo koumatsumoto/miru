@@ -452,6 +452,13 @@ export function createTree(
       const run = ++expansion;
       return walk(folders, () => run === expansion, true);
     }
+    function appendEmpty(container: HTMLElement, depth: number, text: string) {
+      const empty = document.createElement("small");
+      empty.className = "muted tree-empty";
+      empty.style.setProperty("--tree-depth", String(depth));
+      empty.textContent = text;
+      container.append(empty);
+    }
     function draw(
       entries: (Entry & { displayPath?: string })[],
       container: HTMLElement,
@@ -630,15 +637,12 @@ export function createTree(
           }
         };
       }
-      if (!entries.length && !rootFilters.applied.changedOnly) {
-        const empty = document.createElement("small");
-        empty.className = "muted tree-empty";
-        empty.style.setProperty("--tree-depth", String(depth));
-        empty.textContent = rootFilters.applied.excludeIgnored
-          ? "表示する項目はありません"
-          : "空のフォルダ";
-        container.append(empty);
-      }
+      if (!entries.length && !rootFilters.applied.changedOnly)
+        appendEmpty(
+          container,
+          depth,
+          rootFilters.applied.excludeIgnored ? "表示する項目はありません" : "空のフォルダ",
+        );
       return folders;
     }
 
@@ -786,7 +790,12 @@ export function createTree(
         if (!active()) return;
         rootFilters = result.filters;
         showStatus(result);
-        draw(result.entries, tree, 0);
+        if (result.entries.length) draw(result.entries, tree, 0);
+        else {
+          const message = result.truncated ? "検索は途中までです" : "一致する項目はありません";
+          appendEmpty(tree, 0, message);
+          if (!result.truncated && !result.gitMessage) notify(message);
+        }
         if (result.truncated)
           report(new Error("表示の上限に達しました。ファイル名を絞り込んでください。"));
         return;
