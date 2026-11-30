@@ -99,15 +99,26 @@ export async function renderDiff(
     block(right, "（空）", "", "");
   }
   let syncing = false;
+  const horizontal = new Map([
+    [left, left.scrollLeft],
+    [right, right.scrollLeft],
+  ]);
   for (const [source, target] of [
     [left, right],
     [right, left],
   ] as const)
     source.onscroll = () => {
+      const x = source.scrollLeft;
+      const movedHorizontally = x !== horizontal.get(source);
+      horizontal.set(source, x);
       if (syncing) return;
       syncing = true;
       target.scrollTop = source.scrollTop;
-      target.scrollLeft = source.scrollLeft;
+      // Moving to a hunk changes only scrollTop, even when only one pane is wide.
+      if (movedHorizontally) {
+        target.scrollLeft = x;
+        horizontal.set(target, target.scrollLeft);
+      }
       requestAnimationFrame(() => {
         syncing = false;
       });

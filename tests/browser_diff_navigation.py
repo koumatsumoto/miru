@@ -22,7 +22,9 @@ def check_diff_navigation(browser, url, home, git_env):
         third = "".join(f"third-{i}\n" for i in range(80))
         last = "".join(f"last-{i}\n" for i in range(80))
         primary.write_text(first + "before\n" + second + third + "remove\n\n" + last)
-        extra.write_text("original\n")
+        extra_context = "".join(f"short-{i}\n" for i in range(120))
+        extra_tail = "".join(f"tail-{i}\n" for i in range(80))
+        extra.write_text(extra_context + "original\n" + extra_tail)
         removed.write_text("deleted on purpose\n")
         hidden.write_text("original\n")
 
@@ -38,7 +40,7 @@ def check_diff_navigation(browser, url, home, git_env):
         primary.write_text(primary.read_text() + "intentionally staged\n")
         git("add", primary.name)
         primary.write_text(first + "after\n" + second + "insert\n" + third + "\n" + last + "intentionally staged\n")
-        extra.write_text("more text\n")
+        extra.write_text(extra_context + "right side only " * 150 + "\n" + extra_tail)
         removed.unlink()
         added.write_text("new content\n")
         hidden.write_text("not opened without expanding\n")
@@ -85,10 +87,13 @@ def check_diff_navigation(browser, url, home, git_env):
 
             # Count a replacement on both panes as one stop. Do not move focus or horizontal scroll.
             requests.clear()
-            horizontal = panes.evaluate_all(
-                "(nodes) => nodes.map(node => { node.scrollLeft = 90; return node.scrollLeft; })"
-            )
-            assert len(horizontal) == 2 and min(horizontal) > 0
+            panes.first.hover()
+            page.mouse.wheel(90, 0)
+            page.wait_for_function("""() => {
+              const [left, right] = document.querySelectorAll('.diff-side');
+              return left.scrollLeft > 0 && right.scrollLeft === left.scrollLeft;
+            }""")
+            horizontal = panes.evaluate_all("(nodes) => nodes.map(node => node.scrollLeft)")
             next_change.press("Enter")
             expect(position).to_have_text("1 / 3")
             expect(next_change).to_be_focused()
@@ -126,8 +131,20 @@ def check_diff_navigation(browser, url, home, git_env):
                 next_file.press("Enter")
                 expect(row(file.name)).to_have_attribute("aria-current", "true")
                 expect(position).to_have_text("– / 1")
+                if file == extra:
+                    panes.last.hover()
+                    page.mouse.wheel(90, 0)
+                    page.wait_for_function("() => document.querySelector('.diff-side:last-child').scrollLeft > 0")
+                    page.evaluate("async () => { await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); }")
+                    one_sided = panes.evaluate_all("(nodes) => nodes.map(node => node.scrollLeft)")
+                    assert one_sided[0] == 0 and one_sided[1] > 0
                 next_change.press("Enter")
                 expect(position).to_have_text("1 / 1")
+                if file == extra:
+                    page.evaluate("async () => { await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); }")
+                    assert panes.evaluate_all("(nodes) => nodes.every(node => node.scrollTop > 0)")
+                    assert panes.evaluate_all("(nodes) => nodes.map(node => node.scrollLeft)") == one_sided
+                    expect(next_change).to_be_focused()
             expect(next_file).to_be_disabled()
             next_file.press("Enter")
             expect(row(added.name)).to_have_attribute("aria-current", "true")
