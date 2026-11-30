@@ -153,6 +153,81 @@ it("retries a failed full-text search from the selected mode without duplicating
   }
 });
 
+it("keeps only the latest filename query when an aborted full-text reply arrives late", async () => {
+  const doc = { createElement: node, addEventListener() {} };
+  const form = Object.assign(node(), { ownerDocument: doc });
+  const query = Object.assign(node(), { value: "original full text" });
+  const paths = node();
+  const contents = node();
+  const summary = node();
+  const results = node();
+  const notify = vi.fn<(message: string) => () => void>(() => () => {});
+  let complete!: (result: ContentSearch) => void;
+  const waiting = new Promise<ContentSearch>((resolve) => {
+    complete = resolve;
+  });
+  const searchContents = vi.fn<(value: string, signal: AbortSignal) => Promise<ContentSearch>>(
+    () => waiting,
+  );
+  const search = vi.fn(async () => ({
+    results: [{ id: "latest", name: "latest.txt", displayPath: "latest.txt", directory: false }],
+    truncated: false,
+  }));
+
+  vi.useFakeTimers();
+  vi.stubGlobal("document", doc);
+  try {
+    bindHeaderSearch({
+      form: form as unknown as HTMLFormElement,
+      query: query as unknown as HTMLInputElement,
+      panel: node() as unknown as HTMLElement,
+      paths: paths as unknown as HTMLButtonElement,
+      contents: contents as unknown as HTMLButtonElement,
+      summary: summary as unknown as HTMLElement,
+      results: results as unknown as HTMLElement,
+      loading: node() as unknown as HTMLElement,
+      isBusy: () => false,
+      search,
+      searchContents,
+      open: async () => {},
+      notify,
+    });
+
+    contents.onclick?.();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(searchContents).toHaveBeenCalledExactlyOnceWith(
+      "original full text",
+      expect.any(AbortSignal),
+    );
+    expect(searchContents.mock.calls[0]?.[1].aborted).toBe(false);
+
+    for (const value of ["intermediate", "latest"]) {
+      query.value = value;
+      query.emit("input");
+      await vi.advanceTimersByTimeAsync(220);
+      expect(search).not.toHaveBeenCalled();
+      expect(notify).not.toHaveBeenCalled();
+      expect(results.childElementCount).toBe(0);
+      expect(paths.getAttribute("aria-pressed")).toBe("true");
+    }
+    expect(searchContents.mock.calls[0]?.[1].aborted).toBe(true);
+
+    complete({
+      results: [{ id: "old", displayPath: "old.txt", line: 2, snippet: "old match" }],
+      truncated: false,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(search).toHaveBeenCalledExactlyOnceWith("latest");
+    expect(notify).toHaveBeenCalledExactlyOnceWith("1件");
+    expect(summary.textContent).toBe("1件");
+    expect(results.childElementCount).toBe(1);
+    expect(form.getAttribute("aria-busy")).toBeUndefined();
+  } finally {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
 it("leaves newer actions visible when a search closes, becomes too short or starts loading", async () => {
   const status = node();
   const results = node();
