@@ -196,10 +196,35 @@ function drawBox(ctx: CanvasRenderingContext2D, box: Box, colors: DiagramColors)
   ctx.textAlign = "center";
 }
 
-const pieColors = ["#c96d36", "#3e8285", "#7c65a3", "#b38b32", "#4773aa", "#557f4b", "#a8537b"];
+const pieColors = [
+  "#c96d36",
+  "#3e8285",
+  "#7c65a3",
+  "#b38b32",
+  "#4773aa",
+  "#557f4b",
+  "#a8537b",
+] as const;
+
+function defaultPieColor(index: number) {
+  return pieColors[index % pieColors.length] ?? pieColors[0];
+}
 
 function drawPie(ctx: CanvasRenderingContext2D, pie: PieDrawing, colors: DiagramColors) {
-  for (const { index, startAngle, sweepAngle } of pie.arcs) {
+  const swatches = new Map<number, string>();
+  let first: string | undefined;
+  let previous: string | undefined;
+  for (const [position, { index, startAngle, sweepAngle }] of pie.arcs.entries()) {
+    // Adjacent visible wedges, including the closing seam, must not merge.
+    const wrap = position === pie.arcs.length - 1 ? first : undefined;
+    const preferred = defaultPieColor(index);
+    const color =
+      preferred === previous || preferred === wrap
+        ? (pieColors.find((candidate) => candidate !== previous && candidate !== wrap) ?? preferred)
+        : preferred;
+    first ??= color;
+    previous = color;
+    swatches.set(index, color);
     ctx.save();
     ctx.translate(pie.center.x, pie.center.y);
     ctx.rotate(startAngle);
@@ -207,7 +232,7 @@ function drawPie(ctx: CanvasRenderingContext2D, pie: PieDrawing, colors: Diagram
     if (sweepAngle < 2 * Math.PI) ctx.moveTo(0, 0);
     ctx.arc(0, 0, pie.radius, 0, sweepAngle);
     ctx.closePath();
-    ctx.fillStyle = pieColors[index % pieColors.length];
+    ctx.fillStyle = color;
     ctx.fill();
     ctx.restore();
   }
@@ -216,7 +241,7 @@ function drawPie(ctx: CanvasRenderingContext2D, pie: PieDrawing, colors: Diagram
   ctx.textAlign = "left";
   const size = pie.swatchSize;
   for (const { index, swatch, caption } of pie.legend) {
-    ctx.fillStyle = pieColors[index % pieColors.length];
+    ctx.fillStyle = swatches.get(index) ?? defaultPieColor(index);
     ctx.fillRect(swatch.x - size / 2, swatch.y - size / 2, size, size);
     ctx.fillStyle = colors.fg;
     drawLabel(ctx, caption);

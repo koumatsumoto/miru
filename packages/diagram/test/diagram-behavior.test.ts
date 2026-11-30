@@ -54,13 +54,18 @@ function canvasSurface(output = mockPng) {
   const circles: number[] = [];
   const circleCenters: Array<[number, number]> = [];
   const ellipses: Array<[number, number]> = [];
+  const fills: string[] = [];
+  const rectangleFills: string[] = [];
   let arrowheads = 0;
   const addPoint = (x: number, y: number) => points.push([x, y]);
   const ctx = {
     lineWidth: 0,
+    fillStyle: "",
     measureText: vi.fn((text: string) => ({ width: [...text].length * 8 })),
     scale: () => {},
-    fillRect: () => {},
+    fillRect() {
+      rectangleFills.push(this.fillStyle);
+    },
     strokeRect: (x: number, y: number, width: number, height: number) =>
       frames.push([x, y, width, height]),
     setLineDash(next: number[]) {
@@ -77,7 +82,13 @@ function canvasSurface(output = mockPng) {
     stroke() {
       if (points.length) strokes.push({ dash, points, width: this.lineWidth });
     },
-    fill: () => {},
+    fill() {
+      fills.push(this.fillStyle);
+    },
+    save: () => {},
+    restore: () => {},
+    translate: () => {},
+    rotate: () => {},
     arc(x: number, y: number, radius: number) {
       circleCenters.push([x, y]);
       circles.push(radius);
@@ -110,6 +121,8 @@ function canvasSurface(output = mockPng) {
     circles,
     circleCenters,
     ellipses,
+    fills,
+    rectangleFills,
     arrowheads: () => arrowheads,
     measureText: ctx.measureText,
   };
@@ -335,6 +348,22 @@ describe("parseDiagram", () => {
 });
 
 describe("renderDiagramPng", () => {
+  describe("pie charts", () => {
+    it.each([
+      ["more categories than colors", [1, 2, 3, 4, 5, 6, 7, 8]],
+      ["only two positive categories with zeros between", [1, 0, 0, 0, 0, 0, 0, 1]],
+    ])("distinguishes touching wedges with %s and matches their legend colors", (_name, values) => {
+      const { fills, rectangleFills } = canvasSurface();
+      const rows = values.map((value, index) => '"Category ' + (index + 1) + '": ' + value);
+      expect(renderDiagramPng(["pie", ...rows].join("\n"), palette).kind).toBe("pie");
+      const swatches = rectangleFills.slice(1);
+      expect(swatches).toHaveLength(values.length);
+      expect(fills).toEqual(swatches.filter((_, index) => values[index] !== 0));
+      for (const [index, color] of fills.entries())
+        expect(color).not.toBe(fills[(index + 1) % fills.length]);
+    });
+  });
+
   describe("entity relationship diagrams", () => {
     it("draws entity headers and attribute details into a local PNG", () => {
       const { boxes, labels } = canvasSurface();
