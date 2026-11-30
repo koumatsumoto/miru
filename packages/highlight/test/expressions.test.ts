@@ -271,6 +271,48 @@ describe("TypeScript expressions and declarations", () => {
 });
 
 describe("JSX and TSX", () => {
+  it.each(["jsx", "tsx"])(
+    "keeps direct JSX attributes separate from the surrounding tag (%s)",
+    (extension) => {
+      const source =
+        "const view = <Panel\r\n" +
+        '  heading= /* label > */ <Label icon=<Mark /> note="top >" />\r\n' +
+        "  footer=<><Badge active={/ready/u.test(raw)}>plain / 🐈 &amp;</Badge></>\r\n" +
+        "  wrapped={<Seal shown={true} />}\r\n" +
+        '  color="blue" />;\r\n' +
+        "const width = 42 / scale;";
+      expectHighlights({
+        behavior: "a direct JSX element or fragment is one value",
+        filename: "view." + extension,
+        fence: extension,
+        source,
+        excerpts: [
+          ["heading", "attribute"],
+          ["/* label > */", "comment"],
+          ["Label", "tag"],
+          ["icon", "attribute"],
+          ["Mark", "tag"],
+          ["note", "attribute"],
+          ['"top >"', "string"],
+          ["footer", "attribute"],
+          ["Badge", "tag"],
+          ["Badge", "tag", 2],
+          ["active", "attribute"],
+          ["/ready/u", "regexp"],
+          ["plain / 🐈 &amp;", "plain"],
+          ["wrapped", "attribute"],
+          ["Seal", "tag"],
+          ["shown", "attribute"],
+          ["true", "literal"],
+          ["color", "attribute"],
+          ['"blue"', "string"],
+          ["/>;", "punctuation"],
+          ["42", "number"],
+        ],
+      });
+    },
+  );
+
   examples([
     {
       behavior: "ignores template text when distinguishing a TSX generic arrow from a tag",

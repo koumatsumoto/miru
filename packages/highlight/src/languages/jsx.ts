@@ -115,8 +115,10 @@ interface JSXContext {
 export function scanJsx(
   context: JSXContext,
   start: number,
-  expression: (start: number) => number,
+  maxAttributeDepth: number,
+  expression: (start: number, attributeDepth: number) => number,
   typeArguments?: (start: number, end: number) => void,
+  attributeDepth = 0,
 ): number {
   const { source, emit } = context;
   const tagName = /[$_\p{ID_Start}][$\p{ID_Continue}.:-]*/uy;
@@ -141,6 +143,7 @@ export function scanJsx(
       }
       let pendingTypeArguments = name && !closing ? typeArguments : undefined;
       let selfClosed = false;
+      let awaitingAttributeValue = false;
       while (next < source.length) {
         const at = next;
         const char = source.charAt(next++);
@@ -161,6 +164,8 @@ export function scanJsx(
             continue;
           }
         }
+        const directValue = awaitingAttributeValue && char === "<";
+        awaitingAttributeValue = char === "=";
         if (char === ">" || char === "/") {
           emit(at, next, "punctuation");
           if (char === ">") break;
@@ -170,9 +175,19 @@ export function scanJsx(
           continue;
         }
         selfClosed = false;
-        if (char === "{") {
+        // A direct element or fragment is one value of the surrounding tag.
+        if (directValue && attributeDepth < maxAttributeDepth && jsxOpening(source, at, false))
+          next = scanJsx(
+            context,
+            at,
+            maxAttributeDepth,
+            expression,
+            typeArguments,
+            attributeDepth + 1,
+          );
+        else if (char === "{") {
           emit(at, next, "punctuation");
-          next = expression(next);
+          next = expression(next, attributeDepth);
         } else if (char === "'" || char === '"') {
           const end = source.indexOf(char, next);
           next = end < 0 ? source.length : end + 1;
@@ -192,7 +207,7 @@ export function scanJsx(
       if (elements <= 0) return i;
     } else if (source[i] === "{") {
       emit(i, i + 1, "punctuation");
-      i = expression(i + 1);
+      i = expression(i + 1, attributeDepth);
     } else {
       i++;
     }

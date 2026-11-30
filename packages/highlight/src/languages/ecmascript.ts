@@ -17,6 +17,7 @@ const beforeExpression = words(
 );
 const control = words("if while for with catch switch");
 const blockLead = words("catch do else finally try");
+const nestingLimit = 128;
 const lineTerminator = /[\r\n\u2028\u2029]/u;
 const operator =
   />>>=|===|!==|\*\*=|>>>|>>=|<<=|\?\?=|&&=|\|\|=|=>|\.\.\.|\?\.(?![0-9])|==|!=|<=|>=|\+\+|--|\*\*|&&|\|\||\?\?|<<|>>|[-+*/%&|^]=|[=+*/%!~<>?:&|^-]/y;
@@ -59,7 +60,7 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
       const c = source[i++];
       if (c === "\x60") break;
       if (c === "\\") i = Math.min(source.length, i + 1);
-      else if (c === "$" && source[i] === "{" && depth < 128) {
+      else if (c === "$" && source[i] === "{" && depth < nestingLimit) {
         if (i - 1 > start) emit(start, i - 1, "string");
         emit(i - 1, ++i, "punctuation");
         i = code(i, true, depth + 1);
@@ -158,11 +159,18 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
           continue;
         }
       }
-      if (jsx && char === "<" && expectsValue && depth < 128 && jsxOpening(source, at, typed)) {
+      if (
+        jsx &&
+        char === "<" &&
+        expectsValue &&
+        depth < nestingLimit &&
+        jsxOpening(source, at, typed)
+      ) {
         i = scanJsx(
           ctx,
           at,
-          (next) => code(next, true, depth + 1),
+          nestingLimit - depth - 1,
+          (next, attributeDepth) => code(next, true, depth + attributeDepth + 1),
           typed
             ? (start, end) =>
                 scan(
