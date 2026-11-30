@@ -248,10 +248,15 @@ export function createTree(
     for (const row of tree.querySelectorAll<HTMLButtonElement>(
       ".tree-entry[aria-current], .tree-entry.changed:not([aria-expanded])",
     )) {
-      if (!fileSelections.has(row) || row.closest(".tree-children[hidden]")) continue;
-      if (row.hasAttribute("aria-current")) afterSelection = true;
-      else if (afterSelection) return { previous, next: row };
-      else previous = row;
+      if (!fileSelections.has(row)) continue;
+      // A collapsed selection still anchors the diff, but hidden rows are never targets.
+      if (row.hasAttribute("aria-current")) {
+        afterSelection = true;
+        continue;
+      }
+      if (row.closest(".tree-children[hidden]")) continue;
+      if (afterSelection) return { previous, next: row };
+      previous = row;
     }
     return afterSelection ? { previous } : {};
   }

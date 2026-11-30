@@ -264,3 +264,131 @@ def check_diff_navigation(browser, url, home, git_env):
             assert _fixture_snapshot(git, files) == before
         finally:
             context.close()
+
+    _check_diff_navigation_with_collapsed_selection(browser, url, home, git_env)
+
+
+def _check_diff_navigation_with_collapsed_selection(browser, url, home, git_env):
+    with TemporaryDirectory(prefix="collapsed-diff-navigation-", dir=home) as directory:
+        root = Path(directory)
+        left = "01-visible/beside-left.txt"
+        selected_path = "02-held/current.txt"
+        hidden = ("02-held/almost-before.txt", "02-held/near-after.txt")
+        right = "03-visible/beside-right.txt"
+        other = "04-unopened/never-listed.txt"
+        paths = (left, selected_path, *hidden, right, other)
+        files = tuple(root / name for name in paths)
+
+        def git(*args):
+            return subprocess.run(
+                ["git", "-C", str(root), "-c", "user.name=Miru", "-c", "user.email=miru@example.test", *args],
+                env=git_env, check=True, capture_output=True, text=True,
+            ).stdout
+
+        for file, name in zip(files, paths):
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(f"base {name}\n", encoding="utf-8")
+        git("init", "-q")
+        git("add", "--", *paths)
+        git("commit", "-qm", "base")
+        for file, name in zip(files, paths):
+            file.write_text(f"staged {name}\n", encoding="utf-8")
+        git("add", "--", *paths)
+        before = _fixture_snapshot(git, files)
+
+        context = browser.new_context()
+        page = context.new_page()
+        tree = page.locator("#tree")
+        panel = page.locator("#content .diff-side").last
+        stage = page.locator("#stage")
+        toggle = page.get_by_role("button", name="絞り込み", exact=True)
+        selected = page.locator("#file-name")
+        diff = page.get_by_role("button", name="差分", exact=True)
+        previous = page.get_by_role("button", name="前の変更ファイル", exact=True)
+        following = page.get_by_role("button", name="次の変更ファイル", exact=True)
+        requests = []
+
+        def row(label):
+            return tree.locator("button.tree-entry").filter(
+                has=page.locator(".tree-label", has_text=re.compile("^" + re.escape(label) + "$"))
+            )
+
+        def record(request):
+            if request.url == url + "/api":
+                payload = request.post_data_json or {}
+                if (payload.get("context") or {}).get("root") == str(root):
+                    requests.append(payload["op"])
+
+        page.on("request", record)
+        try:
+            page.goto(url)
+            row(root.name).click(button="right")
+            page.get_by_role("menuitem", name="ここをトップにして表示").click()
+            toggle.press("Enter")
+            query = page.locator("#tree-query")
+            changed_only = page.get_by_role("checkbox", name="変更ファイルのみ", exact=True)
+            changed_only.check()
+            expect(changed_only).to_be_checked()
+            query.press("Escape")
+            expect(toggle).to_have_attribute("data-active", "")
+            for folder in ("01-visible", "03-visible"):
+                row(folder).press("Enter")
+                expect(row(folder)).to_have_attribute("aria-expanded", "true")
+
+            group = row("02-held")
+            current = row(Path(selected_path).name)
+            for action, target in ((following, right), (previous, left)):
+                group.press("Enter")
+                current.press("Enter")
+                diff.press("Enter")
+                stage.select_option("staged")
+                expect(panel).to_contain_text(f"staged {selected_path}")
+                group.press("Enter")
+                expect(group).to_have_attribute("aria-expanded", "false")
+                expect(current).to_be_hidden()
+                expect(current).to_have_attribute("aria-current", "true")
+                for filename in hidden:
+                    expect(row(Path(filename).name)).to_be_hidden()
+                expect(panel).to_contain_text(f"staged {selected_path}")
+                expect(previous).to_be_enabled()
+                expect(following).to_be_enabled()
+
+                requests.clear()
+                action.press("Enter")
+                expect(row(Path(target).name)).to_have_attribute("aria-current", "true")
+                expect(panel).to_contain_text(f"staged {target}")
+                expect(stage).to_have_value("staged")
+                expect(action).to_be_disabled()
+                expect(action).to_be_focused()
+                page.keyboard.press("Enter")
+                expect(selected).to_have_text(Path(target).name)
+                expect(action).to_be_focused()
+                expect(toggle).to_have_attribute("data-active", "")
+                assert requests == ["diff"], requests
+
+            # Unlike collapsing a known row, a name filter can remove the anchor entirely.
+            group.press("Enter")
+            current.press("Enter")
+            diff.press("Enter")
+            toggle.press("Enter")
+            query.fill("beside-")
+            expect(row(left)).to_be_visible()
+            expect(row(right)).to_be_visible()
+            expect(current).to_have_count(0)
+            expect(selected).to_have_text(Path(selected_path).name)
+            expect(previous).to_be_disabled()
+            expect(following).to_be_disabled()
+            expect(changed_only).to_be_checked()
+            query.press("Escape")
+            row(left).press("Enter")
+            diff.press("Enter")
+            following.press("Enter")
+            expect(row(right)).to_have_attribute("aria-current", "true")
+            expect(panel).to_contain_text(f"staged {right}")
+            expect(stage).to_have_value("staged")
+            expect(following).to_be_focused()
+            expect(toggle).to_have_attribute("data-active", "")
+            expect(row(Path(other).name)).to_have_count(0)
+            assert _fixture_snapshot(git, files) == before
+        finally:
+            context.close()
