@@ -157,6 +157,7 @@ export async function listDirectory(
     }
   >();
   const key = (name: string) => (process.platform === "win32" ? name.toLowerCase() : name);
+  let missingDirectory = false;
   try {
     for await (const entry of await opendir(target)) {
       const item = {
@@ -187,6 +188,7 @@ export async function listDirectory(
     }
   } catch (error) {
     if (!allowMissing || !missingPath(error)) throw error;
+    missingDirectory = true;
   }
   for (const { name, directory, removed } of changedChildren(target, changes)) {
     const child = key(name);
@@ -202,6 +204,8 @@ export async function listDirectory(
         changed: true,
       });
   }
+  if (missingDirectory && !entries.size)
+    throw new UserError("このフォルダは見つかりません。フォルダを更新してください。");
   return [...entries.values()]
     .sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name))
     .map((entry) => {
