@@ -55,6 +55,7 @@ function compareEntries(a: Entry, b: Entry) {
 }
 const expansionLimits = { folders: 150, depth: 12, rows: expansionRowLimit, ms: 5000 } as const;
 class ExpansionLimit extends Error {}
+type ExpandAction = () => (() => Promise<void>) | undefined;
 interface Folder {
   id: string;
   recursive: boolean;
@@ -158,7 +159,7 @@ export function createTree(
     event: MouseEvent | KeyboardEvent,
     entry: Entry | null,
     root = false,
-    expand?: () => Promise<void>,
+    expand?: ExpandAction,
   ) {
     event.preventDefault();
     close();
@@ -186,7 +187,8 @@ export function createTree(
         );
       if (!entry.deleted)
         addItem("エクスプローラーで開く", () => fileAction("open-folder", entry.id));
-      if (expand) addItem("サブフォルダをすべて展開", expand);
+      const action = expand?.();
+      if (action) addItem("サブフォルダをすべて展開", action);
     } else if (entry && !entry.deleted) {
       addItem("エクスプローラーで開く", () => fileAction("reveal", entry.id));
       addItem("編集する", () => fileAction("edit", entry.id));
@@ -218,12 +220,12 @@ export function createTree(
     event: KeyboardEvent,
     entry: Entry | null,
     root = false,
-    expand?: () => Promise<void>,
+    expand?: ExpandAction,
   ) {
     if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))
       menu(event, entry, root, expand);
   }
-  function bindHeading(entry: Entry | null, expand?: () => Promise<void>) {
+  function bindHeading(entry: Entry | null, expand?: ExpandAction) {
     heading.oncontextmenu = (event) => menu(event, entry, true, expand);
     heading.onkeydown = (event) => keyboardMenu(event, entry, true, expand);
   }
@@ -589,8 +591,8 @@ export function createTree(
         if (folder) {
           folders.push(folder);
           const recursive = () => (folder.recursive ? () => expandAll([folder]) : undefined);
-          button.oncontextmenu = (event) => menu(event, entry, false, recursive());
-          button.onkeydown = (event) => keyboardMenu(event, entry, false, recursive());
+          button.oncontextmenu = (event) => menu(event, entry, false, recursive);
+          button.onkeydown = (event) => keyboardMenu(event, entry, false, recursive);
         }
         function selectFile(keepDiff?: boolean) {
           if (!active()) return;
@@ -813,7 +815,9 @@ export function createTree(
       const entries = await list(rootEntry.id);
       if (!active()) return;
       const folders = drawListing(rootEntry, entries, tree, 0);
-      bindHeading(rootEntry, () => expandAll(folders));
+      bindHeading(rootEntry, () =>
+        folders.some((folder) => folder.recursive) ? () => expandAll(folders) : undefined,
+      );
       const restoration = expansion;
       const startMetadata = () => {
         restoring = false;

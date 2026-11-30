@@ -119,5 +119,21 @@ def check_dependency_folders(browser, url, home):
             collection.press("Enter")
             expect(row("library-0.txt")).to_be_visible()
             assert requests.count(collection_id) == 1, requests
+
+            # A top with only a file has no bulk expansion action.
+            row("output").press("Shift+F10")
+            page.get_by_role("menuitem", name="ここをトップにして表示").press("Enter")
+            heading = page.locator("#folder-name")
+            expect(heading).to_have_text("output")
+            leaf = row("build-leaf.txt")
+            leaf.press("Enter")
+            expect(leaf).to_have_attribute("aria-current", "true")
+            heading.press("Shift+F10")
+            menu = page.get_by_role("menu", name="フォルダの操作")
+            expect(menu.get_by_role("menuitem", name="サブフォルダをすべて展開")).to_have_count(0)
+            expect(menu.get_by_role("menuitem", name="最新に同期")).to_be_visible()
+            page.keyboard.press("Escape")
+            expect(heading).to_be_focused()
+            expect(leaf).to_have_attribute("aria-current", "true")
         finally:
             context.close()
