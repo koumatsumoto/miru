@@ -59,7 +59,7 @@ interface BrowserEnvironment {
 const systemEnvironment = (): BrowserEnvironment => ({
   platform: process.platform,
   release: release(),
-  distro: process.env.WSL_DISTRO_NAME,
+  ...(process.env.WSL_DISTRO_NAME && { distro: process.env.WSL_DISTRO_NAME }),
   run,
 });
 const isWsl = (env: BrowserEnvironment) =>

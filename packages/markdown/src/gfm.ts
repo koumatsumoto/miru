@@ -1,4 +1,4 @@
-import type { Alignment, SourceSegment } from "./ast.ts";
+import type { Alignment, RawHtml, SourceSegment } from "./ast.ts";
 import { mapped, sliceLine, sourceOffset, trimIndent, trimLineEnd, type Line } from "./lines.ts";
 
 export function tableRow(line: Line) {
@@ -111,10 +111,10 @@ export function extendedLink(source: string, at: number, inLabel: boolean) {
   return undefined;
 }
 
-export function filterTags(value: string): string | undefined {
+export function tagFilterMetadata(value: string): Pick<RawHtml, "filteredValue"> {
   const result = value.replace(
     /<(?=\/?(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?=[ />\t\n]))/giu,
     "&lt;",
   );
-  return result === value ? undefined : result;
+  return result === value ? {} : { filteredValue: result };
 }

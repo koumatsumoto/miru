@@ -213,7 +213,7 @@ export const python: Language = {
       }
       const field = {
         raw: prefix.includes("r"),
-        recoverAtQuote: depth === 0 && q.length === 1 ? q : undefined,
+        ...(depth === 0 && q.length === 1 && { recoverAtQuote: q }),
       };
       let literal = start;
       while (i < source.length) {

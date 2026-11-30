@@ -1,6 +1,6 @@
 import { type Inline, type Mark, type Range, type SourceSegment } from "./ast.ts";
 import { decodeCharacterReferences, escapeable, punctuation, whitespace } from "./characters.ts";
-import { extendedLink, filterTags } from "./gfm.ts";
+import { extendedLink, tagFilterMetadata } from "./gfm.ts";
 import { originalRanges, subsections } from "./lines.ts";
 import { inlineDestination, labelAt, labelKey, type Destination } from "./references.ts";
 
@@ -22,9 +22,8 @@ interface Delimiter {
 interface Piece {
   node: Inline;
   plain?: boolean;
-  delimiter?: Delimiter;
-  previous?: Piece;
-  next?: Piece;
+  delimiter: Delimiter | undefined;
+  next: Piece | undefined;
 }
 interface Bracket {
   at: number;
@@ -43,8 +42,8 @@ export function parseInlines(
   extendedAutolinks: boolean,
   tagFilter: boolean,
 ): Inline[] {
-  const sentinel = {} as Piece;
-  let last = sentinel;
+  let first: Piece | undefined;
+  let last: Piece | undefined;
   const delimiters: Piece[] = [];
   const brackets: Bracket[] = [];
   let activeLink = -1;
@@ -65,8 +64,9 @@ export function parseInlines(
     marks: [],
   });
   function append(node: Inline, delimiter?: Delimiter) {
-    const piece = { node, delimiter, previous: last };
-    last.next = piece;
+    const piece: Piece = { node, delimiter, next: undefined };
+    if (last) last.next = piece;
+    else first = piece;
     last = piece;
     if (delimiter) delimiters.push(piece);
     return piece;
@@ -74,7 +74,7 @@ export function parseInlines(
   function appendText(from: number, to: number, value?: string) {
     value ??= source.slice(from, to);
     const node = literal(from, to, value);
-    if (last.plain && last.node.kind === "text" && last.node.range.to === node.range.from) {
+    if (last?.plain && last.node.kind === "text" && last.node.range.to === node.range.from) {
       last.node.value += value;
       last.node.range.to = node.range.to;
     } else {
@@ -144,9 +144,7 @@ export function parseInlines(
           ...marker("emphasisDelimiter", close.start, to),
         ],
       };
-      const piece: Piece = { node, previous: opener, next: closer };
-      opener.next = piece;
-      closer.previous = piece;
+      opener.next = { node, delimiter: undefined, next: closer };
       open.end = from;
       close.start = to;
       opener.node = literal(open.start, open.end);
@@ -241,7 +239,7 @@ export function parseInlines(
         append({
           kind: "rawHtml",
           value,
-          filteredValue: tagFilter ? filterTags(value) : undefined,
+          ...(tagFilter && tagFilterMetadata(value)),
           range: span(i, end),
           marks: [],
           sourceMap: subsections(map, i, end),
@@ -391,5 +389,5 @@ export function parseInlines(
     i = end;
   }
   emphasis(0);
-  return nodesBetween(sentinel.next);
+  return nodesBetween(first);
 }

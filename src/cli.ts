@@ -142,7 +142,11 @@ Background server: WSL/Linux/macOS. Windows Node uses foreground mode.`);
   }
 
   const { target, diff, foreground, location } = command;
-  const options = { target: target ? path.resolve(target) : undefined, diff, location };
+  const options = {
+    diff,
+    ...(target && { target: path.resolve(target) }),
+    ...(location && { location }),
+  };
   if (options.target) {
     const info = await stat(options.target).catch(() => undefined);
     if (!info) throw new Error("指定されたファイル・フォルダを開けません。");

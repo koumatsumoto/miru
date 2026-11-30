@@ -10,7 +10,7 @@ import {
   MarkdownLimitError,
 } from "./ast.ts";
 import { unescape } from "./characters.ts";
-import { filterTags, tableAlignment, tableCellInline, tableRow } from "./gfm.ts";
+import { tagFilterMetadata, tableAlignment, tableCellInline, tableRow } from "./gfm.ts";
 import { parseInlines } from "./inlines.ts";
 import {
   indent,
@@ -222,7 +222,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
     function trackParagraph() {
       let state:
         | { kind: "fence"; opener: string; quoteDepth: number }
-        | { kind: "html"; end?: RegExp }
+        | { kind: "html"; end: RegExp | undefined }
         | undefined;
       let paragraph = false;
       return (line: Line) => {
@@ -514,7 +514,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
           range: lineRange(selected),
           marks: [],
           ...content,
-          filteredValue: tagFilter ? filterTags(content.value) : undefined,
+          ...(tagFilter && tagFilterMetadata(content.value)),
         });
         continue;
       }

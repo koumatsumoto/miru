@@ -154,7 +154,7 @@ export function erBody() {
       remember(entities, value, false);
     }
     // A declaration can add an alias after an earlier relationship.
-    value.alias ??= alias;
+    if (alias !== undefined) value.alias ??= alias;
     return value;
   }
 

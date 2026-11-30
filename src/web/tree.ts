@@ -326,7 +326,11 @@ export function createTree(
       if (folder && "limited" in folder) throw new ExpansionLimit();
       const result =
         batch && folder
-          ? { entries: folder.entries, filters: batch.filters, gitMessage: batch.gitMessage }
+          ? {
+              entries: folder.entries,
+              filters: batch.filters,
+              ...(batch.gitMessage !== undefined && { gitMessage: batch.gitMessage }),
+            }
           : await api(
               "list",
               { id, ...filters, ...(!deleted ? phase : {}) },

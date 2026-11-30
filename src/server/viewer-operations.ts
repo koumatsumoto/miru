@@ -112,7 +112,7 @@ interface OperationRequest {
   context: ViewContext | null;
   diffMode: boolean;
   body: Record<string, unknown>;
-  signal?: AbortSignal;
+  signal: AbortSignal | undefined;
 }
 
 type Handlers = {

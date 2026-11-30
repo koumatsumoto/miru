@@ -39,7 +39,7 @@ export async function request<K extends ViewerOperation>(
       redirect: "error",
       referrerPolicy: "no-referrer",
       cache: "no-store",
-      signal,
+      ...(signal && { signal }),
     });
   } catch {
     throw new Error("MIRUに接続できません。サーバーが起動しているか確認してください。");

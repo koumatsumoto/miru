@@ -15,15 +15,17 @@ export function readTab(storage: TabStorage): SavedTab {
     const raw = storage().getItem(storageKey);
     const saved: unknown = raw && JSON.parse(raw);
     if (!isRecord(saved) || !canReadToken(saved.token)) return {};
-    const launch = isRecord(saved.launch)
-      ? {
-          target: typeof saved.launch.target === "string" ? saved.launch.target : undefined,
-          diffMode: saved.launch.diffMode === true ? true : undefined,
-        }
-      : undefined;
-    if (!isRecord(saved.view)) return { token: saved.token, launch };
-    const context = readViewContext(saved.view.context);
-    if (!context) return { token: saved.token, launch };
+    const context = isRecord(saved.view) && readViewContext(saved.view.context);
+    if (!isRecord(saved.view) || !context) {
+      if (!isRecord(saved.launch)) return { token: saved.token };
+      return {
+        token: saved.token,
+        launch: {
+          ...(typeof saved.launch.target === "string" && { target: saved.launch.target }),
+          ...(saved.launch.diffMode === true && { diffMode: true }),
+        },
+      };
+    }
     const mode =
       saved.view.mode === "diff" || saved.view.mode === "code" ? saved.view.mode : "preview";
     const stage = diffStage(saved.view.stage);
@@ -43,7 +45,10 @@ export function readTab(storage: TabStorage): SavedTab {
             changedOnly: preferences.changedOnly,
           }
         : undefined;
-    return { token: saved.token, view: { context, mode, stage, expanded, filters } };
+    return {
+      token: saved.token,
+      view: { context, mode, stage, expanded, ...(filters && { filters }) },
+    };
   } catch {
     // If the browser denies storage, the current page can still be used.
     return {};

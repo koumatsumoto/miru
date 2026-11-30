@@ -388,7 +388,7 @@ export async function updateLocalBuild(
         const result = await activate(active.entry, (publishServer) =>
           advanceAndPublish(upstream, publishServer),
         );
-        return { ...result, revision };
+        return revision === undefined ? result : { ...result, revision };
       }
       console.log(
         `Miru: building official main ${upstream.revision.slice(0, 12)} in an isolated checkout…`,
@@ -426,7 +426,7 @@ export async function updateLocalBuild(
         advanceAndPublish(upstream, () => publishBuild(builds, staged, publishServer)),
       );
       activated = true;
-      return { ...result, revision };
+      return revision === undefined ? result : { ...result, revision };
     } catch (error) {
       // A failed runtime rollback can wrap the original marker rollback failure.
       for (

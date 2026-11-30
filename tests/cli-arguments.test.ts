@@ -22,9 +22,9 @@ it("keeps HOME, relative paths and diff distinct in both view modes", () => {
       [["--local"], "--local", false],
       [["diff"], ".", true],
     ] as const) {
-      expect(parsePublicCommand([...prefix, ...args])).toEqual({
+      expect(parsePublicCommand([...prefix, ...args])).toStrictEqual({
         kind: "view",
-        target,
+        ...(target !== undefined && { target }),
         diff,
         foreground,
       });

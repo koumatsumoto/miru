@@ -185,7 +185,7 @@ async function navigate(...[op, id, location]: NavigateArgs) {
     const state = await (op === "parent"
       ? api(op, {}, context)
       : op === "openSearch"
-        ? api(op, { id, location }, context)
+        ? api(op, { id, ...(location && { location }) }, context)
         : api(op, { id }, context));
     await apply(state);
     applied = true;
@@ -371,11 +371,13 @@ const headerSearch = bindHeaderSearch({
   searchContents: (query, signal) =>
     api("content-search", { query }, tab.current()?.context, signal),
   open: (id, line) =>
-    navigate("openSearch", id, line === undefined ? undefined : { from: line, to: line }),
+    line === undefined
+      ? navigate("openSearch", id)
+      : navigate("openSearch", id, { from: line, to: line }),
   notify,
 });
 element("tree").addEventListener("tree-error", (event) =>
-  notify(((event as CustomEvent).detail as Error).message),
+  notify(errorMessage(event instanceof CustomEvent ? event.detail : undefined)),
 );
 async function initialize() {
   setBusy(true, true);

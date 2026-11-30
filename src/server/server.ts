@@ -108,9 +108,9 @@ export async function startServer(options: ServerOptions = {}) {
             if (!launch) return reject(403);
             const result: ViewerOutput<"connect"> = {
               token,
-              target: launch.target,
               diff: launch.diff,
-              location: launch.location,
+              ...(launch.target !== undefined && { target: launch.target }),
+              ...(launch.location && { location: launch.location }),
             };
             return json(response, 200, result);
           }

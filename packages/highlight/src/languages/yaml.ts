@@ -103,7 +103,7 @@ function scan({ source, emit }: ScanContext) {
   const flow: Flow[] = [];
   let flowFloor = -1;
   let pending: { floor: number; tagged: boolean; explicitKey?: boolean } | undefined;
-  let block: { floor: number; indent?: number } | undefined;
+  let block: { floor: number; indent: number | undefined } | undefined;
   for (let row = 0; row < lines.length; row++) {
     let line = lines[row];
     if (line.first === line.end) continue;

@@ -11,7 +11,7 @@ function drivePrefixLength(target: string) {
 }
 
 function pathAndLocation(target: string | undefined, literal: boolean, windows: boolean) {
-  if (!target) return { target: undefined };
+  if (!target) return {};
   const driveEnd = windows ? drivePrefixLength(target) : 0;
   const colon = target.lastIndexOf(":");
   const directoryEnd = Math.max(target.lastIndexOf("/"), windows ? target.lastIndexOf("\\") : -1);

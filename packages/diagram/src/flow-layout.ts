@@ -416,7 +416,10 @@ function layoutGroups(diagram: Flow, measure: Measure, spacious: boolean): Layou
   if (!root) return;
   const boxes: Box[] = [];
   const frames: GroupFrame[] = [];
-  const placements = new Map<string, { box: BoardBox; guide: Guides; inside?: FlowDirection }>();
+  const placements = new Map<
+    string,
+    { box: BoardBox; guide: Guides; inside: FlowDirection | undefined }
+  >();
   const paths: Path[] = Array(diagram.edges.length);
   const links: ProjectedEdge[] = Array(diagram.edges.length);
 

@@ -309,17 +309,21 @@ describe("GFM additions", () => {
   ] as const)(
     "%s: controls autolinks independently from tag filter metadata",
     (_scenario, autolink, filter, linkExpected, filterExpected) => {
-      const source = "資料 <textarea>注記</textarea> https://example.invalid/info";
+      const source = "資料 <textarea>注記</textarea> <b>太字</b> https://example.invalid/info";
       const [paragraph] = parseMarkdown(source, {
         dialect: "gfm",
-        extendedAutolinks: autolink,
-        tagFilter: filter,
+        ...(autolink !== undefined && { extendedAutolinks: autolink }),
+        ...(filter !== undefined && { tagFilter: filter }),
       }).children;
       if (paragraph.kind !== "paragraph") throw new Error("paragraph missing");
       expect(paragraph.children.some((i) => i.kind === "link")).toBe(linkExpected);
       const tag = paragraph.children.find((i) => i.kind === "rawHtml");
       expect(tag?.value).toBe("<textarea>");
-      expect(tag?.filteredValue).toBe(filterExpected ? "&lt;textarea>" : undefined);
+      if (filterExpected) expect(tag).toHaveProperty("filteredValue", "&lt;textarea>");
+      else expect(tag).not.toHaveProperty("filteredValue");
+      const allowed = paragraph.children.find((i) => i.kind === "rawHtml" && i.value === "<b>");
+      expect(allowed).toBeDefined();
+      expect(allowed).not.toHaveProperty("filteredValue");
     },
   );
 });

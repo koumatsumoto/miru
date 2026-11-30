@@ -83,7 +83,12 @@ async function readRequest(request: IncomingMessage): Promise<DaemonRequest> {
   const location = "location" in value ? readLineLocation(value.location) : undefined;
   if ("location" in value && (!location || !target || diff))
     throw new ControlError("行指定にはテキストファイルと有効な行番号の範囲が必要です。");
-  return { action: value.action, target, diff, location };
+  return {
+    action: value.action,
+    ...(target !== undefined && { target }),
+    ...(diff !== undefined && { diff }),
+    ...(location && { location }),
+  };
 }
 
 async function readBrowserKey(file: string): Promise<string | undefined> {
@@ -164,7 +169,7 @@ export async function serveDaemon(
   const generation = entryGeneration(entry);
   const grants = new Map<
     string,
-    { expires: number; target?: string; diff: boolean; location?: LineLocation }
+    { expires: number; launch: { target?: string; diff: boolean; location?: LineLocation } }
   >();
   let listening: Awaited<ReturnType<typeof startServer>> | undefined;
   let stopping = false;
@@ -182,10 +187,10 @@ export async function serveDaemon(
   }
 
   function redeemGrant(grant: string) {
-    const launch = grants.get(grant);
+    const record = grants.get(grant);
     grants.delete(grant);
-    if (!launch || launch.expires <= Date.now()) return undefined;
-    return { target: launch.target, diff: launch.diff, location: launch.location };
+    if (!record || record.expires <= Date.now()) return undefined;
+    return record.launch;
   }
 
   async function listen() {
@@ -298,9 +303,11 @@ export async function serveDaemon(
         const grant = randomBytes(32).toString("hex");
         grants.set(grant, {
           expires: now + launchGrantTtlMs,
-          target: command.target,
-          diff: command.diff ?? false,
-          location: command.location,
+          launch: {
+            diff: command.diff ?? false,
+            ...(command.target !== undefined && { target: command.target }),
+            ...(command.location && { location: command.location }),
+          },
         });
         reply(response, 200, {
           ...status(),

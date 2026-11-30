@@ -55,7 +55,7 @@ async function fixture(withTarget = true) {
   const foldersOpened: string[] = [];
   const edited: string[] = [];
   const server = await startServer({
-    target: withTarget ? path.join(root, "files") : undefined,
+    ...(withTarget && { target: path.join(root, "files") }),
     home: root,
     webRoot: path.join(root, "web"),
     editor: async (target) => {

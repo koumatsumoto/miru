@@ -40,7 +40,10 @@ export function createTabSession(
           throw new Error("MIRUの接続情報を取得できませんでした。");
         token = result.token;
         pendingGrant = undefined;
-        launch = { target: result.target, diffMode: result.diff || undefined };
+        launch = {
+          ...(result.target !== undefined && { target: result.target }),
+          ...(result.diff && { diffMode: true }),
+        };
         pendingLocation = readLineLocation(result.location);
         writeTab(storage, { token, launch });
         return token;

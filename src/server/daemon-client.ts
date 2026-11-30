@@ -148,13 +148,10 @@ function controlResponse(value: unknown): DaemonResponse {
       pid: value.pid,
       views: value.views,
       ...fixed,
-      generation:
-        "generation" in value &&
+      ...("generation" in value &&
         typeof value.generation === "string" &&
-        /^[0-9a-f]{64}$/u.test(value.generation)
-          ? value.generation
-          : undefined,
-      url: "url" in value && typeof value.url === "string" ? value.url : undefined,
+        /^[0-9a-f]{64}$/u.test(value.generation) && { generation: value.generation }),
+      ...("url" in value && typeof value.url === "string" && { url: value.url }),
     };
   }
   throw new Error("Miru's server sent an invalid response.");
