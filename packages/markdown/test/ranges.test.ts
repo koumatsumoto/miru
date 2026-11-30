@@ -259,6 +259,36 @@ it("keeps original positions across a wide quoted table with tabs, emoji and emp
   expect(pipes.every(({ range }) => source.slice(range.from, range.to) === "|")).toBe(true);
 });
 
+it.each([
+  ["a vertical tab", "\v"],
+  ["a form feed", "\f"],
+])("treats %s as link whitespace only in GFM, including reference definitions", (_label, space) => {
+  const inline = `[inline](${space}guide.md${space}"Guide"${space})`;
+  const definition = `[ref]:${space}help.md${space}"Help"${space}`;
+  const source = [inline, definition, "[ref]"].join("\r\n\r\n");
+  expect(parseMarkdown(source, { dialect: "gfm" }).children).toMatchObject([
+    {
+      kind: "paragraph",
+      children: [
+        {
+          kind: "link",
+          destination: "guide.md",
+          title: "Guide",
+          range: { from: 0, to: inline.length },
+        },
+      ],
+    },
+    { kind: "definition", destination: "help.md", title: "Help" },
+    { kind: "paragraph", children: [{ kind: "link", destination: "help.md", title: "Help" }] },
+  ]);
+  expect(parseMarkdown(source, { dialect: "commonmark" }).children).toMatchObject(
+    [inline, definition, "[ref]"].map((value) => ({
+      kind: "paragraph",
+      children: [{ kind: "text", value }],
+    })),
+  );
+});
+
 it("limits the original reference label to 999 Unicode code points before case folding", () => {
   for (const dialect of ["commonmark", "gfm"] as const) {
     for (const label of ["🐈".repeat(999), "ß".repeat(999)]) {

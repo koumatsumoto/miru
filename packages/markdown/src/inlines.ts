@@ -269,7 +269,7 @@ export function parseInlines(
       if (activeLink >= brackets.length)
         activeLink = brackets.findLastIndex((it) => !it.image && it.active);
       if (b.active) {
-        let target = inlineDestination(source, i + 1);
+        let target = inlineDestination(source, i + 1, gfm);
         if (!target) {
           const next = labelAt(source, i + 1);
           const shortcut = next?.value ? undefined : labelAt(source, b.content - 1);
