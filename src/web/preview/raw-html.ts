@@ -56,7 +56,8 @@ export class RawHtml {
       }
       tag.lastIndex = start;
       const found = tag.exec(input);
-      if (!found) {
+      const tagName = found?.[1];
+      if (!tagName) {
         literal("<");
         i++;
         continue;
@@ -67,7 +68,7 @@ export class RawHtml {
       while (!closing) {
         attribute.lastIndex = i;
         const pair = attribute.exec(input);
-        if (!pair) break;
+        if (!pair?.[1]) break;
         i = attribute.lastIndex;
         const key = pair[1].toLowerCase();
         if (!attrs.has(key))
@@ -80,7 +81,7 @@ export class RawHtml {
         continue;
       }
       i = endTag.lastIndex;
-      const name = found[1].toLowerCase();
+      const name = tagName.toLowerCase();
       const valid =
         name === "kbd" ||
         name === "br" ||

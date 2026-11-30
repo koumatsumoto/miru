@@ -71,7 +71,8 @@ export function bindDiffNavigation(
       current = -1;
       const byNumber = new Map<string, HTMLElement[]>();
       for (const row of grid?.querySelectorAll<HTMLElement>("[data-diff-hunk]") ?? []) {
-        const number = row.getAttribute("data-diff-hunk")!;
+        const number = row.getAttribute("data-diff-hunk");
+        if (number === null) continue;
         const rows = byNumber.get(number);
         if (rows) rows.push(row);
         else byNumber.set(number, [row]);
@@ -83,12 +84,13 @@ export function bindDiffNavigation(
   function moveHunk(step: -1 | 1) {
     if (!grid?.isConnected || content.hasAttribute("aria-busy")) return;
     const index = current + step;
-    if (!hunks[index]) return;
+    const selected = hunks[index];
+    if (!selected) return;
     for (const row of hunks[current] ?? []) row.removeAttribute("data-current-hunk");
     current = index;
-    for (const row of hunks[current]) row.setAttribute("data-current-hunk", "");
+    for (const row of selected) row.setAttribute("data-current-hunk", "");
     for (const pane of grid.querySelectorAll<HTMLElement>(".diff-side")) {
-      const first = hunks[current].find((row) => row.parentElement === pane);
+      const first = selected.find((row) => row.parentElement === pane);
       if (first)
         pane.scrollTop +=
           first.getBoundingClientRect().top -

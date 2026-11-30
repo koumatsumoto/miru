@@ -1,5 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { mkdtemp, mkdir, writeFile, symlink, rm, readFile, rename } from "node:fs/promises";
+import {
+  mkdtemp,
+  mkdir,
+  writeFile,
+  symlink,
+  rm,
+  readFile,
+  realpath,
+  rename,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { Workspace } from "../src/server/workspace";
@@ -33,6 +42,12 @@ describe("explicit scope and bounded files", () => {
     await ws.parent();
     await expect(ws.resolve(old)).rejects.toThrow();
     expect(ws.root).toBe(root);
+  });
+  it("round-trips the current root for both folder entries and search results", async () => {
+    const { root, ws } = await fixture();
+    const top = await realpath(path.join(root, "visible"));
+    expect(ws.entryPath(ws.id(top))).toBe(top);
+    expect(ws.searchPath(top, ws.searchId(top, top))).toBe(top);
   });
   it("supports file entry, outside-HOME explicit targets, parent and top", async () => {
     const { root } = await fixture();
@@ -97,6 +112,7 @@ describe("explicit scope and bounded files", () => {
     await expect(localResource(ws, id, "style.css")).rejects.toThrow();
     await writeFile(path.join(root, "visible", "pic.png"), "image bytes");
     expect((await localResource(ws, id, "pic.png")).mime).toBe("image/png");
+    expect((await localResource(ws, id, "pic.png?size=large#figure")).mime).toBe("image/png");
     for (const reference of [
       "https://example.com/x",
       "//example.com/x",

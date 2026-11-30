@@ -56,6 +56,27 @@ it("searches literal Unicode text, counts CRLF lines like the code pane, and pro
   await expect(searchContents(workspace, "two\nlines")).rejects.toThrow("1行");
 });
 
+it("keeps each matching body paired with its file and line after another file is skipped", async () => {
+  const { root, workspace } = await fixture();
+  await put(root, "a.txt", "Marker on first");
+  await put(root, "b.dat", Buffer.from("Marker\0"));
+  await put(root, "nested/c.txt", "line one\nMarker on second");
+  const { results } = await searchContents(workspace, "Marker");
+  expect(
+    results
+      .map(({ displayPath, id, line, snippet }) => [
+        displayPath,
+        workspace.searchPath(root, id),
+        line,
+        snippet,
+      ])
+      .sort(),
+  ).toEqual([
+    ["a.txt", path.join(root, "a.txt"), 1, "Marker on first"],
+    ["nested/c.txt", path.join(root, "nested", "c.txt"), 2, "Marker on second"],
+  ]);
+});
+
 it("honors the top folder in a Git worktree and skips ignored, tracked secret, dependency and binary bodies", async () => {
   const { root, home, workspace } = await fixture();
   git(home, "init", "-q");

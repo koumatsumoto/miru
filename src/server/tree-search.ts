@@ -159,10 +159,11 @@ export async function searchTree(
       truncated = true;
       break;
     }
-    const end = Math.min(queue.length, cursor + 48);
+    const folders = queue.slice(cursor, cursor + 48);
     const groups = new Map<string, { repo: string; candidates: Map<string, () => void> }>();
-    for (; cursor < end && !overBudget() && visited < entryLimit; cursor++) {
-      const folder = queue[cursor];
+    for (const folder of folders) {
+      if (overBudget() || visited >= entryLimit) break;
+      cursor++;
       let { repo: owner } = folder;
       try {
         // Do not follow a symlink, even if the directory changed after it was

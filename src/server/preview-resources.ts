@@ -18,7 +18,8 @@ export async function localResource(
     throw new UserError("相対パスのローカル資源だけを表示できます。");
   let relative: string;
   try {
-    relative = decodeURIComponent(reference.split(/[?#]/u)[0]);
+    const suffix = reference.search(/[?#]/u);
+    relative = decodeURIComponent(suffix < 0 ? reference : reference.slice(0, suffix));
   } catch {
     throw new UserError("無効な資源パスです。");
   }

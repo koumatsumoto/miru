@@ -260,12 +260,16 @@ export async function editFile(
       const drive = /^[a-z]:\\/iu.exec(filename);
       const unc = /^\\\\([^\\]+)\\([^\\]+)\\/u.exec(filename);
       const prefix = drive ?? unc;
+      const host = unc?.[1],
+        share = unc?.[2];
       if (
         !prefix ||
         (unc &&
-          (!windowsName(unc[1]) ||
-            !windowsName(unc[2]) ||
-            (wsl && !/^(?:wsl\.localhost|wsl\$)$/iu.test(unc[1])))) ||
+          (!host ||
+            !share ||
+            !windowsName(host) ||
+            !windowsName(share) ||
+            (wsl && !/^(?:wsl\.localhost|wsl\$)$/iu.test(host)))) ||
         !filename.slice(prefix[0].length).split("\\").every(windowsName)
       )
         throw invalid();

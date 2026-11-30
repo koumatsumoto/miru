@@ -403,13 +403,12 @@ export function createTree(
             }),
           ).length
         : 0;
-      for (let index = 0; index < queue.length; index++) {
+      for (const [index, { folder, depth }] of queue.entries()) {
         if (!active() || !wanted()) return;
         if (performance.now() >= deadline) {
           limited = true;
           break;
         }
-        const { folder, depth } = queue[index];
         try {
           if (batching && folder.needsListing() && !batch?.folders[folder.id]) {
             const ids: string[] = [];
@@ -684,10 +683,11 @@ export function createTree(
         .sort(compareEntries);
       if (!additional.length) return;
       listing.container.querySelector(":scope > .tree-empty")?.remove();
-      let next = 0;
+      const siblings = existing.values();
+      let sibling = siblings.next().value;
       for (const added of additional) {
-        while (next < existing.length && compareEntries(existing[next].entry, added) < 0) next++;
-        draw([added], listing.container, listing.depth, listing, existing[next]?.group ?? null);
+        while (sibling && compareEntries(sibling.entry, added) < 0) sibling = siblings.next().value;
+        draw([added], listing.container, listing.depth, listing, sibling?.group ?? null);
       }
     }
 

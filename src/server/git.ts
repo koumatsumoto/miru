@@ -182,6 +182,10 @@ export async function ignoredNames(
   const cwd = metadata < 0 ? directory : path.join(repo, ...parts.slice(0, metadata));
   const relative = path.relative(cwd, directory).split(path.sep).join("/");
   const prefix = relative ? `${relative}/` : "";
+  const immediateName = (value: string) => {
+    const end = value.indexOf("/", prefix.length);
+    return value.slice(prefix.length, end === -1 ? undefined : end);
+  };
   const literalIndexChecks: string[] = [];
   const ignoredContents = new Set<string>();
   const ordinary: string[] = [];
@@ -233,7 +237,7 @@ export async function ignoredNames(
         ...batch,
       ]);
       for (const value of visible.toString("utf8").split("\0"))
-        if (value) ignoredContents.delete(value.slice(prefix.length).split("/")[0]);
+        if (value) ignoredContents.delete(immediateName(value));
     }
     // Keep tracked files and directories with any tracked descendants, even
     // when an ignore rule now matches them. Keep argv below Windows' limit.
@@ -241,7 +245,7 @@ export async function ignoredNames(
       const tracked = await git(cwd, ["ls-files", "--cached", "-z", "--", ...batch]);
       for (const value of tracked.toString("utf8").split("\0"))
         if (value) {
-          const name = value.slice(prefix.length).split("/")[0];
+          const name = immediateName(value);
           ignored.delete(name);
           ignoredContents.delete(name);
         }
@@ -284,15 +288,22 @@ export async function getStatus(repo: string, top: string): Promise<GitChange[]>
     ])
   )
     .toString("utf8")
-    .split("\0");
+    .split("\0")
+    .values();
   const result: GitChange[] = [];
-  for (let i = 0; i < records.length; i++) {
-    const record = records[i];
+  for (const record of records) {
     if (!record) continue;
+    if (record.length < 4 || record[2] !== " ")
+      throw new UserError("Gitの状態データを読み取れません。");
     const target = path.resolve(repo, record.slice(3));
-    const change: GitChange = { path: target, indexStatus: record[0], worktreeStatus: record[1] };
-    if ("RC".includes(record[0]) || "RC".includes(record[1]))
-      change.originalPath = path.resolve(repo, records[++i]);
+    const indexStatus = record.charAt(0),
+      worktreeStatus = record.charAt(1);
+    const change: GitChange = { path: target, indexStatus, worktreeStatus };
+    if ("RC".includes(indexStatus) || "RC".includes(worktreeStatus)) {
+      const original = records.next().value;
+      if (!original) throw new UserError("Gitの変更元パスを読み取れません。");
+      change.originalPath = path.resolve(repo, original);
+    }
     if (inside(top, target)) result.push(change);
     // A rename leaving the subtree still needs a deleted source entry.
     if (change.originalPath && inside(top, change.originalPath) && !inside(top, target))
@@ -340,7 +351,8 @@ async function blob(repo: string, rev: string, target: string): Promise<Buffer> 
   if ((!rev && third !== "0") || (rev && second !== "blob"))
     throw new UserError("このGitエントリは通常のファイルではありません。");
   const oid = rev ? third : second;
-  if (!/^[a-f0-9]{40,64}$/u.test(oid)) throw new UserError("Gitオブジェクトを確認できません。");
+  if (!oid || !/^[a-f0-9]{40,64}$/u.test(oid))
+    throw new UserError("Gitオブジェクトを確認できません。");
   try {
     return await git(repo, ["cat-file", "blob", oid]);
   } catch (error) {

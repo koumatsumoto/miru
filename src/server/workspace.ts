@@ -43,13 +43,16 @@ export class Workspace {
     return `${data}.${this.#mac(kind, root, data)}`;
   }
   #decode(kind: "entry" | "search", root: string, id: unknown): string {
-    const match = typeof id === "string" && /^([\w-]*)\.([\w-]{43})$/u.exec(id);
+    const match = typeof id === "string" ? /^([\w-]*)\.([\w-]{43})$/u.exec(id) : null;
+    const data = match?.[1],
+      signature = match?.[2];
     if (
-      !match ||
-      !timingSafeEqual(Buffer.from(match[2]), Buffer.from(this.#mac(kind, root, match[1])))
+      data === undefined ||
+      signature === undefined ||
+      !timingSafeEqual(Buffer.from(signature), Buffer.from(this.#mac(kind, root, data)))
     )
       throw new UserError("この項目は表示範囲から外れました。フォルダを更新してください。");
-    const target = path.resolve(root, Buffer.from(match[1], "base64url").toString("utf8"));
+    const target = path.resolve(root, Buffer.from(data, "base64url").toString("utf8"));
     if (!inside(root, target)) throw new UserError("表示範囲外のパスです。");
     return target;
   }

@@ -102,7 +102,7 @@ export async function renderDiff(
   for (const [source, target] of [
     [left, right],
     [right, left],
-  ])
+  ] as const)
     source.onscroll = () => {
       if (syncing) return;
       syncing = true;

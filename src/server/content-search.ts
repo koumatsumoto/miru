@@ -26,8 +26,8 @@ const excludes = (root: string, target: string) => {
 
 async function* regularCandidates(root: string, signal: AbortSignal, visit: () => boolean) {
   const pending = [root];
-  for (let i = 0; i < pending.length && !signal.aborted; i++) {
-    const dir = pending[i];
+  for (const [i, dir] of pending.entries()) {
+    if (signal.aborted) return;
     let repository: string[] | null = null;
     // Check the root, and any nested Git roots reached while browsing an ordinary folder.
     if (path.relative(dir, await realpath(dir)) !== "") continue;
@@ -107,7 +107,7 @@ export async function searchContents(
   const shouldStop = () => signal.aborted || bytes >= totalLimit || results.length >= resultLimit;
   const batchLimit = () =>
     Math.min(workers, Math.max(1, Math.floor((totalLimit - bytes) / fileLimit)));
-  async function read(target: string) {
+  async function read(target: string): Promise<Buffer | "budget" | null> {
     const mime = mediaType(target);
     if (mime === "application/pdf" || isRasterMime(mime)) return null;
     try {
@@ -127,7 +127,8 @@ export async function searchContents(
     let batch: string[] = [];
     async function consume() {
       const originals = await Promise.all(batch.map(read));
-      for (const [i, body] of originals.entries()) {
+      for (const [i, target] of batch.entries()) {
+        const body = originals[i];
         if (shouldStop()) {
           truncated = true;
           return;
@@ -140,7 +141,6 @@ export async function searchContents(
         }
         bytes += body.length;
         if (body.includes(0) || !isUtf8(body)) continue;
-        const target = batch[i];
         const displayPath = path.relative(root, target).split(path.sep).join("/");
         for (const match of matchingLines(body.toString("utf8"), needle)) {
           if (signal.aborted || results.length === resultLimit) {

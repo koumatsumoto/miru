@@ -171,9 +171,7 @@ async function validateBuild(directory: string): Promise<Build> {
       (format === 2 ? entries.mermaid !== mermaid : Object.hasOwn(entries, "mermaid")) ||
       typeof entries.worker !== "string" ||
       !/^web\/assets\/reading-worker-[\w-]+\.js$/u.test(entries.worker) ||
-      !Array.isArray(webAssets) ||
-      !webAssets.every(validAsset) ||
-      webAssets.some((file: string, i: number) => i > 0 && file <= webAssets[i - 1])
+      !sortedAssets(webAssets)
     ) {
       throw new Error("The staged viewer has an invalid build manifest.");
     }
@@ -219,6 +217,16 @@ async function validateBuild(directory: string): Promise<Build> {
     }),
   );
   return { entry: cli, format: 1 };
+}
+
+function sortedAssets(value: unknown): value is string[] {
+  if (!Array.isArray(value)) return false;
+  let previous: string | undefined;
+  for (const file of value) {
+    if (!validAsset(file) || (previous !== undefined && file <= previous)) return false;
+    previous = file;
+  }
+  return true;
 }
 
 function validAsset(value: unknown): value is string {

@@ -57,13 +57,17 @@ async function show(url: string) {
 
 async function main() {
   if (raw[0] === "--internal-server") {
+    const [, socketPath, mode, pidText] = raw;
     const parentPid =
-      raw.length === 4 && raw[2] === "--prepare" && /^[1-9][0-9]*$/u.test(raw[3])
-        ? Number(raw[3])
+      raw.length === 4 &&
+      mode === "--prepare" &&
+      pidText !== undefined &&
+      /^[1-9][0-9]*$/u.test(pidText)
+        ? Number(pidText)
         : undefined;
-    if (!supportsResident || (raw.length !== 2 && !Number.isSafeInteger(parentPid)))
+    if (!supportsResident || !socketPath || (raw.length !== 2 && !Number.isSafeInteger(parentPid)))
       throw new Error("Invalid Miru server startup.");
-    await serveDaemon(raw[1], entry, parentPid);
+    await serveDaemon(socketPath, entry, parentPid);
     return;
   }
 

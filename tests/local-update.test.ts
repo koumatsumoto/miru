@@ -151,3 +151,31 @@ it("rejects the old Mermaid Tiny asset and manifest role in format 3", async () 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+it("requires a strictly ordered, duplicate-free asset list before activating the staged viewer", async () => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-assets-order-")));
+  try {
+    await writeUpdateSources(root, 3);
+    const entry = await linkedLauncher(root, 3);
+    await updateLocalBuild(entry, "local", async (_, publish) => {
+      await publish(async () => {});
+      return {};
+    });
+    const active = await preferredEntry(entry);
+    expect(active).not.toBe(entry);
+    const manifest = path.join(path.dirname(active), "build-manifest.json");
+    const original = await readFile(manifest, "utf8");
+    const layout: { webAssets: string[] } = JSON.parse(original);
+    for (const webAssets of [
+      layout.webAssets.toReversed(),
+      [...layout.webAssets, ...layout.webAssets].sort(),
+    ]) {
+      await writeFile(manifest, JSON.stringify({ ...layout, webAssets }));
+      expect(await preferredEntry(entry)).toBe(entry);
+    }
+    await writeFile(manifest, original);
+    expect(await preferredEntry(entry)).toBe(active);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
