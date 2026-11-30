@@ -18,6 +18,9 @@ function trimSpace(source: string, at: number, end: number) {
   while (end > at && space(source[end - 1])) end--;
   return end;
 }
+function nextLineStart(source: string, end: number) {
+  return end + (source.startsWith("\r\n", end) ? 2 : 1);
+}
 function physicalLines(source: string): Line[] {
   const lines: Line[] = [];
   for (let offset = 0; offset < source.length;) {
@@ -33,7 +36,7 @@ function physicalLines(source: string): Line[] {
       end,
       indent: spaces - start,
     });
-    offset = end + (source.startsWith("\r\n", end) ? 2 : 1);
+    offset = nextLineStart(source, end);
   }
   return lines;
 }
@@ -90,11 +93,17 @@ function quoteEnd(source: string, lines: Line[], line: Line, at: number, floor: 
       }
     }
     const next = lines[line.row + 1];
+    const rawStart = nextLineStart(source, end);
     // A broken quote may color its own continuation, not a dedented neighbor or a new document.
-    if (!next || documentMarker(source, next) || (next.first !== next.end && next.indent <= floor))
+    // Inside a quote the BOM is content, so a marker after it is not at column zero.
+    if (
+      !next ||
+      (next.start === rawStart && documentMarker(source, next)) ||
+      (next.first !== next.end && next.indent <= floor)
+    )
       return { line, end, closed: false };
     line = next;
-    at = next.start;
+    at = rawStart;
   }
 }
 function propertyEnd(source: string, start: number, end: number) {

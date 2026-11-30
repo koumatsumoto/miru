@@ -1,6 +1,6 @@
 import { expect, it } from "vite-plus/test";
 import { createRegistry, tokenize, validTokens, type TokenKind } from "../src/index.ts";
-import { yaml } from "../src/languages/yaml.ts";
+import { yaml } from "../src/languages/index.ts";
 
 const registry = createRegistry([yaml]);
 const options = { maxTokens: 500, maxEmbeddedDepth: 1 };
@@ -166,6 +166,42 @@ it("allows a root block scalar at column zero without consuming the next documen
   expect(spans(source, "property")).toEqual([]);
   expect(spans(source, "comment")).toEqual(["# end of first document"]);
 });
+
+it.each(['"', "'"])(
+  "preserves document-looking text after a BOM inside a %s-quoted scalar",
+  (quote) => {
+    const quoted = `${quote}波🐈\r\n\uFEFF--- note\r\n\uFEFF... footer\r\n末尾${quote}`;
+    const source = [
+      "\uFEFF%YAML 1.2",
+      `--- ${quoted}`,
+      "... # done",
+      "\uFEFF--- [next, 3]",
+      "...",
+    ].join("\r\n");
+    const result = tokenize(registry, registry.forFilename("notes.YML"), source, options);
+    expect(tokenize(registry, registry.forFence("yaml lines"), source, options)).toEqual(result);
+    if (result.status !== "ok") throw new Error(result.reason);
+    expect(validTokens(source, result.tokens)).toBe(true);
+    const from = source.indexOf(quoted);
+    expect(result.tokens).toContainEqual({ from, to: from + quoted.length, kind: "string" });
+    expect(spans(source, "marker")).toEqual(["---", "...", "---", "..."]);
+    const nextDocument = source.lastIndexOf("\uFEFF");
+    for (const prefix of [0, nextDocument])
+      expect(result.tokens.every(({ from, to }) => prefix < from || prefix >= to)).toBe(true);
+    expect(result.tokens).toContainEqual({
+      from: nextDocument + 1,
+      to: nextDocument + 4,
+      kind: "marker",
+    });
+    let end = 0;
+    const rebuilt = result.tokens.map(({ from, to }) => {
+      const part = source.slice(end, from) + source.slice(from, to);
+      end = to;
+      return part;
+    });
+    expect(rebuilt.join("") + source.slice(end)).toBe(source);
+  },
+);
 
 it("colors directives, document markers, anchors, aliases and inert tags", () => {
   const source = [
