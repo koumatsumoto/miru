@@ -61,6 +61,23 @@ def check_code_ranges(browser, url, home):
             expect(gutter).to_be_focused()
             expect(selection).to_have_text(f"{lines}〜{lines + 1}行を選択")
 
+            # The two selection layers both use system Highlight in forced colors,
+            # regardless of the base light/dark CSS selector.
+            code_highlight = pane.locator(".code-range-view > .code-range-highlight")
+            gutter_highlight = gutter.locator(".code-range-highlight")
+            root_theme = page.locator("html")
+            original_theme = root_theme.get_attribute("data-theme")
+            assert original_theme in ("light", "dark")
+            page.emulate_media(forced_colors="active")
+            for theme in ("light", "dark"):
+                root_theme.evaluate("(element, theme) => { element.dataset.theme = theme; }", theme)
+                system_shadow = gutter_highlight.evaluate("element => getComputedStyle(element).boxShadow")
+                assert "inset" in system_shadow
+                expect(code_highlight).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+                expect(code_highlight).to_have_css("box-shadow", system_shadow)
+            root_theme.evaluate("(element, theme) => { element.dataset.theme = theme; }", original_theme)
+            page.emulate_media(forced_colors="none")
+
             page.evaluate(
                 """async () => {
                   await navigator.clipboard.writeText('unchanged');

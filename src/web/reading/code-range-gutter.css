@@ -72,7 +72,9 @@
   position: fixed;
 }
 @media (forced-colors: active) {
-  .code-range-highlight {
+  .code-range-highlight,
+  .code-range-view > .code-range-highlight,
+  [data-theme="dark"] .code-range-view > .code-range-highlight {
     forced-color-adjust: none;
     background: transparent;
     box-shadow: inset 2px 0 Highlight;
