@@ -35,7 +35,11 @@ jobs:
         if: always()
         with:
           name: browser-screenshots-node-${{ matrix.node }}
-          path: .cache/miru-*.png
+          path: |
+            .cache/miru-browser.png
+            .cache/miru-mermaid-dark.png
+            .cache/miru-mermaid-light.png
+          include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 7
   windows-reveal:
