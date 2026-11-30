@@ -122,6 +122,62 @@ describe("HTML block boundaries", () => {
     ]);
   });
 
+  it.each(dialects)(
+    "%s resumes the parent paragraph after ending a nested HTML block",
+    (dialect) => {
+      for (const opener of ["<div>", "<pre>"]) {
+        const inside = `> > ${opener}\r\n> > quoted\r\n`;
+        const outside = "> 親の段落🐈\r\n";
+        const continuation = "続き\r\n";
+        const source = inside + outside + continuation;
+        expect(parseMarkdown(source, { dialect }).children).toMatchObject([
+          {
+            kind: "blockQuote",
+            range: { from: 0, to: source.length },
+            children: [
+              { kind: "blockQuote", children: [{ kind: "rawHtml", value: opener + "\nquoted\n" }] },
+              {
+                kind: "paragraph",
+                range: { from: inside.length + 2, to: source.length },
+                children: [
+                  { kind: "text", value: "親の段落🐈" },
+                  { kind: "softBreak" },
+                  { kind: "text", value: "続き" },
+                ],
+              },
+            ],
+          },
+        ]);
+      }
+    },
+  );
+
+  it.each(dialects)("%s ends a nested HTML block at a blank line in its owner quote", (dialect) => {
+    const source = "> > <div>\r\n> > quoted\r\n> >\r\n> > Read this\r\ncontinuation";
+    expect(parseMarkdown(source, { dialect }).children).toMatchObject([
+      {
+        kind: "blockQuote",
+        range: { from: 0, to: source.length },
+        children: [
+          {
+            kind: "blockQuote",
+            children: [
+              { kind: "rawHtml", value: "<div>\nquoted\n" },
+              {
+                kind: "paragraph",
+                children: [
+                  { kind: "text", value: "Read this" },
+                  { kind: "softBreak" },
+                  { kind: "text", value: "continuation" },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ]);
+  });
+
   it("keeps GFM tag whitespace in the source of a block that interrupts a paragraph", () => {
     const tag = "<SECTION\fclass=outline>";
     const source = "before\r\n" + tag + "\r\n*raw*";

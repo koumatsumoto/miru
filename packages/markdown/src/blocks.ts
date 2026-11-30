@@ -238,12 +238,12 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
     function trackParagraph() {
       let state:
         | { kind: "fence"; opener: string; quoteDepth: number }
-        | { kind: "html"; end: RegExp | undefined }
+        | { kind: "html"; end: RegExp | undefined; quoteDepth: number }
         | undefined;
       let paragraph = false;
       return (line: Line) => {
-        if (state?.kind === "fence") {
-          // A closer belongs to the exact quote depth where its fence opened.
+        if (state) {
+          // Test the closer (including an HTML block’s blank line) inside its owning quote.
           let content = line;
           let depth = 0;
           for (; depth < state.quoteDepth; depth++) {
@@ -252,15 +252,17 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
             content = removeIndent(sliceLine(content, marker[0].length), 1);
           }
           if (depth === state.quoteDepth) {
-            if (fenceCloseAt(content, state.opener)) state = undefined;
+            const closed =
+              state.kind === "fence"
+                ? fenceCloseAt(content, state.opener) !== undefined
+                : state.end
+                  ? state.end.test(content.text)
+                  : blank(content);
+            if (closed) state = undefined;
             return false;
           }
-          // A missing marker ends that quoted code, not the outer paragraph tracker.
+          // The block ended with its containing quote. Reconsider the line in the outer quote.
           state = undefined;
-        }
-        if (state?.kind === "html") {
-          if (state.end ? state.end.test(line.text) : blank(line)) state = undefined;
-          return false;
         }
         const { inner: last, quoteDepth } = leaf(line);
         if (blank(last)) return (paragraph = false);
@@ -272,7 +274,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
         }
         const raw = htmlBlock(trimIndent(last.text), gfm);
         if (raw && (!paragraph || raw.paragraph)) {
-          if (!raw.end?.test(last.text)) state = { kind: "html", end: raw.end };
+          if (!raw.end?.test(last.text)) state = { kind: "html", end: raw.end, quoteDepth };
           return (paragraph = false);
         }
         // An underline ends a paragraph only if there is a paragraph to underline.
