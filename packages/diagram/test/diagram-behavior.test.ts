@@ -402,6 +402,14 @@ describe("renderDiagramPng", () => {
     );
   });
 
+  it("draws aggregation and composition with open and filled diamonds at the authored ends", () => {
+    const { fills, strokes } = canvasSurface();
+    const source = "classDiagram\ndirection RL\nCatalog o--* Entry : contains";
+    expect(renderDiagramPng(source, palette)).toEqual({ kind: "class", png: mockPng });
+    expect(strokes.filter(({ points }) => points.length === 4)).toHaveLength(2);
+    expect(fills.slice(0, 2)).toEqual([palette.bg, palette.accent]);
+  });
+
   describe("layout and labels", () => {
     it.each(directions)(
       "draws edges along the declared %s direction",
