@@ -19,6 +19,16 @@ make that review quick and keep the viewing process on your machine.
   choose to open is outside Miru's network policy. Node and Git are still
   needed for the corresponding local operations.
 
+## License
+
+Miru’s original code is [0BSD](LICENSE). Copy and paste it into your own
+projects, modify it, or redistribute it for personal or commercial use.
+No credit or license notice is required for Miru’s own code.
+
+Third-party [character tables](packages/markdown/src/data/SOURCES.md) and
+[conformance test fixtures](packages/markdown/test/spec/SOURCES.md) keep their
+own licenses and notices.
+
 ## Quick start: browser viewer
 
 Miru runs locally and opens in a desktop browser on the same computer.
