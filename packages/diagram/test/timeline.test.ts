@@ -1,4 +1,5 @@
 import { expect, it } from "vite-plus/test";
+import { parseDiagram } from "../src/index.ts";
 import { parseTimeline, type Timeline } from "../src/timeline.ts";
 
 function timeline(body: string, direction: Timeline["direction"] = "LR") {
@@ -122,8 +123,15 @@ it("bounds sections, periods and events together even when many events occupy on
   expect(() => timeline(limit + " : 追加")).toThrow("200件");
 });
 
-it("retains all characters in headings on one physical source row", () => {
-  const result = timeline("title Forecast\u2028by sector\nsection US\u2029and Japan\nNov : review");
-  expect(result.title).toBe("Forecast\u2028by sector");
-  expect(result.sections.map(({ label }) => label)).toEqual(["US\u2029and Japan"]);
+it("retains Unicode separators within headings on one physical source row", () => {
+  expect(
+    parseDiagram(
+      "timeline\ntitle Forecast\u2028by sector\nsection US\u2029and Japan\nNov : review",
+    ),
+  ).toEqual({
+    kind: "timeline",
+    direction: "LR",
+    title: "Forecast\u2028by sector",
+    sections: [{ label: "US\u2029and Japan", periods: [{ label: "Nov", events: ["review"] }] }],
+  });
 });
