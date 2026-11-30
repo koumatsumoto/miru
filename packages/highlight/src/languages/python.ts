@@ -52,11 +52,6 @@ export const python: Language = {
       while (at(i) === "\\" && newline(at(i + 1))) i = spaces(nextLine(i + 1));
       return i;
     }
-    function previous(i: number) {
-      let previous = i - 1;
-      while (blank(at(previous))) previous--;
-      return at(previous);
-    }
     function lineEnd(i: number) {
       while (i < source.length && !newline(at(i))) i++;
       return i;
@@ -288,7 +283,9 @@ export const python: Language = {
       let simple = first;
       let nested = 0;
       let indent = 0;
+      let indentFrozen = false;
       let pattern = false;
+      let afterDot = false;
       let suiteLambdas: number | undefined;
       let lineStart = false;
       let definition: "function" | "type" | undefined;
@@ -297,7 +294,7 @@ export const python: Language = {
         const from = i;
         const c = at(i);
         if (blank(c)) {
-          if (first)
+          if (first && !indentFrozen)
             indent = c === "\t" ? indent + (8 - (indent % 8)) : c === "\f" ? 0 : indent + 1;
           i++;
           continue;
@@ -307,7 +304,9 @@ export const python: Language = {
           if (!field && !nested) {
             first = simple = true;
             indent = 0;
+            indentFrozen = false;
             pattern = false;
+            afterDot = false;
             suiteLambdas = undefined;
             definition = undefined;
           }
@@ -320,6 +319,8 @@ export const python: Language = {
           continue;
         }
         if (c === "\\" && newline(at(i + 1))) {
+          // The first backslash ends the indentation prefix, not the logical line.
+          if (first) indentFrozen = true;
           lineStart = false;
           i = nextLine(i + 1);
           continue;
@@ -352,6 +353,8 @@ export const python: Language = {
             matches.pop();
         }
         first = simple = false;
+        const qualified = afterDot;
+        afterDot = false;
         const declared = definition;
         definition = undefined;
         if (c === "@" && head) {
@@ -391,7 +394,7 @@ export const python: Language = {
             if (head && suiteHeads.has(id)) suiteLambdas = 0;
             if (id === "lambda" && !nested && suiteLambdas !== undefined) suiteLambdas++;
           } else if (declared) output(from, i, declared);
-          else if (pattern && id === "_" && previous(from) !== ".") output(from, i, "keyword");
+          else if (pattern && id === "_" && !qualified) output(from, i, "keyword");
           else if (head && id === "match" && suite(i, true)) {
             matches.push({ indent });
             output(from, i, "keyword");
@@ -425,6 +428,8 @@ export const python: Language = {
           i = operator.lastIndex;
           output(from, i, "operator");
         } else if (punctuation.includes(c)) {
+          // Whitespace, comments and line joins don't change the previous token.
+          afterDot = c === ".";
           if (open.includes(c)) nested++;
           if (close.includes(c)) nested = Math.max(0, nested - 1);
           if (c === ":" && !nested) {

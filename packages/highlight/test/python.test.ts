@@ -369,3 +369,30 @@ it("marks a decorator expression without changing its tokens or the infix matrix
   expect(texts(source, "keyword")).toEqual(["lambda", "async", "def", "return"]);
   expect(texts(source, "function")).toEqual(["checked"]);
 });
+
+it("recognizes sibling cases using only the indentation before the first line join", () => {
+  const source = [
+    "match price:",
+    "    \\",
+    "           \\",
+    "        case 1: pass",
+    "    case _: pass",
+  ].join("\r\n");
+  expect(texts(source, "keyword")).toEqual(["match", "case", "pass", "case", "_", "pass"]);
+});
+
+it("colors the wildcard, not a named value with an underscore after a continued dot", () => {
+  const source = [
+    "match price:",
+    "    case Preset._: pass",
+    "    case Alpha.\\",
+    "        _: pass",
+    "    case (Beta. # a named preset",
+    "        _): pass",
+    "    case _ if _: pass",
+  ].join("\n");
+  expect(texts(source, "comment")).toEqual(["# a named preset"]);
+  const from = source.lastIndexOf("case _") + "case ".length;
+  const wildcards = scan(source).filter((item) => item.kind === "keyword" && item.text === "_");
+  expect(wildcards).toEqual([{ from, to: from + 1, text: "_", kind: "keyword" }]);
+});
