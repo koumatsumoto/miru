@@ -107,6 +107,7 @@ export function createTree(
   const heading = element("folder-name");
   const context = element("context-menu");
   let menuTrigger: HTMLElement | null = null;
+  let canParent = false;
   const close = (restoreFocus = false) => {
     if (context.hidden) return;
     const trigger = menuTrigger;
@@ -179,9 +180,10 @@ export function createTree(
       context.append(button);
     }
     if (entry?.directory) {
-      addItem(root ? "親を一段表示" : "ここをトップにして表示", () =>
-        root ? navigate("parent") : navigate("top", entry.id),
-      );
+      if (!root || canParent)
+        addItem(root ? "親を一段表示" : "ここをトップにして表示", () =>
+          root ? navigate("parent") : navigate("top", entry.id),
+        );
       if (!entry.deleted)
         addItem("エクスプローラーで開く", () => fileAction("open-folder", entry.id));
       if (expand) addItem("サブフォルダをすべて展開", expand);
@@ -774,7 +776,8 @@ export function createTree(
     location.textContent =
       state.root?.displayPath ?? "ターミナルから miru <path> でフォルダを開けます。";
     location.title = state.root?.displayPath ?? "";
-    element<HTMLButtonElement>("parent").disabled = !state.root?.canParent;
+    canParent = state.root?.canParent ?? false;
+    element<HTMLButtonElement>("parent").disabled = !canParent;
     const rootEntry = state.root
       ? {
           ...state.root,

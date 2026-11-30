@@ -464,6 +464,37 @@ def check_filesystem_first_tree(browser, url, folder):
         assert row.evaluate("(element) => element === window.plainTreeSelected")
         assert sum(item.get("op") == "read" for item in requests) == read_count
 
+        # A volume root has no parent, but still offers its other folder actions.
+        def no_parent(route):
+            if not scoped(route.request, "refresh"):
+                route.fallback()
+                return
+            response = route.fetch()
+            state = response.json()
+            state["root"]["canParent"] = False
+            route.fulfill(response=response, json=state)
+
+        probe.route(endpoint, no_parent)
+        try:
+            sync_from_heading_in(probe, keyboard=True)
+            expect(parent).to_be_disabled()
+            expect(probe.locator("body")).to_have_attribute("aria-busy", "false")
+            heading.press("Shift+F10")
+            menu = probe.get_by_role("menu", name="フォルダの操作")
+            expect(menu.get_by_role("menuitem", name="親を一段表示")).to_have_count(0)
+            expect(menu.get_by_role("menuitem", name="エクスプローラーで開く")).to_be_focused()
+            probe.keyboard.press("Escape")
+            expect(heading).to_be_focused()
+            expect(row).to_have_attribute("aria-current", "true")
+        finally:
+            probe.unroute(endpoint, no_parent)
+        sync_from_heading_in(probe, keyboard=True)
+        expect(parent).to_be_enabled()
+        expect(probe.locator("body")).to_have_attribute("aria-busy", "false")
+        heading.press("Shift+F10")
+        expect(menu.get_by_role("menuitem", name="親を一段表示")).to_be_focused()
+        probe.keyboard.press("Escape")
+
         # Fire the latest input's real debounce while refresh is held, then fail refresh.
         probe.get_by_role("button", name="絞り込み", exact=True).click()
         probe.evaluate("""() => {
