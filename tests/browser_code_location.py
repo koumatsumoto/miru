@@ -31,7 +31,7 @@ def check_code_location(browser, build, home, env):
         source_dir = root / "src"
         source_dir.mkdir()
         filename = "日本 語.ts"
-        source = "".join(f"const value{i} = '{i} 🐈';\r\n" for i in range(1, 91))
+        source = "".join(f"const value{i} = '{i} 🐈';\r\n" for i in range(1, 501))
         (source_dir / filename).write_bytes(source.encode())
         context = browser.new_context(viewport={"width": 1050, "height": 760})
         page = context.new_page()
@@ -87,5 +87,74 @@ def check_code_location(browser, build, home, env):
                 page.reload()
                 expect(page.locator(".code-range-gutter")).to_be_visible()
                 expect(page.locator(".code-range-status")).to_have_text("")
+
+
+            # A launch can finish reading while Settings is covering the code.
+            # Apply its deep location when the code has a viewport, not while hidden.
+            with foreground(build, env, root, f"src/{filename}:420-423") as origin:
+                endpoint = origin + "/api"
+                pending = []
+
+                def is_read(request):
+                    return request.url == endpoint and (request.post_data_json or {}).get("op") == "read"
+
+                def hold_read(route):
+                    if is_read(route.request):
+                        pending.append(route)
+                    else:
+                        route.continue_()
+
+                pane = page.locator("#content")
+                selection = pane.locator(".code-range-status")
+                code = pane.locator(".code.syntax-highlighted")
+                settings = page.locator("#settings-toggle")
+                close = page.get_by_role("button", name="設定を閉じる", exact=True)
+                line_visible = (
+                    "line => document.querySelector('.code-range-numbers')?.textContent"
+                    ".split(String.fromCharCode(10)).includes(String(line))"
+                )
+                page.route(endpoint, hold_read)
+                try:
+                    with page.expect_request(is_read):
+                        page.goto(origin)
+                    expect(page.locator("body")).to_have_attribute("aria-busy", "false")
+                    settings.click()
+                    expect(page.locator("#file-pane")).to_be_hidden()
+                    assert len(pending) == 1
+                    pending.pop().continue_()
+                    expect(selection).to_have_text("420〜423行を選択")
+                    expect(pane).not_to_have_attribute("aria-busy", "true")
+                finally:
+                    for route in pending:
+                        route.continue_()
+                    page.unroute(endpoint, hold_read)
+                close.click()
+                page.wait_for_function(line_visible, arg=420)
+                assert pane.evaluate("el => el.scrollTop > 0")
+                assert code.text_content() == source
+
+                pane.evaluate("el => { el.scrollTop = 0; }")
+                page.wait_for_function(line_visible, arg=1)
+                terminal_label = pane.locator(".code-range-numbers").text_content().splitlines()[-1]
+                settings.click()
+                expect(page.locator("#file-pane")).to_be_hidden()
+                # Require fresh gutter labels after reopening, not the ones already at the top.
+                page.set_viewport_size({"width": 1050, "height": 640})
+                close.click()
+                page.wait_for_function(
+                    """previous => {
+                        const labels = document.querySelector(".code-range-numbers")
+                            ?.textContent.split(String.fromCharCode(10));
+                        return labels?.[0] === "1" && labels.at(-1) !== previous;
+                    }""",
+                    arg=terminal_label,
+                )
+                assert pane.evaluate("el => el.scrollTop") == 0
+                expect(selection).to_have_text("420〜423行を選択")
+
+                page.reload()
+                expect(page.locator("[data-mode=code]")).to_have_attribute("aria-pressed", "true")
+                expect(selection).to_have_text("")
+                assert code.text_content() == source
         finally:
             context.close()

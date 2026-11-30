@@ -85,6 +85,7 @@ export function createCodeRangeGutter(pre: HTMLPreElement, options: Options) {
   let menuScrollLeft = 0;
   let anchor = initial?.to ?? 0;
   let active = initial?.from ?? 0;
+  let revealLine = initial?.from;
   let drag: { pointer: number; anchor: number; y: number } | undefined;
   const clampLine = (value: number) => Math.max(1, Math.min(value, lineCount));
   const selected = (): LineLocation | undefined =>
@@ -131,7 +132,13 @@ export function createCodeRangeGutter(pre: HTMLPreElement, options: Options) {
   function draw() {
     frame = 0;
     const view = viewport();
-    if (!step || !view) return;
+    if (!step || !view || view.bottom <= view.top) return;
+    // A file may finish loading while Settings hides its pane.
+    if (revealLine !== undefined) {
+      const line = revealLine;
+      revealLine = undefined;
+      scrollToLine(line, true);
+    }
     if (drag) {
       const line = pointerLine(drag.y, true);
       if (line !== undefined) select(drag.anchor, line);
@@ -296,7 +303,6 @@ export function createCodeRangeGutter(pre: HTMLPreElement, options: Options) {
       step = Number.parseFloat(style.lineHeight);
       padding = Number.parseFloat(style.paddingTop);
       paintSelection();
-      if (initial) scrollToLine(initial.from, true);
       draw();
       const schedule = () => {
         if (!frame) frame = window.requestAnimationFrame(draw);
