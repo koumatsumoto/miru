@@ -995,6 +995,13 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             expect(sidebar).to_have_css("width", "478px")
             page.set_viewport_size({"width": 760, "height": 800})
             expect(sidebar).to_have_css("width", "440px")
+            # Focusing the divider and pressing against the temporary maximum do not resize it.
+            splitter.click()
+            expect(splitter).to_be_focused()
+            assert page.evaluate("localStorage.getItem('miru.explorer-width')") == "478"
+            splitter.press("ArrowRight")
+            expect(sidebar).to_have_css("width", "440px")
+            assert page.evaluate("localStorage.getItem('miru.explorer-width')") == "478"
             page.set_viewport_size({"width": 360, "height": 800})
             expect(sidebar).to_have_css("width", "210px")
             check_footer_alignment()
