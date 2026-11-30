@@ -79,6 +79,21 @@ describe("HTML source", () => {
     });
   });
 
+  it("marks HTML processing instructions with either closing delimiter", () => {
+    const start = '<?start name="report">';
+    const note = "<?_note-2 閾値 < 4 &amp;?>";
+    const end = "<?end>";
+    expectHighlighted(
+      html,
+      "\uFEFF<main>\r\n" + start + note + '<p title="🧾 &lt;">&amp;</p>' + end + "</main>",
+      {
+        keyword: [start + note, end],
+        tag: ["main", "p", "p", "main"],
+        literal: ["&lt;", "&amp;"],
+      },
+    );
+  });
+
   it("marks references in textarea text but not nested tags or iframe fallback contents", () => {
     expectHighlighted(html, "<textarea><b> &amp;</TEXTAREA><iframe>例<note/> &amp;</IFRAME><p/>", {
       tag: ["textarea", "TEXTAREA", "iframe", "IFRAME", "p"],
@@ -104,6 +119,15 @@ describe("XML source", () => {
         literal: ["&#x41;", "&明·細;"],
       },
     );
+  });
+
+  it("keeps bare angle brackets inside an XML processing instruction", () => {
+    const instruction = "<?note 閾値 > 4 &amp; ?>";
+    expectHighlighted(xml, instruction + '<item label="𐐨 &amp;" />', {
+      keyword: [instruction],
+      tag: ["item"],
+      literal: ["&amp;"],
+    });
   });
 
   it("marks processing instructions, DOCTYPE subsets, and CDATA without interpreting their contents", () => {
