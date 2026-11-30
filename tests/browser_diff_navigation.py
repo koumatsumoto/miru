@@ -7,6 +7,14 @@ from tempfile import TemporaryDirectory
 from playwright.sync_api import expect
 
 
+def _fixture_snapshot(git, files):
+    return (
+        git("status", "--porcelain=v1", "--untracked-files=all"),
+        git("ls-files", "--stage", "-z"),
+        tuple(file.read_bytes() if file.is_file() else None for file in files),
+    )
+
+
 def check_diff_navigation(browser, url, home, git_env):
     with TemporaryDirectory(prefix="diff-navigation-", dir=home) as directory:
         root = Path(directory)
@@ -44,7 +52,8 @@ def check_diff_navigation(browser, url, home, git_env):
         removed.unlink()
         added.write_text("new content\n")
         hidden.write_text("not opened without expanding\n")
-        before = git("status", "--porcelain=v1", "--untracked-files=all")
+        files = (primary, extra, removed, added, hidden)
+        before = _fixture_snapshot(git, files)
 
         context = browser.new_context()
         page = context.new_page()
@@ -170,6 +179,6 @@ def check_diff_navigation(browser, url, home, git_env):
             expect(position).to_have_text("変更位置を表示できません")
             expect(next_change).to_be_disabled()
             expect(previous_change).to_be_disabled()
-            assert git("status", "--porcelain=v1", "--untracked-files=all") == before
+            assert _fixture_snapshot(git, files) == before
         finally:
             context.close()
