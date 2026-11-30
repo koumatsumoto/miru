@@ -91,6 +91,11 @@ tree with its installed dependencies, without fetching or installing anything.
 Run `npm ci` yourself when changing that local checkout's build dependencies.
 The prebuilt npm tarball has no source checkout and cannot self-update.
 
+If an interrupted update reports `update.lock`, first confirm that no update or
+its build is still running for that linked checkout. Then remove only
+`.cache/miru-builds/update.lock` from the checkout and retry. Leave `active.json`
+and the build directories in place.
+
 **One-time migration from a launcher that shipped PDF.js or Mermaid Tiny:**
 in the clean linked official checkout on `main`, rebuild the launcher and
 explicitly update the local build. The old launcher cannot validate the new
