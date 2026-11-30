@@ -25,7 +25,8 @@ export function parseDiagram(source: string): Diagram {
   const sequence = sequenceBody();
   const state = stateBody();
 
-  for (const [index, line] of lines.entries()) {
+  const rows = lines.entries();
+  for (const [index, line] of rows) {
     const input = row(line, index + 1);
     while (!input.end()) {
       if (input.take(";")) continue;
@@ -38,20 +39,20 @@ export function parseDiagram(source: string): Diagram {
         if (kind === "flowchart" || kind === "graph") {
           header = { kind: "flow", direction: flowDirection(input) };
         } else if (kind === "sequenceDiagram") header = { kind: "sequence" };
-        else if (kind === "pie") return parsePie(lines, index);
+        else if (kind === "pie") return parsePie(line, index + 1, rows);
         else if (kind === "stateDiagram-v2") header = { kind: "state" };
         else if (kind === "timeline") {
           const direction = input.end() ? "LR" : input.name();
           if ((direction !== "LR" && direction !== "TD") || !input.end()) return input.invalid();
           return parseTimeline(
             direction,
-            lines.slice(index + 1).map((text, i) => ({ text, number: index + i + 2 })),
+            Array.from(rows, ([lineIndex, text]) => ({ text, number: lineIndex + 1 })),
           );
         } else if (kind === "erDiagram" || kind === "classDiagram" || kind === "classDiagram-v2") {
           const isEr = kind === "erDiagram";
           if (!input.end() && (!isEr || !input.take(";") || !input.end())) return input.invalid();
           const body = isEr ? erBody() : classBody();
-          for (let next = index + 1; next < lines.length; next++) body.line(lines[next], next + 1);
+          for (const [lineIndex, text] of rows) body.line(text, lineIndex + 1);
           const diagram = body.diagram();
           if (!diagram) throw new Error("Mermaidに描画する項目がありません。");
           return diagram;

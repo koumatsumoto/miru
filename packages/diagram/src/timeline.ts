@@ -57,10 +57,10 @@ export function parseTimeline(
     };
     if (unsupportedControl.test(line)) invalid();
 
-    const heading = /^(title|section)(?:[ \t]+(.*)|$)/iu.exec(line);
+    const heading = /^(?:title|section)(?=[ \t]|$)/iu.exec(line);
     if (heading) {
-      const label = heading[2]?.trim() || invalid();
-      if (heading[1].toLowerCase() === "title") {
+      const label = line.slice(heading[0].length).trim() || invalid();
+      if (heading[0].toLowerCase() === "title") {
         if (title !== null) invalid();
         title = label;
       } else {

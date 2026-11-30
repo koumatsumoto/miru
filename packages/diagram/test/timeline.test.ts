@@ -121,3 +121,9 @@ it("bounds sections, periods and events together even when many events occupy on
   expect(timeline(limit).sections[0].periods[0].events.length).toEqual(198);
   expect(() => timeline(limit + " : 追加")).toThrow("200件");
 });
+
+it("retains all characters in headings on one physical source row", () => {
+  const result = timeline("title Forecast\u2028by sector\nsection US\u2029and Japan\nNov : review");
+  expect(result.title).toBe("Forecast\u2028by sector");
+  expect(result.sections.map(({ label }) => label)).toEqual(["US\u2029and Japan"]);
+});

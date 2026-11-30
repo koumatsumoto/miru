@@ -84,7 +84,7 @@ export function row(text: string, number: number) {
       first === '"'
         ? quoted()
         : plainUntil(() =>
-            compound ? '[](){}|"'.includes(text[at]) : text[at] === close || text[at] === opener,
+            compound ? '[](){}|"'.includes(text.charAt(at)) : text[at] === close || text[at] === opener,
           );
     // Mermaid reserves the adjacent delimiters (-…-) for an elliptical node.
     const ellipse = opener === "(" && text[start] === "-" && at > start + 2 && text[at - 1] === "-";
