@@ -1,11 +1,22 @@
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vite-plus/test";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, writeFile, readFile, rename, rm, stat, readdir } from "node:fs/promises";
+import {
+  mkdtemp,
+  mkdir,
+  writeFile,
+  readFile,
+  rename,
+  rm,
+  stat,
+  readdir,
+  realpath,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { detectRepository, getStatus, ignoredNames, readDiff } from "../src/server/git";
 import { listDirectory, readContent } from "../src/server/files";
 import { Workspace } from "../src/server/workspace";
+import { createViewerOperation } from "../src/server/viewer-operations";
 const dirs: string[] = [];
 // Fixtures must not inherit runner/user filters (Git LFS is preinstalled on CI).
 // The product still checks all configuration; a separate test verifies global filters.
@@ -83,6 +94,69 @@ it("reads staged/unstaged/rename/deletion/untracked/Japanese paths without chang
   expect(await readFile(path.join(root, ".git", "index"))).toEqual(indexBefore);
   expect((await stat(path.join(root, ".git", "index"))).mtimeMs).toBe(mtime);
 });
+it("keeps a real unresolved merge read-only and resumes comparisons after resolution", async () => {
+  const root = await realpath(await repo());
+  const name = "draft.txt";
+  const file = path.join(root, name);
+  const commit = async (body: string) => {
+    await writeFile(file, body);
+    git(root, "add", name);
+    git(root, "commit", "-qm", body.trim());
+  };
+  await commit("base draft\n");
+  const original = git(root, "branch", "--show-current").trim();
+  git(root, "switch", "-qc", "review-draft");
+  await commit("review draft\n");
+  git(root, "switch", "-q", original);
+  await commit("working draft\n");
+  expect(() => git(root, "merge", "--no-edit", "review-draft")).toThrow();
+  const index = path.join(root, ".git", "index");
+  const conflictedIndex = await readFile(index);
+  const conflictedSource = await readFile(file, "utf8");
+  expect(conflictedSource).toContain("<<<<<<<");
+  expect(await getStatus(root, root)).toContainEqual({
+    path: file,
+    indexStatus: "U",
+    worktreeStatus: "U",
+  });
+
+  const key = Buffer.alloc(32, 21);
+  const workspace = new Workspace(root, key);
+  await workspace.open(root);
+  const id = workspace.id(file);
+  const context = { root, selected: id, diffMode: true };
+  const operation = createViewerOperation({ home: root }, key);
+  const diff = (stage: "staged" | "unstaged") => operation({ op: "diff", context, id, stage });
+  for (const stage of ["staged", "unstaged"] as const)
+    await expect(diff(stage)).resolves.toEqual({
+      before: "",
+      after: "",
+      binary: false,
+      message: "競合が未解決です。MIRUの外で解決してください。",
+    });
+  await expect(operation({ op: "read", context, id })).resolves.toMatchObject({
+    text: conflictedSource,
+    binary: false,
+  });
+  expect(await readFile(index)).toEqual(conflictedIndex);
+  expect(await readFile(file, "utf8")).toBe(conflictedSource);
+
+  await writeFile(file, "resolved draft\n");
+  git(root, "add", name);
+  const resolvedIndex = await readFile(index);
+  await expect(diff("staged")).resolves.toEqual({
+    before: "working draft\n",
+    after: "resolved draft\n",
+    binary: false,
+  });
+  await expect(diff("unstaged")).resolves.toEqual({
+    before: "resolved draft\n",
+    after: "resolved draft\n",
+    binary: false,
+  });
+  expect(await readFile(index)).toEqual(resolvedIndex);
+});
+
 it("handles unborn HEAD, binary and Git-free folders", async () => {
   const root = await repo();
   await writeFile(path.join(root, "first"), "first\n");
