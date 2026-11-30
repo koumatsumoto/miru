@@ -424,3 +424,24 @@ it("colors flow mapping entries with an omitted value as keys without changing a
   expect(spans(source, "literal")).toEqual(["false", "true", "false", "true"]);
   expect(spans(source, "number")).toEqual(["3", "42"]);
 });
+
+it("keeps tabs and extra spaces inside block scalars without hiding later keys", () => {
+  for (const header of ["|", ">2-"]) {
+    const source = [
+      `body: ${header}`,
+      "",
+      "  \t",
+      "    detail",
+      "      ",
+      " ",
+      "  answer: 7",
+      "  # note",
+      "ready: true",
+    ].join("\r\n");
+    expect(spans(source, "string")).toEqual(["\t", "  detail", "    ", "answer: 7", "# note"]);
+    expect(spans(source, "property")).toEqual(["body", "ready"]);
+    expect(spans(source, "comment")).toEqual([]);
+    expect(spans(source, "number")).toEqual([]);
+    expect(spans(source, "literal")).toEqual(["true"]);
+  }
+});
