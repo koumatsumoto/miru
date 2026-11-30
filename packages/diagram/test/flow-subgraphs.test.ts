@@ -78,17 +78,20 @@ describe("subgraphs in a flowchart", () => {
   });
 
   it.each([
-    ["a missing end", "subgraph Group\n Node"],
-    ["an extra end", "Node; end"],
-    ["a reused group ID", "subgraph Team; A; end; subgraph Team; B; end"],
-    ["a grouped ID already used as an explicit node", "Team[ノード]; subgraph Team; A; end"],
-    ["a node label added to a known group", "subgraph Team; A; end; Team[ノード]"],
-    ["an implicit change of parent", "subgraph Scope; A --> Team; end; subgraph Team; B; end"],
-    ["an unsupported direction", "subgraph Scope\n direction XY\n A\nend"],
-    ["an unsupported heading", "subgraph Team @{view: collapsed}\n A\nend"],
-  ])("reports a source line rather than displaying a different structure for %s", (_name, body) => {
-    expect(() => flow(body)).toThrow(/行目/u);
-  });
+    ["a missing end", "subgraph Group\n Node", 2],
+    ["an extra end", "Node; end", 2],
+    ["a reused group ID", "subgraph Team; A; end; subgraph Team; B; end", 2],
+    ["a grouped ID already used as an explicit node", "Team[ノード]; subgraph Team; A; end", 2],
+    ["a node label added to a known group", "subgraph Team; A; end; Team[ノード]", 2],
+    ["an implicit change of parent", "subgraph Scope; A --> Team; end; subgraph Team; B; end", 2],
+    ["an unsupported direction", "subgraph Scope\n direction XY\n A\nend", 3],
+    ["an unsupported heading", "subgraph Team @{view: collapsed}\n A\nend", 2],
+  ] as const)(
+    "reports the physical source line rather than displaying a partial graph for %s",
+    (_name, body, line) => {
+      expect(() => flow(body)).toThrow(`（${line}行目）。`);
+    },
+  );
 
   it("counts groups and nodes against a single 200-item budget, including forward references", () => {
     const nodes = Array.from({ length: 198 }, (_, i) => "N" + i).join(";");
