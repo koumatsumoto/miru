@@ -64,7 +64,7 @@ it("matches file names and relative paths recursively without reading content or
   const { home, root, workspace } = await setup();
   await put(root, "src/NESTED/資料.md");
   await put(root, "top.txt", "nested/資料");
-  await put(home, "src/NESTED/outside.md");
+  await put(home, "src/NESTED/資料-外側.md");
   await mkdir(path.join(root, "src", "NESTED", "empty"));
   const result = await searchTree(workspace, " nested\\資 ", defaultOptions);
   expect(result).toEqual({
@@ -178,10 +178,19 @@ it("composes ignore and changed-only filters, preserving tracked files and remov
     ["scoped/static-hit.log", false, false],
     ["scoped/work-hit.ts", true, false],
   ]);
+  const changed = await searchTree(workspace, "hit", {
+    ...opts,
+    excludeIgnored: true,
+    changedOnly: true,
+  });
   expect(
-    (await searchTree(workspace, "hit", { ...opts, excludeIgnored: true, changedOnly: true }))
-      .entries,
-  ).toHaveLength(3);
+    changed.entries.map(({ displayPath, changed, deleted }) => [displayPath, changed, deleted]),
+  ).toEqual([
+    ["scoped/gone/hit.log", true, true],
+    ["scoped/keep-hit.log", true, false],
+    ["scoped/work-hit.ts", true, false],
+  ]);
+  expect(changed.truncated).toBe(false);
 });
 
 it.skipIf(process.platform === "win32")(
