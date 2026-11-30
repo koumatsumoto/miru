@@ -54,8 +54,9 @@ it.each([127, 128, 129])("bounds DOM construction at 128 reading sections (%i)",
   expect(createElement).toHaveBeenCalledTimes(Math.min(depth, 128));
 });
 
-it("returns original text and a language ID without depending on a Worker message", () => {
-  const source = "> ~~~py\r\n> print('猫🐈')\r\n> ~~~\r\n\r\n~~~mermaid\r\nflowchart LR\r\n~~~";
+it("preserves the original quoted fence in the plain preview and highlight job", () => {
+  const original = "print('猫🐈')  \r\n";
+  const source = "> ~~~py\r\n> " + original + "> ~~~\r\n\r\n~~~mermaid\r\nflowchart LR\r\n~~~";
   const ast = parseMarkdown(source, { dialect: "gfm" });
   const quote = ast.children[0];
   if (quote.kind !== "blockQuote") throw new Error("expected fixture quote");
@@ -66,13 +67,14 @@ it("returns original text and a language ID without depending on a Worker messag
   const doc = {
     body: elementFixture("body"),
     createElement: elementFixture,
-    createTextNode: () => elementFixture(),
+    createTextNode: (value: string) => elementFixture("", value),
   } as unknown as Document;
   const result = markdownDom(doc, ast, source, selected);
+  expect(result.root.children[0]?.textContent).toBe(original);
   expect(result.highlights).toEqual([
     {
       node: expect.objectContaining({ localName: "code" }),
-      source: "print('猫🐈')\r\n",
+      source: original,
       languageId: "python",
     },
   ]);
