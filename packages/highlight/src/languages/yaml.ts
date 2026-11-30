@@ -121,6 +121,7 @@ function scan({ source, emit }: ScanContext) {
   const lines = physicalLines(source);
   const flow: Flow[] = [];
   let flowFloor = -1;
+  let atDocumentStart = true;
   let pending: { floor: number; tagged: boolean; explicitKey?: boolean } | undefined;
   let block: { floor: number; indent: number | undefined } | undefined;
   for (let row = 0; ; row++) {
@@ -150,11 +151,13 @@ function scan({ source, emit }: ScanContext) {
 
     let i = line.first;
     if (pending && line.indent <= pending.floor) pending = undefined;
-    let nodeFloor = pending?.floor ?? line.indent - 1;
+    // A document root has no block parent, even on a line with leading spaces.
+    let nodeFloor = pending?.floor ?? (atDocumentStart ? -1 : line.indent - 1);
     let explicitKey = pending?.explicitKey ?? false;
     let tagged = pending?.tagged ?? false;
 
     if (boundary) {
+      atDocumentStart = true;
       flow.length = 0;
       pending = undefined;
       nodeFloor = line.indent - 1;
@@ -195,6 +198,7 @@ function scan({ source, emit }: ScanContext) {
         emit(i, line.end, "comment");
         break;
       }
+      atDocumentStart = false;
       if (c === "[" || c === "{") {
         if (!inFlow) flowFloor = nodeFloor;
         flow.push({ close: c === "[" ? "]" : "}", key: c === "{" });

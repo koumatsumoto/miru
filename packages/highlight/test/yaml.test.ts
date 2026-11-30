@@ -76,6 +76,98 @@ it("keeps flow mapping, nested flow values, and quoted adjacent colons distinct"
   expect(spans(source, "string")).toContain("https://example.test/check#now");
 });
 
+it("keeps column-zero lines in an indented root flow collection across documents", () => {
+  const source = [
+    "  &routes [false,",
+    "12, {stage: 'build'}]",
+    "...",
+    "--- # next profile",
+    "  { enabled: true,",
+    "count: 3, retry: false }",
+    "...",
+  ].join("\r\n");
+  expect(spans(source, "attribute")).toEqual(["&routes"]);
+  expect(spans(source, "property")).toEqual(["stage", "enabled", "count", "retry"]);
+  expect(spans(source, "number")).toEqual(["12", "3"]);
+  expect(spans(source, "literal")).toEqual(["false", "true", "false"]);
+  expect(spans(source, "string")).toEqual(["'build'"]);
+  expect(spans(source, "marker")).toEqual(["...", "---", "..."]);
+  expect(spans(source, "punctuation")).toContain("}]");
+  expect(spans(source, "punctuation")).toContain("}");
+});
+
+it.each(["", '"', "'"])(
+  "keeps a dedented line in an indented root flow scalar with delimiter %j",
+  (quote) => {
+    const value = `${quote}deploy 🐈\r\nready${quote}`;
+    const source = `  ${value}\r\n...\r\n---\r\nnext: 4`;
+    expect(spans(source, "string")).toEqual([value]);
+    expect(spans(source, "number")).toEqual(["4"]);
+    expect(spans(source, "property")).toEqual(["next"]);
+    expect(spans(source, "marker")).toEqual(["...", "---"]);
+  },
+);
+
+it("measures standalone block scalar content from the root rather than the header line", () => {
+  const source = [
+    "  |",
+    " deploy: active # literal",
+    "...",
+    "---",
+    "  &instructions",
+    "  |2-",
+    "  build: true # also literal",
+    "    keep the extra space",
+    "...",
+    "---",
+    "  >-",
+    " deploy finished",
+    "...",
+    "---",
+    "next: true",
+  ].join("\n");
+  expect(spans(source, "string")).toEqual([
+    "deploy: active # literal",
+    "build: true # also literal",
+    "  keep the extra space",
+    "deploy finished",
+  ]);
+  expect(spans(source, "attribute")).toEqual(["&instructions"]);
+  expect(spans(source, "marker")).toEqual([
+    "|",
+    "...",
+    "---",
+    "|2-",
+    "...",
+    "---",
+    ">-",
+    "...",
+    "---",
+  ]);
+  expect(spans(source, "property")).toEqual(["next"]);
+  expect(spans(source, "literal")).toEqual(["true"]);
+  expect(spans(source, "comment")).toEqual([]);
+});
+
+it("keeps indented standalone root tags through their values without leaking across documents", () => {
+  const source = [
+    "  !!str",
+    "12",
+    "...",
+    "---",
+    "  !!seq",
+    "[false,",
+    " true]",
+    "...",
+    "--- 13",
+  ].join("\r\n");
+  expect(spans(source, "tag")).toEqual(["!!str", "!!seq"]);
+  expect(spans(source, "string")).toEqual(["12"]);
+  expect(spans(source, "number")).toEqual(["13"]);
+  expect(spans(source, "literal")).toEqual(["false", "true"]);
+  expect(spans(source, "marker")).toEqual(["...", "---", "...", "---"]);
+});
+
 it("recognizes exact untagged YAML 1.2 core spellings without 1.1 or timestamp coercion", () => {
   const literals = ["null", "Null", "NULL", "~", "true", "True", "TRUE", "false", "False", "FALSE"];
   const numbers = ["001", "-3", "+4", "0o52", "0x2a", ".5", "3.", "-2E+5", "+.INF", ".NaN"];
