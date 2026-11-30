@@ -1,4 +1,5 @@
 import { expect, it } from "vite-plus/test";
+import { wrapLabel } from "../src/geometry.ts";
 import { parseDiagram, type Diagram } from "../src/index.ts";
 import { diagramBitmapSize, layoutDiagram } from "../src/layout.ts";
 
@@ -8,6 +9,26 @@ const nodes = [
   { id: "b", label: "進めますか？", shape: "decision" },
   { id: "c", label: "完了", shape: "box" },
 ] as const;
+
+it("keeps fitting label rows intact and measures each once", () => {
+  const lines = ["倉庫の確認", "", "East 👩‍💻"] as const;
+  const measured: string[] = [];
+  const label = wrapLabel(lines.join("\r\n"), (text) => {
+    measured.push(text);
+    return measure(text);
+  }, 200);
+  expect(label).toEqual({ lines, width: measure(lines[2]), height: 60 });
+  expect(measured).toEqual(lines);
+});
+
+it("wraps oversized label rows without splitting a grapheme cluster", () => {
+  const emoji = "👩‍💻";
+  expect(wrapLabel("AB" + emoji + "C", measure, 36)).toEqual({
+    lines: ["AB", emoji, "C"],
+    width: 36,
+    height: 60,
+  });
+});
 
 it.each(["LR", "RL", "TB", "BT"] as const)("orders and branches a %s diagram", (direction) => {
   const diagram = {

@@ -50,18 +50,29 @@ export const point = (x: number, y: number): Point => ({ x, y });
 export function wrapLabel(text: string, measure: Measure, limit: number): Label {
   if (!text) return { lines: [], width: 0, height: 0 };
   const lines: string[] = [];
+  let width = 0;
+  function append(line: string, measured = measure(line)) {
+    lines.push(line);
+    width = Math.max(width, measured);
+  }
   for (const row of text.split(/\r\n|[\r\n]/u)) {
+    const measured = measure(row);
+    if (measured <= limit) {
+      append(row, measured);
+      continue;
+    }
+
     let line = "";
     for (const { segment } of graphemes.segment(row)) {
       if (line && measure(line + segment) > limit) {
-        lines.push(line);
+        append(line);
         line = "";
       }
       line += segment;
     }
-    lines.push(line);
+    append(line);
   }
-  return { lines, width: Math.max(...lines.map(measure)), height: lines.length * lineHeight };
+  return { lines, width, height: lines.length * lineHeight };
 }
 
 export const cylinderCap = 7;
