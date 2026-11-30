@@ -191,6 +191,194 @@ describe("HTML block boundaries", () => {
   });
 });
 
+describe("mixed quote and list boundaries", () => {
+  const prose = (first: string) => ({
+    kind: "paragraph",
+    children: [
+      { kind: "text", value: first },
+      { kind: "softBreak" },
+      { kind: "text", value: "続き" },
+    ],
+  });
+
+  it.each(dialects)(
+    "%s ends list-owned HTML at deindent and keeps the parent continuation",
+    (dialect) => {
+      const raw = { kind: "rawHtml", value: "<div>\n注記\n" };
+      for (const [prefix, prior] of [
+        ["> - <div>\r\n", []],
+        ["> - 項目\r\n>   <div>\r\n", [{ kind: "paragraph" }]],
+      ] as const) {
+        const before = prefix + ">   注記\r\n";
+        const source = before + "> 引用の段落\r\n続き\r\n";
+        expect(parseMarkdown(source, { dialect }).children).toMatchObject([
+          {
+            kind: "blockQuote",
+            range: { from: 0, to: source.length },
+            children: [
+              {
+                kind: "list",
+                range: { to: before.length },
+                children: [{ children: [...prior, raw] }],
+              },
+              { ...prose("引用の段落"), range: { from: before.length + 2, to: source.length } },
+            ],
+          },
+        ]);
+      }
+    },
+  );
+
+  it.each(dialects)(
+    "%s closes a nested raw quote without leaving the enclosing list item",
+    (dialect) => {
+      const source = "> 12. > <pre>\n>     > 注記\n>     項目の段落\n続き";
+      expect(parseMarkdown(source, { dialect }).children).toMatchObject([
+        {
+          kind: "blockQuote",
+          children: [
+            {
+              kind: "list",
+              start: 12,
+              children: [
+                {
+                  children: [
+                    { kind: "blockQuote", children: [{ kind: "rawHtml", value: "<pre>\n注記\n" }] },
+                    prose("項目の段落"),
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ]);
+    },
+  );
+
+  it.each(dialects)("%s gives a sibling list item its own paragraph", (dialect) => {
+    const source = "> - <div>\n>   注記\n> - 次の項目\n続き";
+    expect(parseMarkdown(source, { dialect }).children).toMatchObject([
+      {
+        kind: "blockQuote",
+        children: [
+          {
+            kind: "list",
+            children: [
+              { children: [{ kind: "rawHtml", value: "<div>\n注記\n" }] },
+              { children: [prose("次の項目")] },
+            ],
+          },
+        ],
+      },
+    ]);
+  });
+
+  it.each(dialects)(
+    "%s allows unindented blank item lines without changing HTML closing rules",
+    (dialect) => {
+      for (const [raw, value] of [
+        ["> - <div>\n>   注記\n>   >\n>\n", "<div>\n注記\n>\n"],
+        ["> - <pre>\n>   注記\n>\n>   別行\n>   </pre>\n", "<pre>\n注記\n\n別行\n</pre>\n"],
+      ]) {
+        const source = raw + ">   項目の段落\n続き";
+        expect(parseMarkdown(source, { dialect }).children).toMatchObject([
+          {
+            kind: "blockQuote",
+            children: [
+              {
+                kind: "list",
+                children: [{ children: [{ kind: "rawHtml", value }, prose("項目の段落")] }],
+              },
+            ],
+          },
+        ]);
+      }
+    },
+  );
+
+  it.each(dialects)(
+    "%s closes a fenced block only in the same quote and list indentation",
+    (dialect) => {
+      const source = "> - > ~~~\n>   > 注記\n>   > > ~~~\n>   > ~~~\n>   > 引用の段落\n続き";
+      expect(parseMarkdown(source, { dialect }).children).toMatchObject([
+        {
+          kind: "blockQuote",
+          children: [
+            {
+              kind: "list",
+              children: [
+                {
+                  children: [
+                    {
+                      kind: "blockQuote",
+                      children: [
+                        { kind: "codeBlock", value: "注記\n> ~~~\n" },
+                        prose("引用の段落"),
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ]);
+    },
+  );
+
+  it.each(dialects)("%s does not let unmarked prose continue a raw block", (dialect) => {
+    const source = "> - <pre>\r\n>   注記\r\n引用の外";
+    expect(parseMarkdown(source, { dialect }).children).toMatchObject([
+      {
+        kind: "blockQuote",
+        children: [
+          {
+            kind: "list",
+            children: [{ children: [{ kind: "rawHtml", value: "<pre>\n注記\n" }] }],
+          },
+        ],
+      },
+      { kind: "paragraph", children: [{ kind: "text", value: "引用の外" }] },
+    ]);
+  });
+
+  it.each(dialects)("%s ends an empty list item before the next blank", (dialect) => {
+    const source = "> -\r\n>\r\n>   <pre>\r\n>   注記\r\n> 本文\r\n引用の外";
+    expect(parseMarkdown(source, { dialect }).children).toMatchObject([
+      {
+        kind: "blockQuote",
+        children: [
+          { kind: "list", children: [{ kind: "listItem", children: [] }] },
+          { kind: "rawHtml", value: "  <pre>\n  注記\n本文\n" },
+        ],
+      },
+      { kind: "paragraph", children: [{ kind: "text", value: "引用の外" }] },
+    ]);
+  });
+
+  it.each(dialects)("%s does not start a list on a non-interrupting ordered marker", (dialect) => {
+    const source = "> 前の文\n> 2. <custom-element>\n続き";
+    expect(parseMarkdown(source, { dialect }).children).toMatchObject([
+      {
+        kind: "blockQuote",
+        children: [
+          {
+            kind: "paragraph",
+            children: [
+              { kind: "text", value: "前の文" },
+              { kind: "softBreak" },
+              { kind: "text", value: "2. " },
+              { kind: "rawHtml", value: "<custom-element>" },
+              { kind: "softBreak" },
+              { kind: "text", value: "続き" },
+            ],
+          },
+        ],
+      },
+    ]);
+  });
+});
+
 describe("fenced code and exact source recovery", () => {
   it.each([
     [

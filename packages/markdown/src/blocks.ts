@@ -144,6 +144,8 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
     const item = allowList && infoForList(line);
     return !!item && !item.empty && (!item.ordered || item.start === 1);
   };
+  const canBeLazy = (line: Line, insideList = false) =>
+    !blank(line) && !interrupts(line) && (!insideList || !infoForList(line));
   function tableEndsAtDefinition(line: Line, next?: Line) {
     if (definitionAt(line.text, 0, gfm)) return true;
     // A definition can put its destination on the next physical line.
@@ -159,23 +161,19 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
       return false;
     return Boolean(definitionAt(line.text + "\n" + next.text, 0, gfm));
   }
-  function leaf(line: Line) {
-    let inner = line;
-    let quoteDepth = 0;
-    let includesList = false;
-    for (let nested = 0; nested < 128; nested++) {
-      const quoted = matchBlock(inner, quote);
-      if (quoted) {
-        inner = removeIndent(sliceLine(inner, quoted[0].length), 1);
-        quoteDepth++;
-      } else {
-        const listed = infoForList(inner);
-        if (!listed || thematic.test(trimIndent(inner.text))) break;
-        inner = listed.content;
-        includesList = true;
-      }
-    }
-    return { inner, quoteDepth: includesList ? 0 : quoteDepth };
+  type ContainerPrefix = { kind: "quote" } | { kind: "list"; width: number; empty: boolean };
+  function quoteContent(line: Line) {
+    const marker = matchBlock(line, quote);
+    return marker ? removeIndent(sliceLine(line, marker[0].length), 1) : undefined;
+  }
+  function continueContainer(line: Line, prefix: ContainerPrefix) {
+    if (prefix.kind === "quote") return quoteContent(line);
+    // The first blank after an empty marker is outside that item. A later blank
+    // may be inside an item without carrying its indentation.
+    if (blank(line)) return prefix.empty ? undefined : line;
+    if (indent(line) < prefix.width) return undefined;
+    prefix.empty = false;
+    return removeIndent(line, prefix.width);
   }
   function blocks(lines: Line[], depth: number): { children: Block[]; consumed: number } {
     if (options.limits && depth > options.limits.maxDepth)
@@ -236,45 +234,68 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
       return original.slice(start);
     }
     function trackParagraph() {
+      const containers: ContainerPrefix[] = [];
       let state:
-        | { kind: "fence"; opener: string; quoteDepth: number }
-        | { kind: "html"; end: RegExp | undefined; quoteDepth: number }
+        | { kind: "fence"; opener: string }
+        | { kind: "html"; end: RegExp | undefined }
         | undefined;
       let paragraph = false;
       return (line: Line) => {
-        if (state) {
-          // Test the closer (including an HTML block’s blank line) inside its owning quote.
-          let content = line;
-          let depth = 0;
-          for (; depth < state.quoteDepth; depth++) {
-            const marker = matchBlock(content, quote);
-            if (!marker) break;
-            content = removeIndent(sliceLine(content, marker[0].length), 1);
-          }
-          if (depth === state.quoteDepth) {
-            const closed =
-              state.kind === "fence"
-                ? fenceCloseAt(content, state.opener) !== undefined
-                : state.end
-                  ? state.end.test(content.text)
-                  : blank(content);
-            if (closed) state = undefined;
-            return false;
-          }
-          // The block ended with its containing quote. Reconsider the line in the outer quote.
-          state = undefined;
+        let last = line;
+        let matched = 0;
+        for (const prefix of containers) {
+          const child = continueContainer(last, prefix);
+          if (!child) break;
+          last = child;
+          matched++;
         }
-        const { inner: last, quoteDepth } = leaf(line);
+
+        if (matched < containers.length) {
+          if (paragraph && canBeLazy(last, containers[matched]?.kind === "list")) return true;
+          // Only a paragraph can cross a missing container prefix.
+          containers.length = matched;
+          state = undefined;
+          paragraph = false;
+        }
+        if (state) {
+          const closed =
+            state.kind === "fence"
+              ? fenceCloseAt(last, state.opener) !== undefined
+              : state.end
+                ? state.end.test(last.text)
+                : blank(last);
+          if (closed) state = undefined;
+          return false;
+        }
+
+        for (let depth = matched; depth < 128; depth++) {
+          const quoted = quoteContent(last);
+          if (quoted) {
+            containers.push({ kind: "quote" });
+            last = quoted;
+          } else {
+            const listed = infoForList(last);
+            if (
+              !listed ||
+              thematic.test(trimIndent(last.text)) ||
+              (paragraph && (listed.empty || (listed.ordered && listed.start !== 1)))
+            )
+              break;
+            containers.push({ kind: "list", width: listed.width, empty: listed.empty });
+            last = listed.content;
+          }
+          paragraph = false;
+        }
         if (blank(last)) return (paragraph = false);
         if (indent(last) >= 4) return paragraph;
         const fence = fenceAt(last);
         if (fence) {
-          state = { kind: "fence", opener: fence[1], quoteDepth };
+          state = { kind: "fence", opener: fence[1] };
           return (paragraph = false);
         }
         const raw = htmlBlock(trimIndent(last.text), gfm);
         if (raw && (!paragraph || raw.paragraph)) {
-          if (!raw.end?.test(last.text)) state = { kind: "html", end: raw.end, quoteDepth };
+          if (!raw.end?.test(last.text)) state = { kind: "html", end: raw.end };
           return (paragraph = false);
         }
         // An underline ends a paragraph only if there is a paragraph to underline.
@@ -297,7 +318,11 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
       if (spaces >= 4) {
         const code: Line[] = [];
         let end = i;
-        while (end < lines.length && (blank(lines[end]) || indent(lines[end]) >= 4)) {
+        while (
+          end < lines.length &&
+          !lines[end].lazy &&
+          (blank(lines[end]) || indent(lines[end]) >= 4)
+        ) {
           code.push(removeIndent(lines[end++], 4));
         }
         while (code.length > 1 && blank(code.at(-1)!)) {
@@ -320,7 +345,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
         if (info) marks.push(mark(line, "fenceInfo", infoStart, infoStart + info.length));
         const code: Line[] = [];
         i++;
-        while (i < lines.length) {
+        while (i < lines.length && !lines[i].lazy) {
           const l = lines[i++];
           const ending = fenceCloseAt(l, sequence);
           if (ending) {
@@ -382,7 +407,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
             const child = removeIndent(sliceLine(physical, prefix[0].length), 1);
             content.push(child);
             lazy = inParagraph(child);
-          } else if (lazy && !blank(physical) && !interrupts(physical)) {
+          } else if (lazy && canBeLazy(physical)) {
             content.push({ ...physical, lazy: true });
           } else break;
         }
@@ -447,7 +472,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
               endedWithBlank = false;
               continue;
             }
-            if (lazy && !interrupts(candidate) && !infoForList(candidate)) {
+            if (lazy && canBeLazy(candidate, true)) {
               content.push({ ...candidate, lazy: true });
               i++;
               continue;
@@ -524,7 +549,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
         do {
           const candidate = lines[i++];
           if (raw.end?.test(candidate.text)) break;
-        } while (i < lines.length && (raw.end || !blank(lines[i])));
+        } while (i < lines.length && !lines[i].lazy && (raw.end || !blank(lines[i])));
         const selected = lines.slice(start, i);
         const content = mapped(selected, selected.at(-1)!.after > selected.at(-1)!.end);
         add({
