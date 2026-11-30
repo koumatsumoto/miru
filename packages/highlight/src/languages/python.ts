@@ -46,6 +46,12 @@ export const python: Language = {
       while (blank(at(i))) i++;
       return i;
     }
+    function logicalSpaces(i: number) {
+      i = spaces(i);
+      // Explicit joins separate tokens without ending a logical statement.
+      while (at(i) === "\\" && newline(at(i + 1))) i = spaces(nextLine(i + 1));
+      return i;
+    }
     function previous(i: number) {
       let previous = i - 1;
       while (blank(at(previous))) previous--;
@@ -398,13 +404,13 @@ export const python: Language = {
               output(from, i, "keyword");
             }
           } else if (simpleHead && (id === "type" || id === "lazy")) {
-            const next = spaces(i);
+            const next = logicalSpaces(i);
             const subject = word(next);
             if (
               next > i &&
               subject &&
               (id === "type"
-                ? ["[", "="].includes(at(spaces(next + subject.length)))
+                ? ["[", "="].includes(at(logicalSpaces(next + subject.length)))
                 : subject === "import" || subject === "from")
             ) {
               output(from, i, "keyword");

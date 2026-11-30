@@ -228,6 +228,28 @@ it("does not confuse compact or interpolated match headers with annotation, comm
   expect(scan(source).find(({ kind }) => kind === "keyword")?.from).toBe(1);
 });
 
+it("highlights aliases across explicit line joins without treating ordinary type expressions as aliases", () => {
+  const join = "\\\r\n";
+  const source = [
+    `type${join}    価格 = tuple[int, float]`,
+    `type 参照 ${join}    [T] = list[T]`,
+    `type 履歴 ${join}    ${join}    = float`,
+    `type ${join}    (4)`,
+    `type ${join}    = 7`,
+    "type",
+    "single = [1]",
+  ].join("\n");
+  expect(texts(source, "keyword")).toEqual(["type", "type", "type"]);
+  expect(texts(source, "type")).toEqual(["価格", "参照", "履歴"]);
+});
+
+it("recognizes lazy imports on joined lines, but not across a statement break", () => {
+  const source = ["lazy \\", "  from collections import deque", "lazy", "import pathlib"].join(
+    "\n",
+  );
+  expect(texts(source, "keyword")).toEqual(["lazy", "from", "import", "import"]);
+});
+
 it("tolerates edited input without coloring unrelated following rows as an ordinary string", () => {
   const source = `value = "未完成😸\r\nreturn 42\rvalue = f"語{7`;
   expect(texts(source, "string")).toEqual([`"未完成😸`, `f"語`]);
