@@ -1,3 +1,4 @@
+import { exceptionErrno } from "./node-errors.js";
 import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
 import { chmod, link, open, rm } from "node:fs/promises";
@@ -22,12 +23,6 @@ import { loadWebAssets, startServer } from "./server.js";
 const maxGrants = 128;
 const prepareLeaseMs = 120_000;
 const hexKey = /^[a-f0-9]{64}$/u;
-
-function errorCode(error: unknown): string | undefined {
-  return error instanceof Error && "code" in error && typeof error.code === "string"
-    ? error.code
-    : undefined;
-}
 
 class ControlError extends Error {}
 
@@ -96,7 +91,7 @@ async function readBrowserKey(file: string): Promise<string | undefined> {
   try {
     handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
-    if (errorCode(error) === "ENOENT") return undefined;
+    if (exceptionErrno(error) === "ENOENT") return undefined;
     throw new Error("Miru のブラウザー認証ファイルを安全に読み込めません。", { cause: error });
   }
   try {
@@ -137,7 +132,7 @@ async function browserKey(directory: string): Promise<string> {
     try {
       await link(temp, file);
     } catch (error) {
-      if (errorCode(error) !== "EEXIST") throw error;
+      if (exceptionErrno(error) !== "EEXIST") throw error;
     }
     const key = await readBrowserKey(file);
     if (!key) throw new Error("Miru のブラウザー認証ファイルを初期化できません。");
@@ -199,7 +194,7 @@ export async function serveDaemon(
     try {
       listening = await startServer({ port, loadedAssets, authToken, redeemGrant });
     } catch (error) {
-      const code = errorCode(error);
+      const code = exceptionErrno(error);
       if (code === "EADDRINUSE")
         throw new ControlError(
           `固定ポート ${port} は使用中です。別のアプリを停止するか、MIRU_PORT に空いている固定ポートを指定してください。`,

@@ -1,7 +1,8 @@
+import { missingPath } from "./node-errors.js";
 import { lstat, opendir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { detectRepository, ignoredNames, type GitChange } from "./git.js";
-import { externalKind, isGitDeletion, missingPath } from "./files.js";
+import { externalKind, isGitDeletion } from "./files.js";
 import { dependencyFolderKind } from "../shared/dependency-folders.js";
 import type { ExternalKind } from "../shared/viewer-api.js";
 import { inside, UserError, type Workspace } from "./workspace.js";

@@ -1,3 +1,4 @@
+import { missingPath } from "./node-errors.js";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { lstat, realpath, stat } from "node:fs/promises";
 import path from "node:path";
@@ -103,10 +104,10 @@ export class Workspace {
         );
       return actual;
     } catch (error) {
-      if (missing && (error as NodeJS.ErrnoException).code === "ENOENT") {
+      if (missing && missingPath(error)) {
         // A broken link is still an entry, not a Git-deleted file.
         const entry = await lstat(target).catch((entryError: unknown) => {
-          if ((entryError as NodeJS.ErrnoException).code !== "ENOENT") throw entryError;
+          if (!missingPath(entryError)) throw entryError;
           return null;
         });
         if (entry) throw new UserError("この項目は安全に確認できません。");
@@ -124,7 +125,7 @@ export class Workspace {
               throw new UserError("表示範囲外のパスです。");
             break;
           } catch (parentError) {
-            if ((parentError as NodeJS.ErrnoException).code !== "ENOENT") throw parentError;
+            if (!missingPath(parentError)) throw parentError;
             const next = path.dirname(parent);
             if (next === parent) throw new UserError("このパスは利用できません。");
             parent = next;
@@ -132,7 +133,7 @@ export class Workspace {
         }
         return target;
       }
-      if ((error as NodeJS.ErrnoException).code === "ENOENT")
+      if (missingPath(error))
         throw new UserError("この項目は見つかりません。フォルダを更新してください。");
       throw error;
     }

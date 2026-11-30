@@ -1,3 +1,4 @@
+import { nodeErrorCode } from "./node-errors.js";
 import type { Theme } from "../shared/theme.js";
 import { randomBytes } from "node:crypto";
 import { constants, type Stats } from "node:fs";
@@ -9,7 +10,6 @@ const sizeLimit = 8 * 1024;
 const settingsFile = "settings.json";
 const noFollow = (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 const isTheme = (value: unknown): value is Theme => value === "light" || value === "dark";
-const code = (error: unknown) => (error as NodeJS.ErrnoException).code;
 const sameFile = (a: Stats, b: Stats) => a.ino === b.ino && a.dev === b.dev;
 const samePath = (a: string, b: string) => path.relative(a, b) === "";
 const unsafe = () =>
@@ -69,12 +69,12 @@ async function inSettings<T>(
       try {
         await mkdir(directory, { mode: 0o700 });
       } catch (error) {
-        if (code(error) !== "EEXIST") throw error;
+        if (nodeErrorCode(error) !== "EEXIST") throw error;
       }
     }
     const settings = await pinDirectory(directory, path.join(canonicalHome, ".miru"), true).catch(
       (error: unknown) => {
-        if (!create && code(error) === "ENOENT") return undefined;
+        if (!create && nodeErrorCode(error) === "ENOENT") return undefined;
         throw error;
       },
     );
@@ -103,7 +103,7 @@ async function currentSettings(file: string) {
     validateSettingsFile(info);
     return info;
   } catch (error) {
-    if (code(error) === "ENOENT") return undefined;
+    if (nodeErrorCode(error) === "ENOENT") return undefined;
     throw error;
   }
 }

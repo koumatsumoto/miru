@@ -1,3 +1,4 @@
+import { missingPath } from "./node-errors.js";
 import type {
   Content,
   Entry,
@@ -36,7 +37,6 @@ export function externalKind(target: string): ExternalKind | null {
   const mime = mediaType(target);
   return mime === "application/pdf" ? "pdf" : mime === "text/html" ? "html" : null;
 }
-export const missingPath = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
 
 type Selection = { file: SelectedFile } | { missing: string; id: string; name: string };
 export async function inspectSelection(

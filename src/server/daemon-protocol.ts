@@ -1,3 +1,4 @@
+import { missingPath } from "./node-errors.js";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open } from "node:fs/promises";
@@ -80,7 +81,7 @@ export async function readPublishedDaemon(directory: string): Promise<string | u
       constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
     );
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    if (missingPath(error)) return undefined;
     throw error;
   }
   try {

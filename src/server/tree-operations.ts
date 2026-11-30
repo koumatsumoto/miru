@@ -1,3 +1,4 @@
+import { missingPath } from "./node-errors.js";
 import {
   treeBatchLimit,
   expansionRowLimit,
@@ -14,13 +15,7 @@ import {
 } from "../shared/viewer-api.js";
 import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
-import {
-  changedChildren,
-  inspectSelection,
-  isGitDeletion,
-  listDirectory,
-  missingPath,
-} from "./files.js";
+import { changedChildren, inspectSelection, isGitDeletion, listDirectory } from "./files.js";
 import { type GitChange, ignoredNames, repositoryState } from "./git.js";
 import { parseTreeQuery, searchTree } from "./tree-search.js";
 import { UserError, type Workspace } from "./workspace.js";

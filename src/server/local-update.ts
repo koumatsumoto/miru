@@ -1,3 +1,4 @@
+import { nodeErrorCode } from "./node-errors.js";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
@@ -25,15 +26,6 @@ const POINTER = "active.json";
 const CACHE = ".cache";
 const BUILDS = "miru-builds";
 const uid = process.getuid?.();
-
-function errorCode(error: unknown): string | undefined {
-  return typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    typeof error.code === "string"
-    ? error.code
-    : undefined;
-}
 
 async function ordinaryFile(filename: string, limit = Number.MAX_SAFE_INTEGER) {
   const info = await lstat(filename);
@@ -122,7 +114,7 @@ async function stateDirectory(root: string, create: boolean): Promise<string> {
       try {
         await mkdir(directory, { mode: 0o700 });
       } catch (error) {
-        if (errorCode(error) !== "EEXIST") throw error;
+        if (nodeErrorCode(error) !== "EEXIST") throw error;
       }
     }
     const info = await requiredDirectory(directory);
@@ -158,7 +150,7 @@ async function validateBuild(directory: string): Promise<Build> {
     path.join(directory, "build-manifest.json"),
     1024 * 1024,
   ).catch((error: unknown) => {
-    if (errorCode(error) === "ENOENT") return undefined;
+    if (nodeErrorCode(error) === "ENOENT") return undefined;
     throw error;
   });
   if (metadata !== undefined) {
@@ -338,7 +330,7 @@ async function publishBuild(builds: string, marker: string, publishServer: () =>
       await link(active, backup);
       backedUp = true;
     } catch (error) {
-      if (errorCode(error) !== "ENOENT") throw error;
+      if (nodeErrorCode(error) !== "ENOENT") throw error;
     }
     await rename(marker, active);
     try {
@@ -382,7 +374,7 @@ export async function updateLocalBuild(
   const builds = await stateDirectory(root, true);
   const lockPath = path.join(builds, "update.lock");
   const lock = await open(lockPath, "wx", 0o600).catch((error: unknown) => {
-    if (errorCode(error) === "EEXIST")
+    if (nodeErrorCode(error) === "EEXIST")
       throw new Error(
         "A Miru update is running, or an interrupted update left update.lock in the build cache.",
       );

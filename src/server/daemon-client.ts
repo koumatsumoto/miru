@@ -1,3 +1,4 @@
+import { exceptionErrno } from "./node-errors.js";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdir, realpath, rename, rm, rmdir, writeFile } from "node:fs/promises";
@@ -32,14 +33,8 @@ const transitionTime = 12_000;
 const requestTime = 3_000;
 const openTime = 25_000;
 
-function errorCode(error: unknown): string | undefined {
-  if (error instanceof Error && "code" in error && typeof error.code === "string")
-    return error.code;
-  return undefined;
-}
-
 function endpointMissing(error: unknown): boolean {
-  const code = errorCode(error);
+  const code = exceptionErrno(error);
   return code === "ENOENT" || code === "ECONNREFUSED";
 }
 
@@ -71,7 +66,7 @@ async function runtimeDirectory(): Promise<string> {
   try {
     await mkdir(directory, { mode: 0o700 });
   } catch (error) {
-    if (errorCode(error) !== "EEXIST") throw error;
+    if (exceptionErrno(error) !== "EEXIST") throw error;
   }
   await assertPrivateDaemonDirectory(directory);
   return directory;
@@ -96,7 +91,7 @@ async function locked<T>(directory: string, task: () => Promise<T>): Promise<T> 
       await mkdir(lock, { mode: 0o700 });
       break;
     } catch (error) {
-      if (errorCode(error) !== "EEXIST") throw error;
+      if (exceptionErrno(error) !== "EEXIST") throw error;
       if (Date.now() >= deadline) {
         throw new Error(
           "Miru's server transition is locked. If no Miru CLI is running, remove the empty transition.lock directory and try again.",

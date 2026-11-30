@@ -1,3 +1,4 @@
+import { missingPath, nodeErrorCode } from "./node-errors.js";
 import type { GitDiff } from "../shared/viewer-api.js";
 import { execFile } from "node:child_process";
 import path from "node:path";
@@ -103,18 +104,23 @@ export async function searchWorktreePaths(
   } catch (error) {
     // A non-repository or unavailable Git permits a normal filesystem browse,
     // but don't treat timing out or cancelling Git as permission to scan its ignored files.
-    const failure = error as NodeJS.ErrnoException & { killed?: boolean; code?: string | number };
-    if (signal.aborted || failure.killed || failure.code === "ABORT_ERR") throw error;
-    if (Number(failure.code) === 128 && /not a git repository/iu.test(failure.message)) return null;
-    if (failure.code === "ENOENT") {
+    if (signal.aborted || typeof error !== "object" || error === null) throw error;
+    const code = nodeErrorCode(error);
+    if (("killed" in error && error.killed) || code === "ABORT_ERR") throw error;
+    if (
+      Number(code) === 128 &&
+      "message" in error &&
+      typeof error.message === "string" &&
+      /not a git repository/iu.test(error.message)
+    )
+      return null;
+    if (code === "ENOENT") {
       // No Git binary: only a genuinely ordinary folder may skip Git ignore rules.
       for (let parent = top; !signal.aborted; parent = path.dirname(parent)) {
-        const metadata = await lstat(path.join(parent, ".git")).catch(
-          (problem: NodeJS.ErrnoException) => {
-            if (problem.code !== "ENOENT") throw problem;
-            return null;
-          },
-        );
+        const metadata = await lstat(path.join(parent, ".git")).catch((problem: unknown) => {
+          if (!missingPath(problem)) throw problem;
+          return null;
+        });
         if (metadata) throw error;
         if (parent === path.dirname(parent)) return null;
       }
@@ -273,7 +279,7 @@ export async function getStatus(repo: string, top: string): Promise<GitChange[]>
         "外部Gitフィルターが設定されているため、Git状態の取得を停止しました。通常のファイル閲覧は利用できます。",
       );
   } catch (error) {
-    if ((error as { code?: number }).code !== 1) throw error;
+    if (nodeErrorCode(error) !== 1) throw error;
   }
   const relative = path.relative(repo, top).split(path.sep).join("/") || ".";
   const records = (
@@ -316,14 +322,14 @@ async function hasHead(repo: string): Promise<boolean> {
     await git(repo, ["rev-parse", "--verify", "--quiet", "HEAD"]);
     return true;
   } catch (error) {
-    if ((error as { code?: number }).code !== 1) throw error;
+    if (nodeErrorCode(error) !== 1) throw error;
     // Only a symbolic HEAD whose branch ref does not exist is an unborn branch.
     // A damaged/missing referenced object is not an empty side of the diff.
     const ref = (await git(repo, ["symbolic-ref", "--quiet", "HEAD"])).toString("utf8").trim();
     try {
       await git(repo, ["show-ref", "--verify", "--quiet", ref]);
     } catch (refError) {
-      if ((refError as { code?: number }).code === 1) return false;
+      if (nodeErrorCode(refError) === 1) return false;
       throw refError;
     }
     throw error;
@@ -356,7 +362,8 @@ async function blob(repo: string, rev: string, target: string): Promise<Buffer> 
   try {
     return await git(repo, ["cat-file", "blob", oid]);
   } catch (error) {
-    if ((error as { code?: number }).code === 128 || (error as { code?: number }).code === 1)
+    const code = nodeErrorCode(error);
+    if (code === 128 || code === 1)
       throw new UserError(
         "Gitオブジェクトがローカルにないか破損しています。自動取得はしません。通常のファイル閲覧を利用してください。",
       );
@@ -434,7 +441,7 @@ export async function readDiff(
     try {
       after = await readRegular(file, LIMIT, root);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") after = Buffer.alloc(0);
+      if (missingPath(error)) after = Buffer.alloc(0);
       else throw error;
     }
   }
