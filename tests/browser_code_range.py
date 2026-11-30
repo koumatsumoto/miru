@@ -32,6 +32,18 @@ def check_code_ranges(browser, url, home):
             expect(gutter).to_be_visible()
             assert code.text_content() == source
 
+            reads = []
+            def record_read(request):
+                if request.url == url + "/api" and (request.post_data_json or {}).get("op") == "read":
+                    reads.append(request)
+
+            page.on("request", record_read)
+            code_mode = page.locator("[data-mode=code]")
+            code_mode.click()
+            expect(code_mode).to_have_attribute("aria-pressed", "true")
+            expect(gutter).to_be_visible()
+            assert len(reads) == 1
+
             gutter.focus()
             gutter.press("End")
             expect(selection).to_have_text(f"{lines + 1}行を選択")
@@ -52,6 +64,10 @@ def check_code_ranges(browser, url, home):
 
             gutter.press("Shift+ArrowUp")
             expect(selection).to_have_text(f"{lines}〜{lines + 1}行を選択")
+            code_mode.click()
+            expect(selection).to_have_text(f"{lines}〜{lines + 1}行を選択")
+            assert len(reads) == 1
+            page.remove_listener("request", record_read)
             gutter.press("Shift+F10")
             copy = menu.get_by_role("menuitem", name="行の範囲をコピー", exact=True)
             expect(copy).to_be_focused()

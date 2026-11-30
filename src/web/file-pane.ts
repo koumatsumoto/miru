@@ -138,5 +138,10 @@ export function createFilePane(api: ViewerClient) {
       if (current === generation) content.removeAttribute("aria-busy");
     }
   }
-  return { show, updateControls, needsThemeRefresh: () => themedPreview };
+  return {
+    show,
+    updateControls,
+    hasSourceGutter: () => rangeGutter?.element.parentElement === content,
+    needsThemeRefresh: () => themedPreview,
+  };
 }

@@ -10,7 +10,7 @@ import {
 import { openBrowserTab } from "./tab-session";
 import { element, errorMessage, notify } from "./dom";
 import { createTree, type NavigateArgs } from "./tree";
-import { availableModes, externalKind } from "./file-modes";
+import { availableModes, displayMode, externalKind } from "./file-modes";
 import { createFilePane } from "./file-pane";
 import { createTabView, diffStage, readMode } from "./tab-view";
 import { bindTreeFilterControls } from "./tree-filter-controls";
@@ -333,7 +333,12 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("[data-mode]")
     if (busy || !selected || !currentState) return;
     const mode = readMode(button.dataset["mode"]);
     if (!mode || !availableModes(selected).includes(mode)) return;
+    const keepCode =
+      mode === "code" &&
+      displayMode(selected, tab.current()?.mode) === mode &&
+      filePane.hasSourceGutter();
     tab.update({ mode });
+    if (keepCode) return;
     updateFileControls();
     void show();
   };
