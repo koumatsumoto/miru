@@ -79,15 +79,17 @@ function treeIcon(kind: Icon, className: string) {
 function fileIcon(entry: Entry): Icon {
   if (entry.directory) return "folder";
   if (entry.symlink) return "link";
-  const ext = entry.name.split(".").pop()?.toLowerCase();
+  const dot = entry.name.lastIndexOf(".");
+  if (dot < 0) return "file";
+  const ext = entry.name.slice(dot + 1).toLowerCase();
   if (
     /^(?:ts|tsx|mts|cts|js|jsx|mjs|cjs|py[iw]?|rb|rs|go|java|csx?|sh|html|htm|css|jsonc?|ya?ml|toml|xml|sql)$/.test(
-      ext ?? "",
+      ext,
     )
   )
     return "code";
-  if (/^(?:md|markdown|mdown|txt|pdf|csv|tsv|rst)$/.test(ext ?? "")) return "document";
-  if (/^(?:png|jpe?g|gif|svg|webp|avif|bmp|ico)$/.test(ext ?? "")) return "media";
+  if (/^(?:md|markdown|mdown|txt|pdf|csv|tsv|rst)$/.test(ext)) return "document";
+  if (/^(?:png|jpe?g|gif|svg|webp|avif|bmp|ico)$/.test(ext)) return "media";
   return "file";
 }
 

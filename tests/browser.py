@@ -1390,11 +1390,14 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             check_yaml_tokens(raw_fences)
             check_extended_highlighting(page, choose, fixture)
             check_pending_highlight(page, choose)
-            choose("sample.unknown")
-            plain = page.locator("#content pre.code")
-            expect(plain).to_be_visible()
-            assert plain.text_content() == PYTHON_SOURCE + "\r\n"
-            expect(plain.locator("span")).to_have_count(0)
+            for filename in ("sample.unknown", "go", "md", "svg"):
+                row = page.locator("#tree .tree-entry").filter(has=page.get_by_text(filename, exact=True))
+                expect(row.locator(".tree-icon-file")).to_have_count(1)
+                choose(filename)
+                plain = page.locator("#content pre.code")
+                expect(plain).to_be_visible()
+                assert plain.text_content() == PYTHON_SOURCE + "\r\n"
+                expect(plain.locator("span")).to_have_count(0)
             choose("reference-index.md")
             reference_index = page.frame_locator("iframe.document-preview")
             expect(reference_index.locator("h1")).to_have_text("Reference index")

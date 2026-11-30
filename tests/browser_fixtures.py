@@ -211,7 +211,8 @@ def build_workspace(home: Path, external: str, git_env: dict[str, str]) -> Brows
     (folder / "source.svg").write_bytes(svg_source.encode())
     (folder / "extended-fences.md").write_bytes(EXTENDED_FENCES.encode())
     (folder / "wide-table.tsv").write_bytes(WIDE_TSV_SOURCE.encode())
-    (folder / "sample.unknown").write_bytes((PYTHON_SOURCE + "\r\n").encode())
+    for filename in ("sample.unknown", "go", "md", "svg"):
+        (folder / filename).write_bytes((PYTHON_SOURCE + "\r\n").encode())
     (folder / "language-fences.md").write_bytes(LANGUAGE_FENCES.encode())
     (folder / "oversized.json").write_text('"' + ("a" * 1024) + '"')
     (folder / "code-fallback.md").write_text(
