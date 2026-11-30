@@ -1,5 +1,6 @@
 import { expect, it } from "vite-plus/test";
 import { parseMarkdown } from "../src/index.ts";
+import { renderSpecHtml } from "./spec/render.ts";
 
 it("opens an explicit GFM pipe table immediately after prose without losing either range", () => {
   const prose = "配信対象の集計です。\r\n金額は円です。\r\n";
@@ -77,4 +78,127 @@ it("uses a pipe-delimited one-cell alignment inside a quote without promoting a 
       children: [{ kind: "paragraph" }],
     },
   ]);
+});
+
+it.each(["\n", "\r\n"])(
+  "keeps a compact pipe row from replacing a reference definition with line ending %j",
+  (eol) => {
+    const intro = ["Read [案内][guide].", "", ""].join(eol);
+    const compactRow = "[guide]:/path\\|suffix|Ready";
+    const code = "\x60cat\\|dog\x60";
+    const tableText = [
+      "| Area | Status |",
+      "| :--- | ---: |",
+      compactRow,
+      "| Tokyo🐈 | " + code + " |",
+      "",
+    ].join(eol);
+    const definition = "[guide]: /actual-guide";
+    const source = intro + tableText + eol + definition;
+    const doc = parseMarkdown(source, { dialect: "gfm" });
+    const [paragraph, table, reference] = doc.children;
+    if (table?.kind !== "table") throw new Error("Expected a GFM table");
+    const link = { kind: "link", destination: "/actual-guide" };
+    expect(paragraph).toMatchObject({ children: [{ value: "Read " }, link, { value: "." }] });
+    expect(table).toMatchObject({
+      align: ["left", "right"],
+      range: { from: intro.length, to: intro.length + tableText.length },
+      rows: [
+        [{ children: [link, { value: ":/path|suffix" }] }, { children: [{ value: "Ready" }] }],
+        [
+          { children: [{ value: "Tokyo🐈" }] },
+          { children: [{ kind: "codeSpan", value: "cat|dog" }] },
+        ],
+      ],
+    });
+    expect(reference).toMatchObject({
+      kind: "definition",
+      destination: "/actual-guide",
+      range: { from: source.indexOf(definition), to: source.length },
+    });
+    expect(doc.children).toHaveLength(3);
+    const rowOffset = source.indexOf(compactRow);
+    expect(
+      table.marks
+        .filter(
+          ({ role, range }) =>
+            role === "tablePipe" &&
+            range.from >= rowOffset &&
+            range.from < rowOffset + compactRow.length,
+        )
+        .map(({ range }) => source.slice(rowOffset, range.from)),
+    ).toEqual(["[guide]:/path\\|suffix"]);
+    const { range } = table.rows[1][1].children[0];
+    expect(source.slice(range.from, range.to)).toBe(code);
+    const html = renderSpecHtml(doc);
+    expect(html).toContain('<p>Read <a href="/actual-guide">案内</a>.</p>');
+    expect(html).toContain(
+      '<td align="left"><a href="/actual-guide">guide</a>:/path|suffix</td>\n<td align="right">Ready</td>',
+    );
+    expect(html).toContain('<td align="right"><code>cat|dog</code></td>');
+  },
+);
+
+it("treats only escaped pipes in a standalone definition after a GFM table as literal", () => {
+  const source = [
+    "Read [guide].",
+    "",
+    "| Area | Status |",
+    "| --- | --- |",
+    "| Tokyo | Ready |",
+    "[guide]: /actual\\|guide",
+  ].join("\n");
+  const doc = parseMarkdown(source, { dialect: "gfm" });
+  const target = "/actual|guide";
+  expect(doc.children).toMatchObject([
+    {
+      kind: "paragraph",
+      children: [{ value: "Read " }, { kind: "link", destination: target }, { value: "." }],
+    },
+    {
+      kind: "table",
+      rows: [[{ children: [{ value: "Tokyo" }] }, { children: [{ value: "Ready" }] }]],
+    },
+    { kind: "definition", destination: target },
+  ]);
+  expect(renderSpecHtml(doc)).toContain('<p>Read <a href="/actual%7Cguide">guide</a>.</p>');
+});
+
+it("treats a trailing pipe as a one-column row only inside a GFM table", () => {
+  const prefix = "Read [guide].\n\n| Area |\n| ---: |\n";
+  const row = "[guide]: /path|";
+  const suffix = "\n\n[guide]: /actual\n";
+  const inside = renderSpecHtml(parseMarkdown(prefix + row + suffix, { dialect: "gfm" }));
+  expect(inside).toContain('<p>Read <a href="/actual">guide</a>.</p>');
+  expect(inside).toContain('<td align="right"><a href="/actual">guide</a>: /path</td>');
+  const outside = renderSpecHtml(parseMarkdown(prefix + "\n" + row + suffix, { dialect: "gfm" }));
+  expect(outside).toContain('<p>Read <a href="/path%7C">guide</a>.</p>');
+  expect(outside).not.toContain("<tbody>");
+});
+
+it("keeps an unescaped pipe in a definition-shaped label as a cell separator", () => {
+  const source = "| Area | Status |\n| --- | --- |\n[release|candidate]:\n /actual\n";
+  const doc = parseMarkdown(source, { dialect: "gfm" });
+  const table = doc.children[0];
+  if (table?.kind !== "table") throw new Error("Expected a GFM table");
+  expect(table.rows[0]).toMatchObject([
+    { children: [{ value: "[release" }] },
+    { children: [{ value: "candidate]:" }] },
+  ]);
+  expect(doc.children.map(({ kind }) => kind)).not.toContain("definition");
+});
+
+it("keeps an escaped pipe in the next-line destination of a real GFM definition", () => {
+  const source = "Read [guide].\n\n| Area |\n| ---: |\n| Tokyo |\n[guide]:\n /actual\\|guide\n";
+  const doc = parseMarkdown(source, { dialect: "gfm" });
+  const target = "/actual|guide";
+  expect(doc.children).toMatchObject([
+    {
+      kind: "paragraph",
+      children: [{ value: "Read " }, { kind: "link", destination: target }, { value: "." }],
+    },
+    { kind: "table", rows: [[{ children: [{ value: "Tokyo" }] }]] },
+    { kind: "definition", destination: target },
+  ]);
+  expect(renderSpecHtml(doc)).toContain('<p>Read <a href="/actual%7Cguide">guide</a>.</p>');
 });

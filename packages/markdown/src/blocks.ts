@@ -152,19 +152,23 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
   const canBeLazy = (line: Line, insideList = false) =>
     !blank(line) && !interrupts(line) && (!insideList || !infoForList(line));
   function tableEndsAtDefinition(line: Line, next?: Line) {
-    if (definitionAt(line.text, 0, gfm)) return true;
+    // Structural pipes belong to the open table, even in a definition-shaped line.
+    if (definitionAt(line.text, 0, gfm)) return tableRow(line).pipes.length === 0;
     // A definition can put its destination on the next physical line.
     // Leave explicit table rows and independent block openers alone.
     if (
       !next ||
       next.lazy ||
       !trimLineEnd(line.text).endsWith("]:") ||
-      next.text.includes("|") ||
+      tableRow(next).pipes.length ||
       matchBlock(next, setext) ||
       interrupts(next)
     )
       return false;
-    return Boolean(definitionAt(line.text + "\n" + next.text, 0, gfm));
+    return (
+      Boolean(definitionAt(line.text + "\n" + next.text, 0, gfm)) &&
+      tableRow(line).pipes.length === 0
+    );
   }
   type ContainerPrefix = { kind: "quote" } | { kind: "list"; width: number; empty: boolean };
   function quoteContent(line: Line) {
