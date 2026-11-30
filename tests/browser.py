@@ -554,6 +554,37 @@ def check_filesystem_first_tree(browser, url, folder):
             probe.locator("#tree-query").fill("test.txt")
         assert body(search.value)["context"]["selected"] is None
         expect(row).not_to_have_attribute("aria-current", "true")
+
+        # The new top's filter is independent of a slow search in the previous top.
+        held_query = []
+
+        def previous_query(request):
+            return scoped(request, "tree-search") and body(request).get("query") == "readme"
+
+        def hold_previous_query(route):
+            if previous_query(route.request):
+                held_query.append(route)
+            else:
+                route.fallback()
+
+        probe.route(endpoint, hold_previous_query)
+        query = probe.locator("#tree-query")
+        with probe.expect_request(previous_query):
+            query.fill("readme")
+        probe.locator("#parent").click()
+        expect(probe.locator("#folder-name")).to_have_text(folder.parent.name)
+        expect(probe.locator("body")).to_have_attribute("aria-busy", "false")
+        probe.get_by_role("button", name="絞り込み", exact=True).click()
+        expect(query).to_have_value("")
+        query.fill("child.txt")
+        # Don't release the previous top's response until the latest result is visible.
+        child_path = f"{folder.name}/nested/child.txt"
+        expect(probe.locator("#tree")).to_contain_text(child_path)
+        with probe.expect_response(lambda response: previous_query(response.request)):
+            held_query.pop().continue_()
+        probe.evaluate("async () => { await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); }")
+        expect(probe.locator("#tree")).to_contain_text(child_path)
+        expect(probe.locator("#tree")).not_to_contain_text("readme.md")
     finally:
         context.close()
 
