@@ -526,6 +526,7 @@ export function createTree(
         function createFolder(): Folder {
           const nested = document.createElement("div");
           nested.className = "tree-children";
+          if (dependency) nested.setAttribute("data-defer-restore", "");
           nested.id = `children-${entry.id}`;
           nested.style.setProperty("--tree-depth", String(depth));
           nested.hidden = true;
@@ -617,7 +618,9 @@ export function createTree(
                 const descendants = await folder.open(active);
                 if (!active()) return;
                 expansionChanged(entry.id, true);
-                if (!dependency) await walk(descendants, () => folder.expanded);
+                // An explicit click under an install folder lists only the directory chosen.
+                if (!dependency && !button.closest(".tree-children[data-defer-restore]"))
+                  await walk(descendants, () => folder.expanded);
               }
             } else selectFile();
           } catch (error) {
