@@ -77,6 +77,15 @@ it("rejects missing literal paths and extra arguments instead of running a parti
   }
 });
 
+it.each([false, true])(
+  "requires a nonempty literal path after -- (foreground: %s)",
+  (foreground) => {
+    const prefix = foreground ? ["--foreground"] : [];
+    expect(() => parsePublicCommand([...prefix, "--", ""])).toThrow("使い方: miru");
+    expect(parsePublicCommand([...prefix, "--", " "], "linux")).toMatchObject({ target: " " });
+  },
+);
+
 it("opens an inclusive line or range at the end of a path in either startup mode", () => {
   for (const foreground of [false, true]) {
     const prefix = foreground ? ["--foreground"] : [];

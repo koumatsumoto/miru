@@ -64,7 +64,7 @@ export function parsePublicCommand(
   const args = foreground ? argv.slice(1) : argv;
   const literal = args[0] === "--";
   const paths = literal ? args.slice(1) : args;
-  if (paths.length > 1 || (literal && paths.length !== 1))
+  if (paths.length > 1 || (literal && (paths.length !== 1 || paths[0] === "")))
     throw new Error("使い方: miru [path | diff | server | status | stop | update]");
   const diff = !literal && paths[0] === "diff";
   return {
