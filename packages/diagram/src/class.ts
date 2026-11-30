@@ -119,6 +119,7 @@ function marker(input: ClassRow, side: "left" | "right"): ClassMarker | undefine
   if (input.take("*")) return "composition";
   if (input.match(side === "left" ? leftAggregation : rightAggregation)) return "aggregation";
   if (input.take(side === "left" ? "<" : ">")) return "arrow";
+  return undefined;
 }
 
 function member(source: string, line: number): { value: ClassMember; operation: boolean } {

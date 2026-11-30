@@ -126,7 +126,7 @@ export function createCodeRangeGutter(pre: HTMLPreElement, options: Options) {
     if (duringDrag) return clampLine(lineAt(Math.max(view.top, Math.min(y, view.bottom - 1))));
     if (y < view.top || y >= view.bottom) return;
     const line = lineAt(y);
-    if (line >= 1 && line <= lineCount) return line;
+    return line >= 1 && line <= lineCount ? line : undefined;
   }
   function draw() {
     frame = 0;

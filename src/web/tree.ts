@@ -16,7 +16,7 @@ import {
   type ViewContext,
 } from "../shared/viewer-api";
 import type { ViewerClient } from "./api";
-import { element, notify } from "./dom";
+import { element, errorMessage, notify } from "./dom";
 
 export type NavigateArgs = ["parent"] | ["top", string] | ["openSearch", string, LineLocation?];
 const dependencyLabels = {
@@ -435,7 +435,7 @@ export function createTree(
           enqueue(descendants, depth + 1);
         } catch (error) {
           if (error instanceof ExpansionLimit) limited = true;
-          else failed ||= (error as Error).message;
+          else failed ||= errorMessage(error);
         }
       }
       if (all && active() && wanted() && (limited || failed)) {

@@ -12,4 +12,5 @@ export function dependencyFolderKind(target: string): DependencyFolderKind | und
   if (name === "node_modules") return "node";
   if (name === ".venv") return "python";
   if (name === "packages" && parts.at(-2) === ".nuget") return "nuget";
+  return undefined;
 }

@@ -26,6 +26,7 @@ export function labelAt(text: string, at: number) {
     if (text[i] === "]") return { value: text.slice(at + 1, i), end: i + 1 };
     i += text.codePointAt(i)! > 0xffff ? 2 : 1;
   }
+  return undefined;
 }
 export function destinationAt(text: string, at: number, empty: boolean) {
   if (text[at] === "<") {
@@ -70,6 +71,7 @@ function titleAt(text: string, at: number) {
       if (blankLine.test(text)) return;
     }
   }
+  return undefined;
 }
 export function inlineDestination(text: string, at: number): Destination | undefined {
   if (text[at] !== "(") return;
@@ -87,6 +89,7 @@ export function inlineDestination(text: string, at: number): Destination | undef
     }
   }
   if (text[end] === ")") return { destination: destination.value, title, end: end + 1 };
+  return undefined;
 }
 export function definitionAt(text: string, from: number, gfm: boolean) {
   let start = from;
@@ -129,4 +132,5 @@ export function definitionAt(text: string, from: number, gfm: boolean) {
       title: null,
       end: targetEnd,
     };
+  return undefined;
 }

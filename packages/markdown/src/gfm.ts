@@ -108,6 +108,7 @@ export function extendedLink(source: string, at: number, inLabel: boolean) {
     const path = mail[1] === "xmpp:" ? (resource.exec(source)?.[0] ?? "") : "";
     return { text: mail[0] + path, destination: mail[1] ? mail[0] + path : "mailto:" + mail[2] };
   }
+  return undefined;
 }
 
 export function filterTags(value: string): string | undefined {

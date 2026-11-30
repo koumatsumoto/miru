@@ -1,5 +1,5 @@
 import { treeFilterKeys, type TreeFilters, type TreeFilterState } from "../shared/viewer-api";
-import { element, notify } from "./dom";
+import { element, errorMessage, notify } from "./dom";
 
 export function bindTreeFilterControls(
   isBusy: () => boolean,
@@ -92,7 +92,7 @@ export function bindTreeFilterControls(
     try {
       await render(treeQuery.value, () => current === treeQueryGeneration);
     } catch (error) {
-      if (current === treeQueryGeneration) notify((error as Error).message);
+      if (current === treeQueryGeneration) notify(errorMessage(error));
     } finally {
       runningTreeQuery = false;
       resumePendingQuery();

@@ -112,7 +112,7 @@ export function diffLines(
     }
     changesFrom(0, 0);
     append("equal", 0, prefix);
-    if (!shouldStop()) return parts.reverse();
+    return shouldStop() ? undefined : parts.reverse();
   }
 
   // Deleting or adding the entire middle needs no frontier.
@@ -168,4 +168,5 @@ export function diffLines(
       if (x === oldLength && y === newLength) return finish(trace);
     }
   }
+  return undefined;
 }

@@ -37,6 +37,20 @@ export default defineConfig({
     include: ["tests/**/*.test.ts", "packages/*/test/**/*.test.ts"],
     testTimeout: 15000,
   },
-  lint: { ignorePatterns: ["dist/**", "node_modules/**"] },
+  lint: {
+    ignorePatterns: ["dist/**", "node_modules/**"],
+    categories: { correctness: "error" },
+    rules: {
+      "no-eval": "error",
+      "no-implied-eval": "error",
+      "no-new-func": "error",
+      "no-unsafe-finally": "error",
+      "typescript/ban-ts-comment": [
+        "error",
+        { "ts-expect-error": true, "ts-ignore": true, "ts-nocheck": true },
+      ],
+      "typescript/no-explicit-any": "error",
+    },
+  },
   fmt: { ignorePatterns: ["dist/**", "node_modules/**", "package-lock.json"] },
 });

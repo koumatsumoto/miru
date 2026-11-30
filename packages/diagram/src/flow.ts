@@ -63,7 +63,7 @@ const edgeForms: ReadonlyArray<{
 function edge(input: Row): Omit<FlowEdge, "from" | "to"> | undefined {
   function operator(arrow: string, line: string): FlowEdge["style"] | undefined {
     if (input.take(arrow)) return "arrow";
-    if (input.takeLine(line)) return "line";
+    return input.takeLine(line) ? "line" : undefined;
   }
 
   for (const form of edgeForms) {
@@ -81,6 +81,7 @@ function edge(input: Row): Omit<FlowEdge, "from" | "to"> | undefined {
     }
     return { label: label ?? "", style, ...(form.stroke && { stroke: form.stroke }) };
   }
+  return undefined;
 }
 
 const maxSubgraphDepth = 16;

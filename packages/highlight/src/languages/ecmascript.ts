@@ -85,6 +85,7 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
         return i;
       }
     }
+    return undefined;
   }
   function code(start: number, expression: boolean, depth: number): number {
     let i = start;
@@ -102,6 +103,7 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
     function currentDeclaration() {
       const body = declarations.at(-1);
       if (body?.parenDepth === parens.length && body.braceDepth === braces.length) return body;
+      return undefined;
     }
     while (i < source.length) {
       const at = i;

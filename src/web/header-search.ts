@@ -1,3 +1,4 @@
+import { errorMessage } from "./dom";
 import type { ContentSearch, HeaderSearch } from "../shared/viewer-api";
 import { createLoadingSkeleton, skeletonDelay } from "./loading-skeleton";
 
@@ -146,7 +147,7 @@ export function bindHeaderSearch({
     } catch (error) {
       if (current === generation) {
         summary.textContent = "";
-        notify((error as Error).message);
+        notify(errorMessage(error));
       }
     } finally {
       clearTimeout(loadingTimer);

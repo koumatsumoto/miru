@@ -8,7 +8,7 @@ import {
   type TreeFilters,
 } from "../shared/viewer-api";
 import { openBrowserTab } from "./tab-session";
-import { element, notify } from "./dom";
+import { element, errorMessage, notify } from "./dom";
 import { createTree, type NavigateArgs } from "./tree";
 import { availableModes, externalKind } from "./file-modes";
 import { createFilePane } from "./file-pane";
@@ -60,7 +60,8 @@ function updateFileControls() {
 }
 function show(keepContent = false, location?: LineLocation) {
   const view = tab.current();
-  if (view) return filePane.show(selected, view, keepContent, location);
+  if (!view) return;
+  return filePane.show(selected, view, keepContent, location);
 }
 
 let gitWarning: string | undefined;
@@ -165,7 +166,7 @@ async function changeFilter(key: keyof TreeFilters, input: HTMLInputElement) {
   } catch (error) {
     tab.update({ filters: previous });
     await renderTree().catch(() => {});
-    notify((error as Error).message);
+    notify(errorMessage(error));
   } finally {
     setBusy(false);
     if (restoreFocus && document.activeElement === document.body) input.focus();
@@ -189,7 +190,7 @@ async function navigate(...[op, id, location]: NavigateArgs) {
     await apply(state);
     applied = true;
   } catch (error) {
-    notify((error as Error).message);
+    notify(errorMessage(error));
   } finally {
     setBusy(false);
   }
@@ -211,7 +212,7 @@ async function openFileAction(op: FileAction, id: string) {
         }[op],
       );
   } catch (error) {
-    if (state === currentState) notify((error as Error).message);
+    if (state === currentState) notify(errorMessage(error));
   } finally {
     openingFileAction = false;
   }
@@ -250,7 +251,7 @@ async function loadTheme() {
     if (prefs.theme === "light" || prefs.theme === "dark") setTheme(prefs.theme);
     themeMessage.textContent = "";
   } catch (error) {
-    themeMessage.textContent = (error as Error).message;
+    themeMessage.textContent = errorMessage(error);
   } finally {
     showSelectedTheme();
     themeFields.disabled = false;
@@ -272,7 +273,7 @@ themeFields.addEventListener("change", async (event) => {
     themeMessage.textContent = "";
     if (filePane.needsThemeRefresh()) void show();
   } catch (error) {
-    themeMessage.textContent = (error as Error).message;
+    themeMessage.textContent = errorMessage(error);
   } finally {
     showSelectedTheme();
     themeFields.disabled = false;
@@ -295,7 +296,7 @@ async function reloadWorkspace() {
     if (!currentState) await loadTheme();
     await apply(state, true);
   } catch (error) {
-    notify((error as Error).message);
+    notify(errorMessage(error));
   } finally {
     setBusy(false);
     if (document.activeElement === document.body) {
@@ -325,13 +326,13 @@ function externalSelection() {
   const entry = selected;
   const context = tab.current()?.context;
   const expectedKind = externalKind(entry);
-  if (entry && context && expectedKind)
-    return {
-      entry,
-      context,
-      expectedKind,
-      key: JSON.stringify([context.root, entry.id, expectedKind]),
-    };
+  if (!entry || !context || !expectedKind) return;
+  return {
+    entry,
+    context,
+    expectedKind,
+    key: JSON.stringify([context.root, entry.id, expectedKind]),
+  };
 }
 function setExternalBusy() {
   const selection = externalSelection();
@@ -348,7 +349,7 @@ externalButton.onclick = async () => {
     await api("external", { id: entry.id, expectedKind }, context);
     if (isCurrent()) notify("既定のアプリに開くよう依頼しました。");
   } catch (error) {
-    if (isCurrent()) notify((error as Error).message);
+    if (isCurrent()) notify(errorMessage(error));
   } finally {
     openingExternals.delete(key);
     setExternalBusy();
@@ -382,7 +383,7 @@ async function initialize() {
     const [state] = await Promise.all([initialState(), loadTheme()]);
     await apply(state, true);
   } catch (error) {
-    notify((error as Error).message);
+    notify(errorMessage(error));
   } finally {
     setBusy(false);
   }

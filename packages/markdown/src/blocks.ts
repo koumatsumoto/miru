@@ -54,6 +54,7 @@ function htmlBlock(text: string, gfm: boolean): { end?: RegExp; paragraph: boole
   if (text.startsWith("<![CDATA[")) return { end: /\]\]>/u, paragraph: true };
   if (tagBlock.test(text)) return { paragraph: true };
   if (standaloneTag.test(text)) return { paragraph: false };
+  return undefined;
 }
 // Container prefixes can leave a literal tab representing fewer than four
 // columns. Check indentation separately and keep regex indices in source units.
@@ -66,14 +67,16 @@ function fenceAt(line: Line) {
 }
 function fenceCloseAt(line: Line, opener: string) {
   const closing = matchBlock(line, fenceEnd)?.[1];
-  if (closing && closing[0] === opener[0] && closing.length >= opener.length) return closing;
+  return closing && closing[0] === opener[0] && closing.length >= opener.length
+    ? closing
+    : undefined;
 }
 function tableStart(header: Line, delimiter?: Line, requireHeaderPipe = false) {
   if (!delimiter || delimiter.lazy || indent(delimiter) >= 4 || setext.test(delimiter.text)) return;
   const align = tableAlignment(delimiter);
   if (!align) return;
   const { cells, pipes } = tableRow(header);
-  if (cells.length === align.length && (!requireHeaderPipe || pipes.length)) return align;
+  return cells.length === align.length && (!requireHeaderPipe || pipes.length) ? align : undefined;
 }
 function infoForList(line: Line) {
   const columns = indent(line);

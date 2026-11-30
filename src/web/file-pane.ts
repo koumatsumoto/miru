@@ -2,7 +2,7 @@ import type { LineLocation, State } from "../shared/viewer-api";
 import type { ViewerClient } from "./api";
 import { availableModes, displayMode, externalKind } from "./file-modes";
 import { renderDiff } from "./diff";
-import { element, notify } from "./dom";
+import { element, errorMessage, notify } from "./dom";
 import { createLoadingSkeleton, skeletonDelay } from "./loading-skeleton";
 import { disposePreview, renderPreview, renderSource } from "./preview/document";
 import type { Mode, TabView } from "./tab-view";
@@ -123,7 +123,7 @@ export function createFilePane(api: ViewerClient) {
         if (location) notify("行番号はUTF-8のコード表示でのみ指定できます。");
       }
     } catch (error) {
-      if (current === generation) message((error as Error).message);
+      if (current === generation) message(errorMessage(error));
     } finally {
       clearTimeout(loadingTimer);
       if (current === generation) content.removeAttribute("aria-busy");

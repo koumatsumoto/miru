@@ -28,6 +28,7 @@ export function readViewContext(value: unknown): ViewContext | undefined {
     typeof value.diffMode === "boolean"
   )
     return { root: value.root, selected: value.selected, diffMode: value.diffMode };
+  return undefined;
 }
 
 export type Stage = "unstaged" | "staged";

@@ -12,6 +12,7 @@ function commentEnd(source: string, start: number) {
     while (at < source.length && !lineTerminator.test(source[at])) at++;
     return at;
   }
+  return undefined;
 }
 
 function skipTrivia(
@@ -94,6 +95,7 @@ function typeArgumentEnd(source: string, from: number) {
       else if (char === "/" || char === ";") return;
     }
   }
+  return undefined;
 }
 interface JSXContext {
   source: string;
