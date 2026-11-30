@@ -116,3 +116,80 @@ it("preserves a staged comparison for a deferred deleted selection without keepi
   });
   expect(save).toHaveBeenCalledWith(expect.objectContaining({ context }));
 });
+
+it("uses the launch range on the first successful read after a temporary failure", async () => {
+  const location = { from: 2, to: 4 };
+  const target = "/work/file.txt";
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ token, target, diff: false, location }))
+    .mockResolvedValueOnce(Response.json({ error: "ローカルの読み取り失敗" }, { status: 422 }))
+    .mockResolvedValueOnce(Response.json(state))
+    .mockResolvedValueOnce(Response.json(state));
+  vi.stubGlobal("fetch", fetch);
+  const setItem = vi.fn();
+  const session = createTabSession("b".repeat(64), undefined, () => ({
+    getItem: () => null,
+    setItem,
+  }));
+
+  await expect(session.initialState()).rejects.toThrow("ローカルの読み取り失敗");
+  await expect(session.initialState()).resolves.toEqual({ ...state, location });
+  await expect(session.initialState()).resolves.toEqual(state);
+  expect(fetch.mock.calls.map(([, init]) => JSON.parse(init.body))).toEqual([
+    { op: "connect" },
+    { op: "state", target },
+    { op: "state", target },
+    { op: "state", target },
+  ]);
+  expect(setItem).toHaveBeenCalledExactlyOnceWith(
+    "miru.tab.v1",
+    JSON.stringify({ token, launch: { target } }),
+  );
+});
+
+it("uses a source range at most once across simultaneous successful reads", async () => {
+  const location = { from: 2, to: 4 };
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json({ token, target: "/work/file.txt", diff: false, location }),
+    )
+    .mockResolvedValueOnce(Response.json(state))
+    .mockResolvedValueOnce(Response.json(state));
+  vi.stubGlobal("fetch", fetch);
+  const storage = () => ({ getItem: () => null, setItem: vi.fn() });
+  const original = createTabSession("b".repeat(64), undefined, storage);
+  const concurrent = await Promise.all([original.initialState(), original.initialState()]);
+  expect(concurrent.flatMap((value) => (value.location ? [value.location] : []))).toEqual([
+    location,
+  ]);
+  expect(fetch.mock.calls.map(([, init]) => JSON.parse(init.body).op)).toEqual([
+    "connect",
+    "state",
+    "state",
+  ]);
+});
+
+it("does not transfer a pending range to a newly chosen file", async () => {
+  const location = { from: 2, to: 4 };
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json({ token, target: "/work/file.txt", diff: false, location }),
+    )
+    .mockResolvedValueOnce(Response.json({ error: "読み取り失敗" }, { status: 422 }))
+    .mockResolvedValueOnce(Response.json({ token, target: "/work/other.txt", diff: false }))
+    .mockResolvedValueOnce(
+      Response.json({ ...state, selected: { id: "other-id", name: "other.txt" } }),
+    );
+  vi.stubGlobal("fetch", fetch);
+  const storage = () => ({ getItem: () => null, setItem: vi.fn() });
+  const previous = createTabSession("b".repeat(64), undefined, storage);
+  await expect(previous.initialState()).rejects.toThrow("読み取り失敗");
+
+  const next = createTabSession("c".repeat(64), undefined, storage);
+  const chosen = await next.initialState();
+  expect(chosen.selected?.name).toBe("other.txt");
+  expect(chosen.location).toBeUndefined();
+});

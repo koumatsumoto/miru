@@ -65,11 +65,11 @@ export function createTabSession(
     async initialState() {
       const credential = await session();
       if (restoredView) return request(credential, "state", {}, restoredView.context);
-      // Consume the request before awaiting the state so another initialization
-      // cannot reuse a launch location. It never enters tab storage.
+      const state = await request(credential, "state", launch);
+      // Only the first successful state takes the display location.
+      // Failed reads can be retried, and the location never enters tab storage.
       const location = pendingLocation;
       pendingLocation = undefined;
-      const state = await request(credential, "state", launch);
       return location && state.selected ? { ...state, location } : state;
     },
     async api<K extends ViewerOperation>(
