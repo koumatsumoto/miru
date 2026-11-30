@@ -92,6 +92,27 @@ def check_content_search(browser, build, home, env):
                 expect(page.locator(".code-range-status")).to_have_text("3行を選択")
                 expect(page.locator("#search-panel")).to_be_hidden()
 
+                # Another process can remove a file between the search and opening.
+                temporary = scope / "temporary-search.txt"
+                temporary.write_text("example", encoding="utf-8")
+                query.fill("temporary-search")
+                expired = results.get_by_role("button", name="· temporary-search.txt")
+                expect(expired).to_be_visible()
+                query.press("ArrowDown")
+                expect(expired).to_be_focused()
+                temporary.unlink()
+                with page.expect_response(
+                    lambda response: response.url == origin + "/api"
+                    and response.request.post_data_json.get("op") == "openSearch"
+                ) as failed_open:
+                    expired.press("Enter")
+                assert failed_open.value.status >= 400
+                expect(query).to_be_focused()
+                expect(query).to_have_value("temporary-search")
+                expect(page.locator("#search-panel")).to_be_hidden()
+                query.press("Enter")
+                expect(page.locator("#status")).to_have_text("0件")
+
                 # With more results than fit, keyboard focus must scroll within
                 # the list instead of disappearing behind the mode controls.
                 for i in range(22):

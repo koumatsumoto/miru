@@ -175,6 +175,8 @@ async function changeFilter(key: keyof TreeFilters, input: HTMLInputElement) {
 
 async function navigate(...[op, id, location]: NavigateArgs) {
   if (busy) return;
+  const searchInput = op === "openSearch" ? element<HTMLInputElement>("query") : undefined;
+  const searchValue = searchInput?.value;
   setSettings(false);
   setBusy(true, true);
   headerSearch.clear();
@@ -195,6 +197,11 @@ async function navigate(...[op, id, location]: NavigateArgs) {
     setBusy(false);
   }
   if (applied) element("folder-name").focus();
+  else if (searchInput && searchValue !== undefined) {
+    // On failure keep the query available without starting another search.
+    if (document.activeElement === document.body) searchInput.focus();
+    searchInput.value = searchValue;
+  }
 }
 let openingFileAction = false;
 async function openFileAction(op: FileAction, id: string) {
