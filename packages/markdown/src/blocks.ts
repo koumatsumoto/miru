@@ -87,12 +87,17 @@ function fenceCloseAt(line: Line, opener: string) {
     ? closing
     : undefined;
 }
-function tableStart(header: Line, delimiter?: Line, requireHeaderPipe = false) {
+function tableStart(header: Line, delimiter?: Line, requirePipe = false) {
   if (!delimiter || delimiter.lazy || indent(delimiter) >= 4 || setext.test(delimiter.text)) return;
   const align = tableAlignment(delimiter);
   if (!align) return;
   const { cells, pipes } = tableRow(header);
-  return cells.length === align.length && (!requireHeaderPipe || pipes.length) ? align : undefined;
+  // Either line can disambiguate an explicit table that follows prose. The
+  // validated alignment line cannot contain an escaped pipe.
+  return cells.length === align.length &&
+    (!requirePipe || pipes.length || delimiter.text.includes("|"))
+    ? align
+    : undefined;
 }
 function infoForList(line: Line) {
   const columns = indent(line);
@@ -581,7 +586,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
         i++;
       }
       if (align) {
-        // A pipe header can be the last line of a paragraph before its delimiter.
+        // An explicit pipe table can start at the last line of a prose group.
         const tableOffset = i - 1;
         const headerLine = paragraph.pop()!;
         const remaining = paragraph.length ? paragraphWithDefinitions(paragraph) : paragraph;

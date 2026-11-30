@@ -31,3 +31,50 @@ it("keeps a following explicit table inside its block quote and never promotes a
     { kind: "blockQuote", children: [{ kind: "paragraph" }] },
   ]);
 });
+
+it("recognizes a one-cell table after prose when only the alignment line has structural pipes", () => {
+  const prose = "配信結果の記録。\r\n";
+  const header = "結果 \x60A\\|B\x60 🐈\r\n";
+  const alignment = "| :---: |\r\n";
+  const source = prose + header + alignment + "**済\\|未**\r\n";
+  const [paragraph, table] = parseMarkdown(source, { dialect: "gfm" }).children;
+  expect(paragraph).toMatchObject({
+    kind: "paragraph",
+    range: { from: 0, to: prose.length },
+  });
+  if (table?.kind !== "table") throw new Error("Expected one-column table");
+  expect(table).toMatchObject({
+    align: ["center"],
+    range: { from: prose.length, to: source.length },
+    header: [
+      { children: [{ value: "結果 " }, { kind: "codeSpan", value: "A|B" }, { value: " 🐈" }] },
+    ],
+    rows: [[{ children: [{ kind: "strong", children: [{ value: "済|未" }] }] }]],
+  });
+  expect(
+    table.marks.filter(({ role }) => role === "tablePipe").map(({ range }) => range.from),
+  ).toEqual([
+    prose.length + header.length,
+    prose.length + header.length + alignment.lastIndexOf("|"),
+  ]);
+  expect(
+    parseMarkdown(source, { dialect: "commonmark" }).children.map((node) => node.kind),
+  ).toEqual(["paragraph"]);
+});
+
+it("uses a pipe-delimited one-cell alignment inside a quote without promoting a lazy header", () => {
+  const source = "> 配信結果\n> 状況\n> | ---: |\n> 完了";
+  expect(parseMarkdown(source, { dialect: "gfm" }).children).toMatchObject([
+    {
+      kind: "blockQuote",
+      children: [{ kind: "paragraph" }, { kind: "table", align: ["right"] }],
+    },
+  ]);
+  const lazy = "> 配信結果\n状況\n> | ---: |\n> 完了";
+  expect(parseMarkdown(lazy, { dialect: "gfm" }).children).toMatchObject([
+    {
+      kind: "blockQuote",
+      children: [{ kind: "paragraph" }],
+    },
+  ]);
+});
