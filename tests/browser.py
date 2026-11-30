@@ -436,16 +436,24 @@ def check_filesystem_first_tree(browser, url, folder):
         expect(row).to_be_focused()
         row.evaluate("(element) => { window.plainTreeSelected = element; }")
         read_count = sum(item.get("op") == "read" for item in requests)
-        # A failed state request has not replaced the visible tree.
-        for fail_state_operation in ("refresh", "parent"):
+        # A failed state request keeps the selected file and returns focus to the initiating control.
+        heading = probe.locator("#folder-name")
+        parent = probe.get_by_role("button", name="親を一段表示", exact=True)
+        child = probe.get_by_role("button", name="nested", exact=True)
+        for fail_state_operation, trigger in (("refresh", heading), ("parent", parent), ("top", child)):
             if fail_state_operation == "refresh":
-                sync_from_heading_in(probe)
+                sync_from_heading_in(probe, keyboard=True)
+            elif fail_state_operation == "parent":
+                trigger.press("Enter")
             else:
-                probe.locator("#parent").click()
+                trigger.press("Shift+F10")
+                menu = probe.get_by_role("menu", name="フォルダの操作")
+                menu.get_by_role("menuitem", name="ここをトップにして表示").press("Enter")
             expect(probe.locator("#status")).to_have_text("requested folder operation failed")
             expect(probe.locator("body")).to_have_attribute("aria-busy", "false")
-            expect(probe.locator("#folder-name")).to_have_text("workspace")
+            expect(heading).to_have_text("workspace")
             expect(row).to_have_attribute("aria-current", "true")
+            expect(trigger).to_be_focused()
         fail_state_operation = None
         row.focus()
         pause_git = False

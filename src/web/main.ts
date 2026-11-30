@@ -173,8 +173,16 @@ async function changeFilter(key: keyof TreeFilters, input: HTMLInputElement) {
   }
 }
 
+function restoreWorkspaceFocus(trigger: Element | null) {
+  if (document.activeElement !== document.body) return;
+  if (trigger instanceof HTMLElement && trigger.isConnected && trigger !== document.body)
+    trigger.focus();
+  if (document.activeElement === document.body) element("folder-name").focus();
+}
+
 async function navigate(...[op, id, location]: NavigateArgs) {
   if (busy) return;
+  const trigger = document.activeElement;
   const searchInput = op === "openSearch" ? element<HTMLInputElement>("query") : undefined;
   const searchValue = searchInput?.value;
   setSettings(false);
@@ -201,7 +209,7 @@ async function navigate(...[op, id, location]: NavigateArgs) {
     // On failure keep the query available without starting another search.
     if (document.activeElement === document.body) searchInput.focus();
     searchInput.value = searchValue;
-  }
+  } else restoreWorkspaceFocus(trigger);
 }
 let openingFileAction = false;
 async function openFileAction(op: FileAction, id: string) {
@@ -317,11 +325,7 @@ async function reloadWorkspace() {
     notify(errorMessage(error));
   } finally {
     setBusy(false);
-    if (document.activeElement === document.body) {
-      if (trigger instanceof HTMLElement && trigger.isConnected && trigger !== document.body)
-        trigger.focus();
-      else element("folder-name").focus();
-    }
+    restoreWorkspaceFocus(trigger);
   }
 }
 for (const button of document.querySelectorAll<HTMLButtonElement>("[data-mode]"))
