@@ -47,11 +47,11 @@ try {
     const manifest = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
     if (manifest.bin.miru !== "dist/cli.mjs" || manifest.bin.ev !== "dist/cli.mjs")
       throw new Error("Miru or compatibility CLI alias is missing.");
-    if (
-      !execFileSync(process.execPath, [path.join(root, "dist", "cli.mjs"), "--help"], {
-        encoding: "utf8",
-      }).includes("Miru")
-    )
+    const launcher = windows
+      ? process.execPath
+      : path.join(install, "node_modules", ".bin", "miru");
+    const helpArgs = windows ? [path.join(root, "dist", "cli.mjs"), "--help"] : ["--help"];
+    if (!execFileSync(launcher, helpArgs, { encoding: "utf8" }).includes("Miru"))
       throw new Error("Packaged CLI help unavailable.");
     const licenses = await readFile(path.join(root, "dist", "THIRD_PARTY_LICENSES.txt"), "utf8");
     for (const filename of ["SOURCES.md", "UNICODE-LICENSE.txt"]) {
