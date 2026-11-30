@@ -289,6 +289,40 @@ it.each([
   );
 });
 
+it.each(["commonmark", "gfm"] as const)(
+  "%s drops continuation indentation from a named link title without moving its source marks",
+  (dialect) => {
+    const source =
+      "> 猫🐈 [案内][GUIDE\r\n> \tREF]\r\n>\r\n" +
+      '> [guide\r\n>   ref]: <manual install.md> "  最初 &NewLine;  残す \\"引用\\"\r\n' +
+      '>     次の  行  \r\n>   "\r\n';
+    const title = '  最初 \n  残す "引用"\n次の  行  \n';
+    const [quote] = parseMarkdown(source, { dialect }).children;
+    if (quote?.kind !== "blockQuote") throw new Error("Quoted reference missing");
+    const [paragraph, definition] = quote.children;
+    if (paragraph?.kind !== "paragraph" || definition?.kind !== "definition")
+      throw new Error("Missing link or definition block");
+    const link = paragraph.children.find((node) => node.kind === "link");
+    if (!link) throw new Error("Named link missing");
+
+    expect(link).toMatchObject({ destination: "manual install.md", title });
+    expect(definition).toMatchObject({
+      label: "guide ref",
+      destination: "manual install.md",
+      title,
+    });
+    expect(source.slice(link.range.from, link.range.to)).toBe("[案内][GUIDE\r\n> \tREF]");
+    const text = ({ range }: { range: { from: number; to: number } }) =>
+      source.slice(range.from, range.to);
+    expect(link.marks.filter(({ role }) => role === "linkDestination").map(text)).toEqual([
+      "[GUIDE",
+      "\r\n",
+      "REF]",
+    ]);
+    expect(definition.marks.map(text)).toEqual(["guide", "\r\n", "  ref"]);
+  },
+);
+
 it("limits the original reference label to 999 Unicode code points before case folding", () => {
   for (const dialect of ["commonmark", "gfm"] as const) {
     for (const label of ["🐈".repeat(999), "ß".repeat(999)]) {

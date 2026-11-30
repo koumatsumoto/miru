@@ -67,7 +67,11 @@ function titleAt(text: string, at: number) {
       i++;
       continue;
     }
-    if (char === close) return { value: unescape(text.slice(at + 1, i)), end: i + 1 };
+    if (char === close) {
+      // Trim physical paragraph indentation before interpreting escapes and entities.
+      const title = text.slice(at + 1, i).replace(/\n[ \t]+/gu, "\n");
+      return { value: unescape(title), end: i + 1 };
+    }
     if (char === "(" && open === "(") return;
     if (char === "\n") {
       blankLine.lastIndex = i;
