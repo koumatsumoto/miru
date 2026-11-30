@@ -28,21 +28,25 @@ export function bindTreeFilterControls(
     )
       setFilterPanel(false);
   });
-  filterPanel.addEventListener("focusout", (event) => {
+  function closeWhenFocusLeaves(event: FocusEvent) {
+    const target = event.relatedTarget;
     if (
-      event.relatedTarget instanceof Node &&
-      !filterPanel.contains(event.relatedTarget) &&
-      !filterToggle.contains(event.relatedTarget)
+      !filterPanel.hidden &&
+      target instanceof Node &&
+      !filterPanel.contains(target) &&
+      !filterToggle.contains(target)
     )
       setFilterPanel(false);
-  });
-  for (const control of [filterPanel, filterToggle])
+  }
+  for (const control of [filterPanel, filterToggle]) {
+    control.addEventListener("focusout", closeWhenFocusLeaves);
     control.addEventListener("keydown", (event) => {
       if (event.key === "Escape" && !filterPanel.hidden && !event.isComposing) {
         event.preventDefault();
         setFilterPanel(false, true);
       }
     });
+  }
   function updateFilterIndicator(filters = status?.applied) {
     const active =
       Boolean(filters?.excludeIgnored || filters?.changedOnly) || Boolean(treeQuery.value.trim());
