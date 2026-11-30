@@ -1,5 +1,5 @@
-import { expect, it } from "vite-plus/test";
-import { errorMessage } from "../src/web/dom";
+import { expect, it, vi } from "vite-plus/test";
+import { errorMessage, notify } from "../src/web/dom";
 
 it("keeps the diagnostic from a failed viewer operation", () => {
   expect(errorMessage(new TypeError("ファイルを開けませんでした。"))).toBe(
@@ -10,5 +10,24 @@ it("keeps the diagnostic from a failed viewer operation", () => {
 it("shows a readable status when a rejection has no usable error message", () => {
   for (const reason of [null, undefined, "", { message: "not an Error" }, new Error(" ")]) {
     expect(errorMessage(reason)).toBe("操作に失敗しました。");
+  }
+});
+
+it("dismisses only the exact live notification even when two messages use the same text", () => {
+  const status = { textContent: "" };
+  vi.stubGlobal("document", { getElementById: (id: string) => (id === "status" ? status : null) });
+  try {
+    const older = notify("0件");
+    const newer = notify("0件");
+    older();
+    expect(status.textContent).toBe("0件");
+
+    newer();
+    expect(status.textContent).toBe("");
+    notify("開きました。");
+    newer();
+    expect(status.textContent).toBe("開きました。");
+  } finally {
+    vi.unstubAllGlobals();
   }
 });

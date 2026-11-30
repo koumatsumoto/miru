@@ -1,10 +1,12 @@
 import { expect, it, vi } from "vite-plus/test";
-import type { ContentSearch } from "../src/shared/viewer-api";
+import type { ContentSearch, HeaderSearch } from "../src/shared/viewer-api";
 import { bindHeaderSearch } from "../src/web/header-search";
+import { notify as announce } from "../src/web/dom";
 
 function node() {
   const attributes = new Map<string, string>();
   const children: unknown[] = [];
+  const listeners = new Map<string, (event: object) => void>();
   return {
     value: "",
     textContent: "",
@@ -28,7 +30,12 @@ function node() {
     removeAttribute(key: string) {
       attributes.delete(key);
     },
-    addEventListener() {},
+    addEventListener(type: string, callback: (event: object) => void) {
+      listeners.set(type, callback);
+    },
+    emit(type: string, event: object = {}) {
+      listeners.get(type)?.(event);
+    },
   };
 }
 
@@ -39,7 +46,7 @@ it("retries a failed full-text search from the selected mode without duplicating
   const paths = node();
   const contents = node();
   const results = node();
-  const notify = vi.fn<(message: string) => void>();
+  const notify = vi.fn<(message: string) => () => void>(() => () => {});
   const busyMessage = "別の全文検索が処理中です。少し待って再実行してください。";
   let complete!: (result: ContentSearch) => void;
   const pending = new Promise<ContentSearch>((resolve) => {
@@ -93,6 +100,100 @@ it("retries a failed full-text search from the selected mode without duplicating
     await vi.advanceTimersByTimeAsync(0);
     expect(searchContents).toHaveBeenCalledTimes(2);
     expect(search).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
+it("leaves newer actions visible when a search closes, becomes too short or starts loading", async () => {
+  const status = node();
+  const results = node();
+  const doc = {
+    createElement: node,
+    getElementById: (id: string) => (id === "status" ? status : null),
+    addEventListener() {},
+  };
+  const form = Object.assign(node(), { ownerDocument: doc });
+  const query = Object.assign(node(), { value: "最初の検索", focus() {} });
+  const panel = node();
+  const noMatches = { results: [], truncated: false };
+  let complete!: (result: HeaderSearch) => void;
+  const pending = new Promise<HeaderSearch>((resolve) => {
+    complete = resolve;
+  });
+  const search = vi.fn<(value: string) => Promise<HeaderSearch>>();
+  search.mockResolvedValueOnce(noMatches).mockResolvedValueOnce(noMatches).mockReturnValue(pending);
+  let busy = false;
+
+  vi.useFakeTimers();
+  vi.stubGlobal("document", doc);
+  try {
+    const controls = bindHeaderSearch({
+      form: form as unknown as HTMLFormElement,
+      query: query as unknown as HTMLInputElement,
+      panel: panel as unknown as HTMLElement,
+      paths: node() as unknown as HTMLButtonElement,
+      contents: node() as unknown as HTMLButtonElement,
+      summary: node() as unknown as HTMLElement,
+      results: results as unknown as HTMLElement,
+      loading: node() as unknown as HTMLElement,
+      isBusy: () => busy,
+      search,
+      searchContents: vi.fn(async () => noMatches),
+      open: async () => {},
+      notify: announce,
+    });
+
+    query.emit("input");
+    await vi.advanceTimersByTimeAsync(220);
+    expect(status.textContent).toBe("0件");
+    announce("他の操作が完了しました。");
+    form.emit("keydown", { key: "Escape", preventDefault() {} });
+    expect(panel.hidden).toBe(true);
+    expect(query.value).toBe("");
+    expect(status.textContent).toBe("他の操作が完了しました。");
+
+    query.value = "もう一度検索";
+    query.emit("input");
+    await vi.advanceTimersByTimeAsync(220);
+    expect(status.textContent).toBe("0件");
+    announce("別の操作が完了しました。");
+    query.value = "一";
+    query.emit("input");
+    expect(panel.hidden).toBe(true);
+    expect(status.textContent).toBe("別の操作が完了しました。");
+
+    busy = true;
+    controls.setBusy(true);
+    query.value = "まだ開始しない";
+    query.emit("input");
+    await vi.advanceTimersByTimeAsync(220);
+    expect(search).toHaveBeenCalledTimes(2);
+    expect(status.textContent).toBe("別の操作が完了しました。");
+
+    busy = false;
+    controls.setBusy(false);
+    query.value = "正しいファイル";
+    query.emit("input");
+    await vi.advanceTimersByTimeAsync(220);
+    expect(form.getAttribute("aria-busy")).toBe("true");
+    expect(status.textContent).toBe("別の操作が完了しました。");
+    complete({
+      results: [
+        {
+          id: "file",
+          name: "正しいファイル.txt",
+          displayPath: "正しいファイル.txt",
+          directory: false,
+        },
+      ],
+      truncated: false,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(status.textContent).toBe("1件");
+    expect(results.childElementCount).toBe(1);
+    expect(form.getAttribute("aria-busy")).toBeUndefined();
   } finally {
     vi.unstubAllGlobals();
     vi.useRealTimers();

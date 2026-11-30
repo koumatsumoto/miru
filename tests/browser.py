@@ -1755,9 +1755,26 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             edited_file.write_text("first version", encoding="utf-8")
             sync_from_heading()
             expect(edited_row).to_be_visible()
-            edited_row.click()
+            search.fill("this-workspace-has-no-such-file")
+            expect(page.locator("#status")).to_have_text("0件")
+            edited_row.press("Enter")
+            expect(page.locator("#search-panel")).to_be_hidden()
             expect(page.locator("#content")).to_contain_text("first version")
+            expect(page.locator("#status")).to_be_empty()
+
+            # The selected row can outlive an ordinary local file until it is read again.
+            edited_file.unlink()
+            edited_row.press("Enter")
+            failure = "この項目は見つかりません。フォルダを更新してください。"
+            expect(page.locator("#content .message")).to_have_text(failure)
+            expect(page.locator("#status")).to_have_text(failure)
+            expect(edited_row).to_be_focused()
+
             edited_file.write_text("second version", encoding="utf-8")
+            edited_row.press("Enter")
+            expect(page.locator("#content")).to_contain_text("second version")
+            expect(page.locator("#status")).to_be_empty()
+            expect(edited_row).to_be_focused()
             sync_from_heading_in(page, keyboard=True)
             expect(page.locator("#content")).to_contain_text("second version")
             expect(page.locator("#folder-name")).to_be_focused()

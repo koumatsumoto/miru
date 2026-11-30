@@ -15,7 +15,7 @@ interface HeaderSearchOptions {
   search: (value: string) => Promise<HeaderSearch>;
   searchContents: (value: string, signal: AbortSignal) => Promise<ContentSearch>;
   open: (id: string, line?: number) => Promise<void>;
-  notify: (message: string) => void;
+  notify: (message: string) => () => void;
 }
 type Search = { value: string; generation: number; mode: "path" | "content" };
 
@@ -43,6 +43,7 @@ export function bindHeaderSearch({
   let pending: Search | undefined;
   let contentRequest: AbortController | undefined;
   let contentFailed = false;
+  let clearNotice: (() => void) | undefined;
   let modeOnScreen: Search["mode"] = "path";
 
   function setMode(mode: Search["mode"]) {
@@ -56,7 +57,13 @@ export function bindHeaderSearch({
     form.removeAttribute("aria-busy");
   }
 
+  function announce(message: string) {
+    clearNotice = notify(message);
+  }
+
   function dismissResults(close = true) {
+    clearNotice?.();
+    clearNotice = undefined;
     clearTimeout(timer);
     pending = undefined;
     contentRequest?.abort();
@@ -115,7 +122,6 @@ export function bindHeaderSearch({
       return;
     }
     active = true;
-    notify("");
     form.setAttribute("aria-busy", "true");
     const loadingTimer = setTimeout(() => {
       if (current === generation) loading.hidden = false;
@@ -128,7 +134,7 @@ export function bindHeaderSearch({
         for (const item of result.results)
           resultButton(`${item.displayPath}:${item.line}`, item.id, item.line, item.snippet);
         summary.textContent = `${result.results.length}行${result.truncated ? " · 途中まで" : ""}`;
-        notify(
+        announce(
           result.truncated
             ? `全文検索 ${result.results.length}件（途中まで。語句またはトップフォルダを絞ってください。）`
             : `全文検索 ${result.results.length}件`,
@@ -139,7 +145,7 @@ export function bindHeaderSearch({
         for (const item of result.results)
           resultButton(`${item.directory ? "▸" : "·"} ${item.displayPath}`, item.id);
         summary.textContent = `${result.results.length}件${result.truncated ? " · 途中まで" : ""}`;
-        notify(
+        announce(
           result.truncated
             ? "検索の上限に達しました。名前やパスを絞り込んでください。"
             : `${result.results.length}件`,
@@ -150,7 +156,7 @@ export function bindHeaderSearch({
       if (current === generation) {
         contentFailed = mode === "content";
         summary.textContent = "";
-        notify(errorMessage(error));
+        announce(errorMessage(error));
       }
     } finally {
       clearTimeout(loadingTimer);
@@ -173,7 +179,6 @@ export function bindHeaderSearch({
   });
   query.addEventListener("input", (event) => {
     if (composing || (event as InputEvent).isComposing) return;
-    if (query.value.trim().length < 2) notify("");
     queueSearch("path");
   });
   paths.onclick = () => {
@@ -204,7 +209,6 @@ export function bindHeaderSearch({
     if (event.key === "Escape" && query.value) {
       event.preventDefault();
       clear();
-      notify("");
       query.focus();
     } else if (event.key === "ArrowDown" && event.target === query && !panel.hidden) {
       event.preventDefault();

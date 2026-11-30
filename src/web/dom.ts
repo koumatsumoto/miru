@@ -1,8 +1,16 @@
 export const element = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
 
-export function notify(message: string) {
-  element("status").textContent = message;
+let noticeRevision = 0;
+export function notify(message: string): () => void {
+  const status = element("status");
+  const owner = ++noticeRevision;
+  status.textContent = message;
+  return () => {
+    if (noticeRevision !== owner) return;
+    noticeRevision++;
+    status.textContent = "";
+  };
 }
 
 /** Unknown promise rejections still need a readable status, never a second exception. */

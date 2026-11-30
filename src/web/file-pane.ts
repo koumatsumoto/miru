@@ -15,6 +15,7 @@ export function createFilePane(api: ViewerClient) {
   let generation = 0;
   let themedPreview = false;
   let rangeGutter: ReturnType<typeof createCodeRangeGutter> | undefined;
+  let clearFailure: (() => void) | undefined;
   function message(text: string) {
     const p = document.createElement("p");
     p.className = "message";
@@ -41,6 +42,8 @@ export function createFilePane(api: ViewerClient) {
     location?: LineLocation,
   ) {
     const current = ++generation;
+    clearFailure?.();
+    clearFailure = undefined;
     rangeGutter?.dispose();
     rangeGutter = undefined;
     themedPreview = false;
@@ -125,7 +128,11 @@ export function createFilePane(api: ViewerClient) {
         if (location) notify("行番号はUTF-8のコード表示でのみ指定できます。");
       }
     } catch (error) {
-      if (current === generation) message(errorMessage(error));
+      if (current === generation) {
+        const text = errorMessage(error);
+        message(text);
+        clearFailure = notify(text);
+      }
     } finally {
       clearTimeout(loadingTimer);
       if (current === generation) content.removeAttribute("aria-busy");
