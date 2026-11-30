@@ -60,10 +60,6 @@ def main(directory):
     assert [item["example"] for item in commonmark] == list(range(1, 653))
     assert [item["example"] for item in gfm.records] == list(range(1, 678))
     assert all(set(item) == {"example", "section", "markdown", "html"} for item in gfm.records)
-    for name, examples in [("commonmark", commonmark), ("gfm", gfm.records)]:
-        (root / "test/spec" / (name + ".json")).write_text(
-            json.dumps(examples, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-        )
 
     entities = {name[1:-1]: v["characters"] for name, v in json.loads(contents["entities.json"]).items()
                 if name.endswith(";")}
@@ -72,10 +68,20 @@ def main(directory):
         fields = line.partition("#")[0].strip().split(";")
         if len(fields) >= 3 and fields[1].strip() in {"C", "F"}:
             folds[chr(int(fields[0], 16))] = "".join(chr(int(cp, 16)) for cp in fields[2].split())
-    for name, data in [("entities", entities), ("folds", folds)]:
-        (root / "src/data" / (name + ".json")).write_text(
-            json.dumps(data, ensure_ascii=True, indent=2) + "\n", encoding="utf-8"
-        )
+
+    datasets = (
+        ("test/spec/commonmark.json", commonmark, False),
+        ("test/spec/gfm.json", gfm.records, False),
+        ("src/data/entities.json", entities, True),
+        ("src/data/folds.json", folds, True),
+    )
+    # Encode every output before replacing any of the pinned files.
+    outputs = [
+        (root / name, (json.dumps(data, ensure_ascii=ascii_only, indent=2) + "\n").encode("utf-8"))
+        for name, data, ascii_only in datasets
+    ]
+    for file, payload in outputs:
+        file.write_bytes(payload)
     for name, value in contents.items():
         print(hashlib.sha256(value).hexdigest(), name)
 
