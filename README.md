@@ -164,8 +164,9 @@ do not navigate there expecting Miru.
   folder. Typing never reads file contents. Select a result to open its line in
   Code. The local search skips Git-ignored untracked files, dependency folders,
   `.env` variants, symbolic links, and binary files. It reads at most 512 KiB per
-  file and 64 MiB total, stopping at 150 matching lines, 10,000 entries, or about
-  two seconds. A partial result is labeled; no index is created.
+  file and 64 MiB total, with a limit of 150 matching lines or 10,000 entries.
+  It stops starting file reads at about two seconds and waits for reads already
+  in progress before responding. Partial results are labeled; no index is created.
 - Click a folder to expand its children. The normal tree hides `.git` by default;
   uncheck **.git を除外** to show it. `node_modules` is not hidden by default. The funnel beside the folder heading filters the current tree by filename or
   relative path (not file contents), hides Git-ignored entries, or keeps only
