@@ -641,12 +641,17 @@ export function createTree(
           }
         };
       }
-      if (!entries.length && !rootFilters.applied.changedOnly)
-        appendEmpty(
-          container,
-          depth,
-          rootFilters.applied.excludeIgnored ? "表示する項目はありません" : "空のフォルダ",
-        );
+      if (!entries.length) {
+        const { changedOnly, excludeIgnored } = rootFilters.applied;
+        if (changedOnly && container === tree)
+          appendEmpty(container, depth, "変更ファイルはありません");
+        else if (!changedOnly)
+          appendEmpty(
+            container,
+            depth,
+            excludeIgnored ? "表示する項目はありません" : "空のフォルダ",
+          );
+      }
       return folders;
     }
 
