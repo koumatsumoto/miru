@@ -20,6 +20,7 @@ import {
   readLineLocation,
   readViewContext,
   type LineLocation,
+  type ReceivedInput,
   type State,
   type ViewContext,
   type ViewerOperation,
@@ -107,17 +108,17 @@ async function regularFile(workspace: Workspace, id: unknown) {
   return target;
 }
 
-interface OperationRequest {
+interface OperationRequest<K extends ViewerOperation> {
   workspace: Workspace;
   context: ViewContext | null;
   diffMode: boolean;
-  body: Record<string, unknown>;
+  body: ReceivedInput<K>;
   signal: AbortSignal | undefined;
 }
 
 type Handlers = {
   [K in Exclude<ViewerOperation, "connect">]: (
-    request: OperationRequest,
+    request: OperationRequest<K>,
   ) => Promise<ViewerOutput<K>>;
 };
 
@@ -286,12 +287,12 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
 
   return async function operation(body: Record<string, unknown>, signal?: AbortSignal) {
     const workspace = new Workspace(home, idKey);
-    const context = tabContext(body.context);
-    if (body.diffMode !== undefined && typeof body.diffMode !== "boolean")
+    const { context: rawContext, diffMode: requestedDiff, op } = body;
+    const context = tabContext(rawContext);
+    if (requestedDiff !== undefined && typeof requestedDiff !== "boolean")
       throw new UserError("表示モードが不正です。");
-    const diffMode = context?.diffMode ?? body.diffMode ?? options.diff ?? false;
+    const diffMode = context?.diffMode ?? requestedDiff ?? options.diff ?? false;
     const request = { body, workspace, context, diffMode, signal };
-    const op = body.op;
     if (hasOperation(independent, op)) return independent[op](request);
     if (!hasOperation(scoped, op)) throw new UserError("不明な操作です。");
     if (!context?.root) throw new UserError("先にフォルダを開いてください。");

@@ -40,7 +40,7 @@ export function bindExplorerResize(handle: HTMLElement) {
     handle.focus({ preventScroll: true });
     handle.setPointerCapture(event.pointerId);
     drag = { id: event.pointerId, startX: event.clientX, startWidth: width };
-    layout.dataset.resizing = "";
+    layout.dataset["resizing"] = "";
   });
   handle.addEventListener("pointermove", (event) => {
     if (drag?.id !== event.pointerId) return;
@@ -50,7 +50,7 @@ export function bindExplorerResize(handle: HTMLElement) {
   handle.addEventListener("lostpointercapture", (event) => {
     if (drag?.id !== event.pointerId) return;
     drag = undefined;
-    delete layout.dataset.resizing;
+    delete layout.dataset["resizing"];
     remember();
   });
   handle.addEventListener("keydown", (event) => {

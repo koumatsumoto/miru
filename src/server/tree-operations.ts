@@ -3,6 +3,7 @@ import {
   expansionRowLimit,
   type DeletedTreeEntry,
   type SelectedFile,
+  type ReceivedInput,
   type TreeBatch,
   type TreeFilters,
   type TreeFilterState,
@@ -24,9 +25,11 @@ import { type GitChange, ignoredNames, repositoryState } from "./git.js";
 import { parseTreeQuery, searchTree } from "./tree-search.js";
 import { UserError, type Workspace } from "./workspace.js";
 
-function requestedFilters(body: Record<string, unknown>): TreeFilters {
+function requestedFilters(
+  body: { [K in keyof TreeFilters]?: unknown },
+  search = false,
+): TreeFilters {
   const { excludeGit, excludeIgnored, changedOnly } = body;
-  const search = body.op === "tree-search";
   if (
     (excludeGit !== undefined && typeof excludeGit !== "boolean") ||
     ((search || excludeIgnored !== undefined) && typeof excludeIgnored !== "boolean") ||
@@ -141,7 +144,7 @@ async function settleSelection(
 
 export async function listTree(
   workspace: Workspace,
-  body: Record<string, unknown>,
+  body: ReceivedInput<"list">,
   selected?: string | null,
 ): Promise<TreeListing> {
   const requested = requestedFilters(body);
@@ -168,7 +171,7 @@ export async function listTree(
 
 export async function listBatch(
   workspace: Workspace,
-  body: Record<string, unknown>,
+  body: ReceivedInput<"list-batch">,
 ): Promise<TreeBatch> {
   const ids = [...new Set(folderIds(body.ids))];
   const requested = requestedFilters(body);
@@ -275,7 +278,7 @@ async function projectFolderGit(
 
 export async function treeGit(
   workspace: Workspace,
-  body: Record<string, unknown>,
+  body: ReceivedInput<"tree-git">,
   selected?: string | null,
 ): Promise<TreeGit> {
   const ids = folderIds(body.ids);
@@ -354,11 +357,11 @@ async function filteredEntries(
 
 export async function filterTree(
   workspace: Workspace,
-  body: Record<string, unknown>,
+  body: ReceivedInput<"tree-search">,
   selected?: string | null,
 ): Promise<TreeSearch> {
   const query = parseTreeQuery(body.query);
-  const requested = requestedFilters(body);
+  const requested = requestedFilters(body, true);
   const snapshot = await repositoryState(workspace.root!);
   const { repo, changes } = snapshot;
   const meta = gitMetadata(requested, snapshot);

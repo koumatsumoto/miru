@@ -103,7 +103,8 @@ export async function startServer(options: ServerOptions = {}) {
       void (async () => {
         try {
           const body = await readBody(request);
-          if (body.op === "connect") {
+          const { op } = body;
+          if (op === "connect") {
             const launch = options.authToken && options.redeemGrant?.(supplied);
             if (!launch) return reject(403);
             const result: ViewerOutput<"connect"> = {
@@ -116,7 +117,7 @@ export async function startServer(options: ServerOptions = {}) {
           }
           if (!authenticated) return reject(403);
           options.onActivity?.();
-          const control = body.op === "content-search" ? new AbortController() : undefined;
+          const control = op === "content-search" ? new AbortController() : undefined;
           if (control) {
             if (response.destroyed) return;
             response.once("close", () => control.abort());

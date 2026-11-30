@@ -50,8 +50,8 @@ function nonce(): string {
 async function runtimeDirectory(): Promise<string> {
   const uid = process.getuid?.();
   if (uid === undefined) throw new Error("Miru's resident server requires WSL, Linux, or macOS.");
-  const override = process.env.MIRU_RUNTIME_DIR;
-  const xdg = process.platform === "linux" ? process.env.XDG_RUNTIME_DIR : undefined;
+  const override = process.env["MIRU_RUNTIME_DIR"];
+  const xdg = process.platform === "linux" ? process.env["XDG_RUNTIME_DIR"] : undefined;
   let directory = override
     ? path.resolve(override)
     : xdg && path.isAbsolute(xdg) && Buffer.byteLength(path.join(xdg, "miru")) < 75
@@ -413,7 +413,7 @@ export async function replaceResident(
       return { ...running, unchanged: true };
     }
     const port =
-      process.env.MIRU_PORT === undefined && status?.port !== undefined
+      process.env["MIRU_PORT"] === undefined && status?.port !== undefined
         ? status.port
         : residentPort();
     if (status?.port !== undefined && status.port !== port) {

@@ -125,7 +125,7 @@ export function createTree(
       close(true);
     } else if (event.key === "Tab") close(true);
   });
-  context.onpointermove = () => delete context.dataset.keyboard;
+  context.onpointermove = () => delete context.dataset["keyboard"];
   context.onkeydown = (event) => {
     const items = Array.from(context.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
     if (!items.length) return;
@@ -148,7 +148,7 @@ export function createTree(
         return;
     }
     event.preventDefault();
-    context.dataset.keyboard = "";
+    context.dataset["keyboard"] = "";
     items[index]?.focus();
   };
   function menu(

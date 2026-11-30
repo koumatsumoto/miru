@@ -12,7 +12,7 @@ import { element, errorMessage, notify } from "./dom";
 import { createTree, type NavigateArgs } from "./tree";
 import { availableModes, externalKind } from "./file-modes";
 import { createFilePane } from "./file-pane";
-import { createTabView, diffStage, type Mode } from "./tab-view";
+import { createTabView, diffStage, readMode } from "./tab-view";
 import { bindTreeFilterControls } from "./tree-filter-controls";
 import { currentTheme, setTheme } from "./theme";
 import { bindExplorerResize } from "./explorer-resize";
@@ -309,8 +309,8 @@ async function reloadWorkspace() {
 for (const button of document.querySelectorAll<HTMLButtonElement>("[data-mode]"))
   button.onclick = () => {
     if (busy || !selected || !currentState) return;
-    const mode = button.dataset.mode as Mode;
-    if (!availableModes(selected).includes(mode)) return;
+    const mode = readMode(button.dataset["mode"]);
+    if (!mode || !availableModes(selected).includes(mode)) return;
     tab.update({ mode });
     updateFileControls();
     void show();

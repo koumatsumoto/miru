@@ -396,7 +396,7 @@ it("rejects missing or incorrect API credentials before changing scope or invoki
   const withoutToken: Record<string, string> = { ...headers };
   delete withoutToken["X-EV-Session"];
   const withoutOrigin: Record<string, string> = { ...headers };
-  delete withoutOrigin.Origin;
+  delete withoutOrigin["Origin"];
   const incorrectToken =
     (headers["X-EV-Session"][0] === "0" ? "1" : "0") + headers["X-EV-Session"].slice(1);
   for (const attempted of [

@@ -13,7 +13,7 @@ export const defaultResidentPort = 41783;
 export const launchGrantTtlMs = 120_000;
 
 export function residentPort() {
-  const input = process.env.MIRU_PORT;
+  const input = process.env["MIRU_PORT"];
   if (input === undefined) return defaultResidentPort;
   const port = Number(input);
   if (!/^[1-9][0-9]{3,4}$/u.test(input) || port < 1024 || port > 65_535) {

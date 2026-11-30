@@ -1,5 +1,5 @@
 import { readViewContext, isRecord, type Launch } from "../shared/viewer-api";
-import { diffStage, rememberedFolders, type TabView } from "./tab-view";
+import { diffStage, readMode, rememberedFolders, type TabView } from "./tab-view";
 
 export type TabStorage = () => Pick<Storage, "getItem" | "setItem">;
 interface SavedTab {
@@ -14,45 +14,47 @@ export function readTab(storage: TabStorage): SavedTab {
   try {
     const raw = storage().getItem(storageKey);
     const saved: unknown = raw && JSON.parse(raw);
-    if (!isRecord(saved) || !canReadToken(saved.token)) return {};
-    const context = isRecord(saved.view) && readViewContext(saved.view.context);
-    if (!isRecord(saved.view) || !context) {
-      if (!isRecord(saved.launch)) return { token: saved.token };
+    if (!isRecord(saved)) return {};
+    const { token, view, launch } = saved;
+    if (!canReadToken(token)) return {};
+    const context = isRecord(view) ? readViewContext(view["context"]) : undefined;
+    if (!context || !isRecord(view)) {
+      if (!isRecord(launch)) return { token };
+      const { target, diffMode } = launch;
       return {
-        token: saved.token,
+        token,
         launch: {
-          ...(typeof saved.launch.target === "string" && { target: saved.launch.target }),
-          ...(saved.launch.diffMode === true && { diffMode: true }),
+          ...(typeof target === "string" && { target }),
+          ...(diffMode === true && { diffMode }),
         },
       };
     }
-    const mode =
-      saved.view.mode === "diff" || saved.view.mode === "code" ? saved.view.mode : "preview";
-    const stage = diffStage(saved.view.stage);
-    const expanded = Array.isArray(saved.view.expanded)
-      ? saved.view.expanded
-          .slice(0, rememberedFolders)
-          .filter((id): id is string => typeof id === "string")
-      : [];
-    const preferences = saved.view.filters;
-    const filters =
-      isRecord(preferences) &&
-      typeof preferences.excludeIgnored === "boolean" &&
-      typeof preferences.changedOnly === "boolean"
-        ? {
-            excludeGit: preferences.excludeGit !== false,
-            excludeIgnored: preferences.excludeIgnored,
-            changedOnly: preferences.changedOnly,
-          }
-        : undefined;
+    const { mode, stage, expanded, filters } = view;
     return {
-      token: saved.token,
-      view: { context, mode, stage, expanded, ...(filters && { filters }) },
+      token,
+      view: {
+        context,
+        mode: readMode(mode) ?? "preview",
+        stage: diffStage(stage),
+        expanded: Array.isArray(expanded)
+          ? expanded
+              .slice(0, rememberedFolders)
+              .filter((id): id is string => typeof id === "string")
+          : [],
+        ...readFilters(filters),
+      },
     };
   } catch {
     // If the browser denies storage, the current page can still be used.
     return {};
   }
+}
+
+function readFilters(value: unknown): Pick<TabView, "filters"> {
+  if (!isRecord(value)) return {};
+  const { excludeGit, excludeIgnored, changedOnly } = value;
+  if (typeof excludeIgnored !== "boolean" || typeof changedOnly !== "boolean") return {};
+  return { filters: { excludeGit: excludeGit !== false, excludeIgnored, changedOnly } };
 }
 
 export function writeTab(storage: TabStorage, tab: SavedTab) {

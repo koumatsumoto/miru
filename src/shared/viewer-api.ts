@@ -15,19 +15,20 @@ export interface LineLocation {
 const isViewLine = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 export function readLineLocation(value: unknown): LineLocation | undefined {
-  if (isRecord(value) && isViewLine(value.from) && isViewLine(value.to) && value.from <= value.to)
-    return { from: value.from, to: value.to };
-  return undefined;
+  if (!isRecord(value)) return;
+  const { from, to } = value;
+  return isViewLine(from) && isViewLine(to) && from <= to ? { from, to } : undefined;
 }
 
 export function readViewContext(value: unknown): ViewContext | undefined {
+  if (!isRecord(value)) return;
+  const { root, selected, diffMode } = value;
   if (
-    isRecord(value) &&
-    (value.root === null || typeof value.root === "string") &&
-    (value.selected === null || typeof value.selected === "string") &&
-    typeof value.diffMode === "boolean"
+    (root === null || typeof root === "string") &&
+    (selected === null || typeof selected === "string") &&
+    typeof diffMode === "boolean"
   )
-    return { root: value.root, selected: value.selected, diffMode: value.diffMode };
+    return { root, selected, diffMode };
   return undefined;
 }
 
@@ -168,4 +169,8 @@ type ViewerOperations = {
 
 export type ViewerOperation = keyof ViewerOperations;
 export type ViewerInput<K extends ViewerOperation> = ViewerOperations[K]["input"];
+/** A received field may be missing or invalid until its owning operation validates it. */
+export type ReceivedInput<K extends ViewerOperation> = {
+  [Field in keyof ViewerInput<K>]?: unknown;
+};
 export type ViewerOutput<K extends ViewerOperation> = ViewerOperations[K]["output"];

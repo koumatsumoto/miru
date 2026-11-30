@@ -12,6 +12,22 @@ const state: State = {
 
 afterEach(() => vi.unstubAllGlobals());
 
+it("restores supported display modes and falls back to preview for unknown stored ones", () => {
+  const context = { root: "/work", selected: null, diffMode: false };
+  for (const [mode, expected] of [
+    ["code", "code"],
+    ["diff", "diff"],
+    ["edit", "preview"],
+    [null, "preview"],
+  ]) {
+    const session = createTabSession(undefined, undefined, () => ({
+      getItem: () => JSON.stringify({ token, view: { context, mode } }),
+      setItem: vi.fn(),
+    }));
+    expect(session.restoredView?.mode).toBe(expected);
+  }
+});
+
 it("restores the existing miru.tab.v1 record, including a legacy filter preference", async () => {
   const context = { root: "/work", selected: "file-id", diffMode: false };
   const getItem = vi.fn(() =>

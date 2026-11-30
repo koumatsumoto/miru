@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite-plus";
 import { version } from "./package.json";
 const outDir = path.resolve(
-  process.env.MIRU_BUILD_DIR ?? fileURLToPath(new URL("./dist", import.meta.url)),
+  process.env["MIRU_BUILD_DIR"] ?? fileURLToPath(new URL("./dist", import.meta.url)),
 );
 let revision = "";
 try {

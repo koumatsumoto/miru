@@ -5,7 +5,7 @@ import { renderDiff } from "./diff";
 import { element, errorMessage, notify } from "./dom";
 import { createLoadingSkeleton, skeletonDelay } from "./loading-skeleton";
 import { disposePreview, renderPreview, renderSource } from "./preview/document";
-import type { Mode, TabView } from "./tab-view";
+import { readMode, type Mode, type TabView } from "./tab-view";
 import { currentTheme } from "./theme";
 import { createCodeRangeGutter } from "./reading/code-range-gutter";
 import { sourceLines } from "./reading/source-locations";
@@ -26,9 +26,11 @@ export function createFilePane(api: ViewerClient) {
     element("external").hidden = !externalKind(entry);
     mode = displayMode(entry, mode);
     for (const button of document.querySelectorAll<HTMLButtonElement>("[data-mode]")) {
-      button.classList.toggle("active", button.dataset.mode === mode);
-      button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
-      button.disabled = busy || !availableModes(entry).includes(button.dataset.mode as Mode);
+      const choice = readMode(button.dataset["mode"]);
+      const active = choice !== undefined && choice === mode;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-pressed", String(active));
+      button.disabled = busy || !choice || !availableModes(entry).includes(choice);
     }
     element("diff-options").hidden = mode !== "diff" || !entry;
   }

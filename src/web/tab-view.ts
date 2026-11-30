@@ -1,6 +1,9 @@
 import type { Stage, State, TreeFilters, ViewContext } from "../shared/viewer-api";
 
 export type Mode = "preview" | "code" | "diff";
+export function readMode(value: unknown): Mode | undefined {
+  return value === "preview" || value === "code" || value === "diff" ? value : undefined;
+}
 
 export interface TabView {
   context: ViewContext;

@@ -49,8 +49,8 @@ export async function request<K extends ViewerOperation>(
     throw new ApiError(
       response.status === 403
         ? reconnect
-        : isRecord(result) && typeof result.error === "string"
-          ? result.error
+        : isRecord(result) && typeof result["error"] === "string"
+          ? result["error"]
           : "読み込みに失敗しました。フォルダを更新してください。",
       response.status,
     );
