@@ -8,9 +8,17 @@ function hasEntity(name: string): name is keyof typeof entities {
 function hasCaseFold(codePoint: string): codePoint is keyof typeof folds {
   return Object.hasOwn(folds, codePoint);
 }
-export const punctuation = /^[\p{P}\p{S}]$/u;
+const unicodePunctuation = /^\p{P}$/u;
+const punctuationOrSymbol = /^[\p{P}\p{S}]$/u;
 export const whitespace = /^[\p{Zs}\t\n\f\r]$/u;
 export const escapeable = /^[!-/:-@[-\x60{-~]$/u;
+
+/** GFM 0.29 counts ASCII punctuation and Unicode P, not every Unicode symbol. */
+export function isPunctuation(character: string, gfm: boolean) {
+  return gfm
+    ? escapeable.test(character) || unicodePunctuation.test(character)
+    : punctuationOrSymbol.test(character);
+}
 
 export function caseFold(s: string): string {
   return Array.from(s, (c) => (hasCaseFold(c) ? folds[c] : c)).join("");

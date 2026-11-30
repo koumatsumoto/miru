@@ -1,5 +1,5 @@
 import { type Inline, type Mark, type Range, type SourceSegment } from "./ast.ts";
-import { decodeCharacterReferences, escapeable, punctuation, whitespace } from "./characters.ts";
+import { decodeCharacterReferences, escapeable, isPunctuation, whitespace } from "./characters.ts";
 import { extendedLink, tagFilterMetadata } from "./gfm.ts";
 import { originalRanges, subsections } from "./lines.ts";
 import { inlineDestination, labelAt, labelKey, type Destination } from "./references.ts";
@@ -323,18 +323,18 @@ export function parseInlines(
       if (c !== "~" || end - i <= 2) {
         const before = Array.from(source.slice(Math.max(0, i - 2), i)).at(-1) ?? " ";
         const after = String.fromCodePoint(source.codePointAt(end) ?? 32);
-        const left =
-          !whitespace.test(after) &&
-          (!punctuation.test(after) || whitespace.test(before) || punctuation.test(before));
-        const right =
-          !whitespace.test(before) &&
-          (!punctuation.test(before) || whitespace.test(after) || punctuation.test(after));
+        const spaceBefore = whitespace.test(before);
+        const spaceAfter = whitespace.test(after);
+        const punctBefore = isPunctuation(before, gfm);
+        const punctAfter = isPunctuation(after, gfm);
+        const left = !spaceAfter && (!punctAfter || spaceBefore || punctBefore);
+        const right = !spaceBefore && (!punctBefore || spaceAfter || punctAfter);
         append(literal(i, end), {
           char: c,
           start: i,
           end,
-          open: left && (c !== "_" || !right || punctuation.test(before)),
-          close: right && (c !== "_" || !left || punctuation.test(after)),
+          open: left && (c !== "_" || !right || punctBefore),
+          close: right && (c !== "_" || !left || punctAfter),
         });
       } else appendText(i, end);
       i = end;

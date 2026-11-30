@@ -667,3 +667,52 @@ it("keeps an actual ASCII DEL literal out of URI autolinks but accepts the encod
     expect(paragraph.children[0]).toMatchObject({ kind: "text", value: bad + " " });
   }
 });
+
+it.each([
+  ["an emoji before emphasis", "🚧_準備中_", "🚧<em>準備中</em>", "_準備中_", "emphasis"],
+  [
+    "a currency sign after strong emphasis",
+    "__合計__￥",
+    "<strong>合計</strong>￥",
+    "__合計__",
+    "strong",
+  ],
+] as const)("treats %s as punctuation only in CommonMark", (_name, source, html, marked, kind) => {
+  const gfm = parseMarkdown(source, { dialect: "gfm" });
+  expect(gfm.children).toMatchObject([
+    {
+      kind: "paragraph",
+      children: [{ kind: "text", value: source, range: { from: 0, to: source.length }, marks: [] }],
+    },
+  ]);
+
+  const commonmark = parseMarkdown(source, { dialect: "commonmark" });
+  const from = source.indexOf(marked);
+  const paragraph = commonmark.children[0];
+  if (paragraph.kind !== "paragraph") throw new Error("paragraph missing");
+  const style = paragraph.children.find((node) => node.kind === kind);
+  expect(style?.range).toEqual({ from, to: from + marked.length });
+  const delimiter = kind === "emphasis" ? "_" : "__";
+  expect(style?.marks.map(({ range }) => source.slice(range.from, range.to))).toEqual([
+    delimiter,
+    delimiter,
+  ]);
+  expect(renderSpecHtml(commonmark)).toBe("<p>" + html + "</p>\n");
+});
+
+it.each([
+  ["asterisks", "経路*🚧*", "経路<em>🚧</em>"],
+  ["tildes", "最新~~✨~~", "最新<del>✨</del>"],
+] as const)("uses GFM's symbol rule with %s next to a letter", (_name, source, html) => {
+  expect(renderSpecHtml(parseMarkdown(source, { dialect: "gfm" }))).toBe("<p>" + html + "</p>\n");
+  expect(renderSpecHtml(parseMarkdown(source, { dialect: "commonmark" }))).toBe(
+    "<p>" + source + "</p>\n",
+  );
+});
+
+it("keeps ASCII and Japanese punctuation and spaced symbols valid before underscores", () => {
+  const source = "$_合計_$ 「_例_」 🚧 _準備中_";
+  const expected = "<p>$<em>合計</em>$ 「<em>例</em>」 🚧 <em>準備中</em></p>\n";
+  for (const dialect of ["commonmark", "gfm"] as const)
+    expect(renderSpecHtml(parseMarkdown(source, { dialect }))).toBe(expected);
+});
