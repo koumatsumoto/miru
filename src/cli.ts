@@ -21,6 +21,7 @@ import { preferredEntry, updateLocalBuild } from "./server/local-update.js";
 const raw = process.argv.slice(2);
 const entry = fileURLToPath(import.meta.url);
 const supportsResident = process.platform === "linux" || process.platform === "darwin";
+const foregroundStopSignals = ["SIGINT", "SIGTERM"] as const;
 
 function printStatus(
   state: { pid: number; views: number; port?: number; listening?: boolean } | null | undefined,
@@ -79,16 +80,22 @@ async function main() {
   );
   if (activeEntry !== entry) {
     const activeCli = spawn(process.execPath, [activeEntry, ...raw], { stdio: "inherit" });
-    // The foreground HTTP server belongs to the child, but a caller may
-    // terminate only this linked launcher's PID.
+    // A caller may signal only the linked launcher, not the foreground
+    // HTTP server that it started in the active build.
     const forwardTermination = supportsResident && raw[0] === "--foreground";
-    const terminate = () => activeCli.kill("SIGTERM");
-    if (forwardTermination) process.once("SIGTERM", terminate);
+    const terminate = () => {
+      if (!activeCli.killed) activeCli.kill("SIGTERM");
+    };
+    if (forwardTermination) {
+      for (const signal of foregroundStopSignals) process.on(signal, terminate);
+    }
     try {
       const [code] = await once(activeCli, "exit");
       process.exitCode = typeof code === "number" ? code : 1;
     } finally {
-      if (forwardTermination) process.off("SIGTERM", terminate);
+      if (forwardTermination) {
+        for (const signal of foregroundStopSignals) process.off(signal, terminate);
+      }
     }
     return;
   }
@@ -166,11 +173,14 @@ Background server: WSL/Linux/macOS. Windows Node uses foreground mode.`);
   }
 
   const server = await startServer(options);
+  let stopping = false;
   const shutdown = () => {
+    // Terminal Ctrl+C and a linked launcher's forwarded stop can both arrive.
+    if (stopping) return;
+    stopping = true;
     void server.close().finally(() => process.exit(0));
   };
-  process.once("SIGINT", shutdown);
-  process.once("SIGTERM", shutdown);
+  for (const signal of foregroundStopSignals) process.on(signal, shutdown);
   await show(server.url);
   console.log("Ctrl+Cで終了します。");
 }

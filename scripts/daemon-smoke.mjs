@@ -277,7 +277,9 @@ if (process.env.MIRU_SMOKE_BUILD === "bad") {
       "other scope text\n",
     );
 
-    await verifyForegroundTermination(cli, first, env);
+    for (const stopSignal of ["SIGTERM", "SIGINT"]) {
+      await verifyForegroundTermination(cli, first, env, stopSignal);
+    }
     assert.deepEqual(
       await resident("status"),
       updated,
@@ -445,7 +447,7 @@ function urlOf(output) {
   return new URL(match[0]);
 }
 
-async function verifyForegroundTermination(cli, cwd, env) {
+async function verifyForegroundTermination(cli, cwd, env, stopSignal) {
   const child = spawn(process.execPath, [cli, "--foreground", cwd], {
     cwd,
     env,
@@ -469,7 +471,7 @@ async function verifyForegroundTermination(cli, cwd, env) {
     assert.equal(page.status, 200);
     assert((await page.text()).includes(updatedMarker), "foreground serves the active build");
 
-    assert(child.kill("SIGTERM"), "signal only the linked launcher's PID");
+    assert(child.kill(stopSignal), "signal only the linked launcher's PID");
     const exit = await exited;
     await closed(url);
     assert.deepEqual(exit, [0, null]);
