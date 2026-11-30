@@ -201,6 +201,20 @@ describe("JavaScript lexical context", () => {
 describe("TypeScript expressions and declarations", () => {
   examples([
     {
+      behavior: "reads a nested template type and a nested runtime template in a generic function",
+      filename: "caption.ts",
+      fence: "ts",
+      source:
+        "const render = <T extends `label:${`item>${string}`}`>(value: T) => `表示:${`${value}`}`; const later = 42;",
+      excerpts: [
+        ["extends", "keyword"],
+        ["`item>", "string"],
+        ["string", "type"],
+        ["`表示:", "string"],
+        ["42", "number"],
+      ],
+    },
+    {
       behavior:
         "keeps same-line postfix division separate from a prefix update after a line terminator",
       filename: "cursor.ts",
@@ -258,6 +272,37 @@ describe("TypeScript expressions and declarations", () => {
 
 describe("JSX and TSX", () => {
   examples([
+    {
+      behavior: "ignores template text when distinguishing a TSX generic arrow from a tag",
+      filename: "caption.tsx",
+      fence: "tsx",
+      source:
+        "const render = <T extends `label:${`item>${string}`}`>(value: T) => <Chip<string> caption={`表示:${`${value}`}`} />; const later = 42;",
+      excerpts: [
+        ["extends", "keyword"],
+        ["`item>", "string"],
+        ["string", "type"],
+        ["Chip", "tag"],
+        ["caption", "attribute"],
+        ["`表示:", "string"],
+        ["42", "number"],
+      ],
+    },
+    {
+      behavior: "reads a nested template type argument without losing the following JSX attributes",
+      filename: "label.tsx",
+      fence: "tsx",
+      source:
+        'const view = <Chip<`label:${`item>${"cash"}`}`> caption="label:item>cash" />; const later = 42;',
+      excerpts: [
+        ["Chip", "tag"],
+        ["`item>", "string"],
+        ['"cash"', "string"],
+        ["caption", "attribute"],
+        ['"label:item>cash"', "string"],
+        ["42", "number"],
+      ],
+    },
     {
       behavior: "distinguishes a constrained generic arrow from a JSX tag with type arguments",
       filename: "cover.tsx",

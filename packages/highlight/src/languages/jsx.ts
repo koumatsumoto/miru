@@ -78,7 +78,18 @@ function typeArgumentEnd(source: string, from: number) {
   let angle = 1;
   for (let at = from + 1; at < end; at++) {
     const char = source[at];
-    if (char === "'" || char === '"' || char === "\x60") {
+    const delimiter = grouped.at(-1);
+    // Template text can contain angle brackets. Interpolations can in turn
+    // contain templates; treat the backticks and replacement braces as groups.
+    if (delimiter === "\x60") {
+      if (char === delimiter) grouped.pop();
+      else if (char === "\\") at++;
+      else if (char === "$" && source[at + 1] === "{") {
+        grouped.push("}");
+        at++;
+      }
+    } else if (char === "\x60") grouped.push(char);
+    else if (char === "'" || char === '"') {
       at++;
       while (at < end && source[at] !== char) at += source[at] === "\\" ? 2 : 1;
     } else if (source.startsWith("/*", at)) {
@@ -88,7 +99,7 @@ function typeArgumentEnd(source: string, from: number) {
     } else if (source.startsWith("//", at)) {
       while (at + 1 < end && !lineTerminator.test(source.charAt(at + 1))) at++;
     } else if (char === "(" || char === "[" || char === "{") grouped.push(close[char]);
-    else if (char === grouped.at(-1)) grouped.pop();
+    else if (char === delimiter) grouped.pop();
     else if (grouped.length === 0) {
       if (char === "<") angle++;
       else if (char === ">" && source[at - 1] !== "=" && --angle === 0) return at + 1;
