@@ -84,6 +84,26 @@ it("keeps the launch default, entry validation and opener dispatch request-local
   expect(await operation({ op: "refresh", context })).toEqual(initial);
 });
 
+it("reserves source-line paths for text and SVG, not for an empty raster", async () => {
+  const { folder, operation } = await fixture();
+  for (const [name, mime, source] of [
+    ["empty", "text/plain", true],
+    ["empty.svg", "image/svg+xml", true],
+    ["empty.png", "image/png", false],
+  ] as const) {
+    const file = path.join(folder, name);
+    await writeFile(file, "");
+    const { selected } = (await operation({ op: "state", target: file })) as {
+      selected: { id: string };
+    };
+    const context = { root: folder, selected: selected.id, diffMode: false };
+    const content = await operation({ op: "read", id: selected.id, context });
+    expect(content).toMatchObject({ mime, binary: false, text: "", data: "" });
+    if (source) expect(content).toHaveProperty("relativePath", name);
+    else expect(content).not.toHaveProperty("relativePath");
+  }
+});
+
 it("dispatches only declared viewer operations", async () => {
   const { opener, folder, operation } = await fixture();
   const context = { root: folder, selected: null, diffMode: false };

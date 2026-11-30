@@ -17,6 +17,7 @@ import { searchContents } from "./content-search.js";
 import { localResource } from "./preview-resources.js";
 import { listBatch, listTree, filterTree, treeGit } from "./tree-operations.js";
 import {
+  isRasterMime,
   readLineLocation,
   readViewContext,
   type LineLocation,
@@ -203,7 +204,7 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
     },
     read: async ({ workspace, body }) => {
       const file = await readContent(await workspace.resolve(body.id), workspace.root!);
-      if (file.binary || (file.data && file.mime !== "image/svg+xml")) return file;
+      if (file.binary || isRasterMime(file.mime)) return file;
       const relativePath = path.relative(workspace.root!, workspace.entryPath(body.id));
       return { ...file, relativePath: relativePath.split(path.sep).join("/") };
     },

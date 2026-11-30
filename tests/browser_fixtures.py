@@ -174,6 +174,7 @@ def build_workspace(home: Path, external: str, git_env: dict[str, str]) -> Brows
     (folder / "nested" / long_name).write_text("long label")
     (folder / "local.css").write_text(f'body{{color:rgb(10,20,30)}} @import "{external}/css-import"; .x{{background:url({external}/css-image)}}')
     (folder / "pixel.png").write_bytes(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="))
+    (folder / "empty-raster.png").touch()
     (home / "outside-secret.png").write_bytes((folder / "pixel.png").read_bytes())
     (folder / "readme.md").write_text(f'# Safe Markdown\n\n![Local](pixel.png)\n\n![Outside]({external}/markdown)\n\n<script>parent.pwned=true</script>\n\n| Name | Value |\n| --- | --- |\n| GFM | <details open><summary>Log</summary>Ready</details> |\n\n- [x] Done\n- [ ] Next\n- Reference\n\n```ts\nconst readOnly = true;\n```\n')
     (folder / "reference-index.md").write_text(

@@ -1456,6 +1456,13 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             choose("pixel.png")
             expect(page.locator(".image-preview img")).to_be_visible()
             check_css_only_theme_change(page.locator(".image-preview"), "background-image")
+            choose("empty-raster.png")
+            preview = page.locator("#content")
+            expect(preview.locator(".message")).to_have_text("画像ファイルが空です。")
+            expect(preview.locator("img")).to_have_count(0)
+            page.locator("[data-mode=code]").press("Enter")
+            expect(preview.locator("pre.code")).to_have_text("この画像・バイナリのソースは表示できません。")
+            expect(preview.locator(".code-range-gutter")).to_have_count(0)
             pdf_ops = []
             def intercept_pdf(route):
                 payload = route.request.post_data_json

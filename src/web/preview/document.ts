@@ -1,6 +1,6 @@
 import { renderDiagramPng } from "@koumatsumoto/miru-diagram/browser";
 import type { Theme } from "../../shared/theme";
-import type { Content, Resource } from "../../shared/viewer-api";
+import { isRasterMime, type Content, type Resource } from "../../shared/viewer-api";
 import { palette, themeVariables } from "../colors";
 import documentCss from "../document.css?inline";
 import syntaxCss from "../reading/syntax.css?inline";
@@ -172,7 +172,7 @@ export function renderSource(content: Content, filename: string) {
     const bytes = Uint8Array.from(atob(content.data), (char) => char.charCodeAt(0));
     return renderCode(new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes), filename);
   }
-  if (content.binary || content.data)
+  if (content.binary || content.data || isRasterMime(content.mime))
     return plainCode("この画像・バイナリのソースは表示できません。");
   return renderCode(content.text, filename);
 }
@@ -183,10 +183,12 @@ export async function renderPreview(
   filename: string,
   resource: (reference: string) => Promise<Resource>,
 ): Promise<HTMLElement> {
-  if (content.binary) {
+  if (content.binary || (isRasterMime(content.mime) && !content.data)) {
     const notice = document.createElement("p");
     notice.className = "message";
-    notice.textContent = "このバイナリ形式は表示できません。";
+    notice.textContent = content.binary
+      ? "このバイナリ形式は表示できません。"
+      : "画像ファイルが空です。";
     return notice;
   }
   if (content.mime === "text/markdown") return markdown(content.text, theme, resource);
