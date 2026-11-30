@@ -81,7 +81,7 @@ describe("configuration source intervals", () => {
     const key = '"🐋"';
     const from = source.indexOf(key);
     expect(r.tokens).toContainEqual({ from, to: from + key.length, kind: "property" });
-    expect(source.slice(0, r.tokens[0].from)).toBe("\uFEFF");
+    expect(r.tokens[0]).toMatchObject({ from: "\uFEFF".length });
     expect(source.slice(r.tokens.at(-1)?.to)).toBe("\r\n");
     let cursor = 0;
     const rebuilt = r.tokens.map(({ from, to }) => {

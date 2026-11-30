@@ -215,7 +215,7 @@ it("keeps JSX tag comments from closing the tag or coloring literal child text",
       ['"x > y"', "string"],
       ["export", "keyword"],
       ["42", "number"],
-    ];
+    ] as const;
     for (const [text, kind] of expected) {
       const from = source.indexOf(text);
       expect(result.tokens).toContainEqual({ from, to: from + text.length, kind });
@@ -267,7 +267,7 @@ it("keeps division after a postfix non-null assertion or contextual identifier",
   for (const [language, source] of [
     ["ts", "const x = value! / a / b;"],
     ["js", "const of = 24; const x = of / a / b;"],
-  ]) {
+  ] as const) {
     const tokens = colored(source, language);
     expect(tokens).toMatchObject({ "/": "operator" });
     expect(Object.values(tokens)).not.toContain("regexp");
@@ -325,7 +325,7 @@ it("resumes code after trivia in JSX closing tag delimiters", () => {
       for (const [lexeme, kind] of [
         ["export", "keyword"],
         ["42", "number"],
-      ]) {
+      ] as const) {
         const from = source.indexOf(lexeme);
         expect(result.tokens).toContainEqual({ from, to: from + lexeme.length, kind });
       }
@@ -359,7 +359,7 @@ it("ends TSX line comments inside tag type arguments at all JS line terminators"
       ["flag", "attribute"],
       ["export", "keyword"],
       ["42", "number"],
-    ]) {
+    ] as const) {
       const from = source.indexOf(lexeme);
       expect(result.tokens).toContainEqual({ from, to: from + lexeme.length, kind });
     }

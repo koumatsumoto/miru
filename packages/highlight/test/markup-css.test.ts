@@ -54,7 +54,7 @@ it("marks ordinary HTML attributes, comments and references without interpreting
     text: "aria-label",
     kind: "attribute",
   });
-  expect(rendered[0].from).toBe(1); // The original UTF-8 BOM's UTF-16 position is retained.
+  expect(rendered[0]).toMatchObject({ from: 1 }); // The original UTF-8 BOM's UTF-16 position is retained.
 });
 
 it("keeps HTML script/style payload opaque and recognizes RCDATA without parsing nested tags", () => {
