@@ -83,15 +83,33 @@ it("does not fall back to another launcher when wslpath fails", async () => {
   ).rejects.toThrow("conversion failed");
   expect(run).toHaveBeenCalledOnce();
 });
-for (const [platform, command] of [
-  ["linux", "xdg-open"],
-  ["darwin", "open"],
-] as const)
-  it(`passes a localhost URL to ${command} without shell interpolation`, async () => {
-    const run = vi.fn(async (_command: string, _args: string[]) => "");
-    await openBrowser("http://localhost:12345", { platform, release: "generic", run });
-    expect(run).toHaveBeenCalledExactlyOnceWith(command, ["http://localhost:12345"]);
+it("launches the Linux browser independently with the exact local URL", async () => {
+  const run = vi.fn(async () => "");
+  const launch = vi.fn(async () => {});
+  const url = "http://localhost:12345";
+  await openBrowser(url, { platform: "linux", release: "generic", run, launch });
+  expect(launch).toHaveBeenCalledExactlyOnceWith("xdg-open", [url]);
+  expect(run).not.toHaveBeenCalled();
+});
+
+it("reports an unavailable Linux browser opener without trying a second command", async () => {
+  const run = vi.fn(async () => "");
+  const unavailable = new Error("desktop opener unavailable");
+  const launch = vi.fn(async () => {
+    throw unavailable;
   });
+  await expect(
+    openBrowser("http://localhost:12345", { platform: "linux", release: "generic", run, launch }),
+  ).rejects.toBe(unavailable);
+  expect(run).not.toHaveBeenCalled();
+});
+
+it("passes a localhost URL to macOS open as one argument", async () => {
+  const run = vi.fn(async (_command: string, _args: string[]) => "");
+  const url = "http://localhost:12345";
+  await openBrowser(url, { platform: "darwin", release: "generic", run });
+  expect(run).toHaveBeenCalledExactlyOnceWith("open", [url]);
+});
 
 it("reveals a WSL file by sending its converted UNC path as data to the fixed Windows selection API", async () => {
   const file = "/home/user/日本語, a's #%; $.cmd";

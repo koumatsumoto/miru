@@ -103,6 +103,8 @@ export async function openBrowser(
       "-EncodedCommand",
       Buffer.from(program, "utf16le").toString("base64"),
     ]);
+  } else if (environment.platform === "linux") {
+    await (environment.launch ?? launchDetached)("xdg-open", [url]);
   } else await environment.run(environment.platform === "darwin" ? "open" : "xdg-open", [url]);
 }
 
