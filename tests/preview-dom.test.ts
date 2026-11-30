@@ -6,16 +6,20 @@ interface FixtureElement {
   localName: string;
   childNodes: FixtureElement[];
   readonly children: FixtureElement[];
+  readonly textContent: string;
   append(node: FixtureElement): void;
 }
 
-function elementFixture(localName = ""): FixtureElement {
+function elementFixture(localName = "", value = ""): FixtureElement {
   const childNodes: FixtureElement[] = [];
   return {
     localName,
     childNodes,
     get children() {
       return childNodes.filter((node) => node.localName);
+    },
+    get textContent() {
+      return value + childNodes.map((node) => node.textContent).join("");
     },
     append(node: FixtureElement) {
       childNodes.push(node);
@@ -73,4 +77,36 @@ it("returns original text and a language ID without depending on a Worker messag
     },
   ]);
   expect(result.diagrams).toHaveLength(1);
+});
+
+function previewBody(source: string) {
+  const body = elementFixture("body");
+  const doc = {
+    body,
+    createElement: elementFixture,
+    createTextNode: (text: string) => elementFixture("", text),
+  } as unknown as Document;
+  markdownDom(doc, parseMarkdown(source, { dialect: "gfm" }), source, new Map());
+  return body;
+}
+
+const orphanSummary = "<summary>Release notes</summary>";
+it.each([
+  ["a raw document block", orphanSummary + "\n"],
+  ["a GFM table cell", ["| Notes |", "| --- |", "| " + orphanSummary + " |"].join("\n")],
+])("shows an orphan summary as literal text in %s", (_place, source) => {
+  expect(previewBody(source).textContent).toContain(orphanSummary);
+});
+
+it("renders a summary under details and keeps the following paragraph outside it", () => {
+  const body = previewBody(
+    "<details><summary>Release notes</summary>\n\nFull notes.\n\n</details>\n\nNext section.\n",
+  );
+  const [details, next] = body.children;
+  expect(details).toMatchObject({ localName: "details" });
+  expect(details.children).toMatchObject([
+    { localName: "summary", textContent: "Release notes" },
+    { localName: "p", textContent: "Full notes." },
+  ]);
+  expect(next).toMatchObject({ localName: "p", textContent: "Next section." });
 });

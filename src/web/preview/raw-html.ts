@@ -94,8 +94,7 @@ export class RawHtml {
       }
       if (closing) {
         if (this.levels.at(-1)?.name === name) this.levels.pop();
-        else if (name !== "summary" || this.levels.some((level) => level.name === "summary"))
-          literal(input.slice(start, i));
+        else literal(input.slice(start, i));
         continue;
       }
       if (name === "img") {
@@ -106,7 +105,10 @@ export class RawHtml {
         this.render.element(this.parent, name);
         continue;
       }
-      if (name === "summary" && this.parent.localName !== "details") continue;
+      if (name === "summary" && this.parent.localName !== "details") {
+        literal(input.slice(start, i));
+        continue;
+      }
       const node = this.render.element(this.parent, name);
       if (name === "details" && attrs.has("open")) node.setAttribute("open", "");
       this.levels.push({ name, node });
