@@ -228,6 +228,7 @@ const settingsToggle = element<HTMLButtonElement>("settings-toggle");
 const settingsPanel = element("settings-panel");
 const themeFields = element<HTMLFieldSetElement>("theme");
 const themeMessage = element("theme-message");
+let pendingTheme: symbol | "save" | undefined;
 element("version-value").textContent = __MIRU_VERSION__;
 
 function setSettings(open: boolean, focus = false) {
@@ -252,16 +253,24 @@ function showSelectedTheme() {
     input.checked = input.value === currentTheme();
 }
 async function loadTheme() {
+  // Folder recovery can start before an earlier read or a user save has settled.
+  if (pendingTheme === "save") return;
+  const read = Symbol();
+  pendingTheme = read;
   themeFields.disabled = true;
   try {
     const prefs = await api("preferences", {});
+    if (pendingTheme !== read) return;
     if (prefs.theme === "light" || prefs.theme === "dark") setTheme(prefs.theme);
     themeMessage.textContent = "";
   } catch (error) {
-    themeMessage.textContent = errorMessage(error);
+    if (pendingTheme === read) themeMessage.textContent = errorMessage(error);
   } finally {
-    showSelectedTheme();
-    themeFields.disabled = false;
+    if (pendingTheme === read) {
+      pendingTheme = undefined;
+      showSelectedTheme();
+      themeFields.disabled = false;
+    }
   }
 }
 themeFields.addEventListener("change", async (event) => {
@@ -269,10 +278,11 @@ themeFields.addEventListener("change", async (event) => {
   if (
     !(control instanceof HTMLInputElement) ||
     !control.checked ||
-    themeFields.disabled ||
+    pendingTheme !== undefined ||
     (control.value !== "light" && control.value !== "dark")
   )
     return;
+  pendingTheme = "save";
   themeFields.disabled = true;
   try {
     const prefs = await api("set-theme", { theme: control.value });
@@ -282,6 +292,7 @@ themeFields.addEventListener("change", async (event) => {
   } catch (error) {
     themeMessage.textContent = errorMessage(error);
   } finally {
+    pendingTheme = undefined;
     showSelectedTheme();
     themeFields.disabled = false;
     if (!settingsPanel.hidden && document.activeElement === document.body) control.focus();

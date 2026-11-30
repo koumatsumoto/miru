@@ -48,6 +48,58 @@ def sync_from_heading_in(page, keyboard=False):
         page.get_by_role("menuitem", name="最新に同期", exact=True).click()
 
 
+def check_settings_recovery(browser, url, home):
+    probe = browser.new_page(viewport={"width": 1440, "height": 1000}, color_scheme="light")
+    endpoint = url + "/api"
+    initial_state = True
+    original_read = []
+
+    def gate(route):
+        nonlocal initial_state
+        op = (route.request.post_data_json or {}).get("op")
+        if op == "state" and initial_state:
+            initial_state = False
+            route.fulfill(status=500, json={"error": "initial folder read failed"})
+        elif op == "preferences" and not original_read:
+            # Capture a real saved value, but deliver it after the user saves again.
+            original_read.append((route, route.fetch()))
+        else:
+            route.continue_()
+
+    try:
+        probe.route(endpoint, gate)
+        probe.goto(url, wait_until="domcontentloaded")
+        expect(probe.locator("#status")).to_have_text("initial folder read failed")
+        sync_from_heading_in(probe, keyboard=True)
+        expect(probe.locator("body")).to_have_attribute("aria-busy", "false")
+        expect(probe.locator("#folder-name")).to_have_text(home.name)
+        toggle = probe.get_by_role("button", name="設定", exact=True)
+        toggle.press("Enter")
+        expect(probe.locator("#settings-title")).to_be_focused()
+        dark = probe.get_by_role("radio", name="ダーク")
+        dark.check()
+        expect(probe.locator("html")).to_have_attribute("data-theme", "dark")
+        assert json.loads((home / ".miru" / "settings.json").read_text())["theme"] == "dark"
+
+        old_route, old_response = original_read[0]
+        assert old_response.json()["theme"] == "light"
+        with probe.expect_response(lambda response: (response.request.post_data_json or {}).get("op") == "preferences") as restored:
+            old_route.fulfill(response=old_response)
+        restored.value.finished()
+        probe.evaluate("async () => { await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); }")
+        expect(probe.locator("html")).to_have_attribute("data-theme", "dark")
+        expect(dark).to_be_checked()
+        dark.press("Escape")
+        expect(toggle).to_be_focused()
+        expect(probe.locator("#settings-panel")).to_be_hidden()
+
+        toggle.press("Enter")
+        probe.get_by_role("radio", name="ライト").check()
+        expect(probe.locator("html")).to_have_attribute("data-theme", "light")
+    finally:
+        probe.close()
+
+
 def check_python_tokens(code):
     expect(code.locator(".token-keyword").filter(has_text=re.compile("^(def|return)$"))).to_have_text(["def", "return"])
     expect(code.locator(".token-comment").filter(has_text="あいさつ")).to_have_text("# あいさつ")
@@ -1243,6 +1295,7 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             expect(md.locator("pre.syntax-highlighted span").first).to_have_css("color", "rgb(249, 117, 131)")
             settings_action("#theme")
             expect(page.frame_locator("iframe.document-preview").locator("body")).to_have_css("color", "rgb(31, 35, 40)")
+            check_settings_recovery(browser, url, home)
             for filename, source in fixture.source_files.items():
                 file_row = page.locator("#tree .tree-entry").filter(has=page.get_by_text(filename, exact=True))
                 icon_kind = "document" if filename.endswith((".md", ".mdown")) else "code"
