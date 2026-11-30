@@ -228,7 +228,9 @@ do not navigate there expecting Miru.
   limit. The OS chooses the associated app and window.
 - Git changes, new files, deleted paths, and containing folders share one accent
   color. `miru diff` filters the same tree to changed paths. A top inside a repository detects the
-  parent repository, but marks only paths below the visible top.
+  parent repository, but marks only paths below the visible top. Selecting a
+  Git-deleted file opens Diff instead of trying to show its missing source. The
+  selected comparison stage stays the same.
 - Diff shows **unstaged: index → working tree** or **staged: HEAD → index**, with
   before on the left and after on the right. Untracked files are empty → current
   on the unstaged side. Deleted files, rename sources, unborn HEAD, binary content,

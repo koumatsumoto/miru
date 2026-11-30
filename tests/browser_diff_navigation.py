@@ -20,7 +20,7 @@ def check_diff_navigation(browser, url, home, git_env):
         root = Path(directory)
         primary = root / "01-primary.txt"
         extra = root / "02-extra.txt"
-        removed = root / "03-deleted.txt"
+        removed = root / "03-deleted.md"
         added = root / "04-new.txt"
         hidden = root / "closed/hidden-change.txt"
         hidden.parent.mkdir()
@@ -78,6 +78,88 @@ def check_diff_navigation(browser, url, home, git_env):
             page.goto(url)
             row(root.name).click(button="right")
             page.get_by_role("menuitem", name="ここをトップにして表示").click()
+            deleted_file = row(removed.name)
+            expect(deleted_file.locator(".change-dot")).to_be_visible()
+            requests.clear()
+            deleted_file.press("Enter")
+            expect(deleted_file).to_have_attribute("aria-current", "true")
+            expect(page.locator(".diff-side .removed")).to_contain_text("deleted on purpose")
+            expect(page.locator("[data-mode=diff]")).to_have_attribute("aria-pressed", "true")
+            expect(page.locator("[data-mode=preview]")).to_be_disabled()
+            expect(page.locator("[data-mode=code]")).to_be_disabled()
+            expect(page.locator("#external")).to_be_hidden()
+            assert "read" not in requests, requests
+
+            # Reload in the regular tab, not in a `miru diff` launch.
+            requests.clear()
+            page.reload(wait_until="domcontentloaded")
+            expect(deleted_file).to_have_attribute("aria-current", "true")
+            expect(page.locator(".diff-side .removed")).to_contain_text("deleted on purpose")
+            expect(page.locator("#stage")).to_have_value("unstaged")
+            assert "read" not in requests, requests
+
+            # Recreating the selected file in the editor restores its requested Preview.
+            # Sample synchronously after the mode flip, before the loading skeleton
+            # timer could hide an old Diff left behind by the refresh.
+            page.evaluate("""() => {
+                const preview = document.querySelector('[data-mode=preview]');
+                const content = document.querySelector('#content');
+                const watch = new MutationObserver(() => {
+                    if (preview.getAttribute('aria-pressed') !== 'true') return;
+                    window.restoreKeptOldDiff = content.querySelector('.diff-grid') !== null;
+                    watch.disconnect();
+                });
+                watch.observe(preview, {attributeFilter: ['aria-pressed']});
+            }""")
+            held_restore = {}
+
+            def restore_operation(request):
+                if request.url != endpoint:
+                    return None
+                payload = request.post_data_json or {}
+                if (payload.get("context") or {}).get("root") == str(root):
+                    return payload.get("op")
+                return None
+
+            def hold_restore(route):
+                op = restore_operation(route.request)
+                if op in ("read", "list"):
+                    assert op not in held_restore
+                    held_restore[op] = route
+                else:
+                    route.continue_()
+
+            def sync_from_top():
+                page.locator("#folder-name").press("Shift+F10")
+                page.get_by_role("menuitem", name="最新に同期", exact=True).click()
+
+            removed.write_text("# Recreated on disk\n", encoding="utf-8")
+            page.route(endpoint, hold_restore)
+            try:
+                with (
+                    page.expect_request(lambda request: restore_operation(request) == "read"),
+                    page.expect_request(lambda request: restore_operation(request) == "list"),
+                ):
+                    sync_from_top()
+                expect(page.locator("body")).to_have_attribute("aria-busy", "true")
+                expect(page.locator("[data-mode=preview]")).to_have_attribute("aria-pressed", "true")
+                assert page.evaluate("window.restoreKeptOldDiff") is False
+                expect(page.locator("#content .diff-grid")).to_have_count(0)
+                held_restore.pop("read").continue_()
+                expect(page.frame_locator("iframe.document-preview").locator("h1")).to_have_text(
+                    "Recreated on disk"
+                )
+                held_restore.pop("list").continue_()
+                expect(page.locator("body")).to_have_attribute("aria-busy", "false")
+            finally:
+                for route in held_restore.values():
+                    route.continue_()
+                page.unroute(endpoint, hold_restore)
+                removed.unlink()
+            sync_from_top()
+            expect(deleted_file).to_have_attribute("aria-current", "true")
+            expect(page.locator(".diff-side .removed")).to_contain_text("deleted on purpose")
+
             first_file = row(primary.name)
             expect(first_file.locator(".change-dot")).to_be_visible()
             first_file.click()

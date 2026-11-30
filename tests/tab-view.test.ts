@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 import type { State } from "../src/shared/viewer-api";
 import { createTabSession } from "../src/web/tab-session";
 import { createTabView } from "../src/web/tab-view";
+import { availableModes, displayMode, externalKind } from "../src/web/file-modes";
 
 const token = "a".repeat(64);
 const state: State = {
@@ -115,6 +116,41 @@ it("preserves a staged comparison for a deferred deleted selection without keepi
     view: { context, mode: "diff", stage: "staged" },
   });
   expect(save).toHaveBeenCalledWith(expect.objectContaining({ context }));
+});
+
+it("shows the Git diff for a known deleted selection without losing the tab's source preference", () => {
+  const file = { id: "file-id", name: "notes.md" };
+  const context = { root: "/work", selected: file.id, diffMode: false };
+  for (const mode of ["preview", "code"] as const) {
+    const tab = createTabView({ context, mode, stage: "staged", expanded: [] }, vi.fn());
+    const pending = tab.apply({ ...state, selected: null, pendingSelection: file.id }, true);
+    const deleted = { ...file, deleted: true, externalKind: null };
+    expect(pending.keepContent).toBe(false);
+    expect(availableModes(deleted)).toEqual(["diff"]);
+    expect(displayMode(deleted, pending.view.mode)).toBe("diff");
+    expect(tab.current()).toMatchObject({ mode, stage: "staged" });
+
+    const refreshed = tab.apply({ ...state, selected: file }, true);
+    expect(availableModes(file)).toContain(mode);
+    expect(displayMode(file, refreshed.view.mode)).toBe(mode);
+    expect(refreshed.view.stage).toBe("staged");
+  }
+});
+
+it("offers the default app for existing HTML and PDF but only a diff when they are deleted", () => {
+  for (const [name, kind] of [
+    ["report.html", "html"],
+    ["report.pdf", "pdf"],
+  ] as const) {
+    const file = { id: "report", name };
+    expect(externalKind(file)).toBe(kind);
+    expect(availableModes(file)).toEqual(kind === "html" ? ["code", "diff"] : ["diff"]);
+    expect(displayMode(file, "preview")).toBe(kind === "html" ? "code" : undefined);
+    const deleted = { ...file, deleted: true };
+    expect(externalKind(deleted)).toBeNull();
+    expect(availableModes(deleted)).toEqual(["diff"]);
+    expect(displayMode(deleted, "preview")).toBe("diff");
+  }
 });
 
 it("uses the launch range on the first successful read after a temporary failure", async () => {

@@ -129,6 +129,7 @@ async function renderTree(query = filters.query(), current = filters.currentQuer
 }
 
 async function apply(state: State, keepMode = false) {
+  const previousMode = displayMode(selected, tab.current()?.mode);
   const { sameFolder, keepContent } = tab.apply(state, keepMode);
   const { location: launchLocation, ...openedState } = state;
   currentState = openedState;
@@ -140,7 +141,8 @@ async function apply(state: State, keepMode = false) {
   filters.reset(sameFolder);
   notify("");
   // The reader owns its own pending state. A slow preview cannot disable the tree.
-  void show(keepContent, location);
+  const mode = displayMode(selected, tab.current()?.mode);
+  void show(keepContent && previousMode === mode, location);
   await renderTree();
 }
 function setBusy(value: boolean, selectingFile = false) {
