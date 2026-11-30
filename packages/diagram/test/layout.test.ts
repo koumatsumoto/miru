@@ -13,10 +13,14 @@ const nodes = [
 it("keeps fitting label rows intact and measures each once", () => {
   const lines = ["倉庫の確認", "", "East 👩‍💻"] as const;
   const measured: string[] = [];
-  const label = wrapLabel(lines.join("\r\n"), (text) => {
-    measured.push(text);
-    return measure(text);
-  }, 200);
+  const label = wrapLabel(
+    lines.join("\r\n"),
+    (text) => {
+      measured.push(text);
+      return measure(text);
+    },
+    200,
+  );
   expect(label).toEqual({ lines, width: measure(lines[2]), height: 60 });
   expect(measured).toEqual(lines);
 });

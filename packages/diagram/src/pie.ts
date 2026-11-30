@@ -77,7 +77,8 @@ export function parsePie(
   }
 
   readEntry(first.slice(head[0].length), headerNumber);
-  for (const [lineIndex, text] of remaining) readEntry(text.replace(leadingSpace, ""), lineIndex + 1);
+  for (const [lineIndex, text] of remaining)
+    readEntry(text.replace(leadingSpace, ""), lineIndex + 1);
 
   if (!diagram.slices.length)
     return row(first, headerNumber).invalid("円グラフに描画する項目がありません");
