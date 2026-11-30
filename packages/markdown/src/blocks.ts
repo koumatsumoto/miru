@@ -509,7 +509,10 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
             const a = content[0].text.indexOf("[");
             marks.push(mark(content[0], "taskMarker", a, a + 3));
           }
-          for (let j = 1; j < itemNodes.length; j++) {
+          // Leading definitions are hidden; spacing after visible blocks still matters.
+          let firstVisible = 0;
+          while (itemNodes[firstVisible]?.kind === "definition") firstVisible++;
+          for (let j = firstVisible + 1; j < itemNodes.length; j++) {
             const gap = content.find(
               (l) =>
                 l.start >= itemNodes[j - 1].range.to &&

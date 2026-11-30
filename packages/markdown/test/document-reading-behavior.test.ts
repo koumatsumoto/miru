@@ -87,6 +87,63 @@ describe("dialect selection and block structure", () => {
   });
 });
 
+describe("list spacing around reference definitions", () => {
+  it.each(dialects)(
+    "%s keeps a list tight after a leading reference definition and blank line",
+    (dialect) => {
+      const source = "- [guide]: guide.md\r\n\r\n  Read [guide].\r\n- Next step.\r\n";
+      const [list] = parseMarkdown(source, { dialect }).children;
+      if (list?.kind !== "list") throw new Error("expected a list");
+      expect(list.tight).toBe(true);
+      const first = list.children[0];
+      expect(first?.children).toMatchObject([
+        { kind: "definition", label: "guide", destination: "guide.md" },
+        {
+          kind: "paragraph",
+          children: [
+            { kind: "text", value: "Read " },
+            { kind: "link", destination: "guide.md", children: [{ kind: "text", value: "guide" }] },
+            { kind: "text", value: "." },
+          ],
+        },
+      ]);
+      const definition = first?.children[0];
+      expect(source.slice(definition?.range.from, definition?.range.to)).toBe(
+        "[guide]: guide.md\r\n",
+      );
+    },
+  );
+
+  it.each(dialects)(
+    "%s ignores blank lines between leading definitions in an otherwise empty item",
+    (dialect) => {
+      const source = "- [guide]: guide.md\n\n  [notes]: notes.md\n- Read [guide] and [notes].\n";
+      expect(parseMarkdown(source, { dialect }).children).toMatchObject([
+        {
+          kind: "list",
+          tight: true,
+          children: [
+            { children: [{ kind: "definition" }, { kind: "definition" }] },
+            { children: [{ kind: "paragraph" }] },
+          ],
+        },
+      ]);
+    },
+  );
+
+  it.each(dialects)("%s keeps a list loose for blank lines after visible content", (dialect) => {
+    for (const source of [
+      "- Read [guide].\n\n  [guide]: guide.md\n- Next step.\n",
+      "- [guide]: guide.md\n\n  Read [guide].\n\n  Then open it.\n- Next step.\n",
+      "- [guide]: guide.md\n\n  Read [guide].\n\n- Next step.\n",
+    ]) {
+      expect(parseMarkdown(source, { dialect }).children).toMatchObject([
+        { kind: "list", tight: false },
+      ]);
+    }
+  });
+});
+
 describe("HTML block boundaries", () => {
   it.each([
     ["commonmark", "search", "source"],
