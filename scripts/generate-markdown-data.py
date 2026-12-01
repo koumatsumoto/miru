@@ -57,9 +57,12 @@ def main(directory):
     commonmark = json.loads(contents["commonmark.json"])
     gfm = GfmExamples()
     gfm.feed(contents["gfm.html"].decode())
-    assert [item["example"] for item in commonmark] == list(range(1, 653))
-    assert [item["example"] for item in gfm.records] == list(range(1, 678))
-    assert all(set(item) == {"example", "section", "markdown", "html"} for item in gfm.records)
+    if [item["example"] for item in commonmark] != list(range(1, 653)):
+        raise ValueError("Expected CommonMark examples 1 through 652 in commonmark.json.")
+    if [item["example"] for item in gfm.records] != list(range(1, 678)):
+        raise ValueError("Expected GFM examples 1 through 677 in gfm.html.")
+    if not all(set(item) == {"example", "section", "markdown", "html"} for item in gfm.records):
+        raise ValueError("GFM examples must contain example, section, markdown, and html.")
 
     entities = {name[1:-1]: v["characters"] for name, v in json.loads(contents["entities.json"]).items()
                 if name.endswith(";")}
