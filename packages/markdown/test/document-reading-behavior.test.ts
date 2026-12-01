@@ -37,6 +37,54 @@ describe("dialect selection and block structure", () => {
       expect(parseMarkdown(source, { dialect }).children).toMatchObject([block]);
   });
 
+  it.each(dialects)("%s keeps separate list sections tight around a thematic break", (dialect) => {
+    for (const marker of ["-", "*"]) {
+      const first = marker + " 明細🐈\r\n\r\n";
+      const divider = [marker, marker, marker].join(" ") + "\r\n";
+      const source = first + divider + marker + " 続き";
+      expect(parseMarkdown(source, { dialect }).children).toMatchObject([
+        { kind: "list", tight: true },
+        { kind: "thematicBreak", range: { from: first.length, to: first.length + divider.length } },
+        { kind: "list", tight: true },
+      ]);
+      const adjacentItems = first + marker + " 続き";
+      expect(parseMarkdown(adjacentItems, { dialect }).children).toMatchObject([
+        { kind: "list", tight: false },
+      ]);
+    }
+  });
+
+  it.each(dialects)(
+    "%s shows a putative underline as prose when only link definitions precede it",
+    (dialect) => {
+      const definition = "[手順]: docs/setup.md\r\n";
+      for (const marker of ["-", "---", "="]) {
+        const source = definition + marker + "\r\n次に [手順]。";
+        expect(parseMarkdown(source, { dialect }).children).toMatchObject([
+          { kind: "definition", label: "手順", destination: "docs/setup.md" },
+          {
+            kind: "paragraph",
+            range: { from: definition.length, to: source.length },
+            children: [
+              { kind: "text", value: marker },
+              { kind: "softBreak" },
+              { kind: "text", value: "次に " },
+              { kind: "link", destination: "docs/setup.md" },
+              { kind: "text", value: "。" },
+            ],
+          },
+        ]);
+      }
+      expect(
+        parseMarkdown(definition + "見出し [手順]\r\n---", { dialect }).children,
+      ).toMatchObject([{ kind: "definition" }, { kind: "heading", level: 2, form: "setext" }]);
+      expect(parseMarkdown(definition + "\r\n---", { dialect }).children).toMatchObject([
+        { kind: "definition" },
+        { kind: "thematicBreak" },
+      ]);
+    },
+  );
+
   it("lets an unmarked quote line continue prose without starting or extending a list", () => {
     for (const dialect of dialects) {
       for (const first of ["> - first", "> 8. first", "> > - first"]) {

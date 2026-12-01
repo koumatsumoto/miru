@@ -537,7 +537,8 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
             endedWithBlank &&
             next &&
             next.marker === first.marker &&
-            next.ordered === first.ordered
+            next.ordered === first.ordered &&
+            !thematic.test(trimIndent(lines[i].text))
           )
             tight = false;
           use(depth + 1);
@@ -579,13 +580,21 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
         });
         continue;
       }
-      const paragraph = [line];
+      let paragraph = [line];
       i++;
       let form: RegExpExecArray | null = null;
       let align;
       while (i < lines.length && !blank(lines[i])) {
         const candidate = lines[i];
-        if (!candidate.lazy && (form = matchBlock(candidate, setext))) break;
+        if (!candidate.lazy && (form = matchBlock(candidate, setext))) {
+          paragraph = paragraphWithDefinitions(paragraph);
+          if (paragraph.length) break;
+          // With no heading text left, the apparent underline is prose.
+          form = null;
+          paragraph = [candidate];
+          i++;
+          continue;
+        }
         const header = paragraph.at(-1)!;
         if (
           gfm &&
@@ -662,8 +671,8 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
         if (lines[i]?.lazy) break;
         continue;
       }
-      const remaining = paragraphWithDefinitions(paragraph);
-      if (form && remaining.length) {
+      const remaining = form ? paragraph : paragraphWithDefinitions(paragraph);
+      if (form) {
         const markerLine = lines[i++];
         const at = markerLine.text.indexOf(form[1]);
         body(
