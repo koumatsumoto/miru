@@ -8,7 +8,7 @@ from playwright.sync_api import expect
 
 def check_dependency_folders(browser, url, home):
     with TemporaryDirectory(prefix="dependency-tree-", dir=home) as directory:
-        root = Path(directory)
+        root = Path(directory).resolve()
         for path in [
             "node_modules/vendor-lib/collection", ".venv/Lib", ".nuget/packages/nuget-lib",
             "source/packages", "build/output",
