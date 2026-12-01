@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -64,6 +64,22 @@ try {
     const helpArgs = windows ? [path.join(root, "dist", "cli.mjs"), "--help"] : ["--help"];
     if (!execFileSync(launcher, helpArgs, { encoding: "utf8" }).includes("Miru"))
       throw new Error("Packaged CLI help unavailable.");
+    const missingHome = path.join(directory, "missing-home");
+    const failedLaunch = spawnSync(
+      process.execPath,
+      [path.join(root, "dist", "cli.mjs"), "--foreground"],
+      {
+        env: { ...process.env, HOME: missingHome, USERPROFILE: missingHome, MIRU_NO_OPEN: "1" },
+        encoding: "utf8",
+        timeout: 5000,
+      },
+    );
+    if (
+      failedLaunch.status !== 1 ||
+      failedLaunch.stdout !== "" ||
+      !failedLaunch.stderr.includes("ホームフォルダを開けません。")
+    )
+      throw new Error("Missing HOME must report an error before printing a viewer URL.");
     const licenses = await readFile(path.join(root, "dist", "THIRD_PARTY_LICENSES.txt"), "utf8");
     for (const filename of ["SOURCES.md", "UNICODE-LICENSE.txt"]) {
       const license = await readFile(

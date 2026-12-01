@@ -2,6 +2,7 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { stat } from "node:fs/promises";
+import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parsePublicCommand } from "./cli/arguments.js";
@@ -153,19 +154,19 @@ Background server: WSL/Linux/macOS. Windows Node uses foreground mode.`);
   }
 
   const { target, diff, foreground, location } = command;
-  const options = {
-    diff,
-    ...(target && { target: path.resolve(target) }),
-    ...(location && { location }),
-  };
-  if (options.target) {
-    const info = await stat(options.target).catch(() => undefined);
-    if (!info) throw new Error("指定されたファイル・フォルダを開けません。");
-    if (location && !info.isFile())
-      throw new Error("行を指定する場合はテキストファイルを1つ指定してください。");
-    if (!info.isFile() && !info.isDirectory())
-      throw new Error("通常のファイル・フォルダだけを開けます。");
-  }
+  const requested = target ?? homedir();
+  const absoluteTarget = path.resolve(requested);
+  const info = requested ? await stat(absoluteTarget).catch(() => undefined) : undefined;
+  if (target === undefined && !info?.isDirectory())
+    throw new Error(
+      "ホームフォルダを開けません。閲覧するパスを指定するか、ホームフォルダの設定を確認してください。",
+    );
+  if (!info) throw new Error("指定されたファイル・フォルダを開けません。");
+  if (location && !info.isFile())
+    throw new Error("行を指定する場合はテキストファイルを1つ指定してください。");
+  if (!info.isFile() && !info.isDirectory())
+    throw new Error("通常のファイル・フォルダだけを開けます。");
+  const options = { diff, target: absoluteTarget, ...(location && { location }) };
   if (supportsResident && !foreground) {
     const view = await openResident(entry, options);
     await show(view.url);
