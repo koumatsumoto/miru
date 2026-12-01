@@ -25,7 +25,7 @@ from browser_fixtures import (
     build_workspace, FLOW_DIAGRAM, FLOW_ALTERNATE, SEQUENCE_DIAGRAM, ER_DIAGRAM, PIE_DIAGRAM,
     STATE_DIAGRAM, TIMELINE_DIAGRAM, CLASS_DIAGRAM,
     UNSUPPORTED_DIAGRAM, MALFORMED_DIAGRAM, LIMIT_DIAGRAM, DIFF_WORKTREE,
-    PYTHON_SOURCE, YAML_SOURCE, INCOMPLETE_PYTHON_SOURCE, LANGUAGE_FENCES,
+    PYTHON_SOURCE, YAML_SOURCE, INCOMPLETE_PYTHON_SOURCE, LANGUAGE_FENCES, MARKDOWN_RETRY_SOURCE,
     CSV_SOURCE, TSV_SOURCE, WIDE_TSV_SOURCE, HTML_SOURCE, SVG_FENCE_SOURCE,
     CSHARP_SOURCE, EXTENDED_FENCES, EXTENDED_SOURCES,
 )
@@ -181,6 +181,56 @@ def check_extended_highlighting(page, choose, fixture):
     expect(plain).to_be_visible()
     assert plain.text_content() == WIDE_TSV_SOURCE
     expect(plain.locator("span")).to_have_count(0)
+
+
+def check_markdown_worker_recovery(page, choose):
+    choose("preview-recovery.md")
+    frame = page.frame_locator("iframe.document-preview")
+    heading = frame.get_by_role("heading", name="作業途中 資料 v2", level=1, exact=True)
+    subheading = frame.get_by_role("heading", name="再開 🐈", level=2, exact=True)
+    expect(heading).to_be_visible()
+    expect(subheading).to_be_visible()
+    preview = page.locator("[data-mode=preview]")
+    code = page.locator("[data-mode=code]")
+    pane = page.locator("#content")
+    raw = pane.locator("pre.code")
+    code.press("Enter")
+    expect(raw).to_be_visible()
+    expected = re.sub(r"\r(?!\n)", "\n", MARKDOWN_RETRY_SOURCE)
+    assert raw.evaluate("node => node.textContent") == expected
+
+    page.evaluate("""() => {
+        const original = Worker.prototype.postMessage;
+        const restore = () => { Worker.prototype.postMessage = original; };
+        window.restorePreviewWorker = restore;
+        Worker.prototype.postMessage = function(message, ...args) {
+            if (message.op !== 'parse') return original.call(this, message, ...args);
+            restore();
+            queueMicrotask(() => this.dispatchEvent(new ErrorEvent('error', {
+                message: 'preview worker stopped', cancelable: true,
+            })));
+        };
+    }""")
+    try:
+        preview.press("Enter")
+        expect(pane.locator(".message")).to_have_text(
+            "Markdown のプレビューを表示できません。原文を表示します。"
+        )
+        expect(preview).to_be_focused()
+        expect(preview).to_have_attribute("aria-pressed", "true")
+        assert raw.evaluate("node => node.textContent") == expected
+
+        code.press("Enter")
+        expect(code).to_be_focused()
+        expect(raw).to_be_visible()
+        assert raw.evaluate("node => node.textContent") == expected
+        preview.press("Space")
+        expect(heading).to_be_visible()
+        expect(subheading).to_be_visible()
+        expect(preview).to_be_focused()
+        expect(pane.locator(".message")).to_have_count(0)
+    finally:
+        page.evaluate("window.restorePreviewWorker(); delete window.restorePreviewWorker")
 
 
 def check_pending_highlight(page, choose):
@@ -1467,6 +1517,7 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             choose("decorated-depth.md")
             expect(page.locator("#content .message")).to_contain_text("原文を表示")
             expect(page.locator("#content pre")).to_contain_text("const x = 1;")
+            check_markdown_worker_recovery(page, choose)
             check_mermaid_previews(page, choose, settings_action, url, requested_paths)
             check_pending_diff(page, choose)
             choose("pixel.png")

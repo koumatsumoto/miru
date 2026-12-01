@@ -92,6 +92,10 @@ LANGUAGE_FENCES = (
     + YAML_SOURCE
     + "\r\n~~~\r\n"
 )
+MARKDOWN_RETRY_SOURCE = (
+    "# 作業途中 *資料* `v2`\r\r書きかけの [リンク\r\r"
+    "## 再開 🐈\r\n\r\n~~~txt\rまだ閉じていません\r"
+)
 ENV_SOURCE = 'MIRU_DEMO_VALUE="合成値 🐈 # = KEEP_IN_MEMORY"\r\n'
 CSV_SOURCE = '名,,数\r\n"青,赤",🐈\r\n"複数\r\n行",\r\n'
 TSV_SOURCE = "\t名\t🐈\t\r\n"
@@ -215,6 +219,7 @@ def build_workspace(home: Path, external: str, git_env: dict[str, str]) -> Brows
     for filename in ("sample.unknown", "go", "md", "svg"):
         (folder / filename).write_bytes((PYTHON_SOURCE + "\r\n").encode())
     (folder / "language-fences.md").write_bytes(LANGUAGE_FENCES.encode())
+    (folder / "preview-recovery.md").write_bytes(MARKDOWN_RETRY_SOURCE.encode())
     (folder / "oversized.json").write_text('"' + ("a" * 1024) + '"')
     (folder / "code-fallback.md").write_text(
         'Unknown: `inline`\n\n```not-a-language\n<script>parent.pwned = true</script>\n```\n'

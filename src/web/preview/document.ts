@@ -71,7 +71,7 @@ function previewFallback(source: string) {
   const notice = document.createElement("p");
   notice.className = "message";
   notice.textContent = "Markdown のプレビューを表示できません。原文を表示します。";
-  panel.append(notice, plainCode(source));
+  panel.append(notice, plainCode(codeDisplayText(source)));
   return panel;
 }
 const maxDiagramsPerDocument = 8;
