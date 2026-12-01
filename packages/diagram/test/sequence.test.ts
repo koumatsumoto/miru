@@ -362,6 +362,41 @@ it("keeps section titles, nested content and branch dividers within the frame bo
   expect(outer[2].y).toBeLessThan(layout.height);
 });
 
+it.each([
+  ["UI", "UI->>Server: request"],
+  ["Server", "Server-->>UI: reply"],
+])("keeps a frame outside all active bars of its participating sender %s", (sender, message) => {
+  for (const depth of [0, 1, 2, 3, 16]) {
+    const diagram = sequence(
+      [
+        "participant UI; participant Server; participant Audit",
+        ...Array.from({ length: depth }, () => "activate " + sender),
+        "activate Audit",
+        "opt hit",
+        message,
+        "end",
+        "deactivate Audit",
+        ...Array.from({ length: depth }, () => "deactivate " + sender),
+      ].join("\n"),
+    );
+    const layout = layoutDiagram(diagram, measure);
+    const start = layout.boxes[sender === "UI" ? 0 : 1].x;
+    const spans = layout.boxes.filter(({ behindCaptions }) => behindCaptions);
+    const audit = spans.at(-1)!;
+    const active = spans.slice(0, -1);
+    expect(active).toHaveLength(depth);
+    const left = depth ? Math.min(...active.map(({ x, width }) => x - width / 2)) : start;
+    const right = depth ? Math.max(...active.map(({ x, width }) => x + width / 2)) : start;
+    const frame = layout.paths.find(({ caption }) => caption?.label.lines.join("") === "opt hit")!;
+    const arrow = layout.paths.find(({ arrow }) => arrow)!;
+
+    expect(frame.points[0].x).toBeLessThan(left);
+    expect(frame.points[1].x).toBeGreaterThan(right);
+    expect(frame.points[1].x).toBeLessThan(audit.x - audit.width / 2);
+    expect(arrow.points[0].x).toBe(sender === "UI" ? right : left);
+  }
+});
+
 it("limits activation depth and frame depth independently, including semicolon-packed rows", () => {
   const start = "participant A;";
   expect(sequence(start + "activate A;".repeat(16)).annotations).toHaveLength(16);

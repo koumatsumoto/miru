@@ -204,9 +204,11 @@ export function layoutSequence(diagram: Sequence, measure: Measure): Layout {
     const { x } = boxes[index];
     const depth = active[index].length;
     if (!depth) return x;
-    return side < 0
-      ? x - activationWidth / 2
-      : x + (depth - 1) * activationOffset + activationWidth / 2;
+    const left = x - activationWidth / 2;
+    const right = x + (depth - 1) * activationOffset + activationWidth / 2;
+    // The frame must clear the whole active endpoint, not just the arrow port.
+    frames.add({ left, right });
+    return side < 0 ? left : right;
   }
 
   let y = padding + headerHeight + 14;
