@@ -508,7 +508,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
           const taskMatch =
             gfm &&
             initial?.kind === "paragraph" &&
-            /^[ \t]*\[([ \t\v\fxX])\](?:[ \t\v\f]+|$)/u.exec(content[0].text);
+            /^[ \t]*\[([ \t\v\fxX])\][ \t\v\f]+/u.exec(content[0].text);
           if (taskMatch && initial?.kind === "paragraph") {
             task = /[xX]/u.test(taskMatch[1]) ? "checked" : "unchecked";
             const entry = pending.findLast((x) => x.children === initial.children)!;

@@ -759,6 +759,38 @@ describe("GFM additions", () => {
     ).toBe(true);
   });
 
+  it.each(["\n", "\r\n", "\r"])("keeps a bare GFM task marker as text across %j", (eol) => {
+    const source = ["- [x]", "  続き", "- [ ]", "- [X]"].join(eol);
+    expect(parseMarkdown(source, { dialect: "gfm" }).children).toMatchObject([
+      {
+        kind: "list",
+        children: [
+          {
+            task: null,
+            children: [
+              { children: [{ value: "[x]" }, { kind: "softBreak" }, { value: "続き" }] },
+            ],
+          },
+          { task: null, children: [{ children: [{ value: "[ ]" }] }] },
+          { task: null, children: [{ children: [{ value: "[X]" }] }] },
+        ],
+      },
+    ]);
+  });
+
+  it("recognizes a GFM task when same-line whitespace follows its marker", () => {
+    const source = "- [x] \r\n  続き\r\n- [ ]\t未完\r\n- [X] 完了";
+    expect(parseMarkdown(source, { dialect: "gfm" }).children).toMatchObject([
+      {
+        kind: "list",
+        children: [{ task: "checked" }, { task: "unchecked" }, { task: "checked" }],
+      },
+    ]);
+    expect(parseMarkdown(source, { dialect: "commonmark" }).children).toMatchObject([
+      { kind: "list", children: [{ task: null }, { task: null }, { task: null }] },
+    ]);
+  });
+
   it("recognizes GFM tasks and one/two tildes but not triples", () => {
     const source = "- [X] 済\r\n- [ ] 未\r\n\r\n~旧~ ~~修正~~ ~~~保持~~~";
     const [list, paragraph] = parseMarkdown(source, { dialect: "gfm" }).children;
