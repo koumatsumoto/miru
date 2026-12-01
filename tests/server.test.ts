@@ -1,6 +1,15 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, readFile, writeFile, rm, symlink, rename } from "node:fs/promises";
+import {
+  mkdtemp,
+  mkdir,
+  readFile,
+  realpath,
+  writeFile,
+  rm,
+  symlink,
+  rename,
+} from "node:fs/promises";
 import os from "node:os";
 import { request } from "node:http";
 import path from "node:path";
@@ -62,7 +71,7 @@ function tabClient(url: string, headers: Record<string, string>) {
   };
 }
 async function fixture(withTarget = true) {
-  const root = await mkdtemp(path.join(os.tmpdir(), "ev-http-"));
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "ev-http-")));
   cleanup.push(() => rm(root, { recursive: true, force: true }));
   await mkdir(path.join(root, "web"));
   await mkdir(path.join(root, "web", "assets"));

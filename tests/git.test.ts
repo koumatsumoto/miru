@@ -32,7 +32,7 @@ function git(root: string, ...args: string[]) {
   });
 }
 async function repo() {
-  const root = await mkdtemp(path.join(os.tmpdir(), "ev-git-"));
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "ev-git-")));
   dirs.push(root);
   git(root, "init", "-q");
   git(root, "config", "user.name", "EV test");
