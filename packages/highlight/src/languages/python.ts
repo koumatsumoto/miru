@@ -166,8 +166,9 @@ export const python: Language = {
               i++;
               continue;
             }
-            const after = at(spaces(i + 1));
-            return !blockOnly || !after || newline(after) || after === "#";
+            if (!blockOnly) return true;
+            const after = at(logicalSpaces(i + 1));
+            return !after || newline(after) || after === "#";
           }
           if (!lambdaHeads && c === "=" && at(i + 1) !== "=" && !"=!<>".includes(at(i - 1)))
             return false;

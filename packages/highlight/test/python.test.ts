@@ -336,6 +336,53 @@ it("recognizes compact match subjects and case literal patterns, not member anno
   expect(texts("match.kind: int\ncase.caption: str", "keyword")).toEqual([]);
 });
 
+it.each(["\n", "\r\n", "\r"])(
+  "uses logical line joins after a match colon without mistaking annotations for suites %j",
+  (eol) => {
+    const source = [
+      "match 種類: \\",
+      "    # case label 🐈",
+      "    case 0: pass",
+      "    case _ if _: pass",
+      "    case _:",
+      "        match 次: \\",
+      "",
+      "            case _: pass",
+      "match もう一つ: # a backslash in a comment does not join \\",
+      "    case _: pass",
+      "match[key]: \\",
+      "    int",
+      "case = 9",
+      "match.field: int",
+    ].join(eol);
+    expect(texts(source, "keyword")).toEqual([
+      "match",
+      "case",
+      "pass",
+      "case",
+      "_",
+      "if",
+      "pass",
+      "case",
+      "_",
+      "match",
+      "case",
+      "_",
+      "pass",
+      "match",
+      "case",
+      "_",
+      "pass",
+    ]);
+    expect(texts(source, "comment")).toEqual([
+      "# case label 🐈",
+      "# a backslash in a comment does not join \\",
+    ]);
+    const incomplete = ["match 種類: \\", "    pass", "case _:", "    pass"].join(eol);
+    expect(texts(incomplete, "keyword")).toEqual(["pass", "pass"]);
+  },
+);
+
 it("reads soft keyword headers containing unparenthesized lambdas", () => {
   const source = [
     "match lambda value=1: lambda item=2: item:",
