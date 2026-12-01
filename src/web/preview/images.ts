@@ -19,8 +19,8 @@ export async function resolveImages(jobs: ImageJob[], read: ReadResource, active
       node.src = "data:" + data.mime + ";base64," + data.data;
     } catch {
       if (!active()) return;
-      const label = node.ownerDocument.createTextNode((alt || "画像") + "（読み込めません）");
-      node.replaceWith(label);
+      const label = alt.trim() ? alt : "画像";
+      node.replaceWith(node.ownerDocument.createTextNode(label + "（読み込めません）"));
     }
   }
 }

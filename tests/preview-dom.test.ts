@@ -175,6 +175,24 @@ it("does not build a source fallback for a superseded Markdown parse", async () 
   }
 });
 
+it.each([
+  ["", "画像"],
+  [" \t ", "画像"],
+  ["\u00a0", "画像"],
+  ["　", "画像"],
+  ["　実績図　", "　実績図　"],
+])("leaves a readable label when a local image is missing (%j)", async (alt, label) => {
+  const createTextNode = vi.fn((text: string) => ({ textContent: text }));
+  const replaceWith = vi.fn();
+  const node = { ownerDocument: { createTextNode }, replaceWith } as unknown as HTMLImageElement;
+  const read = vi.fn(async () => {
+    throw new Error("Image missing");
+  });
+  await resolveImages([{ node, reference: "cover.png", alt }], read, () => true);
+  expect(read).toHaveBeenCalledWith("cover.png");
+  expect(replaceWith).toHaveBeenCalledWith({ textContent: label + "（読み込めません）" });
+});
+
 it("does not replace an image in a superseded preview when its request is canceled", async () => {
   const createTextNode = vi.fn();
   const replaceWith = vi.fn();
