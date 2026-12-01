@@ -86,11 +86,18 @@ def check_content_search(browser, build, home, env):
                 page.evaluate("window.fetch = window.originalSearchFetch")
                 query.fill(marker)
                 button.click()
-                results.get_by_role("button", name=f"{name}:3", exact=False).click()
+                match = results.get_by_role("button", name=f"{name}:3", exact=False)
+                expect(match).to_be_visible()
+                query.press("ArrowDown")
+                expect(match).to_be_focused()
+                page.keyboard.press("Enter")
                 expect(page.locator("#file-name")).to_have_text(name)
                 expect(page.locator("[data-mode=code]")).to_have_attribute("aria-pressed", "true")
                 expect(page.locator(".code-range-status")).to_have_text("3行を選択")
+                expect(page.locator("#content")).to_be_focused()
                 expect(page.locator("#search-panel")).to_be_hidden()
+                page.locator(".code-range-gutter").press("Shift+ArrowDown")
+                expect(page.locator(".code-range-status")).to_have_text("3〜4行を選択")
 
                 # Another process can remove a file between the search and opening.
                 temporary = scope / "temporary-search.txt"
@@ -113,6 +120,7 @@ def check_content_search(browser, build, home, env):
                 expect(query).to_have_value("temporary-search")
                 expect(page.locator("#search-panel")).to_be_hidden()
                 expect(page.locator("#file-name")).to_have_text(name)
+                expect(page.locator(".code-range-status")).to_have_text("3〜4行を選択")
                 query.press("Enter")
                 expect(page.locator("#status")).to_have_text("0件")
 
@@ -133,7 +141,37 @@ def check_content_search(browser, build, home, env):
                 query.press("Enter")
                 expect(page.locator("#status")).to_have_text("0件")
                 button.click()
-                results.get_by_role("button", name="archived-content.txt:2", exact=False).click()
+                moved_hit = results.get_by_role("button", name="archived-content.txt:2", exact=False)
+                expect(moved_hit).to_be_visible()
+
+                # The user can move to an available control while the selected file is opening.
+                endpoint = origin + "/api"
+                pending_opens = []
+
+                def is_open(request):
+                    return request.url == endpoint and (request.post_data_json or {}).get("op") == "openSearch"
+
+                def hold_open(route):
+                    if is_open(route.request):
+                        pending_opens.append(route)
+                    else:
+                        route.continue_()
+
+                page.route(endpoint, hold_open)
+                try:
+                    with page.expect_request(is_open):
+                        moved_hit.press("Enter")
+                    settings = page.locator("#settings-toggle")
+                    settings.focus()
+                    expect(settings).to_be_focused()
+                    assert len(pending_opens) == 1
+                    pending_opens.pop().continue_()
+                    expect(page.locator("body")).to_have_attribute("aria-busy", "false")
+                    expect(settings).to_be_focused()
+                finally:
+                    for route in pending_opens:
+                        route.continue_()
+                    page.unroute(endpoint, hold_open)
                 expect(page.locator("#file-name")).to_have_text(moved.name)
                 expect(page.locator(".code-range-status")).to_have_text("2行を選択")
 

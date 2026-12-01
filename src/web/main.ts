@@ -207,8 +207,14 @@ async function navigate(...[op, id, location]: NavigateArgs) {
   } finally {
     setBusy(false);
   }
-  if (applied) element("folder-name").focus();
-  else if (searchInput && searchValue !== undefined) {
+  if (applied) {
+    // Do not take focus back from another control while navigation was pending.
+    const focused = document.activeElement;
+    if (focused === document.body || focused === trigger) {
+      if (location && selected) element("content").focus({ preventScroll: true });
+      else element("folder-name").focus();
+    }
+  } else if (searchInput && searchValue !== undefined) {
     // On failure keep the query available without starting another search.
     if (document.activeElement === document.body) searchInput.focus();
     searchInput.value = searchValue;
