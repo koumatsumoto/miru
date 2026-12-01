@@ -16,12 +16,12 @@ const LIMIT = 2 * 1024 * 1024;
 import { checkoutEnvironment } from "./git-environment.js";
 type GitBounds = { timeout?: number; signal?: AbortSignal };
 
-async function git(
+async function gitOutput(
   repo: string,
   args: string[],
   input?: Buffer,
   bounds?: GitBounds,
-): Promise<Buffer> {
+): Promise<{ stdout: Buffer; hasDiagnostics: boolean }> {
   bounds?.signal?.throwIfAborted();
   const checkIgnore = args[0] === "check-ignore";
   return new Promise((resolve, reject) => {
@@ -71,14 +71,24 @@ async function git(
           GIT_ICASE_PATHSPECS: "0",
         },
       },
-      (error, stdout) =>
-        error && !(checkIgnore && error.code === 1) ? reject(error) : resolve(stdout),
+      (error, stdout, stderr) =>
+        error && !(checkIgnore && error.code === 1)
+          ? reject(error)
+          : resolve({ stdout, hasDiagnostics: (stderr?.length ?? 0) > 0 }),
     );
     if (input !== undefined) {
       child.stdin?.on("error", reject);
       child.stdin?.end(input);
     }
   });
+}
+async function git(
+  repo: string,
+  args: string[],
+  input?: Buffer,
+  bounds?: GitBounds,
+): Promise<Buffer> {
+  return (await gitOutput(repo, args, input, bounds)).stdout;
 }
 export async function detectRepository(top: string, signal?: AbortSignal): Promise<string | null> {
   try {
@@ -101,7 +111,7 @@ export async function detectRepository(top: string, signal?: AbortSignal): Promi
 export async function searchWorktreePaths(
   top: string,
   signal: AbortSignal,
-): Promise<string[] | null> {
+): Promise<{ paths: string[]; incomplete: boolean } | null> {
   const bounds = { timeout: 750, signal };
   try {
     const insideWorktree = await git(
@@ -110,7 +120,8 @@ export async function searchWorktreePaths(
       undefined,
       bounds,
     );
-    if (insideWorktree.toString("utf8").trim() !== "true") return [];
+    if (insideWorktree.toString("utf8").trim() !== "true")
+      return { paths: [], incomplete: false };
   } catch (error) {
     // A non-repository or unavailable Git permits a normal filesystem browse,
     // but don't treat timing out or cancelling Git as permission to scan its ignored files.
@@ -137,7 +148,7 @@ export async function searchWorktreePaths(
     }
     throw error;
   }
-  const data = await git(
+  const { stdout, hasDiagnostics } = await gitOutput(
     top,
     [
       "ls-files",
@@ -159,8 +170,9 @@ export async function searchWorktreePaths(
     undefined,
     bounds,
   );
-  if (!isUtf8(data)) throw new UserError("ファイル名を読み取れません。");
-  return data.toString("utf8").split("\0").filter(Boolean);
+  if (!isUtf8(stdout)) throw new UserError("ファイル名を読み取れません。");
+  // Git can return the readable paths and warn about skipped directories even on success.
+  return { paths: stdout.toString("utf8").split("\0").filter(Boolean), incomplete: hasDiagnostics };
 }
 
 // Never pass directory contents as a shell command or one unbounded argument

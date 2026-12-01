@@ -42,7 +42,7 @@ async function* regularCandidates(
     if (signal.aborted) return;
     try {
       if (path.relative(dir, await realpath(dir)) !== "") continue;
-      let repository: string[] | null = null;
+      let repository: Awaited<ReturnType<typeof searchWorktreePaths>> = null;
       try {
         // A failed Git inventory skips this subtree; it never permits a plain scan.
         const metadata =
@@ -57,7 +57,8 @@ async function* regularCandidates(
         continue;
       }
       if (repository) {
-        for (const name of repository) {
+        if (repository.incomplete) incomplete();
+        for (const name of repository.paths) {
           if (signal.aborted) return;
           const target = path.resolve(dir, name);
           if (target === dir || !inside(dir, target) || excludes(root, target)) continue;

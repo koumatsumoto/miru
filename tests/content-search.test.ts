@@ -138,9 +138,12 @@ it("honors the top folder in a Git worktree and skips ignored, tracked secret, d
   await put(root, "oversize.txt", "ContentMarker".repeat(55_000));
   git(home, "add", "scope/code.ts", "scope/.env.local");
   const inventory = await searchWorktreePaths(root, AbortSignal.timeout(1_000));
-  expect(inventory).not.toEqual(expect.arrayContaining(["node_modules/pkg/index.js"]));
-  expect(inventory).not.toEqual(expect.arrayContaining([".venv/lib/code.py"]));
-  expect(inventory).not.toEqual(expect.arrayContaining([".nuget/packages/folder/manifest.txt"]));
+  if (!inventory) throw new Error("Expected the Git worktree inventory");
+  expect(inventory.incomplete).toBe(false);
+  expect(inventory.paths).toContain("code.ts");
+  expect(inventory.paths).not.toContain("node_modules/pkg/index.js");
+  expect(inventory.paths).not.toContain(".venv/lib/code.py");
+  expect(inventory.paths).not.toContain(".nuget/packages/folder/manifest.txt");
   const result = await searchContents(workspace, "ContentMarker");
   expect(result.truncated).toBe(false);
   expect(result.results.map(({ displayPath }) => displayPath).sort()).toEqual([
@@ -269,6 +272,37 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     } finally {
       await chmod(blocked, 0o700);
     }
+  },
+);
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "labels readable matches as partial when Git cannot list an untracked folder",
+  async () => {
+    const { root, workspace } = await fixture();
+    const blocked = path.join(root, "blocked");
+    git(root, "init", "-q");
+    await put(root, ".gitignore", "*.ignored\n");
+    await put(root, "readable.txt", "SearchMarker");
+    await put(root, "blocked/archive.txt", "SearchMarker");
+    await put(root, "scratch.ignored", "SearchMarker");
+    await chmod(blocked, 0);
+    try {
+      await expect(readFile(path.join(blocked, "archive.txt"))).rejects.toHaveProperty(
+        "code",
+        "EACCES",
+      );
+      const partial = await searchContents(workspace, "SearchMarker");
+      expect(partial.results.map(({ displayPath }) => displayPath)).toEqual(["readable.txt"]);
+      expect(partial.truncated).toBe(true);
+    } finally {
+      await chmod(blocked, 0o700);
+    }
+    const complete = await searchContents(workspace, "SearchMarker");
+    expect(complete.results.map(({ displayPath }) => displayPath).sort()).toEqual([
+      "blocked/archive.txt",
+      "readable.txt",
+    ]);
+    expect(complete.truncated).toBe(false);
   },
 );
 
