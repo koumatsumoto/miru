@@ -276,13 +276,20 @@ export async function openSearchResult(workspace: Workspace, id: unknown, textLi
   const root = workspace.root;
   if (!root) throw new UserError("先にフォルダを開いてください。");
   const candidate = workspace.searchPath(root, id);
-  const actual = await realpath(candidate);
-  const entry = await lstat(candidate);
-  if (
-    path.relative(candidate, actual) !== "" ||
-    entry.isSymbolicLink() ||
-    (textLine && !entry.isFile())
-  )
-    throw new UserError("検索結果のパスが変わりました。もう一度検索してください。");
-  await workspace.open(actual, root);
+  const changed = () => new UserError("検索結果のパスが変わりました。もう一度検索してください。");
+  try {
+    const actual = await realpath(candidate);
+    const entry = await lstat(candidate);
+    if (
+      path.relative(candidate, actual) !== "" ||
+      entry.isSymbolicLink() ||
+      (textLine && !entry.isFile())
+    )
+      throw changed();
+    await workspace.open(actual, root);
+  } catch (error) {
+    const code = nodeErrorCode(error);
+    if (code === "ENOENT" || code === "ENOTDIR") throw changed();
+    throw error;
+  }
 }

@@ -106,12 +106,36 @@ def check_content_search(browser, build, home, env):
                     and response.request.post_data_json.get("op") == "openSearch"
                 ) as failed_open:
                     expired.press("Enter")
-                assert failed_open.value.status >= 400
+                assert failed_open.value.status == 400
+                stale_notice = "検索結果のパスが変わりました。もう一度検索してください。"
+                expect(page.locator("#status")).to_have_text(stale_notice)
                 expect(query).to_be_focused()
                 expect(query).to_have_value("temporary-search")
                 expect(page.locator("#search-panel")).to_be_hidden()
+                expect(page.locator("#file-name")).to_have_text(name)
                 query.press("Enter")
                 expect(page.locator("#status")).to_have_text("0件")
+
+                stale_term = "StaleContentReview"
+                draft = scope / "draft-content.txt"
+                moved = scope / "archived-content.txt"
+                draft.write_text(f"First line\n{stale_term}\n", encoding="utf-8")
+                query.fill(stale_term)
+                button.click()
+                result = results.get_by_role("button", name="draft-content.txt:2", exact=False)
+                expect(result).to_be_visible()
+                draft.rename(moved)
+                result.click()
+                expect(page.locator("#status")).to_have_text(stale_notice)
+                expect(page.locator("#file-name")).to_have_text(name)
+                expect(query).to_have_value(stale_term)
+                expect(query).to_be_focused()
+                query.press("Enter")
+                expect(page.locator("#status")).to_have_text("0件")
+                button.click()
+                results.get_by_role("button", name="archived-content.txt:2", exact=False).click()
+                expect(page.locator("#file-name")).to_have_text(moved.name)
+                expect(page.locator(".code-range-status")).to_have_text("2行を選択")
 
                 # With more results than fit, keyboard focus must scroll within
                 # the list instead of disappearing behind the mode controls.
