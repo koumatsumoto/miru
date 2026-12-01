@@ -244,7 +244,8 @@ do not navigate there expecting Miru.
   selected comparison stage stays the same.
 - Diff shows **unstaged: index → working tree** or **staged: HEAD → index**, with
   before on the left and after on the right. Untracked files are empty → current
-  on the unstaged side. Deleted files, rename sources, unborn HEAD, binary content,
+  on the unstaged side; the staged view tells you to switch to unstaged.
+  Deleted files, rename sources, unborn HEAD, binary content,
   and unmerged files are handled explicitly. A rename source outside the visible top
   is never read; it is displayed as an addition if that source is reported by Git. The viewer never stages,
   commits, saves, or updates the Git index. The displayed diff compares stored

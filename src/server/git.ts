@@ -437,6 +437,13 @@ export async function readDiff(
   const sourceRemoved =
     !selectedChange && changes.some((item) => item.originalPath === file && statusAt(item) === "R");
   const status = sourceRemoved ? "D" : statusAt(change);
+  if (staged && status === "?")
+    return {
+      before: "",
+      after: "",
+      binary: false,
+      message: "未追跡のファイルにはステージ済みの差分がありません。「未ステージ」で確認できます。",
+    };
   const source = status === "R" || status === "C" ? (change?.originalPath ?? file) : file;
   const changed = hasChange(status);
   if (

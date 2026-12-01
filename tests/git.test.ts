@@ -219,7 +219,7 @@ it("handles unborn HEAD, binary and Git-free folders", async () => {
   dirs.push(other);
   expect(await detectRepository(other)).toBeNull();
 });
-it("does not present ignored untracked text as a Git addition", async () => {
+it("distinguishes an ignored file, an untracked file, and an empty tracked file in each stage", async () => {
   const root = await realpath(await repo());
   const ignored = path.join(root, "ignored.log");
   const tracked = path.join(root, "tracked.log");
@@ -247,6 +247,12 @@ it("does not present ignored untracked text as a Git addition", async () => {
       binary: false,
     });
   }
+  expect(await readDiff(root, untracked, "staged", changes, root)).toEqual({
+    before: "",
+    after: "",
+    binary: false,
+    message: "未追跡のファイルにはステージ済みの差分がありません。「未ステージ」で確認できます。",
+  });
   expect(await readDiff(root, untracked, "unstaged", changes, root)).toEqual({
     before: "",
     after: "ordinary untracked text\n",
@@ -301,7 +307,12 @@ it("uses metadata for PDF renames and only reports changes in the selected stage
     before: "",
     after: "",
   });
-  expect(await diff("untracked.pdf", "staged")).toEqual({ binary: false, before: "", after: "" });
+  expect(await diff("untracked.pdf", "staged")).toEqual({
+    binary: false,
+    before: "",
+    after: "",
+    message: "未追跡のファイルにはステージ済みの差分がありません。「未ステージ」で確認できます。",
+  });
   const edited = pdf + "Review complete.\n";
   await writeFile(path.join(root, "renamed.txt"), edited);
   const updated = await getStatus(root, root);
