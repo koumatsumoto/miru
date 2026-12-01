@@ -1,4 +1,4 @@
-import { notify } from "../dom";
+import { notifyOnCompletion } from "../dom";
 import { countSourceLines, locationReference, type LineLocation } from "./source-locations";
 import "./code-range-gutter.css";
 
@@ -180,11 +180,12 @@ export function createCodeRangeGutter(pre: HTMLPreElement, options: Options) {
       const range = selected();
       closeMenu(true);
       if (!range) return;
+      const finish = notifyOnCompletion();
       try {
         await options.clipboard(locationReference(options.relativePath, range));
-        if (!signal.aborted) notify("行の参照をコピーしました。");
+        if (!signal.aborted) finish("行の参照をコピーしました。");
       } catch {
-        if (!signal.aborted) notify("行の参照をコピーできませんでした。");
+        if (!signal.aborted) finish("行の参照をコピーできませんでした。");
       }
     },
     { signal },

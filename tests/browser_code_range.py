@@ -131,6 +131,38 @@ def check_code_ranges(browser, url, home):
             assert page.evaluate("navigator.clipboard.readText()") == "unchanged"
             expect(selection).to_have_text(f"{lines}〜{lines + 1}行を選択")
 
+            # A delayed result for an earlier selection must not replace the
+            # status of the newer copy while the same source file stays open.
+            page.evaluate("""() => {
+              window.lineCopies = [];
+              navigator.clipboard.writeText = value => new Promise((resolve, reject) => {
+                window.lineCopies.push({value, resolve, reject});
+              });
+            }""")
+            gutter.press("Shift+F10")
+            copy.click()
+            gutter.press("Shift+ArrowUp")
+            expect(selection).to_have_text(f"{lines - 1}〜{lines + 1}行を選択")
+            gutter.press("Shift+F10")
+            copy.click()
+            assert page.evaluate("window.lineCopies.map(item => item.value)") == [
+                f"wide.txt:{lines}-{lines + 1}",
+                f"wide.txt:{lines - 1}-{lines + 1}",
+            ]
+            page.evaluate("""async () => {
+              const latest = window.lineCopies[1];
+              await window.writeWithoutOverride(latest.value);
+              latest.resolve();
+            }""")
+            expect(page.locator("#status")).to_have_text("行の参照をコピーしました。")
+            page.evaluate("""async () => {
+              window.lineCopies[0].reject(new Error('earlier copy was rejected'));
+              await new Promise(requestAnimationFrame);
+            }""")
+            expect(page.locator("#status")).to_have_text("行の参照をコピーしました。")
+            assert page.evaluate("navigator.clipboard.readText()") == f"wide.txt:{lines - 1}-{lines + 1}"
+            expect(gutter).to_be_focused()
+
             pane.evaluate("el => {el.scrollLeft=0}")
             gutter.press("Home")
             assert pane.evaluate("el => el.scrollTop") == 0
