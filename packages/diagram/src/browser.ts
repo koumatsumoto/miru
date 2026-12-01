@@ -217,7 +217,8 @@ function drawPie(ctx: CanvasRenderingContext2D, pie: PieDrawing, colors: Diagram
   for (const [position, { index, startAngle, sweepAngle }] of pie.arcs.entries()) {
     // Adjacent visible wedges, including the closing seam, must not merge.
     const wrap = position === pie.arcs.length - 1 ? first : undefined;
-    const preferred = defaultPieColor(index);
+    // A row without a wedge does not consume a color in the chart.
+    const preferred = defaultPieColor(position);
     const color =
       preferred === previous || preferred === wrap
         ? (pieColors.find((candidate) => candidate !== previous && candidate !== wrap) ?? preferred)
