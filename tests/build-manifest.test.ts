@@ -93,3 +93,60 @@ it("does not overwrite the previous manifest when the next build is incomplete",
   expect(result.status).not.toBe(0);
   expect(result.manifest).toBe(previous);
 });
+
+it("builds dist for a tarball even when a local update has a different staging directory", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "miru-package-build-"));
+  const staged = path.join(root, "staged 日本語");
+  const dist = path.join(root, "dist");
+  function write(filename: string, contents: string) {
+    const target = path.join(root, filename);
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(target, contents);
+  }
+
+  try {
+    for (const script of ["build.mjs", "build-manifest.mjs", "licenses.mjs"]) {
+      write(
+        "scripts/" + script,
+        readFileSync(new URL("../scripts/" + script, import.meta.url), "utf8"),
+      );
+    }
+    for (const notice of ["SOURCES.md", "UNICODE-LICENSE.txt"]) {
+      write("packages/markdown/src/data/" + notice, "fixture notice\n");
+    }
+    write("node_modules/vite-plus/package.json", '{"type":"module"}');
+    const webFiles = outputs.filter((name) => name.startsWith("web/"));
+    write(
+      "node_modules/vite-plus/bin/vp",
+      `import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+const output = process.env.MIRU_BUILD_DIR ?? "dist";
+const files = process.argv[2] === "pack" ? ["cli.mjs"] : ${JSON.stringify(webFiles)};
+for (const file of files) {
+  const target = path.join(output, file);
+  mkdirSync(path.dirname(target), { recursive: true });
+  writeFileSync(target, process.env.MIRU_TEST_BUILD_GENERATION);
+}`,
+    );
+    function build(args: string[], generation: string) {
+      return spawnSync(process.execPath, ["scripts/build.mjs", ...args], {
+        cwd: root,
+        env: { ...process.env, MIRU_BUILD_DIR: staged, MIRU_TEST_BUILD_GENERATION: generation },
+        encoding: "utf8",
+      });
+    }
+
+    const update = build([], "staged");
+    expect(update.status, update.stderr).toBe(0);
+    expect(readFileSync(path.join(staged, "cli.mjs"), "utf8")).toBe("staged");
+    expect(existsSync(path.join(dist, "build-manifest.json"))).toBe(false);
+
+    const release = build(["--package"], "release");
+    expect(release.status, release.stderr).toBe(0);
+    expect(readFileSync(path.join(dist, "cli.mjs"), "utf8")).toBe("release");
+    expect(existsSync(path.join(dist, "build-manifest.json"))).toBe(true);
+    expect(readFileSync(path.join(staged, "cli.mjs"), "utf8")).toBe("staged");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
