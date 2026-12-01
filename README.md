@@ -25,9 +25,9 @@ Miru’s original code is [0BSD](LICENSE). Copy and paste it into your own
 projects, modify it, or redistribute it for personal or commercial use.
 No credit or license notice is required for Miru’s own code.
 
-Third-party [character tables](packages/markdown/src/data/SOURCES.md) and
-[conformance test fixtures](packages/markdown/test/spec/SOURCES.md) keep their
-own licenses and notices.
+Third-party [character tables](https://github.com/koumatsumoto/miru/blob/main/packages/markdown/src/data/SOURCES.md) and
+[conformance test fixtures](https://github.com/koumatsumoto/miru/blob/main/packages/markdown/test/spec/SOURCES.md)
+keep their own licenses and notices.
 In a packed installation, see `dist/THIRD_PARTY_LICENSES.txt` for the
 bundled runtime data notices.
 

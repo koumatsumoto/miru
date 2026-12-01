@@ -58,6 +58,12 @@ try {
     const manifest = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
     if (manifest.bin.miru !== "dist/cli.mjs" || manifest.bin.ev !== "dist/cli.mjs")
       throw new Error("Miru or compatibility CLI alias is missing.");
+    const projectLicense = await readFile(new URL("../LICENSE", import.meta.url), "utf8");
+    if (
+      manifest.license !== "0BSD" ||
+      (await readFile(path.join(root, "LICENSE"), "utf8")) !== projectLicense
+    )
+      throw new Error("Packed 0BSD license is missing or does not match the project license.");
     const launcher = windows
       ? process.execPath
       : path.join(install, "node_modules", ".bin", "miru");
