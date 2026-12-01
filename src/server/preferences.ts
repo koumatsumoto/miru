@@ -112,46 +112,50 @@ export async function readPreferences(home: string): Promise<{ theme?: Theme }> 
   return (
     (await inSettings(home, false, async (directory, recheck) => {
       const file = path.join(directory, settingsFile);
-      if (!(await currentSettings(file))) return {};
-      const handle = await open(file, constants.O_RDONLY | noFollow);
-      try {
-        const info = await handle.stat();
-        validateSettingsFile(info);
-        await recheck();
-        if (process.platform !== "linux") {
-          const current = await currentSettings(file);
-          // An atomic write may have just replaced the file. Use a default
-          // rather than reading a handle whose visible identity isn't known.
-          if (!current || !sameFile(current, info)) return {};
-        }
-        const buffer = Buffer.alloc(sizeLimit + 1);
-        let length = 0;
-        while (length < buffer.length) {
-          const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length);
-          if (!bytesRead) break;
-          length += bytesRead;
-        }
-        if (length > sizeLimit)
-          throw new UserError("MIRUの設定ファイルが大きすぎます（上限 8 KiB）。");
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (!(await currentSettings(file))) return {};
+        const handle = await open(file, constants.O_RDONLY | noFollow);
         try {
-          const data: unknown = JSON.parse(
-            new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, length)),
-          );
-          if (
-            data &&
-            typeof data === "object" &&
-            Object.hasOwn(data, "theme") &&
-            "theme" in data &&
-            isTheme(data.theme)
-          )
-            return { theme: data.theme };
-        } catch {
-          // An invalid optional preference shouldn't prevent using the viewer.
+          const info = await handle.stat();
+          validateSettingsFile(info);
+          await recheck();
+          if (process.platform !== "linux") {
+            const current = await currentSettings(file);
+            if (!current) return {};
+            // A concurrent atomic save may have replaced this still-open file.
+            // Reopen once rather than restoring the browser default immediately.
+            if (!sameFile(current, info)) continue;
+          }
+          const buffer = Buffer.alloc(sizeLimit + 1);
+          let length = 0;
+          while (length < buffer.length) {
+            const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length);
+            if (!bytesRead) break;
+            length += bytesRead;
+          }
+          if (length > sizeLimit)
+            throw new UserError("MIRUの設定ファイルが大きすぎます（上限 8 KiB）。");
+          try {
+            const data: unknown = JSON.parse(
+              new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, length)),
+            );
+            if (
+              data &&
+              typeof data === "object" &&
+              Object.hasOwn(data, "theme") &&
+              "theme" in data &&
+              isTheme(data.theme)
+            )
+              return { theme: data.theme };
+          } catch {
+            // An invalid optional preference shouldn't prevent using the viewer.
+          }
+          return {};
+        } finally {
+          await handle.close();
         }
-        return {};
-      } finally {
-        await handle.close();
       }
+      return {};
     })) ?? {}
   );
 }

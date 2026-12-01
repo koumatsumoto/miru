@@ -4,6 +4,7 @@ import {
   lstat,
   mkdir,
   mkdtemp,
+  open,
   readFile,
   readdir,
   realpath,
@@ -18,7 +19,7 @@ import { readPreferences, setThemePreference } from "../src/server/preferences.j
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();
-  return { ...fs, rename: vi.fn(fs.rename) };
+  return { ...fs, open: vi.fn(fs.open), rename: vi.fn(fs.rename) };
 });
 
 const roots: string[] = [];
@@ -126,6 +127,37 @@ it("uses complete atomic replacements for concurrent writes", async () => {
   expect(["light", "dark"]).toContain((await readPreferences(home)).theme);
   expect(await readdir(directory)).toEqual(["settings.json"]);
 });
+
+it.skipIf(process.platform === "win32")(
+  "restores a saved theme when another tab saves that theme during the read",
+  async () => {
+    const { home, file } = await fixture();
+    await setThemePreference(home, "dark");
+    const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    const platform = process.platform;
+    // Exercise the path without a pinned directory on Linux as well as macOS.
+    if (platform === "linux") Object.defineProperty(process, "platform", { value: "darwin" });
+    try {
+      vi.mocked(open).mockImplementationOnce(async (filename, flags, mode) => {
+        const handle = await fs.open(filename, flags, mode);
+        try {
+          expect(filename).toBe(file);
+          const opened = await handle.stat();
+          await setThemePreference(home, "dark");
+          expect((await lstat(file)).ino).not.toBe(opened.ino);
+          return handle;
+        } catch (error) {
+          await handle.close();
+          throw error;
+        }
+      });
+
+      expect(await readPreferences(home)).toEqual({ theme: "dark" });
+    } finally {
+      if (platform === "linux") Object.defineProperty(process, "platform", { value: platform });
+    }
+  },
+);
 
 it.skipIf(process.platform !== "linux")(
   "does not follow a live directory replacement during atomic publication",
