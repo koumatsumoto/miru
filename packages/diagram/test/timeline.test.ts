@@ -38,13 +38,16 @@ it("keeps the supplied direction and orders sections and periods as written, not
 it("reads direction without changing the case of authored labels", () => {
   const body = "\ntitle Scope\nSection ReadMe\nDayOne : ShipIt";
   for (const [direction, spellings] of [
-    ["LR", ["lr", "lR", "Lr"]],
-    ["TD", ["td", "tD", "Td"]],
+    ["LR", ["LR", "lr", "lR", "Lr"]],
+    ["TD", ["TD", "td", "tD", "Td"]],
   ] as const) {
     for (const spelling of spellings)
-      expect(parseDiagram("timeline " + spelling + body)).toEqual(
-        parseDiagram("timeline " + direction + body),
-      );
+      expect(parseDiagram("timeline " + spelling + body)).toEqual({
+        kind: "timeline",
+        direction,
+        title: "Scope",
+        sections: [{ label: "ReadMe", periods: [{ label: "DayOne", events: ["ShipIt"] }] }],
+      });
   }
   for (const header of ["TIMELINE TD", "timeline TB", "timeline rl", "timeline td extra"])
     expect(() => parseDiagram(header + body)).toThrow("1行目");
