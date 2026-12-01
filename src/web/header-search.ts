@@ -43,7 +43,7 @@ export function bindHeaderSearch({
   let timer: ReturnType<typeof setTimeout> | undefined;
   let generation = 0;
   let composing = false;
-  let active = false;
+  let activeGeneration: number | undefined;
   let pending: Search | undefined;
   let contentRequest: AbortController | undefined;
   let contentFailed = false;
@@ -121,11 +121,11 @@ export function bindHeaderSearch({
   async function showSearch(next: Search) {
     const { value, generation: current, mode } = next;
     if (current !== generation || isBusy()) return;
-    if (active) {
+    if (activeGeneration !== undefined) {
       pending = next;
       return;
     }
-    active = true;
+    activeGeneration = current;
     form.setAttribute("aria-busy", "true");
     const loadingTimer = setTimeout(() => {
       if (current === generation) loading.hidden = false;
@@ -166,7 +166,7 @@ export function bindHeaderSearch({
       clearTimeout(loadingTimer);
       contentRequest = undefined;
       if (current === generation) hideLoading();
-      active = false;
+      activeGeneration = undefined;
       const waiting = pending;
       pending = undefined;
       if (waiting) void showSearch(waiting);
@@ -193,7 +193,14 @@ export function bindHeaderSearch({
   };
   form.onsubmit = (event) => {
     event.preventDefault();
-    if (!composing && results.hidden && modeOnScreen === "path") queueSearch("path", 0);
+    if (
+      !composing &&
+      results.hidden &&
+      modeOnScreen === "path" &&
+      activeGeneration !== generation &&
+      pending?.generation !== generation
+    )
+      queueSearch("path", 0);
   };
   query.addEventListener("focus", () => {
     if (panel.hidden && !composing && hasTwoSearchCharacters(query.value.trim()))

@@ -12,6 +12,7 @@ function node() {
     textContent: "",
     hidden: true,
     onclick: undefined as (() => void) | undefined,
+    onsubmit: undefined as ((event: Pick<SubmitEvent, "preventDefault">) => void) | undefined,
     get childElementCount() {
       return children.length;
     },
@@ -353,6 +354,72 @@ it("leaves newer actions visible when a search closes, becomes too short or star
     expect(status.textContent).toBe("1件");
     expect(results.childElementCount).toBe(1);
     expect(form.getAttribute("aria-busy")).toBeUndefined();
+  } finally {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
+it("finishes the current filename search before Enter can retry a completed empty result", async () => {
+  const doc = { createElement: node, addEventListener() {} };
+  const form = Object.assign(node(), { ownerDocument: doc });
+  const query = Object.assign(node(), { value: "report" });
+  const results = node();
+  const summary = node();
+  const none = { results: [], truncated: false };
+  let complete!: (result: HeaderSearch) => void;
+  const first = new Promise<HeaderSearch>((resolve) => {
+    complete = resolve;
+  });
+  const search = vi.fn<(value: string) => Promise<HeaderSearch>>();
+  search.mockReturnValueOnce(first).mockResolvedValueOnce({
+    results: [{ id: "report", name: "report.txt", displayPath: "report.txt", directory: false }],
+    truncated: false,
+  });
+  const searchContents = vi.fn(async () => none);
+  const submit = () => form.onsubmit?.({ preventDefault() {} });
+
+  vi.useFakeTimers();
+  vi.stubGlobal("document", doc);
+  try {
+    bindHeaderSearch({
+      form: form as unknown as HTMLFormElement,
+      query: query as unknown as HTMLInputElement,
+      panel: node() as unknown as HTMLElement,
+      paths: node() as unknown as HTMLButtonElement,
+      contents: node() as unknown as HTMLButtonElement,
+      summary: summary as unknown as HTMLElement,
+      results: results as unknown as HTMLElement,
+      loading: node() as unknown as HTMLElement,
+      isBusy: () => false,
+      search,
+      searchContents,
+      open: async () => {},
+      notify: () => () => {},
+    });
+
+    query.emit("input");
+    await vi.advanceTimersByTimeAsync(100);
+    expect(search).not.toHaveBeenCalled();
+    submit();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(search).toHaveBeenCalledExactlyOnceWith("report");
+
+    submit();
+    submit();
+    await vi.advanceTimersByTimeAsync(0);
+    complete(none);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(search).toHaveBeenCalledExactlyOnceWith("report");
+    expect(summary.textContent).toBe("0件");
+    expect(results.hidden).toBe(true);
+
+    submit();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(search).toHaveBeenCalledTimes(2);
+    expect(summary.textContent).toBe("1件");
+    expect(results.hidden).toBe(false);
+    expect(searchContents).not.toHaveBeenCalled();
   } finally {
     vi.unstubAllGlobals();
     vi.useRealTimers();
