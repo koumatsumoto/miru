@@ -174,13 +174,23 @@ async function renderCode(source: string, filename: string): Promise<SourceView>
   return { element, source };
 }
 
+const unsupportedContent = "バイナリまたはUTF-8以外のテキストは表示できません。";
+
+function contentNotice(text: string): FileView {
+  const element = document.createElement("p");
+  element.className = "message";
+  element.textContent = text;
+  return { element };
+}
+
 export async function renderSource(content: Content, filename: string): Promise<FileView> {
-  if (!content.binary && content.mime === "image/svg+xml") {
+  if (content.binary) return contentNotice(unsupportedContent);
+  if (content.mime === "image/svg+xml") {
     // SVG is still delivered as image bytes; only the selected file's source is displayed.
     const bytes = Uint8Array.from(atob(content.data), (char) => char.charCodeAt(0));
     return renderCode(new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes), filename);
   }
-  if (content.binary || content.data || isRasterMime(content.mime))
+  if (content.data || isRasterMime(content.mime))
     return { element: plainCode("この画像・バイナリのソースは表示できません。") };
   return renderCode(content.text, filename);
 }
@@ -191,14 +201,8 @@ export async function renderPreview(
   filename: string,
   resource: (reference: string) => Promise<Resource>,
 ): Promise<FileView> {
-  if (content.binary || (isRasterMime(content.mime) && !content.data)) {
-    const notice = document.createElement("p");
-    notice.className = "message";
-    notice.textContent = content.binary
-      ? "このバイナリ形式は表示できません。"
-      : "画像ファイルが空です。";
-    return { element: notice };
-  }
+  if (content.binary) return contentNotice(unsupportedContent);
+  if (isRasterMime(content.mime) && !content.data) return contentNotice("画像ファイルが空です。");
   if (content.mime === "text/markdown")
     return { element: await markdown(content.text, theme, resource) };
   if (content.mime === "image/svg+xml") return renderSource(content, filename);

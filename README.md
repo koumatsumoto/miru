@@ -185,8 +185,8 @@ do not navigate there expecting Miru.
 - Drag the Explorer divider to resize the sidebar (desktop, 200px minimum). Focus the divider
   and use the arrow keys to resize or Home to go to the minimum. The preview stays blank until
   you select a file. Choose Preview, Code, or Diff when available. Markdown
-  and raster images have previews. SVG and HTML display their source. The text
-  and individual resource read limit is **2 MiB**.
+  and raster images have previews. SVG and HTML display their source. Text views
+  require UTF-8. The text and individual resource read limit is **2 MiB**.
 - Open a source location with `miru src/example.ts:42` or select a range with
   `miru src/example.ts:42-48`. Run from the viewing root for copied relative
   references; quote arguments with spaces. A filename consisting of one ASCII

@@ -354,6 +354,30 @@ it("serves scoped Markdown raster bytes and opens HTML only on explicit request"
   expect((await api("read", { id: markdown.id })).status).toBe(200);
 });
 
+it("preserves ordinary UTF-8 source and withholds bytes and line paths for unsupported text", async () => {
+  const { root, api } = await fixture();
+  const text = "\uFEFF週報 🐈\r\n次の行";
+  const files = [
+    ["report.unknown", Buffer.from(text, "utf8")],
+    ["utf16.txt", Buffer.from(text, "utf16le")],
+    ["latin1.txt", Buffer.from("café", "latin1")],
+  ] as const;
+  for (const [name, bytes] of files) await writeFile(path.join(root, "files", name), bytes);
+  const state = await (await api("state")).json();
+  const { entries } = (await (await api("list", { id: state.root.id })).json()) as {
+    entries: { name: string; id: string }[];
+  };
+  for (const [name] of files) {
+    const read = await api("read", { id: entries.find((entry) => entry.name === name)?.id });
+    expect(read.status).toBe(200);
+    expect(await read.json()).toEqual(
+      name === "report.unknown"
+        ? { mime: "text/plain", binary: false, text, data: "", relativePath: name }
+        : { mime: "text/plain", binary: true, text: "", data: "" },
+    );
+  }
+});
+
 it("reads UTF-8 SVG source and reports unsupported SVG encodings as binary", async () => {
   const { root, api } = await fixture();
   const source =

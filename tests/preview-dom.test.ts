@@ -1,5 +1,6 @@
 import { MarkdownLimitError, parseMarkdown } from "@koumatsumoto/miru-markdown";
 import { expect, it, vi } from "vite-plus/test";
+import { renderPreview, renderSource } from "../src/web/preview/document";
 import { markdownDom } from "../src/web/preview/markdown-dom";
 
 interface FixtureElement {
@@ -111,4 +112,31 @@ it("renders a summary under details and keeps the following paragraph outside it
     { localName: "p", textContent: "Full notes." },
   ]);
   expect(next).toMatchObject({ localName: "p", textContent: "Next section." });
+});
+
+it("explains supported text encoding in both Preview and Code without showing unreadable bytes", async () => {
+  vi.stubGlobal("document", {
+    createElement: (localName: string) => ({ localName, className: "", textContent: "" }),
+  });
+  const resource = vi.fn(async () => {
+    throw new Error("Unsupported source cannot request a resource");
+  });
+  const content = { mime: "text/plain", binary: true, text: "", data: "" };
+  try {
+    for (const render of [
+      () => renderPreview(content, "light", "report.txt", resource),
+      () => renderSource(content, "report.txt"),
+    ]) {
+      const view = await render();
+      expect(view).not.toHaveProperty("source");
+      expect(view.element).toMatchObject({
+        localName: "p",
+        className: "message",
+        textContent: "バイナリまたはUTF-8以外のテキストは表示できません。",
+      });
+    }
+    expect(resource).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
