@@ -144,6 +144,12 @@ aside {
   outline: 1px solid var(--accent);
   outline-offset: -1px;
 }
+@media (forced-colors: active) {
+  .tree-entry.selected:not(:focus-visible) {
+    outline: 1px dashed Highlight;
+    outline-offset: -1px;
+  }
+}
 .tree-label {
   flex: 1;
   min-width: 0;
