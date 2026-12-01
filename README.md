@@ -77,7 +77,8 @@ and selection. If the port is occupied, Miru reports an error rather than silent
 changing addresses. Use `MIRU_PORT` with a fixed value from 1024 to 65535 to choose
 a different port; stop Miru before changing it. The resident process keeps running
 after the terminal closes but does not start at login or survive a WSL shutdown.
-To open the literal filename `update`, use `miru -- update`. The `ev` alias is unchanged.
+To open a literal file or folder named like a command, put `--` before the name,
+for example `miru -- update` or `miru --foreground -- diff`. The `ev` alias is unchanged.
 
 **Updating on WSL/Linux/macOS:** run **`miru update`** from any directory. It
 fetches only the official `koumatsumoto/miru` main branch, installs that commit's

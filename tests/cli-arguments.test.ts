@@ -33,7 +33,7 @@ it("keeps HOME, relative paths and diff distinct in both view modes", () => {
   }
 });
 
-it("treats literal command or flag names as paths, never resident operations", () => {
+it.each(["linux", "win32"] as const)("opens a literal command or flag name on %s", (platform) => {
   for (const target of [
     "diff",
     "update",
@@ -46,7 +46,7 @@ it("treats literal command or flag names as paths, never resident operations", (
   ]) {
     for (const foreground of [false, true]) {
       const prefix = foreground ? ["--foreground", "--"] : ["--"];
-      expect(parsePublicCommand([...prefix, target])).toEqual({
+      expect(parsePublicCommand([...prefix, target], platform)).toEqual({
         kind: "view",
         target,
         diff: false,
@@ -54,7 +54,7 @@ it("treats literal command or flag names as paths, never resident operations", (
       });
     }
   }
-  expect(parsePublicCommand(["--foreground", "update"])).toEqual({
+  expect(parsePublicCommand(["--foreground", "update"], platform)).toEqual({
     kind: "view",
     target: "update",
     diff: false,
@@ -157,6 +157,11 @@ it("preserves native drive and UNC separators and does not interpret other colon
       location: { from: 2, to: 3 },
     });
   }
+  expect(parsePublicCommand(["--foreground", ".\\diff"], "win32")).toMatchObject({
+    target: ".\\diff",
+    foreground: true,
+    diff: false,
+  });
   expect(parsePublicCommand(["C:42"], "win32")).toEqual({
     kind: "view",
     foreground: false,
