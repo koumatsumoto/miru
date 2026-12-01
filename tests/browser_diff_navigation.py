@@ -55,7 +55,7 @@ def check_diff_navigation(browser, url, home, git_env):
         removed.unlink()
         archived.unlink()
         archived.parent.rmdir()
-        added.write_text("new content\n")
+        added.write_text("new content\n" + "added log entry\n" * 9_999)
         hidden.write_text("not opened without expanding\n")
         files = (primary, extra, removed, added, hidden, archived)
         before = _fixture_snapshot(git, files)
@@ -261,6 +261,21 @@ def check_diff_navigation(browser, url, home, git_env):
                     assert panes.evaluate_all("(nodes) => nodes.every(node => node.scrollTop > 0)")
                     assert panes.evaluate_all("(nodes) => nodes.map(node => node.scrollLeft)") == one_sided
                     expect(next_change).to_be_focused()
+                if file == added:
+                    gutter = panes.last.locator(".added .line-number")
+                    # A whole-file addition still supported by the diff can reach five digits.
+                    assert gutter.text_content().splitlines()[-1] == "10000"
+                    assert gutter.evaluate("""element => {
+                      const text = element.firstChild;
+                      const range = document.createRange();
+                      range.setStart(text, text.length - 5);
+                      range.setEnd(text, text.length);
+                      const line = range.getBoundingClientRect();
+                      const box = element.getBoundingClientRect();
+                      const padding = Number.parseFloat(getComputedStyle(element).paddingRight);
+                      return line.width > 0 && line.left >= box.left - 0.1 &&
+                        line.right <= box.right - padding + 0.1;
+                    }""")
             expect(next_file).to_be_disabled()
             next_file.press("Enter")
             expect(row(added.name)).to_have_attribute("aria-current", "true")

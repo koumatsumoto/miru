@@ -213,7 +213,8 @@ select {
   min-width: max-content;
 }
 .line-number {
-  width: 45px;
+  /* Keep a full five-digit line number visible before the text gap. */
+  width: max(45px, calc(5ch + 12px));
   flex-shrink: 0;
   text-align: right;
   color: var(--muted);
