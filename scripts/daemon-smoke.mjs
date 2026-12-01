@@ -45,9 +45,13 @@ async function run() {
   const toolBin = path.join(root, "bin");
   const npmCache = path.join(root, "npm-cache");
   const launchLog = path.join(root, "browser-shim");
-  const blocker = createServer((_request, response) => response.end("unrelated test service"));
+  const blocker = createServer((_request, response) => {
+    response.statusCode = 503;
+    response.end("unrelated test service");
+  });
   await listen(blocker, 0);
   const port = blocker.address().port;
+  const blockerUrl = new URL(`http://127.0.0.1:${port}/`);
   const env = {
     ...process.env,
     HOME: home,
@@ -152,11 +156,12 @@ if (process.env.MIRU_SMOKE_BUILD === "bad") {
     // A known busy fixed port fails explicitly. It cannot silently allocate
     // another one or disturb the unrelated listener.
     await assert.rejects(command(["server"]), (error) => /固定ポート.*使用中/u.test(error.stderr));
-    assert.equal(
-      await (await get(new URL(`http://127.0.0.1:${port}/`))).text(),
-      "unrelated test service",
-    );
+    const occupied = await get(blockerUrl);
+    assert.equal(occupied.status, 503);
+    assert.equal(await occupied.text(), "unrelated test service");
+    await assert.rejects(closed(blockerUrl, 1), /still live/u);
     await closeServer(blocker);
+    await closed(blockerUrl);
     await assert.rejects(command(["server"], { MIRU_PORT: "0" }), (error) =>
       /1024〜65535/u.test(error.stderr),
     );
@@ -626,21 +631,19 @@ control.listen(socket, () => void chmod(socket, 0o600));
 `;
 }
 
-async function closed(url) {
-  for (let i = 0; i < 20; i++) {
+async function closed(url, attempts = 20) {
+  for (let i = 0; i < attempts; i++) {
     try {
       const previous = await get(url);
       await previous.body?.cancel();
-      if (!previous.ok) return;
     } catch (error) {
-      if (
-        error instanceof TypeError &&
-        ["ECONNREFUSED", "ECONNRESET", "UND_ERR_SOCKET"].includes(error.cause?.code)
-      )
-        return;
-      throw error;
+      if (!(error instanceof TypeError)) throw error;
+      const code = error.cause?.code;
+      if (code === "ECONNREFUSED") return;
+      // Losing one connection does not prove that the listener has stopped.
+      if (code !== "ECONNRESET" && code !== "UND_ERR_SOCKET") throw error;
     }
-    await pause(100);
+    if (i + 1 < attempts) await pause(100);
   }
   assert.fail(`Old viewer is still live: ${url.origin}`);
 }
