@@ -441,6 +441,26 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
+it("preserves nested directory candidates with unignored or tracked contents", async () => {
+  const root = await repo();
+  const hidden = "left/generated";
+  const mixed = "right/generated";
+  const tracked = "other/generated";
+  const candidates = [hidden, mixed, tracked];
+  await writeFile(
+    path.join(root, ".gitignore"),
+    candidates.map((name) => `/${name}/*\n`).join("") + `!/${mixed}/keep.txt\n`,
+  );
+  for (const name of candidates) {
+    await mkdir(path.join(root, name), { recursive: true });
+    await writeFile(path.join(root, name, "ignored.txt"), "ignored");
+  }
+  await writeFile(path.join(root, mixed, "keep.txt"), "unignored");
+  await writeFile(path.join(root, tracked, "versioned.txt"), "tracked");
+  git(root, "add", "-f", `${tracked}/versioned.txt`);
+  expect(await ignoredNames(root, root, candidates, new Set(candidates))).toEqual(new Set([hidden]));
+});
+
 it("checks a large NUL-delimited batch without an argv or Git output overflow", async () => {
   const root = await repo();
   await writeFile(path.join(root, ".gitignore"), "*.ignored\n");

@@ -171,7 +171,7 @@ function* nameBatches(names: Iterable<string>, byteLimit: number) {
   if (batch.length) yield batch;
 }
 
-// Only the names just listed from this canonical directory are supplied.
+// Candidates are literal paths relative to this canonical directory.
 // Running inside it lets Git select the correct nested repository/submodule.
 export async function ignoredNames(
   repo: string,
@@ -188,10 +188,16 @@ export async function ignoredNames(
   const cwd = metadata < 0 ? directory : path.join(repo, ...parts.slice(0, metadata));
   const relative = path.relative(cwd, directory).split(path.sep).join("/");
   const prefix = relative ? `${relative}/` : "";
-  const immediateName = (value: string) => {
-    const end = value.indexOf("/", prefix.length);
-    return value.slice(prefix.length, end === -1 ? undefined : end);
-  };
+  function* coveringNames(value: string) {
+    if (!value.startsWith(prefix)) return;
+    // A batched candidate can be at any depth below cwd. Protect that
+    // directory as well as its parents when Git returns a visible descendant.
+    let end = value.length - Number(value.endsWith("/"));
+    while (end > prefix.length) {
+      yield value.slice(prefix.length, end);
+      end = value.lastIndexOf("/", end - 1);
+    }
+  }
   const literalIndexChecks: string[] = [];
   const ignoredContents = new Set<string>();
   const ordinary: string[] = [];
@@ -243,15 +249,14 @@ export async function ignoredNames(
         ...batch,
       ]);
       for (const value of visible.toString("utf8").split("\0"))
-        if (value) ignoredContents.delete(immediateName(value));
+        for (const name of coveringNames(value)) ignoredContents.delete(name);
     }
     // Keep tracked files and directories with any tracked descendants, even
     // when an ignore rule now matches them. Keep argv below Windows' limit.
     for (const batch of nameBatches(literalIndexChecks, 12 * 1024)) {
       const tracked = await git(cwd, ["ls-files", "--cached", "-z", "--", ...batch]);
       for (const value of tracked.toString("utf8").split("\0"))
-        if (value) {
-          const name = immediateName(value);
+        for (const name of coveringNames(value)) {
           ignored.delete(name);
           ignoredContents.delete(name);
         }

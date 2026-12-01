@@ -168,7 +168,10 @@ export async function searchTree(
       break;
     }
     const folders = queue.slice(cursor, cursor + 48);
-    const groups = new Map<string, { repo: string; candidates: Map<string, () => void> }>();
+    const groups = new Map<
+      string,
+      { repo: string; candidates: Map<string, () => void>; directories: Set<string> }
+    >();
     for (const folder of folders) {
       if (overBudget() || visited >= entryLimit) break;
       cursor++;
@@ -214,22 +217,23 @@ export async function searchTree(
           const candidate = literal ? dirent.name : relative;
           let group = groups.get(base);
           if (!group) {
-            group = { repo: owner, candidates: new Map() };
+            group = { repo: owner, candidates: new Map(), directories: new Set() };
             groups.set(base, group);
           }
           group.candidates.set(candidate, include);
+          if (directory) group.directories.add(candidate);
         }
       } catch (error) {
         // A disappearing or unreadable folder should not erase other matches.
         if (!missingPath(error)) truncated = true;
       }
     }
-    for (const [base, { repo: owner, candidates }] of groups) {
+    for (const [base, { repo: owner, candidates, directories }] of groups) {
       if (overBudget()) {
         truncated = true;
         break;
       }
-      const ignored = await ignoredNames(owner, base, [...candidates.keys()]);
+      const ignored = await ignoredNames(owner, base, [...candidates.keys()], directories);
       for (const [name, include] of candidates) if (!ignored.has(name)) include();
     }
   }
