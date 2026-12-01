@@ -434,3 +434,47 @@ it("colors the wildcard, not a named value with an underscore after a continued 
   const wildcards = scan(source).filter((item) => item.kind === "keyword" && item.text === "_");
   expect(wildcards).toEqual([{ from, to: from + 1, text: "_", kind: "keyword" }]);
 });
+
+it.each(["\n", "\r\n", "\r"])(
+  "colors wildcard patterns, not underscore labels for class attributes with %j",
+  (end) => {
+    const source = [
+      "match item:",
+      "    case Point(_=_, y=_): pass",
+      "    case Outer(_, nested=Inner(_=_, value=Preset._)): pass",
+      "    case _ if _: pass",
+    ].join(end);
+    const expected = [
+      source.indexOf("Point(_=_") + "Point(_=".length,
+      source.indexOf("y=_") + "y=".length,
+      source.indexOf("Outer(_") + "Outer(".length,
+      source.indexOf("Inner(_=_") + "Inner(_=".length,
+      source.indexOf("case _ if") + "case ".length,
+    ];
+    const wildcards = scan(source).filter((item) => item.kind === "keyword" && item.text === "_");
+    expect(wildcards.map(({ from }) => from)).toEqual(expected);
+  },
+);
+
+it.each(["\n", "\r\n", "\r"])(
+  "distinguishes keyword labels from wildcards across class pattern line breaks with %j",
+  (end) => {
+    const source = [
+      "match item:",
+      "    case Point(_\\",
+      "        = _, nested=Other(_ # keyword attribute 🐈",
+      "             = _)): pass",
+      "    case Point(_ # positional wildcard",
+      "               , value=Preset._): pass",
+      "    case _ if _: pass",
+    ].join(end);
+    const expected = [
+      source.indexOf("= _, nested") + "= ".length,
+      source.indexOf("= _))") + "= ".length,
+      source.indexOf("Point(_ # positional") + "Point(".length,
+      source.indexOf("case _ if") + "case ".length,
+    ];
+    const wildcards = scan(source).filter((item) => item.kind === "keyword" && item.text === "_");
+    expect(wildcards.map(({ from }) => from)).toEqual(expected);
+  },
+);

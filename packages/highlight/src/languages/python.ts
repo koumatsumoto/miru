@@ -56,6 +56,16 @@ export const python: Language = {
       while (i < source.length && !newline(at(i))) i++;
       return i;
     }
+    function classKeywordLabel(i: number) {
+      // Inside a class pattern's parentheses, NAME and '=' may span physical lines.
+      i = logicalSpaces(i);
+      while (at(i) === "#" || newline(at(i))) {
+        if (at(i) === "#") i = lineEnd(i);
+        if (!newline(at(i))) break;
+        i = logicalSpaces(nextLine(i));
+      }
+      return at(i) === "=" && at(i + 1) !== "=";
+    }
     const delimiter = (i: number) => {
       const q = at(i);
       return source.startsWith(q.repeat(3), i) ? q.repeat(3) : q;
@@ -394,8 +404,9 @@ export const python: Language = {
             if (head && suiteHeads.has(id)) suiteLambdas = 0;
             if (id === "lambda" && !nested && suiteLambdas !== undefined) suiteLambdas++;
           } else if (declared) output(from, i, declared);
-          else if (pattern && id === "_" && !qualified) output(from, i, "keyword");
-          else if (head && id === "match" && suite(i, true)) {
+          else if (pattern && id === "_" && !qualified) {
+            if (!nested || !classKeywordLabel(i)) output(from, i, "keyword");
+          } else if (head && id === "match" && suite(i, true)) {
             matches.push({ indent });
             output(from, i, "keyword");
           } else if (head && id === "case") {
