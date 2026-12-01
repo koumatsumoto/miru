@@ -236,6 +236,64 @@ it("treats block scalar contents as strings until the real dedent", () => {
   expect(spans(source, "literal")).toEqual(["true"]);
 });
 
+it.each(["\n", "\r\n", "\r"])(
+  "keeps block scalar values after tagged or anchored keys with line break %j",
+  (newline) => {
+    const source = [
+      "profiles:",
+      "  &track !!str true: |2-",
+      "    first 🐈",
+      "    ready: false # content",
+      "  alias: *track",
+      "steps:",
+      "  - !!str 3: >-",
+      "      next: true # also content",
+      "    count: 7",
+      "ready: false",
+    ].join(newline);
+
+    expect(spans(source, "property")).toEqual([
+      "profiles",
+      "true",
+      "alias",
+      "steps",
+      "3",
+      "count",
+      "ready",
+    ]);
+    expect(spans(source, "string")).toEqual([
+      "first 🐈",
+      "ready: false # content",
+      "next: true # also content",
+    ]);
+    expect(spans(source, "tag")).toEqual(["!!str", "!!str"]);
+    expect(spans(source, "attribute")).toEqual(["&track", "*track"]);
+    expect(spans(source, "marker")).toEqual(["|2-", ">-"]);
+    expect(spans(source, "comment")).toEqual([]);
+    expect(spans(source, "literal")).toEqual(["false"]);
+    expect(spans(source, "number")).toEqual(["7"]);
+  },
+);
+
+it.each(["\n", "\r\n", "\r"])(
+  "keeps folded quoted and plain values after tagged or anchored keys with line break %j",
+  (newline) => {
+    const quoted = ['"stage 🐈', '    after"'].join(newline);
+    const plain = ["initial", "    green candidate"].join(newline);
+    const source = [
+      "profiles:",
+      `  !!str false: ${quoted} # release note`,
+      `  &track pending: ${plain}`,
+      "  default: true",
+    ].join(newline);
+
+    expect(spans(source, "property")).toEqual(["profiles", "false", "pending", "default"]);
+    expect(spans(source, "string")).toEqual([quoted, plain]);
+    expect(spans(source, "comment")).toEqual(["# release note"]);
+    expect(spans(source, "literal")).toEqual(["true"]);
+  },
+);
+
 it("allows a root block scalar at column zero without consuming the next document marker", () => {
   const source = [
     "|",

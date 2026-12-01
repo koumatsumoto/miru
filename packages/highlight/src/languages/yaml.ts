@@ -190,7 +190,11 @@ function scan({ source, emit }: ScanContext) {
       flow.length = 0;
     }
 
+    // Block keys can start with properties before the scalar itself.
+    let propertyColumn: number | undefined;
     while ((i = skipSpace(source, i, line.end)) < line.end) {
+      const column = propertyColumn ?? i - line.start;
+      propertyColumn = undefined;
       const c = source[i];
       const collection = flow.at(-1);
       const inFlow = collection !== undefined;
@@ -240,6 +244,7 @@ function scan({ source, emit }: ScanContext) {
         if (end > i + 1 || c === "!") {
           emit(i, end, c === "!" ? "tag" : "attribute");
           if (c === "!") tagged = true;
+          if (!inFlow && c !== "*") propertyColumn = column;
           // Properties can occupy separate physical lines before their actual value.
           pending =
             c === "*" ? undefined : { floor: inFlow ? flowFloor : nodeFloor, tagged, explicitKey };
@@ -266,7 +271,6 @@ function scan({ source, emit }: ScanContext) {
       }
 
       const start = i;
-      const startColumn = i - line.start;
       let quoted = false;
       let closed = true;
       if (c === '"' || c === "'") {
@@ -325,7 +329,7 @@ function scan({ source, emit }: ScanContext) {
       if (key) {
         if (collection) collection.key = false;
         else {
-          nodeFloor = startColumn;
+          nodeFloor = column;
           pending = { floor: nodeFloor, tagged: false };
         }
         emit(next, next + 1, "punctuation");
