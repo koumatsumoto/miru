@@ -174,6 +174,41 @@ it("handles unborn HEAD, binary and Git-free folders", async () => {
   dirs.push(other);
   expect(await detectRepository(other)).toBeNull();
 });
+it("does not present ignored untracked text as a Git addition", async () => {
+  const root = await realpath(await repo());
+  const ignored = path.join(root, "ignored.log");
+  const tracked = path.join(root, "tracked.log");
+  const untracked = path.join(root, "untracked.log");
+  await writeFile(path.join(root, ".gitignore"), "ignored.log\ntracked.log\n");
+  await writeFile(ignored, "ignored text\n");
+  await writeFile(tracked, "");
+  git(root, "add", ".gitignore");
+  git(root, "add", "-f", "tracked.log");
+  git(root, "commit", "-qm", "Track an empty file despite the ignore pattern");
+  await writeFile(untracked, "ordinary untracked text\n");
+
+  const changes = await getStatus(root, root);
+  expect(changes.map(({ path }) => path)).toEqual([untracked]);
+  for (const stage of ["staged", "unstaged"] as const) {
+    expect(await readDiff(root, ignored, stage, changes, root)).toEqual({
+      before: "",
+      after: "",
+      binary: false,
+      message: "このファイルはGitの比較対象ではありません。通常のファイル表示で確認できます。",
+    });
+    expect(await readDiff(root, tracked, stage, changes, root)).toEqual({
+      before: "",
+      after: "",
+      binary: false,
+    });
+  }
+  expect(await readDiff(root, untracked, "unstaged", changes, root)).toEqual({
+    before: "",
+    after: "ordinary untracked text\n",
+    binary: false,
+  });
+  expect(await readContent(ignored, root)).toMatchObject({ text: "ignored text\n" });
+});
 it("explains an oversized Git comparison without blocking ordinary file reading", async () => {
   const root = await repo();
   const name = "large-generated.txt";

@@ -335,10 +335,10 @@ async function hasHead(repo: string): Promise<boolean> {
     throw error;
   }
 }
-async function blob(repo: string, rev: string, target: string): Promise<Buffer> {
+async function blob(repo: string, rev: string, target: string): Promise<Buffer | undefined> {
   const relative = path.relative(repo, target).split(path.sep).join("/");
   if (!inside(repo, target)) throw new Error("Path outside repository.");
-  if (rev && !(await hasHead(repo))) return Buffer.alloc(0);
+  if (rev && !(await hasHead(repo))) return;
   const records = (
     await git(
       repo,
@@ -350,7 +350,7 @@ async function blob(repo: string, rev: string, target: string): Promise<Buffer> 
     .toString("utf8")
     .split("\0");
   const record = records.find((entry) => entry.slice(entry.indexOf("\t") + 1) === relative);
-  if (!record) return Buffer.alloc(0); // A genuinely absent path, not a missing blob.
+  if (!record) return; // A genuinely absent path, not an empty file or missing blob.
   const metadata = record.slice(0, record.indexOf("\t")).split(" ");
   const [mode, second, third] = metadata;
   if (mode === "160000") throw new UserError("サブモジュールの内容は差分表示できません。");
@@ -433,22 +433,32 @@ export async function readDiff(
       ? { before: "", after: "", binary: true, message: "バイナリの差分はテキスト表示できません。" }
       : { before: "", after: "", binary: false };
   }
-  let before: Buffer, after: Buffer;
+  let before: Buffer | undefined, after: Buffer | undefined;
   let notice: string | undefined;
   if (!inside(boundary, source)) {
-    before = Buffer.alloc(0);
     notice = "移動元が表示範囲外のため、変更前は読み込まず追加として表示します。";
-  } else if (!staged && change?.indexStatus === "?") before = Buffer.alloc(0);
-  else before = await blob(repo, staged ? "HEAD" : "", source);
+  } else if (staged || change?.indexStatus !== "?") {
+    before = await blob(repo, staged ? "HEAD" : "", source);
+  }
   if (staged) after = await blob(repo, "", file);
-  else {
+  else if (change || before !== undefined) {
     try {
       after = await readRegular(file, LIMIT, root);
     } catch (error) {
-      if (missingPath(error)) after = Buffer.alloc(0);
-      else throw error;
+      if (!missingPath(error)) throw error;
     }
   }
+  // An untracked file omitted by Git status (for example, ignored source)
+  // is not a new addition. A tracked empty file still has a blob.
+  if (!change && before === undefined && after === undefined)
+    return {
+      before: "",
+      after: "",
+      binary: false,
+      message: "このファイルはGitの比較対象ではありません。通常のファイル表示で確認できます。",
+    };
+  before ??= Buffer.alloc(0);
+  after ??= Buffer.alloc(0);
   if (before.includes(0) || after.includes(0) || !isUtf8(before) || !isUtf8(after))
     return {
       before: "",
