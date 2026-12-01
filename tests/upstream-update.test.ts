@@ -19,7 +19,7 @@ it.skipIf(process.platform === "win32")(
       const root = path.join(base, "linked");
       const author = path.join(base, "author");
       const remote = path.join(base, "remote.git");
-      const shim = path.join(base, "ssh");
+      const shim = path.join(base, "ssh fixture");
       const git = (cwd: string, ...args: string[]) =>
         execFileSync(
           "git",
@@ -43,7 +43,9 @@ it.skipIf(process.platform === "win32")(
         mode: 0o700,
       });
       vi.stubEnv("GIT_SSH_VARIANT", "ssh");
-      vi.stubEnv("GIT_SSH_COMMAND", shim);
+      // Use an executable path rather than a shell command for the space-containing fixture.
+      vi.stubEnv("GIT_SSH_COMMAND", undefined);
+      vi.stubEnv("GIT_SSH", shim);
       vi.stubEnv("MIRU_TEST_REMOTE", remote);
       git(base, "init", "-q", "--bare", "-b", "main", remote);
       git(base, "init", "-q", "-b", "main", author);
