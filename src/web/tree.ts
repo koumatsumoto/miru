@@ -181,7 +181,7 @@ export function createTree(
       context.append(button);
     }
     if (entry?.directory) {
-      if (!root || canParent)
+      if (root ? canParent : !entry.deleted)
         addItem(root ? "親を一段表示" : "ここをトップにして表示", () =>
           root ? navigate("parent") : navigate("top", entry.id),
         );
@@ -621,7 +621,8 @@ export function createTree(
               event.timeStamp - firstClickAt <= doubleClickInterval();
             firstClickAt = event.detail === 1 ? event.timeStamp : undefined;
             if (doubleClick) {
-              void navigate("top", entry.id);
+              // A Git-deleted folder can expand within the tree, but cannot become its top.
+              if (!entry.deleted) void navigate("top", entry.id);
               return;
             }
           }

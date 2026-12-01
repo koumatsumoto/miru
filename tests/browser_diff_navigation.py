@@ -22,8 +22,10 @@ def check_diff_navigation(browser, url, home, git_env):
         extra = root / "02-extra.txt"
         removed = root / "03-deleted.md"
         added = root / "04-new.txt"
+        archived = root / "retired/archived.txt"
         hidden = root / "closed/hidden-change.txt"
         hidden.parent.mkdir()
+        archived.parent.mkdir()
         # Each block is distinct so the edits are separated by shared context.
         first = ("horizontal content " * 150 + "\n") + "".join(f"first-{i}\n" for i in range(80))
         second = "".join(f"second-{i}\n" for i in range(80))
@@ -34,6 +36,7 @@ def check_diff_navigation(browser, url, home, git_env):
         extra_tail = "".join(f"tail-{i}\n" for i in range(80))
         extra.write_text(extra_context + "original\n" + extra_tail)
         removed.write_text("deleted on purpose\n")
+        archived.write_text("readable from Git\n")
         hidden.write_text("original\n")
 
         def git(*args):
@@ -43,16 +46,18 @@ def check_diff_navigation(browser, url, home, git_env):
             ).stdout
 
         git("init", "-q")
-        git("add", primary.name, extra.name, removed.name, str(hidden.relative_to(root)))
+        git("add", primary.name, extra.name, removed.name, str(hidden.relative_to(root)), str(archived.relative_to(root)))
         git("commit", "-qm", "before")
         primary.write_text(primary.read_text() + "intentionally staged\n")
         git("add", primary.name)
         primary.write_text(first + "after\n" + second + "insert\n" + third + "\n" + last + "intentionally staged\n")
         extra.write_text(extra_context + "right side only " * 150 + "\n" + extra_tail)
         removed.unlink()
+        archived.unlink()
+        archived.parent.rmdir()
         added.write_text("new content\n")
         hidden.write_text("not opened without expanding\n")
-        files = (primary, extra, removed, added, hidden)
+        files = (primary, extra, removed, added, hidden, archived)
         before = _fixture_snapshot(git, files)
 
         context = browser.new_context()
@@ -78,6 +83,26 @@ def check_diff_navigation(browser, url, home, git_env):
             page.goto(url)
             row(root.name).click(button="right")
             page.get_by_role("menuitem", name="ここをトップにして表示").click()
+            deleted_folder = row(archived.parent.name)
+            expect(deleted_folder).to_have_attribute(
+                "aria-label", "retired · 削除済み · Gitの変更あり"
+            )
+            deleted_folder.press("Shift+F10")
+            actions = page.get_by_role("menu", name="フォルダの操作", exact=True)
+            expect(actions.get_by_role("menuitem", name="ここをトップにして表示")).to_have_count(0)
+            expect(actions.get_by_role("menuitem", name="最新に同期", exact=True)).to_be_visible()
+            page.keyboard.press("Escape")
+            expect(deleted_folder).to_be_focused()
+            requests.clear()
+            deleted_folder.dblclick(delay=15)
+            expect(deleted_folder).to_have_attribute("aria-expanded", "true")
+            row(archived.name).press("Enter")
+            expect(page.locator(".diff-side .removed")).to_contain_text("readable from Git")
+            expect(page.locator("#folder-name")).to_have_text(root.name)
+            assert "top" not in requests, requests
+            deleted_folder.press("Enter")
+            expect(deleted_folder).to_have_attribute("aria-expanded", "false")
+
             deleted_file = row(removed.name)
             expect(deleted_file.locator(".change-dot")).to_be_visible()
             requests.clear()
