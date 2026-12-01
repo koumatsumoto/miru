@@ -191,7 +191,7 @@ try {
     await rm(tarball, { force: true });
   }
 } finally {
-  if (child && child.exitCode === null) {
+  if (child && child.exitCode === null && child.signalCode === null) {
     const exited = once(child, "exit");
     child.kill("SIGINT");
     await exited;
