@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "vite-plus/test";
-import { mkdtemp, mkdir, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { localResource } from "../src/server/preview-resources";
@@ -7,7 +7,7 @@ import { UserError, Workspace } from "../src/server/workspace";
 
 const dirs: string[] = [];
 async function fixture() {
-  const root = await mkdtemp(path.join(os.tmpdir(), "miru-resource-"));
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-resource-")));
   dirs.push(root);
   const visible = path.join(root, "visible");
   const outside = path.join(root, "visible-neighbor");
