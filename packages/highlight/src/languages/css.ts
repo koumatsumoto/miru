@@ -16,7 +16,15 @@ const declarationAtRules = new Set([
   "property",
   "view-transition",
 ]);
-const conditionalGroupAtRules = new Set(["container", "media", "supports"]);
+// These groups admit direct declarations only when they inherit a style-rule context.
+const nestedStyleGroupAtRules = new Set([
+  "container",
+  "layer",
+  "media",
+  "scope",
+  "starting-style",
+  "supports",
+]);
 
 function matchEnd(pattern: RegExp, source: string, from: number) {
   pattern.lastIndex = from;
@@ -196,7 +204,7 @@ function scan({ source, emit }: ScanContext) {
           if (c === "(" || c === "[") brackets++;
           else if ((c === ")" || c === "]") && brackets > 0) brackets--;
           else if (!brackets && c === "{") {
-            if (!atRule || (blocks.at(-1) === "style" && conditionalGroupAtRules.has(atRule)))
+            if (!atRule || (blocks.at(-1) === "style" && nestedStyleGroupAtRules.has(atRule)))
               blocks.push("style");
             else blocks.push(declarationAtRules.has(atRule) ? "descriptors" : "rules");
           } else if (!brackets && c === "}") blocks.pop();

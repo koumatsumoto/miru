@@ -236,6 +236,41 @@ describe("CSS source", () => {
     },
   );
 
+  it.each([
+    ["layer", " theme"],
+    ["scope", " (.theme)"],
+    ["starting-style", ""],
+  ] as const)("recognizes direct declarations only within a style-nested @%s", (at, prelude) => {
+    const nested = ".panel { @" + at + prelude + " { color: #abc; p:hover { margin: 2px; } } }";
+    const of = annotated(nested, css);
+    expect(of("property")).toEqual(["color", "margin"]);
+    expect(of("literal")).toEqual(["#abc"]);
+    expect(of("tag")).toEqual(["p", "hover"]);
+
+    // An orphan declaration in a top-level group must not promote this block to style context.
+    const top = annotated("@" + at + prelude + " { orphan: #bad; p:hover { color: #abc; } }", css);
+    expect(top("property")).toEqual(["color"]);
+    expect(top("tag")).toEqual(["orphan", "p", "hover"]);
+    expect(top("literal")).toEqual(["#abc"]);
+  });
+
+  it("carries a style context through mixed groups without changing other at-rules", () => {
+    const of = annotated(
+      ".panel { @layer theme { @scope (&) { @starting-style { opacity: 0; } color: #eef; } } " +
+        "@unknown { backdrop: #bad; } outline: #def; }",
+      css,
+    );
+    expect(of("property")).toEqual(["opacity", "color", "outline"]);
+    expect(of("literal")).toEqual(["#eef", "#def"]);
+  });
+
+  it("keeps the available declarations and original offsets in an unfinished nested group", () => {
+    const of = annotated(".panel { @STARTING-STYLE { opacity: .5; /* 途中", css);
+    expect(of("property")).toEqual(["opacity"]);
+    expect(of("number")).toEqual([".5"]);
+    expect(of("comment")).toEqual(["/* 途中"]);
+  });
+
   it("keeps top-level conditional groups as rule lists and preserves descriptors", () => {
     const source =
       "@media (width > 2px) { p:hover { margin: 1rem; } }\r\n" +
