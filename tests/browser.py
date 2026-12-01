@@ -551,6 +551,39 @@ def check_filesystem_first_tree(browser, url, folder):
         assert row.evaluate("(element) => element === window.plainTreeSelected")
         assert sum(item.get("op") == "read" for item in requests) == read_count
 
+        # If Git catches up with a file deleted after the ordinary listing,
+        # a keyboard menu built for the live file must not offer stale actions.
+        pause_git = True
+        with probe.expect_request(lambda request: scoped(request, "tree-git")):
+            sync_from_heading_in(probe, keyboard=True)
+        expect(probe.locator("body")).to_have_attribute("aria-busy", "false")
+        readme = probe.locator("#tree .tree-entry").filter(
+            has=probe.locator(".tree-label", has_text=re.compile(r"^readme\.md$"))
+        )
+        file_menu = probe.get_by_role("menu", name="ファイルの操作")
+        readme.press("Shift+F10")
+        expect(file_menu.get_by_role("menuitem", name="編集する")).to_be_visible()
+        readme.evaluate("(element) => { window.menuRowBeforeGit = element; }")
+        readme_path = folder / "readme.md"
+        original_readme = readme_path.read_bytes()
+        try:
+            readme_path.unlink()
+            pause_git = False
+            held_git.pop().continue_()
+            expect(readme).to_have_attribute("aria-label", re.compile("削除済み"))
+            expect(probe.locator("#context-menu")).to_be_hidden()
+            expect(readme).to_be_focused()
+            assert readme.evaluate("(element) => element === window.menuRowBeforeGit")
+            expect(row).to_have_attribute("aria-current", "true")
+            readme.press("Shift+F10")
+            expect(file_menu.get_by_role("menuitem", name="パスをコピー")).to_be_focused()
+            expect(file_menu.get_by_role("menuitem", name="編集する")).to_have_count(0)
+            expect(file_menu.get_by_role("menuitem", name="エクスプローラーで開く")).to_have_count(0)
+            probe.keyboard.press("Escape")
+            expect(readme).to_be_focused()
+        finally:
+            readme_path.write_bytes(original_readme)
+
         # A volume root has no parent, but still offers its other folder actions.
         def no_parent(route):
             if not scoped(route.request, "refresh"):

@@ -107,11 +107,11 @@ export function createTree(
   const tree = element("tree");
   const heading = element("folder-name");
   const context = element("context-menu");
-  let menuTrigger: HTMLElement | null = null;
+  let menuTrigger: { element: HTMLElement; entry: Entry | null } | null = null;
   let canParent = false;
   const close = (restoreFocus = false) => {
     if (context.hidden) return;
-    const trigger = menuTrigger;
+    const trigger = menuTrigger?.element;
     menuTrigger = null;
     context.hidden = true;
     context.replaceChildren();
@@ -163,8 +163,9 @@ export function createTree(
   ) {
     event.preventDefault();
     close();
-    menuTrigger = event.currentTarget as HTMLElement;
-    const rect = menuTrigger.getBoundingClientRect();
+    const trigger = event.currentTarget as HTMLElement;
+    menuTrigger = { element: trigger, entry };
+    const rect = trigger.getBoundingClientRect();
     const x = event instanceof MouseEvent ? event.clientX : rect.left;
     const y = event instanceof MouseEvent ? event.clientY : rect.bottom;
     function addItem(label: string, action: () => Promise<void>) {
@@ -690,10 +691,12 @@ export function createTree(
           row.entry.deleted === isDeleted
         )
           continue;
+        const menuChanged = row.entry.deleted !== isDeleted && menuTrigger?.entry === row.entry;
         row.entry.changed = changed.has(row.entry.id) || isDeleted;
         row.entry.deleted = isDeleted;
         if (isDeleted) row.entry.externalKind = null;
         row.decorate();
+        if (menuChanged) close(context.contains(document.activeElement));
       }
       const additional: Entry[] = delta.deleted
         .filter(({ id }) => !listing.rows.has(id))
