@@ -100,6 +100,37 @@ def check_settings_recovery(browser, url, home):
         probe.close()
 
 
+def check_theme_restore_retry(browser, url, home):
+    probe = browser.new_page(color_scheme="light")
+    operations = []
+
+    def fail_first_preference(route):
+        op = (route.request.post_data_json or {}).get("op")
+        operations.append(op)
+        if op == "preferences" and operations.count(op) == 1:
+            route.fulfill(status=503, json={"error": "theme temporarily unavailable"})
+        else:
+            route.continue_()
+
+    try:
+        probe.route(url + "/api", fail_first_preference)
+        probe.goto(url)
+        expect(probe.locator("#folder-name")).to_have_text(home.name)
+        expect(probe.locator("body")).to_have_attribute("aria-busy", "false")
+        expect(probe.locator("html")).to_have_attribute("data-theme", "light")
+        expect(probe.locator("#theme-message")).to_have_text("theme temporarily unavailable")
+        toggle = probe.get_by_role("button", name="設定", exact=True)
+        toggle.press("Enter")
+        expect(probe.locator("#settings-title")).to_be_focused()
+        expect(probe.get_by_role("radio", name="ダーク")).to_be_checked()
+        expect(probe.locator("html")).to_have_attribute("data-theme", "dark")
+        expect(probe.locator("#theme-message")).to_be_empty()
+        assert operations.count("preferences") == 2
+        assert "set-theme" not in operations
+    finally:
+        probe.close()
+
+
 def check_python_tokens(code):
     expect(code.locator(".token-keyword").filter(has_text=re.compile("^(def|return)$"))).to_have_text(["def", "return"])
     expect(code.locator(".token-comment").filter(has_text="あいさつ")).to_have_text("# あいさつ")
@@ -1436,6 +1467,7 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             fresh_settings_page.close()
             expect(page.frame_locator("iframe.document-preview").locator("body")).to_have_css("color", "rgb(240, 246, 252)")
             expect(md.locator("pre.syntax-highlighted span").first).to_have_css("color", "rgb(249, 117, 131)")
+            check_theme_restore_retry(browser, url, home)
             settings_action("#theme")
             expect(page.frame_locator("iframe.document-preview").locator("body")).to_have_css("color", "rgb(31, 35, 40)")
             check_settings_recovery(browser, url, home)

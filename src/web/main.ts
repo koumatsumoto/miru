@@ -7,6 +7,7 @@ import {
   type State,
   type TreeFilters,
 } from "../shared/viewer-api";
+import type { Theme } from "../shared/theme";
 import { openBrowserTab } from "./tab-session";
 import { element, errorMessage, notify } from "./dom";
 import { createTree, type NavigateArgs } from "./tree";
@@ -239,6 +240,7 @@ const settingsPanel = element("settings-panel");
 const themeFields = element<HTMLFieldSetElement>("theme");
 const themeMessage = element("theme-message");
 let pendingTheme: symbol | "save" | undefined;
+let themeLoadFailed = false;
 element("version-value").textContent = __MIRU_VERSION__;
 
 function setSettings(open: boolean, focus = false) {
@@ -246,6 +248,7 @@ function setSettings(open: boolean, focus = false) {
   element("file-pane").hidden = open;
   settingsToggle.setAttribute("aria-expanded", String(open));
   if (focus) (open ? element("settings-title") : settingsToggle).focus();
+  if (open && themeLoadFailed && pendingTheme === undefined) void loadTheme();
 }
 settingsToggle.onclick = () => setSettings(settingsPanel.hasAttribute("hidden"), true);
 element("settings-close").onclick = () => setSettings(false, true);
@@ -262,6 +265,11 @@ function showSelectedTheme() {
   for (const input of themeFields.querySelectorAll<HTMLInputElement>("input"))
     input.checked = input.value === currentTheme();
 }
+function applyTheme(theme: Theme) {
+  if (theme === currentTheme()) return;
+  setTheme(theme);
+  if (filePane.needsThemeRefresh()) void show();
+}
 async function loadTheme() {
   // Folder recovery can start before an earlier read or a user save has settled.
   if (pendingTheme === "save") return;
@@ -271,10 +279,14 @@ async function loadTheme() {
   try {
     const prefs = await api("preferences", {});
     if (pendingTheme !== read) return;
-    if (prefs.theme === "light" || prefs.theme === "dark") setTheme(prefs.theme);
+    if (prefs.theme === "light" || prefs.theme === "dark") applyTheme(prefs.theme);
+    themeLoadFailed = false;
     themeMessage.textContent = "";
   } catch (error) {
-    if (pendingTheme === read) themeMessage.textContent = errorMessage(error);
+    if (pendingTheme === read) {
+      themeLoadFailed = true;
+      themeMessage.textContent = errorMessage(error);
+    }
   } finally {
     if (pendingTheme === read) {
       pendingTheme = undefined;
@@ -296,9 +308,9 @@ themeFields.addEventListener("change", async (event) => {
   themeFields.disabled = true;
   try {
     const prefs = await api("set-theme", { theme: control.value });
-    setTheme(prefs.theme);
+    applyTheme(prefs.theme);
+    themeLoadFailed = false;
     themeMessage.textContent = "";
-    if (filePane.needsThemeRefresh()) void show();
   } catch (error) {
     themeMessage.textContent = errorMessage(error);
   } finally {
