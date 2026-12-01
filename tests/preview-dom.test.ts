@@ -1,6 +1,7 @@
 import { MarkdownLimitError, parseMarkdown } from "@koumatsumoto/miru-markdown";
 import { expect, it, vi } from "vite-plus/test";
-import { renderPreview, renderSource } from "../src/web/preview/document";
+import { disposePreview, renderPreview, renderSource } from "../src/web/preview/document";
+import { resolveImages } from "../src/web/preview/images";
 import { markdownDom } from "../src/web/preview/markdown-dom";
 
 interface FixtureElement {
@@ -129,7 +130,7 @@ it("explains supported text encoding in both Preview and Code without showing un
     ]) {
       const view = await render();
       expect(view).not.toHaveProperty("source");
-      expect(view.element).toMatchObject({
+      expect(view?.element).toMatchObject({
         localName: "p",
         className: "message",
         textContent: "バイナリまたはUTF-8以外のテキストは表示できません。",
@@ -139,4 +140,60 @@ it("explains supported text encoding in both Preview and Code without showing un
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+it("does not build a source fallback for a superseded Markdown parse", async () => {
+  const createElement = vi.fn((localName: string) => ({
+    localName,
+    className: "",
+    textContent: "",
+    append: vi.fn(),
+  }));
+  const terminateWorker = vi.fn();
+  vi.stubGlobal("document", { createElement });
+  vi.stubGlobal(
+    "Worker",
+    class {
+      postMessage = vi.fn();
+      terminate = terminateWorker;
+    },
+  );
+  try {
+    const preview = renderPreview(
+      { mime: "text/markdown", binary: false, text: "# Obsolete notes", data: "" },
+      "light",
+      "notes.md",
+      vi.fn(),
+    );
+    disposePreview();
+    expect(await preview).toBeUndefined();
+    expect(terminateWorker).toHaveBeenCalledOnce();
+    expect(createElement).not.toHaveBeenCalled();
+  } finally {
+    disposePreview();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("does not replace an image in a superseded preview when its request is canceled", async () => {
+  const createTextNode = vi.fn();
+  const replaceWith = vi.fn();
+  const node = { ownerDocument: { createTextNode }, replaceWith } as unknown as HTMLImageElement;
+  const controller = new AbortController();
+  const pending = new Promise<never>((_resolve, reject) => {
+    controller.signal.addEventListener(
+      "abort",
+      () => reject(new DOMException("Preview superseded", "AbortError")),
+      { once: true },
+    );
+  });
+  const resolving = resolveImages(
+    [{ node, reference: "cover.png", alt: "Cover" }],
+    () => pending,
+    () => !controller.signal.aborted,
+  );
+  controller.abort();
+  await resolving;
+  expect(createTextNode).not.toHaveBeenCalled();
+  expect(replaceWith).not.toHaveBeenCalled();
 });

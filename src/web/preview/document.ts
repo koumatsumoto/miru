@@ -129,7 +129,8 @@ async function markdown(
   const current = generation;
   const active = () => current === generation;
   const parsed = await parseDocument(source);
-  if (!active() || !parsed) return previewFallback(source);
+  if (!active()) return;
+  if (!parsed) return previewFallback(source);
   try {
     const dom = markdownDom(
       document.implementation.createHTMLDocument(),
@@ -150,11 +151,11 @@ async function markdown(
       resolveImages(dom.images, resource, active),
       diagrams(dom.diagrams, theme, active),
     ]);
-    if (!active()) return previewFallback(source);
+    if (!active()) return;
     checkDocumentLimits(dom.root);
     return frame(dom.root, theme);
   } catch {
-    return previewFallback(source);
+    return active() ? previewFallback(source) : undefined;
   }
 }
 export interface SourceView {
@@ -200,11 +201,13 @@ export async function renderPreview(
   theme: Theme,
   filename: string,
   resource: (reference: string) => Promise<Resource>,
-): Promise<FileView> {
+): Promise<FileView | undefined> {
   if (content.binary) return contentNotice(unsupportedContent);
   if (isRasterMime(content.mime) && !content.data) return contentNotice("画像ファイルが空です。");
-  if (content.mime === "text/markdown")
-    return { element: await markdown(content.text, theme, resource) };
+  if (content.mime === "text/markdown") {
+    const element = await markdown(content.text, theme, resource);
+    return element ? { element } : undefined;
+  }
   if (content.mime === "image/svg+xml") return renderSource(content, filename);
   if (content.mime.startsWith("image/")) {
     const wrapper = document.createElement("div");

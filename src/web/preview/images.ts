@@ -18,6 +18,7 @@ export async function resolveImages(jobs: ImageJob[], read: ReadResource, active
       if (!isRasterMime(data.mime) || !data.data) throw new Error("Image unavailable");
       node.src = "data:" + data.mime + ";base64," + data.data;
     } catch {
+      if (!active()) return;
       const label = node.ownerDocument.createTextNode((alt || "画像") + "（読み込めません）");
       node.replaceWith(label);
     }

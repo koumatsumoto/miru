@@ -107,6 +107,7 @@ export function createFilePane(api: ViewerClient) {
           : await renderPreview(file, currentTheme(), entry.name, (reference) =>
               api("resource", { id: entry.id, reference }, context, signal),
             );
+        if (!rendered || signal.aborted) return;
         view = rendered.element;
         if ("source" in rendered && file.relativePath)
           lineSource = { ...rendered, relativePath: file.relativePath };
