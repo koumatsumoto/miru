@@ -921,6 +921,45 @@ describe("GFM additions", () => {
   });
 
   it.each([
+    ["English estimates", "Build ~0.8~~ or ~~0.9~ (estimates), ", "removed", "."],
+    ["Japanese estimates", "以前 ~1分~~、変更後は ~~2分~。 ", "廃止", ""],
+  ] as const)("keeps unequal tilde runs literal in %s", (_context, prefix, label, suffix) => {
+    const source = prefix + "~~" + label + "~~" + suffix;
+    const [paragraph] = parseMarkdown(source, { dialect: "gfm" }).children;
+    if (paragraph.kind !== "paragraph") throw new Error("paragraph missing");
+    expect(paragraph.children).toMatchObject([
+      { kind: "text", value: prefix },
+      { kind: "delete", children: [{ kind: "text", value: label }] },
+      ...(suffix ? [{ kind: "text", value: suffix }] : []),
+    ]);
+    expect(
+      paragraph.children[1].marks.map(({ range }) => source.slice(range.from, range.to)),
+    ).toEqual(["~~", "~~"]);
+    expect(parseMarkdown(source, { dialect: "commonmark" }).children).toMatchObject([
+      { kind: "paragraph", children: [{ kind: "text", value: source }] },
+    ]);
+  });
+
+  it("keeps valid nested and neighboring GFM strikethrough pairs", () => {
+    const [paragraph] = parseMarkdown("~outer ~~inner~~ outer~; ~a~~ and ~valid~", {
+      dialect: "gfm",
+    }).children;
+    if (paragraph.kind !== "paragraph") throw new Error("paragraph missing");
+    expect(paragraph.children).toMatchObject([
+      {
+        kind: "delete",
+        children: [
+          { kind: "text", value: "outer " },
+          { kind: "delete", children: [{ kind: "text", value: "inner" }] },
+          { kind: "text", value: " outer" },
+        ],
+      },
+      { kind: "text", value: "; ~a~~ and " },
+      { kind: "delete", children: [{ kind: "text", value: "valid" }] },
+    ]);
+  });
+
+  it.each([
     ["default", undefined, undefined, true, true],
     ["only autolinks disabled", false, undefined, false, true],
     ["only tag filter disabled", undefined, false, true, false],

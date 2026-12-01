@@ -115,13 +115,11 @@ export function parseInlines(
         if (!open?.open || open.char !== close.char) continue;
         const len = open.end - open.start;
         if (
-          close.char === "~"
-            ? len === size
-            : !(
-                (open.close || close.open) &&
-                (len + size) % 3 === 0 &&
-                (len % 3 !== 0 || size % 3 !== 0)
-              )
+          !(
+            (open.close || close.open) &&
+            (len + size) % 3 === 0 &&
+            (len % 3 !== 0 || size % 3 !== 0)
+          )
         )
           break;
       }
@@ -131,6 +129,11 @@ export function parseInlines(
       }
       const opener = delimiters[oi];
       const open = opener.delimiter!;
+      if (close.char === "~" && open.end - open.start !== size) {
+        // A selected unequal GFM pair stays literal, rather than joining more distant runs.
+        for (let i = oi; i <= ci; i++) delimiters[i].delimiter = undefined;
+        continue;
+      }
       const length = close.char === "~" ? size : Math.min(2, size, open.end - open.start);
       const from = open.end - length;
       const to = close.start + length;
