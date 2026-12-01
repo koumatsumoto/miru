@@ -180,4 +180,15 @@ describe("two-pane line diff", () => {
       "変更後（末尾改行: CRLF）",
     ]);
   });
+  it("reports a missing final newline only on the existing side of a one-sided diff", async () => {
+    const source = "資料🐈";
+    for (const [before, after, headings] of [
+      ["", source, ["変更前", "変更後（末尾改行: なし）"]],
+      [source, "", ["変更前（末尾改行: なし）", "変更後"]],
+      ["", source + "\n", ["変更前", "変更後"]],
+      [source + "\r\n", "", ["変更前", "変更後"]],
+      ["", "", ["変更前", "変更後"]],
+    ] as const)
+      expect((await view(before, after)).map(({ heading }) => heading)).toEqual(headings);
+  });
 });
