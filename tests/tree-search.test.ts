@@ -14,7 +14,9 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { parseTreeQuery, searchTree as preparedSearchTree } from "../src/server/tree-search.js";
+import { createViewerOperation } from "../src/server/viewer-operations.js";
 import { Workspace } from "../src/server/workspace.js";
+import type { ViewContext, ViewerOperation, ViewerOutput } from "../src/shared/viewer-api.js";
 
 const tempRoots: string[] = [];
 afterEach(async () => {
@@ -261,6 +263,70 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     const complete = await searchTree(workspace, "hit", options);
     expect(complete.entries.map(({ displayPath }) => displayPath)).toEqual(["hit-visible.txt"]);
     expect(complete.truncated).toBe(false);
+  },
+);
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "keeps known changes and marks Git status incomplete when a directory cannot be read",
+  async () => {
+    const { home, root } = await setup();
+    await put(root, "visible-note.txt", "ordinary staged edit");
+    await put(root, "access/hidden-note.txt", "ordinary untracked note");
+    git(root, "init", "-q");
+    git(root, "add", "--", "visible-note.txt");
+
+    const handle = createViewerOperation({ home }, Buffer.alloc(32, 7));
+    const state = (await handle({ op: "state", target: root })) as ViewerOutput<"state">;
+    if (!state.root) throw new Error("Missing fixture root");
+    const id = state.root.id;
+    const context: ViewContext = { root, selected: null, diffMode: false };
+    const filters = { excludeGit: true, excludeIgnored: false, changedOnly: true };
+    async function api<K extends ViewerOperation>(op: K, body: Record<string, unknown>) {
+      return (await handle({ op, ...body, context })) as ViewerOutput<K>;
+    }
+
+    const initial = await api("tree-search", { query: "note", ...filters });
+    expect(initial.truncated).toBe(false);
+    const hidden = initial.entries.find(({ displayPath }) => displayPath === "access/hidden-note.txt");
+    const visible = initial.entries.find(({ displayPath }) => displayPath === "visible-note.txt");
+    if (!hidden || !visible) throw new Error("Missing fixture matches");
+    context.selected = hidden.id;
+
+    const denied = path.join(root, "access");
+    await chmod(denied, 0);
+    try {
+      await expect(lstat(path.join(denied, "hidden-note.txt"))).rejects.toHaveProperty(
+        "code",
+        "EACCES",
+      );
+      const partial = await api("tree-search", { query: "note", ...filters });
+      expect(partial).toMatchObject({
+        git: "ready",
+        filters: { applied: filters, unavailable: {} },
+        truncated: true,
+      });
+      expect(partial.entries.map(({ id }) => id)).toEqual([visible.id]);
+      expect(partial).not.toHaveProperty("selected");
+      expect(await api("tree-search", { query: "hidden-note", ...filters })).toMatchObject({
+        entries: [],
+        truncated: true,
+      });
+      const overlay = await api("tree-git", { ids: [id], excludeGit: true });
+      expect(overlay).toMatchObject({
+        git: "ready",
+        gitMessage: "Gitの変更を一部確認できませんでした。アクセス権を確認してください。",
+        folders: { [id]: { changedIds: [visible.id], deleted: [] } },
+      });
+      expect(overlay).not.toHaveProperty("selected");
+      expect(await api("read", { id: visible.id })).toMatchObject({ text: "ordinary staged edit" });
+    } finally {
+      await chmod(denied, 0o700);
+    }
+
+    const complete = await api("tree-search", { query: "note", ...filters });
+    expect(complete.entries.map(({ id }) => id)).toEqual([hidden.id, visible.id]);
+    expect(complete).toMatchObject({ truncated: false, selected: { id: hidden.id } });
+    expect(complete).not.toHaveProperty("gitMessage");
   },
 );
 

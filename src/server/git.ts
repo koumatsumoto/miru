@@ -289,7 +289,7 @@ export async function ignoredNames(
   for (const name of ignoredContents) ignored.add(name);
   return ignored;
 }
-export async function getStatus(repo: string, top: string, signal?: AbortSignal): Promise<GitChange[]> {
+async function readStatus(repo: string, top: string, signal?: AbortSignal) {
   const bounds = signal ? { signal } : undefined;
   // status can run clean/process filters merely to compare working files, including
   // filters inherited from user/system config. Do not execute status in such repos.
@@ -309,25 +309,21 @@ export async function getStatus(repo: string, top: string, signal?: AbortSignal)
     if (nodeErrorCode(error) !== 1) throw error;
   }
   const relative = path.relative(repo, top).split(path.sep).join("/") || ".";
-  const records = (
-    await git(
-      repo,
-      [
-        "status",
-        "--porcelain=v1",
-        "-z",
-        "--untracked-files=all",
-        "--ignore-submodules=all",
-        "--",
-        relative,
-      ],
-      undefined,
-      bounds,
-    )
-  )
-    .toString("utf8")
-    .split("\0")
-    .values();
+  const { stdout, hasDiagnostics } = await gitOutput(
+    repo,
+    [
+      "status",
+      "--porcelain=v1",
+      "-z",
+      "--untracked-files=all",
+      "--ignore-submodules=all",
+      "--",
+      relative,
+    ],
+    undefined,
+    bounds,
+  );
+  const records = stdout.toString("utf8").split("\0").values();
   const result: GitChange[] = [];
   for (const record of records) {
     if (!record) continue;
@@ -347,8 +343,18 @@ export async function getStatus(repo: string, top: string, signal?: AbortSignal)
     if (change.originalPath && inside(top, change.originalPath) && !inside(top, target))
       result.push({ ...change, path: change.originalPath, indexStatus: "D" });
   }
-  return result;
+  // Git may omit unreadable directories while still returning a usable status.
+  return { changes: result, incomplete: hasDiagnostics };
 }
+
+export async function getStatus(
+  repo: string,
+  top: string,
+  signal?: AbortSignal,
+): Promise<GitChange[]> {
+  return (await readStatus(repo, top, signal)).changes;
+}
+
 async function hasHead(repo: string, bounds?: GitBounds): Promise<boolean> {
   try {
     await git(repo, ["rev-parse", "--verify", "--quiet", "HEAD"], undefined, bounds);
@@ -420,9 +426,10 @@ export async function repositoryState(root: string, signal?: AbortSignal) {
   let repo: string | null = null;
   let changes: GitChange[] = [];
   let gitMessage: string | null = null;
+  let incomplete = false;
   try {
     repo = await detectRepository(root, signal);
-    if (repo) changes = await getStatus(repo, root, signal);
+    if (repo) ({ changes, incomplete } = await readStatus(repo, root, signal));
   } catch (error) {
     signal?.throwIfAborted();
     gitMessage =
@@ -430,7 +437,7 @@ export async function repositoryState(root: string, signal?: AbortSignal) {
         ? error.message
         : "Git状態を取得できません。ファイル閲覧は利用できます。";
   }
-  return { repo, changes, gitMessage };
+  return { repo, changes, gitMessage, ...(incomplete ? { incomplete } : {}) };
 }
 
 export async function readDiff(

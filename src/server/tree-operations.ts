@@ -63,11 +63,17 @@ function effectiveFilters(
 type Snapshot = Awaited<ReturnType<typeof repositoryState>>;
 type CompleteTree = { filters: TreeFilterState; git: TreeGit["git"]; gitMessage?: string };
 
-function gitMetadata(requested: TreeFilters, { repo, gitMessage }: Snapshot): CompleteTree {
+function gitMetadata(
+  requested: TreeFilters,
+  { repo, gitMessage, incomplete }: Snapshot,
+): CompleteTree {
+  const message =
+    gitMessage ??
+    (incomplete ? "Gitの変更を一部確認できませんでした。アクセス権を確認してください。" : null);
   return {
     filters: effectiveFilters(requested, repo, gitMessage),
     git: gitMessage ? "error" : repo ? "ready" : "unavailable",
-    ...(gitMessage ? { gitMessage } : {}),
+    ...(message ? { gitMessage: message } : {}),
   };
 }
 
@@ -134,7 +140,7 @@ async function settleSelection(
     )
   )
     return { selected: { id: checked.id, name: checked.name, externalKind: null, deleted: true } };
-  return { selected: null };
+  return snapshot.incomplete ? {} : { selected: null };
 }
 
 export async function listTree(
@@ -365,5 +371,10 @@ export async function filterTree(
     changes,
     ...meta.filters.applied,
   });
-  return { ...result, ...meta, ...(await settleSelection(workspace, selected, snapshot)) };
+  return {
+    ...result,
+    truncated: result.truncated || (meta.filters.applied.changedOnly && snapshot.incomplete === true),
+    ...meta,
+    ...(await settleSelection(workspace, selected, snapshot)),
+  };
 }
