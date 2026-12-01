@@ -221,11 +221,11 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
       }
     },
     resource: ({ workspace, body }) => localResource(workspace, body.id, body.reference),
-    diff: async ({ workspace, body }) => {
+    diff: async ({ workspace, body, signal }) => {
       if (body.stage !== "staged" && body.stage !== "unstaged")
         throw new UserError("比較対象を選んでください。");
       const target = await workspace.resolve(body.id, true);
-      const { repo, changes, gitMessage } = await repositoryState(workspace.root!);
+      const { repo, changes, gitMessage } = await repositoryState(workspace.root!, signal);
       if (!repo || gitMessage)
         return {
           before: "",
@@ -233,7 +233,7 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
           binary: false,
           message: gitMessage ?? "表示中のフォルダはGit管理外です。",
         };
-      return readDiff(repo, target, body.stage, changes, workspace.root!);
+      return readDiff(repo, target, body.stage, changes, workspace.root!, signal);
     },
     edit: async ({ workspace, body }) => {
       const target = await editablePath(workspace, body.id);

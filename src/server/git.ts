@@ -14,12 +14,15 @@ export interface GitChange {
 }
 const LIMIT = 2 * 1024 * 1024;
 import { checkoutEnvironment } from "./git-environment.js";
+type GitBounds = { timeout?: number; signal?: AbortSignal };
+
 async function git(
   repo: string,
   args: string[],
   input?: Buffer,
-  bounds?: { timeout: number; signal?: AbortSignal },
+  bounds?: GitBounds,
 ): Promise<Buffer> {
+  bounds?.signal?.throwIfAborted();
   const checkIgnore = args[0] === "check-ignore";
   return new Promise((resolve, reject) => {
     const child = execFile(
@@ -53,7 +56,7 @@ async function git(
         windowsHide: true,
         env: {
           ...checkoutEnvironment(),
-          ...(bounds ? { LC_ALL: "C", LANG: "C" } : {}),
+          ...(bounds?.timeout !== undefined ? { LC_ALL: "C", LANG: "C" } : {}),
           GIT_OPTIONAL_LOCKS: "0",
           GIT_NO_LAZY_FETCH: "1",
           // Defense in depth for Git versions/configuration that still attempt a fetch.
@@ -77,12 +80,15 @@ async function git(
     }
   });
 }
-export async function detectRepository(top: string): Promise<string | null> {
+export async function detectRepository(top: string, signal?: AbortSignal): Promise<string | null> {
   try {
-    return (await git(top, ["rev-parse", "--show-toplevel"]))
+    return (
+      await git(top, ["rev-parse", "--show-toplevel"], undefined, signal ? { signal } : undefined)
+    )
       .toString("utf8")
       .replace(/\r?\n$/u, "");
   } catch (error) {
+    signal?.throwIfAborted();
     if (nodeErrorCode(error) === "ENOENT")
       throw new UserError(
         "Gitコマンドが見つかりません。Gitをインストールし、PATHを確認してください。通常のファイル閲覧は利用できます。",
@@ -271,18 +277,18 @@ export async function ignoredNames(
   for (const name of ignoredContents) ignored.add(name);
   return ignored;
 }
-export async function getStatus(repo: string, top: string): Promise<GitChange[]> {
+export async function getStatus(repo: string, top: string, signal?: AbortSignal): Promise<GitChange[]> {
+  const bounds = signal ? { signal } : undefined;
   // status can run clean/process filters merely to compare working files, including
   // filters inherited from user/system config. Do not execute status in such repos.
   // Inspecting config reads values only; no filter commands are ever evaluated here.
   try {
-    const filters = await git(repo, [
-      "config",
-      "--null",
-      "--name-only",
-      "--get-regexp",
-      "^filter\\..*\\.(clean|process)$",
-    ]);
+    const filters = await git(
+      repo,
+      ["config", "--null", "--name-only", "--get-regexp", "^filter\\..*\\.(clean|process)$"],
+      undefined,
+      bounds,
+    );
     if (filters.length)
       throw new UserError(
         "外部Gitフィルターが設定されているため、Git状態の取得を停止しました。通常のファイル閲覧は利用できます。",
@@ -292,15 +298,20 @@ export async function getStatus(repo: string, top: string): Promise<GitChange[]>
   }
   const relative = path.relative(repo, top).split(path.sep).join("/") || ".";
   const records = (
-    await git(repo, [
-      "status",
-      "--porcelain=v1",
-      "-z",
-      "--untracked-files=all",
-      "--ignore-submodules=all",
-      "--",
-      relative,
-    ])
+    await git(
+      repo,
+      [
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--untracked-files=all",
+        "--ignore-submodules=all",
+        "--",
+        relative,
+      ],
+      undefined,
+      bounds,
+    )
   )
     .toString("utf8")
     .split("\0")
@@ -326,17 +337,19 @@ export async function getStatus(repo: string, top: string): Promise<GitChange[]>
   }
   return result;
 }
-async function hasHead(repo: string): Promise<boolean> {
+async function hasHead(repo: string, bounds?: GitBounds): Promise<boolean> {
   try {
-    await git(repo, ["rev-parse", "--verify", "--quiet", "HEAD"]);
+    await git(repo, ["rev-parse", "--verify", "--quiet", "HEAD"], undefined, bounds);
     return true;
   } catch (error) {
     if (nodeErrorCode(error) !== 1) throw error;
     // Only a symbolic HEAD whose branch ref does not exist is an unborn branch.
     // A damaged/missing referenced object is not an empty side of the diff.
-    const ref = (await git(repo, ["symbolic-ref", "--quiet", "HEAD"])).toString("utf8").trim();
+    const ref = (await git(repo, ["symbolic-ref", "--quiet", "HEAD"], undefined, bounds))
+      .toString("utf8")
+      .trim();
     try {
-      await git(repo, ["show-ref", "--verify", "--quiet", ref]);
+      await git(repo, ["show-ref", "--verify", "--quiet", ref], undefined, bounds);
     } catch (refError) {
       if (nodeErrorCode(refError) === 1) return false;
       throw refError;
@@ -349,16 +362,19 @@ async function blob(
   rev: string,
   target: string,
   side: "変更前" | "変更後",
+  bounds?: GitBounds,
 ): Promise<Buffer | undefined> {
   const relative = path.relative(repo, target).split(path.sep).join("/");
   if (!inside(repo, target)) throw new Error("Path outside repository.");
-  if (rev && !(await hasHead(repo))) return;
+  if (rev && !(await hasHead(repo, bounds))) return;
   const records = (
     await git(
       repo,
       rev
         ? ["ls-tree", "-z", "HEAD", "--", relative]
         : ["ls-files", "--stage", "-z", "--", relative],
+      undefined,
+      bounds,
     )
   )
     .toString("utf8")
@@ -374,7 +390,7 @@ async function blob(
   if (!oid || !/^[a-f0-9]{40,64}$/u.test(oid))
     throw new UserError("Gitオブジェクトを確認できません。");
   try {
-    return await git(repo, ["cat-file", "blob", oid]);
+    return await git(repo, ["cat-file", "blob", oid], undefined, bounds);
   } catch (error) {
     const code = nodeErrorCode(error);
     if (code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
@@ -388,14 +404,15 @@ async function blob(
     throw error;
   }
 }
-export async function repositoryState(root: string) {
+export async function repositoryState(root: string, signal?: AbortSignal) {
   let repo: string | null = null;
   let changes: GitChange[] = [];
   let gitMessage: string | null = null;
   try {
-    repo = await detectRepository(root);
-    if (repo) changes = await getStatus(repo, root);
+    repo = await detectRepository(root, signal);
+    if (repo) changes = await getStatus(repo, root, signal);
   } catch (error) {
+    signal?.throwIfAborted();
     gitMessage =
       error instanceof UserError
         ? error.message
@@ -410,7 +427,10 @@ export async function readDiff(
   stage: "staged" | "unstaged",
   changes: GitChange[],
   root?: string,
+  signal?: AbortSignal,
 ): Promise<GitDiff> {
+  signal?.throwIfAborted();
+  const bounds = signal ? { signal } : undefined;
   const boundary = root ?? repo;
   if (!inside(boundary, file)) throw new UserError("比較対象が表示範囲外です。");
   const staged = stage === "staged";
@@ -460,16 +480,18 @@ export async function readDiff(
   if (!inside(boundary, source)) {
     notice = "移動元が表示範囲外のため、変更前は読み込まず追加として表示します。";
   } else if (staged || change?.indexStatus !== "?") {
-    before = await blob(repo, staged ? "HEAD" : "", source, "変更前");
+    before = await blob(repo, staged ? "HEAD" : "", source, "変更前", bounds);
   }
-  if (staged) after = await blob(repo, "", file, "変更後");
+  if (staged) after = await blob(repo, "", file, "変更後", bounds);
   else if (change || before !== undefined) {
     try {
+      signal?.throwIfAborted();
       after = await readRegular(file, LIMIT, root);
     } catch (error) {
       if (!missingPath(error)) throw error;
     }
   }
+  signal?.throwIfAborted();
   // An untracked file omitted by Git status (for example, ignored source)
   // is not a new addition. A tracked empty file still has a blob.
   if (!change && before === undefined && after === undefined)

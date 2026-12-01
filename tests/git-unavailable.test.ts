@@ -6,10 +6,13 @@ import path from "node:path";
 import { startServer } from "../src/server/server";
 import type { ViewerInput, ViewerOperation, ViewerOutput } from "../src/shared/viewer-api";
 
+type GitFinish = (error: (Error & { code: string | number }) | null, stdout: Buffer) => void;
+
 const gitProbe = vi.hoisted(() => ({
   mode: "missing" as "missing" | "outside" | "statusError",
   root: "",
   ambientGitMarkers: new Set<string>(),
+  delayStatus: undefined as ((signal: AbortSignal | undefined, finish: GitFinish) => void) | undefined,
 }));
 
 vi.mock("node:child_process", async (importOriginal) => {
@@ -19,10 +22,14 @@ vi.mock("node:child_process", async (importOriginal) => {
     execFile: (
       command: string,
       args: string[],
-      _options: unknown,
-      callback: (error: (Error & { code: string | number }) | null, stdout: Buffer) => void,
+      options: { signal?: AbortSignal },
+      callback: GitFinish,
     ) => {
-      if (command !== "git") throw new Error("Unexpected subprocess in Git fallback test");
+      if (command !== "git") throw new Error("Unexpected subprocess in Git lifecycle test");
+      if (args.includes("status") && gitProbe.delayStatus) {
+        gitProbe.delayStatus(options.signal, callback);
+        return {};
+      }
       queueMicrotask(() => {
         const fail = (message: string, code: string | number) =>
           callback(Object.assign(new Error(message), { code }), Buffer.alloc(0));
@@ -157,5 +164,71 @@ it("explains a missing Git executable without blocking files or treating the wor
     await server?.close();
     gitProbe.ambientGitMarkers.clear();
     await rm(home, { recursive: true, force: true });
+  }
+});
+
+it("stops the old Git diff when its view is replaced by an ordinary file read", async () => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-git-cancel-")));
+  const cancel = new AbortController();
+  let started = false;
+  let canceled = false;
+  let release: (() => void) | undefined;
+  let server: Awaited<ReturnType<typeof startServer>> | undefined;
+  gitProbe.root = root;
+  gitProbe.mode = "statusError";
+  gitProbe.delayStatus = (signal, finish) => {
+    started = true;
+    let finished = false;
+    const complete: GitFinish = (error, stdout) => {
+      if (finished) return;
+      finished = true;
+      finish(error, stdout);
+    };
+    release = () => complete(null, Buffer.alloc(0));
+    signal?.addEventListener(
+      "abort",
+      () => {
+        canceled = true;
+        complete(Object.assign(new Error("View was replaced"), { code: "ABORT_ERR" }), Buffer.alloc(0));
+      },
+      { once: true },
+    );
+  };
+  try {
+    await writeFile(path.join(root, "previous.txt"), "old view");
+    await writeFile(path.join(root, "next.txt"), "next view");
+    server = await startServer({
+      home: root,
+      loadedAssets: { index: "__EV_SESSION__", assets: new Map() },
+    });
+    const origin = server.url;
+    const token = await (await fetch(origin)).text();
+    const headers = { Origin: origin, "Content-Type": "application/json", "X-EV-Session": token };
+    const api = (op: string, body: Record<string, unknown>, signal?: AbortSignal) =>
+      fetch(origin + "/api", { method: "POST", headers, body: JSON.stringify({ op, ...body }), signal });
+    const context = { root, selected: null, diffMode: true };
+    async function selectedId(name: string) {
+      const state = await api("state", { target: path.join(root, name) });
+      const { selected } = (await state.json()) as ViewerOutput<"state">;
+      if (!selected) throw new Error("Expected the fixture file to be selected");
+      return selected.id;
+    }
+    const previous = await selectedId("previous.txt");
+    const next = await selectedId("next.txt");
+    const obsolete = api("diff", { id: previous, stage: "unstaged", context }, cancel.signal);
+    const aborted = expect(obsolete).rejects.toMatchObject({ name: "AbortError" });
+    await vi.waitFor(() => expect(started).toBe(true));
+    cancel.abort();
+    await aborted;
+    const read = await api("read", { id: next, context });
+    expect(read.status).toBe(200);
+    expect(await read.json()).toMatchObject({ text: "next view" });
+    await vi.waitFor(() => expect(canceled).toBe(true));
+  } finally {
+    cancel.abort();
+    release?.();
+    gitProbe.delayStatus = undefined;
+    await server?.close();
+    await rm(root, { recursive: true, force: true });
   }
 });
