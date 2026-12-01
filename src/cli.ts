@@ -130,7 +130,7 @@ Resident server and self-update: WSL/Linux/macOS. Native Windows uses foreground
           "Windowsでは miru update を使えません。チェックアウトを更新してから npm run build を実行して再起動するか、新しい配布版をインストールしてください。",
         );
       throw new Error(
-        "常駐サーバーはWSL/Linux/macOSで利用できます。Windowsでは前面起動を使ってください。",
+        "常駐サーバーはWSL/Linux/macOSで利用できます。Windowsでは前面起動（miru --foreground <path>）を使ってください。",
       );
     }
     switch (command.kind) {

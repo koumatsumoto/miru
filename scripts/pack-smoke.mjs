@@ -70,6 +70,18 @@ try {
     const launcherArgs = windows ? [path.join(root, "dist", "cli.mjs")] : [];
     if (!execFileSync(launcher, [...launcherArgs, "--help"], { encoding: "utf8" }).includes("Miru"))
       throw new Error("Packaged CLI help unavailable.");
+    if (windows) {
+      const resident = spawnSync(launcher, [...launcherArgs, "server"], {
+        encoding: "utf8",
+        timeout: 5000,
+      });
+      if (
+        resident.status !== 1 ||
+        resident.stdout !== "" ||
+        !resident.stderr.includes("miru --foreground <path>")
+      )
+        throw new Error("Native Windows must point to the foreground command instead.");
+    }
     const missingHome = path.join(directory, "missing-home");
     const failedLaunch = spawnSync(
       process.execPath,

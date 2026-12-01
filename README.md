@@ -34,9 +34,9 @@ bundled runtime data notices.
 ## Quick start: browser viewer
 
 Miru runs locally and opens in a desktop browser on the same computer.
-Smartphone browsers (iOS and Android) are not supported. On a Windows machine,
-run the commands in WSL to view WSL files and Git repositories without copying
-them to Windows.
+Smartphone browsers (iOS and Android) are not supported. On Windows, use
+native PowerShell for Windows files or WSL to view WSL files and Git repositories
+without copying them to Windows.
 
 - Node.js **24.11+ (24.x)** or **26+** and npm. Git on PATH is needed for
   showing changes and diffs, and for the explicit update from GitHub.
@@ -46,6 +46,15 @@ them to Windows.
 npm ci
 npm run build
 ```
+
+From a built checkout on native Windows, open a file or directory in PowerShell:
+
+```powershell
+node .\dist\cli.mjs --foreground 'C:\Projects\My notes\README.md'
+```
+
+The foreground viewer runs until Ctrl+C.
+The resident commands below are for WSL, Linux, and macOS.
 
 On Linux (including WSL), register the short command once with `npm link`. This uses the
 checkout you are already working in; it does not install a system service.
@@ -353,6 +362,10 @@ update and reload both existing tabs. Select staged/unstaged,
 untracked/deleted/rename, Japanese/space names, a partial repository subtree, and
 Git-free folders. Verify Markdown local raster images, blocked remote resources,
 and explicit HTML and PDF opens with the OS file associations on each platform.
+
+On native Windows, run the PowerShell command above with a local `.txt` path
+containing spaces and a `:2-3` suffix inside the quotes. Confirm that both lines
+are selected at the printed `localhost` address and Ctrl+C stops that viewer.
 
 ## Offline diagrams
 
