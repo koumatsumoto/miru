@@ -149,18 +149,16 @@ export async function listDirectory(
   changes: readonly GitChange[],
   allowMissing = false,
 ): Promise<Entry[]> {
-  const entries = new Map<
-    string,
-    {
-      name: string;
-      directory: boolean;
-      deleted: boolean;
-      symlink: boolean;
-      changed: boolean;
-      externalKind: ExternalKind | null;
-    }
-  >();
+  type DirectoryEntry = Omit<Entry, "id" | "path">;
+  const entries = new Map<string, DirectoryEntry>();
   const key = (name: string) => (process.platform === "win32" ? name.toLowerCase() : name);
+  function addEntry(entry: DirectoryEntry) {
+    entries.set(key(entry.name), entry);
+    if (entries.size > 10_000)
+      throw new UserError(
+        "1万件を超えるフォルダは表示できません。小さなフォルダを指定してください。",
+      );
+  }
   let missingDirectory = false;
   try {
     for await (const entry of await opendir(target)) {
@@ -172,7 +170,7 @@ export async function listDirectory(
         externalKind: entry.isFile() ? externalKind(entry.name) : null,
         changed: false,
       };
-      entries.set(key(entry.name), item);
+      addEntry(item);
       if (entry.isSymbolicLink() && workspace.root) {
         try {
           const actual = await realpath(path.join(target, entry.name));
@@ -185,10 +183,6 @@ export async function listDirectory(
           /* Broken links remain visible but cannot be followed. */
         }
       }
-      if (entries.size > 10_000)
-        throw new UserError(
-          "1万件を超えるフォルダは表示できません。小さなフォルダを指定してください。",
-        );
     }
   } catch (error) {
     if (!allowMissing || !missingPath(error)) throw error;
@@ -199,7 +193,7 @@ export async function listDirectory(
     const item = entries.get(child);
     if (item) item.changed = true;
     else if (removed)
-      entries.set(child, {
+      addEntry({
         name,
         directory,
         deleted: true,

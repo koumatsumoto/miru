@@ -108,6 +108,28 @@ describe("explicit scope and bounded files", () => {
     await writeFile(path.join(top, "last.txt"), "");
     await expect(listDirectory(ws, top, [])).rejects.toThrow("1万件を超える");
   });
+  it("applies the folder limit to both live files and Git-deleted entries", async () => {
+    const { ws } = await fixture();
+    const top = ws.root!;
+    const deleted = (name: string) => ({
+      path: path.join(top, name),
+      indexStatus: "D",
+      worktreeStatus: " ",
+    });
+    const changes = [
+      deleted("file.md"), // A live file recreated at a Git-deleted path counts once.
+      ...Array.from({ length: 9_999 }, (_, i) => deleted("archived-" + i + ".md")),
+    ];
+    const entries = await listDirectory(ws, top, changes);
+    expect(entries).toHaveLength(10_000);
+    expect(entries.find(({ name }) => name === "file.md")).toMatchObject({
+      changed: true,
+      deleted: false,
+    });
+    await expect(listDirectory(ws, top, [...changes, deleted("last.md")])).rejects.toThrow(
+      "1万件を超える",
+    );
+  });
   it("resolves local raster only inside scope, never external URLs or SVG", async () => {
     const { root, ws } = await fixture();
     await writeFile(path.join(root, "visible", "style.css"), "body {color:red}");
