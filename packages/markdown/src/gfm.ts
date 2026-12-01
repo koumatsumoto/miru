@@ -86,6 +86,13 @@ export function extendedLink(source: string, at: number, inLabel: boolean) {
       .every((s) => !s.includes("_"))
   ) {
     let value = url[0];
+    const following = source[at + value.length];
+    if (inLabel && (following === "[" || following === "]")) {
+      // A provisional link must leave the escape with its Markdown bracket.
+      let end = value.length;
+      while (value[end - 1] === "\\") end--;
+      if ((value.length - end) % 2 === 1) value = value.slice(0, -1);
+    }
     const parens = Array.from(value).reduce(
       (count, c) => count + Number(c === "(") - Number(c === ")"),
       0,

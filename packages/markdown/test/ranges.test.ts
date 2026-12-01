@@ -468,6 +468,26 @@ it("keeps GFM autolinks inside literal brackets and avoids nesting within links"
   ).toBe('<p><a href="/docs">https://docs.example.org/<strong>bold</strong> label</a></p>\n');
 });
 
+it.each([
+  ["\\[日🐈\\]", "[日🐈]"],
+  ["\\]", "]"],
+  ["\\\\[day]", "\\[day]"],
+  ["\\\\\\[day\\]", "\\[day]"],
+] as const)("keeps escaped brackets in a GFM link's URL-like label (%s)", (raw, value) => {
+  const label = "https://docs.example.invalid/guide" + raw;
+  const markup = "[" + label + " now](#guide)";
+  const source = "確認 " + markup + "。";
+  const [paragraph] = parseMarkdown(source, { dialect: "gfm" }).children;
+  if (paragraph.kind !== "paragraph") throw new Error("paragraph missing");
+  const links = paragraph.children.filter((node) => node.kind === "link");
+  expect(links).toHaveLength(1);
+  expect(links[0]).toMatchObject({
+    destination: "#guide",
+    children: [{ kind: "text", value: "https://docs.example.invalid/guide" + value + " now" }],
+  });
+  expect(source.slice(links[0].range.from, links[0].range.to)).toBe(markup);
+});
+
 it("ends block quotes and list items before unprefixed fenced code continuation", () => {
   for (const source of ["> ~~~js\n> const x = 1\noutside", "- ~~~js\n  const x = 1\noutside"]) {
     const doc = parseMarkdown(source, { dialect: "gfm" });
