@@ -56,9 +56,10 @@ it.each([127, 128, 129])("bounds DOM construction at 128 reading sections (%i)",
   expect(createElement).toHaveBeenCalledTimes(Math.min(depth, 128));
 });
 
-it("preserves the original quoted fence in the plain preview and highlight job", () => {
-  const original = "print('猫🐈')  \r\n";
-  const source = "> ~~~py\r\n> " + original + "> ~~~\r\n\r\n~~~mermaid\r\nflowchart LR\r\n~~~";
+it("displays quoted fence breaks without rewriting the highlight or diagram input", () => {
+  const original = "print('猫🐈')  \rprint('夜')\r\n";
+  const source =
+    "> ~~~py\r\n> print('猫🐈')  \r> print('夜')\r\n> ~~~\r\n\r\n~~~mermaid\rflowchart LR\r~~~";
   const ast = parseMarkdown(source, { dialect: "gfm" });
   const quote = ast.children[0];
   if (quote.kind !== "blockQuote") throw new Error("expected fixture quote");
@@ -72,7 +73,7 @@ it("preserves the original quoted fence in the plain preview and highlight job",
     createTextNode: (value: string) => elementFixture("", value),
   } as unknown as Document;
   const result = markdownDom(doc, ast, source, selected);
-  expect(result.root.children[0]?.textContent).toBe(original);
+  expect(result.root.children[0]?.textContent).toBe("print('猫🐈')  \nprint('夜')\r\n");
   expect(result.highlights).toEqual([
     {
       node: expect.objectContaining({ localName: "code" }),
@@ -81,6 +82,7 @@ it("preserves the original quoted fence in the plain preview and highlight job",
     },
   ]);
   expect(result.diagrams).toHaveLength(1);
+  expect(result.diagrams[0]?.textContent).toBe("flowchart LR\r");
 });
 
 function previewBody(source: string) {

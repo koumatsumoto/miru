@@ -82,6 +82,7 @@ YAML_SOURCE = (
     "retries: 3"
 )
 INCOMPLETE_PYTHON_SOURCE = 'answer = "未閉じ\r\n# 次の行'
+MIXED_FENCE_SOURCE = 'text = "東京 🐈"\renabled = True\r\n# 覚え書き\n'
 LANGUAGE_FENCES = (
     "# Python と YAML\r\n\r\n"
     "> ~~~Py example\r\n"
@@ -90,7 +91,11 @@ LANGUAGE_FENCES = (
     + INCOMPLETE_PYTHON_SOURCE
     + "\r\n~~~\r\n\r\n~~~YML configuration\r\n"
     + YAML_SOURCE
-    + "\r\n~~~\r\n"
+    + "\r\n~~~\r\n\r\n"
+    + "".join(
+        "~~~" + info + "\r" + MIXED_FENCE_SOURCE + "~~~\n\n"
+        for info in ("python", "not-a-language", "")
+    )
 )
 MARKDOWN_RETRY_SOURCE = (
     "# 作業途中 *資料* `v2`\r\r書きかけの [リンク\r\r"

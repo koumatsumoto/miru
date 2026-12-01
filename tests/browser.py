@@ -1561,16 +1561,21 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             language_fences = page.frame_locator("iframe.document-preview")
             expect(language_fences.locator("h1")).to_have_text("Python と YAML")
             fences = language_fences.locator("pre")
-            expect(fences).to_have_count(3)
+            expect(fences).to_have_count(6)
+            mixed_display = 'text = "東京 🐈"\nenabled = True\r\n# 覚え書き\n'
             assert fences.all_text_contents() == [
                 PYTHON_SOURCE + "\r\n", INCOMPLETE_PYTHON_SOURCE + "\r\n", YAML_SOURCE + "\r\n",
+                mixed_display, mixed_display, mixed_display,
             ]
             check_python_tokens(fences.first)
-            check_yaml_tokens(fences.last)
+            check_yaml_tokens(fences.nth(2))
+            expect(fences.nth(3).locator(".token-literal")).to_have_text("True")
+            expect(fences.nth(4).locator("span")).to_have_count(0)
+            expect(fences.nth(5).locator("span")).to_have_count(0)
             page.locator("[data-mode=code]").click()
             raw_fences = page.locator("#content pre.syntax-highlighted")
             expect(raw_fences).to_be_visible()
-            assert raw_fences.text_content() == LANGUAGE_FENCES
+            assert raw_fences.text_content() == re.sub(r"\r(?!\n)", "\n", LANGUAGE_FENCES)
             check_python_tokens(raw_fences)
             check_yaml_tokens(raw_fences)
             check_extended_highlighting(page, choose, fixture)

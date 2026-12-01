@@ -144,7 +144,7 @@ async function markdown(
       );
       if (active())
         for (const [i, { node, source }] of dom.highlights.entries())
-          applyTokens(node, source, results[i]);
+          applyTokens(node, codeDisplayText(source), results[i]);
     };
     await Promise.all([
       color(),

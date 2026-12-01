@@ -5,6 +5,7 @@ import {
   type DocumentNode,
 } from "@koumatsumoto/miru-markdown";
 import { isDiagramFence } from "../reading/fence-policy";
+import { codeDisplayText } from "../reading/token-dom";
 import { RawHtml } from "./raw-html";
 import type { ImageJob } from "./images";
 
@@ -192,10 +193,14 @@ export function markdownDom(
           const pre = element(next, "pre");
           const code = element(pre, "code");
           const value = originalCodeText(node, source);
-          text(code, value);
-          const languageId = selected.get(node.range.from);
-          if (node.form === "fenced" && isDiagramFence(node.info)) diagrams.push(pre);
-          else if (languageId) highlights.push({ node: code, source: value, languageId });
+          if (node.form === "fenced" && isDiagramFence(node.info)) {
+            text(code, value);
+            diagrams.push(pre);
+          } else {
+            text(code, codeDisplayText(value));
+            const languageId = selected.get(node.range.from);
+            if (languageId) highlights.push({ node: code, source: value, languageId });
+          }
           break;
         }
         case "rawHtml":
