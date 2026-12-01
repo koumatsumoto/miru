@@ -93,6 +93,7 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
     let expectsValue = true;
     let statement = !expression && !inTypeArguments;
     let afterDot = false;
+    let possibleLabel = false;
     let previous = "";
     let typeHint = false;
     let declarationLead = false;
@@ -134,7 +135,8 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
       const startsDeclaration = startsStatement || declarationLead;
       const afterValue: boolean = !expectsValue;
       const lineBreakBefore = lineBreak;
-      statement = false;
+      statement = char === ":" && possibleLabel;
+      possibleLabel = false;
       declarationLead = false;
       lineBreak = false;
       if (char === "'" || char === '"') {
@@ -229,6 +231,15 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
           if (word === "break" || word === "continue") pendingStatementEnd = "jump";
           else if (word === "debugger") pendingStatementEnd = "complete";
         }
+        // Comments and whitespace may separate a statement label from its colon.
+        // Object keys are in expression context; switch arms use distinct syntax.
+        possibleLabel =
+          startsStatement &&
+          !afterDot &&
+          !word.startsWith("#") &&
+          !literals.has(word) &&
+          word !== "case" &&
+          word !== "default";
         afterDot = false;
         expectsValue =
           kind === "keyword" &&

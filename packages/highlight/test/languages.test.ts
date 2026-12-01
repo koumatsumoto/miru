@@ -492,3 +492,59 @@ it("starts a new regexp statement after a break or labeled continue with a newli
     });
   }
 });
+
+it.each(["js", "ts", "jsx", "tsx"])(
+  "starts a regexp after a labeled statement block, but keeps object division in %s",
+  (language) => {
+    const source = [
+      "outer: inner /* between the label and colon */ : { break outer; }",
+      "/after/.test('after');",
+      "async : { /* contextual identifier as a label */ }; /next/.test('next');",
+      "inline: { checkpoint() } /same/.test('same');",
+      "const value = { ratio: {} } / 2 / divisor;",
+      "const other = condition ? 1 : { nested: {} } / 3 / divisor;",
+      "const y = condition ? x : {}; y / 2;",
+      "const viaArrow = { hook: () => { return 1; } } / 4 / scale;",
+      "const viaFunction = { hook: function () { return 1; } } / 5 / scale;",
+    ].join("\r\n");
+    const result = tokenize(registry, registry.forFence(language), source, {
+      maxTokens: 200,
+      maxEmbeddedDepth: 1,
+    });
+    if (result.status !== "ok") throw new Error(result.reason);
+    const of = (kind: string) =>
+      result.tokens
+        .filter((token) => token.kind === kind)
+        .map(({ from, to }) => source.slice(from, to));
+    expect(of("regexp")).toEqual(["/after/", "/next/", "/same/"]);
+    expect(of("operator").filter((piece) => piece === "/")).toEqual(Array(9).fill("/"));
+  },
+);
+
+it.each(["jsx", "tsx"])(
+  "starts a regexp after a labeled statement block in either JSX branch without changing tags in %s",
+  (language) => {
+    const source = [
+      "function View(ready) {",
+      "  if (ready) {",
+      "    chosen: { mark(); } /whenReady/.test(topic);",
+      "    return <Ready tip={flag ? <Up /> : <Down />} />;",
+      "  } else {",
+      "    wait: {} /otherwise/.test(topic);",
+      "    return <Waiting />;",
+      "  }",
+      "}",
+    ].join("\n");
+    const result = tokenize(registry, registry.forFence(language), source, {
+      maxTokens: 200,
+      maxEmbeddedDepth: 1,
+    });
+    if (result.status !== "ok") throw new Error(result.reason);
+    const of = (kind: string) =>
+      result.tokens
+        .filter((token) => token.kind === kind)
+        .map(({ from, to }) => source.slice(from, to));
+    expect(of("regexp")).toEqual(["/whenReady/", "/otherwise/"]);
+    expect(of("tag")).toEqual(["Ready", "Up", "Down", "Waiting"]);
+  },
+);
