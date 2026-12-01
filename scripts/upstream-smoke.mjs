@@ -1,6 +1,6 @@
-// Invoked by daemon-smoke.mjs with its private HOME, runtime and already-open
-// views. Only Git's SSH transport is simulated; commits, worktrees, npm ci,
-// builds, daemon boots, checkout updates and HTTP requests are real and local.
+// Runs inside daemon-smoke.mjs with a private HOME, runtime and open views.
+// SSH and the candidate builder use fixtures. The builder stages existing assets.
+// Git, npm ci, checkout updates, daemon boots and HTTP requests are real and local.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
