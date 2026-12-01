@@ -370,7 +370,7 @@ export async function updateLocalBuild(
   if (!root)
     throw new Error(
       "miru update needs a Miru source checkout owned by the current user and not writable by group or others. " +
-        "For a packed install, install the new tarball instead.",
+        "For a packed install, run miru stop, install the new tarball, then open a fresh view.",
     );
   const builds = await stateDirectory(root, true);
   const lockPath = path.join(builds, "update.lock");

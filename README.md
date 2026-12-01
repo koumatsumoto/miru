@@ -105,7 +105,7 @@ in the clean linked official checkout on `main`, rebuild the launcher and
 explicitly update the local build. The old launcher cannot validate the new
 asset format. The same link and browser tabs can use the new generation after
 this change. Subsequent updates use `miru update`. For a packed installation,
-install the new tarball.
+use the [tarball replacement steps](#distribution).
 
 ```sh
 git pull --ff-only origin main
@@ -380,6 +380,21 @@ diagram. The [diagram tests](https://github.com/koumatsumoto/miru/tree/main/pack
 show the accepted syntax and resource limits.
 
 ## Distribution
+
+Install the tarball printed by `npm pack` (use the actual filename):
+
+```sh
+npm install --global ./koumatsumoto-miru-0.1.0.tgz
+```
+
+Before replacing or removing a packed installation, stop any foreground
+viewer with Ctrl+C. On WSL, Linux, and macOS, also run `miru stop` to stop
+the resident server. To upgrade, install the newer tarball and open a fresh
+view; `miru update` is only for a linked source checkout.
+
+To remove the installation or global npm link, run
+`npm uninstall --global @koumatsumoto/miru` after stopping the viewer.
+This does not remove your source checkout or saved preferences.
 
 The npm tarball contains `dist/cli.mjs`, a versioned asset manifest, the web
 viewer and its reading worker, and notices for retained data assets. The five

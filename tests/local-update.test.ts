@@ -25,7 +25,7 @@ it("points a packed install to the new tarball without starting an update", asyn
     };
     for (const mode of ["upstream", "local"] as const)
       await expect(updateLocalBuild(entry, mode, activate)).rejects.toThrow(
-        "For a packed install, install the new tarball instead.",
+        "For a packed install, run miru stop, install the new tarball, then open a fresh view.",
       );
     await expect(access(path.join(root, ".cache"))).rejects.toHaveProperty("code", "ENOENT");
   } finally {
