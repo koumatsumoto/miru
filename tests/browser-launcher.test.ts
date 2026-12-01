@@ -10,7 +10,7 @@ import {
 const decode = (args: string[]) => Buffer.from(args.at(-1)!, "base64").toString("utf16le");
 it("uses the detached Linux desktop launcher for the exact local file", async () => {
   const run = vi.fn(async () => "");
-  const launch = vi.fn(async () => {});
+  const launch = vi.fn(async () => "accepted" as const);
   const filename = "/tmp/日本語 report's #%.pdf";
   await openDefaultFile(filename, { platform: "linux", release: "generic", run, launch });
   expect(launch).toHaveBeenCalledExactlyOnceWith("xdg-open", [filename]);
@@ -27,11 +27,12 @@ it("leaves long-running desktop handlers alive and reports immediate failures", 
     await expect(launchDetached(process.execPath, ["-e", "process.exit(4)"])).rejects.toThrow(
       "unsuccessfully",
     );
-    await launchDetached(process.execPath, [
+    const handoff = await launchDetached(process.execPath, [
       "-e",
       "setTimeout(() => require('node:fs').writeFileSync(process.argv[1], 'done'), 1600)",
       marker,
     ]);
+    expect(handoff).toBe("pending");
     await expect(readFile(marker, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
     await expect
       .poll(() => readFile(marker, "utf8").catch(() => ""), { timeout: 3000 })
@@ -83,13 +84,17 @@ it("does not fall back to another launcher when wslpath fails", async () => {
   ).rejects.toThrow("conversion failed");
   expect(run).toHaveBeenCalledOnce();
 });
-it("launches the Linux browser independently with the exact local URL", async () => {
-  const run = vi.fn(async () => "");
-  const launch = vi.fn(async () => {});
+it("preserves the Linux opener's handoff result for the exact local URL", async () => {
   const url = "http://localhost:12345";
-  await openBrowser(url, { platform: "linux", release: "generic", run, launch });
-  expect(launch).toHaveBeenCalledExactlyOnceWith("xdg-open", [url]);
-  expect(run).not.toHaveBeenCalled();
+  for (const handoff of ["accepted", "pending"] as const) {
+    const run = vi.fn(async () => "");
+    const launch = vi.fn(async () => handoff);
+    await expect(
+      openBrowser(url, { platform: "linux", release: "generic", run, launch }),
+    ).resolves.toBe(handoff);
+    expect(launch).toHaveBeenCalledExactlyOnceWith("xdg-open", [url]);
+    expect(run).not.toHaveBeenCalled();
+  }
 });
 
 it("reports an unavailable Linux browser opener without trying a second command", async () => {

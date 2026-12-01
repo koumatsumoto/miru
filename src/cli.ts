@@ -44,13 +44,14 @@ async function show(url: string) {
     return;
   }
   try {
-    await openBrowser(url);
+    const handoff = await openBrowser(url);
     const { hostname, port, hash } = new URL(url);
-    console.log(
-      hash
-        ? `Miru: ブラウザーで開きました (${residentHost}:${port})。`
-        : `Miru: http://${hostname}:${port}/`,
-    );
+    if (!hash) console.log(`Miru: http://${hostname}:${port}/`);
+    else if (handoff === "pending")
+      console.log(
+        `Miru: ブラウザー起動を依頼しました (${residentHost}:${port})。開かない場合は MIRU_NO_OPEN=1 で同じコマンドを実行してください。`,
+      );
+    else console.log(`Miru: ブラウザーで開きました (${residentHost}:${port})。`);
   } catch {
     manual();
     console.error("ブラウザーを起動できませんでした。上のローカル URL を開いてください。");

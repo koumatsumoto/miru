@@ -24,7 +24,9 @@ function run(command: string, args: string[], input?: string): Promise<string> {
   });
 }
 
-export function launchDetached(command: string, args: string[]): Promise<void> {
+type DesktopHandoff = "accepted" | "pending";
+
+export function launchDetached(command: string, args: string[]): Promise<DesktopHandoff> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { detached: true, stdio: "ignore" });
     // Some xdg-open handlers stay attached until the app closes. Observe
@@ -33,7 +35,7 @@ export function launchDetached(command: string, args: string[]): Promise<void> {
     child.once("spawn", () => {
       timer = setTimeout(() => {
         child.unref();
-        resolve();
+        resolve("pending");
       }, 750);
     });
     child.once("error", (error) => {
@@ -42,7 +44,7 @@ export function launchDetached(command: string, args: string[]): Promise<void> {
     });
     child.once("exit", (code) => {
       clearTimeout(timer);
-      if (code === 0) resolve();
+      if (code === 0) resolve("accepted");
       else reject(new Error("The desktop opener exited unsuccessfully."));
     });
   });
@@ -94,7 +96,7 @@ async function launchDefault(target: string, environment: BrowserEnvironment) {
 export async function openBrowser(
   url: string,
   environment: BrowserEnvironment = systemEnvironment(),
-) {
+): Promise<DesktopHandoff> {
   if (environment.platform === "win32" || isWsl(environment)) {
     const program = "Start-Process -FilePath '" + url.replaceAll("'", "''") + "'";
     await environment.run("powershell.exe", [
@@ -104,8 +106,9 @@ export async function openBrowser(
       Buffer.from(program, "utf16le").toString("base64"),
     ]);
   } else if (environment.platform === "linux") {
-    await (environment.launch ?? launchDetached)("xdg-open", [url]);
+    return (environment.launch ?? launchDetached)("xdg-open", [url]);
   } else await environment.run(environment.platform === "darwin" ? "open" : "xdg-open", [url]);
+  return "accepted";
 }
 
 export async function openDefaultFile(

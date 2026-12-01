@@ -118,9 +118,11 @@ Use `miru --foreground <path>` to run a single view until Ctrl+C. Native Windows
 runs in the foreground and does not support `miru update`. Update and rebuild
 your checkout before restarting, or install a newer tarball. Use WSL for
 the background workflow.
-If automatic opening fails, open the printed launch link promptly in a new tab. The resident
-launch link grants the browser access once, expires, and should not be shared.
-`MIRU_NO_OPEN=1` (or `EV_NO_OPEN=1`) prints the launch link without opening a browser.
+If automatic opening fails and Miru prints a link, open it promptly in a new
+tab. On Linux, if the browser does not appear after Miru reports a launch
+request, run the same command with `MIRU_NO_OPEN=1` to print a fresh link.
+A resident launch link grants the browser access once, expires, and should not
+be shared. `EV_NO_OPEN=1` is also supported.
 `miru --help` lists the commands.
 
 In WSL, the CLI/server/Git and HOME are all Linux-side. The launcher uses Windows
