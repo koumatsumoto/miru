@@ -214,11 +214,12 @@ export function parseInlines(
       const link = auto.exec(rest);
       if (link) {
         const end = i + link[0].length;
+        const value = decodeCharacterReferences(link[1] ?? link[2]);
         append({
           kind: "link",
           range: span(i, end),
-          children: [literal(i + 1, end - 1)],
-          destination: link[1] ?? "mailto:" + link[2],
+          children: [literal(i + 1, end - 1, value)],
+          destination: link[1] === undefined ? "mailto:" + value : value,
           title: null,
           marks: marker("linkLabel", i + 1, end - 1),
         });

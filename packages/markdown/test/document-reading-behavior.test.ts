@@ -702,6 +702,25 @@ describe("inline text and source coordinates", () => {
     },
   );
 
+  it.each(dialects)(
+    "%s decodes entities once in angle-bracket autolinks and keeps their source ranges",
+    (dialect) => {
+      const raw = "https://example.invalid/猫?first=1&amp;second=&#50;&amp;amp;literal=\\*";
+      const value = "https://example.invalid/猫?first=1&second=2&amp;literal=\\*";
+      const source = "閲覧🐈 <" + raw + ">。\r\n";
+      const [paragraph] = parseMarkdown(source, { dialect }).children;
+      if (paragraph.kind !== "paragraph") throw new Error("paragraph missing");
+      const from = source.indexOf("<");
+      const range = { from: from + 1, to: from + 1 + raw.length };
+      expect(paragraph.children.find((node) => node.kind === "link")).toMatchObject({
+        range: { from, to: range.to + 1 },
+        destination: value,
+        children: [{ kind: "text", value, range }],
+        marks: [{ role: "linkLabel", range }],
+      });
+    },
+  );
+
   it("recognizes declaration syntax in its Markdown dialect and retains the original ranges", () => {
     const block = "Intro\r\n<!note>\r\n*after*\r\n";
     const from = block.indexOf("<!note>");
