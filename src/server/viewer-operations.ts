@@ -2,6 +2,7 @@ import { isUtf8 } from "node:buffer";
 import { lstat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
+import { nodeErrorCode } from "./node-errors.js";
 import { absolutePath, Workspace, UserError } from "./workspace.js";
 import {
   readContent,
@@ -203,10 +204,18 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
       return state(workspace, diffMode);
     },
     read: async ({ workspace, body }) => {
-      const file = await readContent(await workspace.resolve(body.id), workspace.root!);
-      if (file.binary || isRasterMime(file.mime)) return file;
-      const relativePath = path.relative(workspace.root!, workspace.entryPath(body.id));
-      return { ...file, relativePath: relativePath.split(path.sep).join("/") };
+      try {
+        const file = await readContent(await workspace.resolve(body.id), workspace.root!);
+        if (file.binary || isRasterMime(file.mime)) return file;
+        const relativePath = path.relative(workspace.root!, workspace.entryPath(body.id));
+        return { ...file, relativePath: relativePath.split(path.sep).join("/") };
+      } catch (error) {
+        const code = nodeErrorCode(error);
+        // An editor can move the file after scope resolution but before opening it.
+        if (code === "ENOENT" || code === "ENOTDIR")
+          throw new UserError("この項目は見つかりません。フォルダを更新してください。");
+        throw error;
+      }
     },
     resource: ({ workspace, body }) => localResource(workspace, body.id, body.reference),
     diff: async ({ workspace, body }) => {

@@ -378,6 +378,36 @@ it("preserves ordinary UTF-8 source and withholds bytes and line paths for unsup
   }
 });
 
+it("reports a stale selected file consistently if its former parent is now a file", async () => {
+  const { root, api } = await fixture();
+  const current = path.join(root, "files");
+  const former = path.join(current, "drafts");
+  const archived = path.join(current, "archive");
+  await mkdir(former);
+  await writeFile(path.join(former, "guide.txt"), "Notes");
+  const { root: top } = await (await api("state")).json();
+  async function entries(id: string) {
+    return ((await (await api("list", { id, phase: "plain", excludeGit: true })).json()) as {
+      entries: { name: string; id: string }[];
+    }).entries;
+  }
+  const folder = (await entries(top.id)).find(({ name }) => name === "drafts")!;
+  const file = (await entries(folder.id))[0];
+  await rename(former, archived);
+  await writeFile(former, "Drafts moved into archive");
+  const stale = await api("read", { id: file.id });
+  expect(stale.status).toBe(400);
+  expect(await stale.json()).toEqual({
+    error: "この項目は見つかりません。フォルダを更新してください。",
+  });
+
+  expect((await api("refresh")).status).toBe(200);
+  const moved = (await entries(top.id)).find(({ name }) => name === "archive")!;
+  const recovered = await api("read", { id: (await entries(moved.id))[0].id });
+  expect(recovered.status).toBe(200);
+  expect(await recovered.json()).toMatchObject({ text: "Notes", relativePath: "archive/guide.txt" });
+});
+
 it("reads UTF-8 SVG source and reports unsupported SVG encodings as binary", async () => {
   const { root, api } = await fixture();
   const source =
