@@ -150,7 +150,7 @@ export class Workspace {
         }
         return target;
       }
-      if (missingPath(error))
+      if (missingPath(error) || nodeErrorCode(error) === "ENOTDIR")
         throw new UserError("この項目は見つかりません。フォルダを更新してください。");
       throw error;
     }

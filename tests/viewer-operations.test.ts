@@ -142,6 +142,59 @@ it("reserves source-line paths for text and SVG, not for an empty raster", async
   }
 });
 
+it("reports stale Explorer actions when a folder ancestor becomes an ordinary file", async () => {
+  const { home, folder, file } = await fixture();
+  const team = path.join(folder, "team");
+  const reports = path.join(team, "reports");
+  const report = path.join(reports, "report.html");
+  await mkdir(reports, { recursive: true });
+  await writeFile(report, "<p>Draft</p>");
+  const openFolder = vi.fn(async (_target: string) => {});
+  const reveal = vi.fn(async (_target: string) => {});
+  const operation = createViewerOperation(
+    { home, target: file, directoryOpener: openFolder, revealer: reveal },
+    Buffer.alloc(32, 7),
+  );
+  const initial = (await operation({ op: "state" })) as {
+    root: { id: string };
+    selected: { id: string };
+  };
+  const context = { root: folder, selected: initial.selected.id, diffMode: false };
+  async function entry(folderId: string | undefined, name: string) {
+    const listing = (await operation({
+      op: "list",
+      context,
+      id: folderId,
+      phase: "plain",
+    })) as { entries: Array<{ id: string; name: string }> };
+    return listing.entries.find((item) => item.name === name)?.id;
+  }
+  const teamId = await entry(initial.root.id, "team");
+  const reportsId = await entry(teamId, "reports");
+  const reportId = await entry(reportsId, "report.html");
+  await expect(operation({ op: "open-folder", id: reportsId, context })).resolves.toEqual({
+    ok: true,
+  });
+  expect(openFolder).toHaveBeenCalledExactlyOnceWith(reports);
+
+  const archive = path.join(folder, "archive");
+  await rename(team, archive);
+  await writeFile(team, "A regular file with the previous folder name");
+  const stale = "この項目は見つかりません。フォルダを更新してください。";
+  await expect(operation({ op: "open-folder", id: reportsId, context })).rejects.toThrow(stale);
+  await expect(operation({ op: "reveal", id: reportId, context })).rejects.toThrow(stale);
+  expect(openFolder).toHaveBeenCalledExactlyOnceWith(reports);
+  expect(reveal).not.toHaveBeenCalled();
+  await expect(operation({ op: "read", id: initial.selected.id, context })).resolves.toMatchObject({
+    text: "<h1>Local</h1>",
+  });
+
+  await rm(team);
+  await rename(archive, team);
+  await expect(operation({ op: "reveal", id: reportId, context })).resolves.toEqual({ ok: true });
+  expect(reveal).toHaveBeenCalledExactlyOnceWith(report);
+});
+
 it("dispatches only declared viewer operations", async () => {
   const { opener, folder, operation } = await fixture();
   const context = { root: folder, selected: null, diffMode: false };
