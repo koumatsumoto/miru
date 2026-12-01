@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
+  chmod,
   mkdtemp,
   mkdir,
   writeFile,
   symlink,
   rm,
+  readdir,
   readFile,
   realpath,
   rename,
@@ -173,6 +175,29 @@ it("binds search results to the current top without a server-side result map", a
   expect(ws.selected).toBe(path.join(root, "outside", "secret"));
   await expect(openSearchResult(ws, found.results[0].id)).rejects.toThrow("表示範囲から外れました");
 });
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "labels accessible filename matches as partial until every folder can be read",
+  async () => {
+    const { ws } = await fixture();
+    const blocked = path.join(ws.root!, "reports");
+    await mkdir(blocked);
+    await writeFile(path.join(blocked, "report-file.md"), "");
+    await chmod(blocked, 0);
+    try {
+      await expect(readdir(blocked)).rejects.toHaveProperty("code", "EACCES");
+      const partial = await searchInRoot(ws, "file.md");
+      expect(partial.results.map(({ name }) => name)).toEqual(["file.md"]);
+      expect(partial.truncated).toBe(true);
+      expect(await searchInRoot(ws, "not-present")).toEqual({ results: [], truncated: true });
+    } finally {
+      await chmod(blocked, 0o700);
+    }
+    const complete = await searchInRoot(ws, "file.md");
+    expect(complete.results.map(({ name }) => name).sort()).toEqual(["file.md", "report-file.md"]);
+    expect(complete.truncated).toBe(false);
+  },
+);
+
 it("reports a time-truncated search even when interrupted in the last directory", async () => {
   const home = await mkdtemp(path.join(os.tmpdir(), "ev-search-limit-"));
   dirs.push(home);

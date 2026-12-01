@@ -158,8 +158,9 @@ do not navigate there expecting Miru.
   Use Down Arrow to reach the results and Escape to clear the search. Search waits
   briefly after input and skips `.git` and symlinks. Dependency folders such as `node_modules` can appear as
   results, but the search does not enter them from a parent folder. It stops at
-  100 results, 30,000 entries, or approximately 1.8 seconds. Narrow a truncated
-  search. A new query clears the previous results. Selecting a folder result
+  100 results, 30,000 entries, or approximately 1.8 seconds. When a folder cannot be read,
+  matches from the remaining folders are shown as partial. Narrow a truncated search.
+  A new query clears the previous results. Selecting a folder result
   makes it the top. Selecting a file result makes its containing folder the top
   and opens the file in regular mode.
 - Select **全文** in the switch above the path suggestions to search text in the same top

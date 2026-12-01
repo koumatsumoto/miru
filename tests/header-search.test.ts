@@ -86,6 +86,43 @@ it("keeps a committed single supplementary character closed until a second chara
   }
 });
 
+it("labels an empty partial filename search without claiming the result limit was reached", async () => {
+  const doc = { createElement: node, addEventListener() {} };
+  const query = Object.assign(node(), { value: "report" });
+  const summary = node();
+  const results = node();
+  const notify = vi.fn<(message: string) => () => void>(() => () => {});
+  vi.useFakeTimers();
+  vi.stubGlobal("document", doc);
+  try {
+    bindHeaderSearch({
+      form: Object.assign(node(), { ownerDocument: doc }) as unknown as HTMLFormElement,
+      query: query as unknown as HTMLInputElement,
+      panel: node() as unknown as HTMLElement,
+      paths: node() as unknown as HTMLButtonElement,
+      contents: node() as unknown as HTMLButtonElement,
+      summary: summary as unknown as HTMLElement,
+      results: results as unknown as HTMLElement,
+      loading: node() as unknown as HTMLElement,
+      search: async () => ({ results: [], truncated: true }),
+      searchContents: async () => ({ results: [], truncated: false }),
+      isBusy: () => false,
+      open: async () => {},
+      notify,
+    });
+    query.emit("input");
+    await vi.advanceTimersByTimeAsync(220);
+    expect(summary.textContent).toBe("0件 · 途中まで");
+    expect(results.childElementCount).toBe(0);
+    expect(notify).toHaveBeenCalledExactlyOnceWith(
+      "検索結果は途中までです。必要に応じて検索範囲を絞ってください。",
+    );
+  } finally {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
 it("retries a failed full-text search from the selected mode without duplicating an active retry", async () => {
   const doc = { createElement: node, addEventListener() {} };
   const form = Object.assign(node(), { ownerDocument: doc });

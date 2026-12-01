@@ -1,4 +1,4 @@
-import { missingPath } from "./node-errors.js";
+import { missingPath, nodeErrorCode } from "./node-errors.js";
 import {
   hasTwoSearchCharacters,
   isRasterMime,
@@ -267,8 +267,10 @@ export async function searchInRoot(workspace: Workspace, query: string): Promise
           break;
         }
       }
-    } catch {
-      /* Permission errors in one folder do not stop the search. */
+    } catch (error) {
+      // A vanished child no longer has results; a folder we could not inspect might.
+      if (directory === root || (!missingPath(error) && nodeErrorCode(error) !== "ENOTDIR"))
+        interrupted = true;
     }
   }
   return {

@@ -151,7 +151,7 @@ export function bindHeaderSearch({
         summary.textContent = `${result.results.length}件${result.truncated ? " · 途中まで" : ""}`;
         announce(
           result.truncated
-            ? "検索の上限に達しました。名前やパスを絞り込んでください。"
+            ? "検索結果は途中までです。必要に応じて検索範囲を絞ってください。"
             : `${result.results.length}件`,
         );
       }
