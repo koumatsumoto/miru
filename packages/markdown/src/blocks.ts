@@ -149,8 +149,10 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
     const item = allowList && infoForList(line);
     return !!item && !item.empty && (!item.ordered || item.start === 1);
   };
-  const canBeLazy = (line: Line, insideList = false) =>
-    !blank(line) && !interrupts(line) && (!insideList || !infoForList(line));
+  // Without its container prefix, a list marker starts a new block rather than
+  // interrupting a paragraph in the old container (including non-1 and empty items).
+  const canBeLazy = (line: Line) =>
+    !blank(line) && !interrupts(line, false) && !infoForList(line);
   function tableEndsAtDefinition(line: Line, next?: Line) {
     // Structural pipes belong to the open table, even in a definition-shaped line.
     if (definitionAt(line.text, 0, gfm)) return tableRow(line).pipes.length === 0;
@@ -259,7 +261,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
         }
 
         if (matched < containers.length) {
-          if (paragraph && canBeLazy(last, containers[matched]?.kind === "list")) return true;
+          if (paragraph && canBeLazy(last)) return true;
           // Only a paragraph can cross a missing container prefix.
           containers.length = matched;
           state = undefined;
@@ -482,7 +484,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
               endedWithBlank = false;
               continue;
             }
-            if (lazy && canBeLazy(candidate, true)) {
+            if (lazy && canBeLazy(candidate)) {
               content.push({ ...candidate, lazy: true });
               i++;
               continue;

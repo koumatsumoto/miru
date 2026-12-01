@@ -85,6 +85,50 @@ describe("dialect selection and block structure", () => {
       }
     }
   });
+
+  it.each(dialects)("%s closes only the unmarked quote before a following list", (dialect) => {
+    const quote = "> 注意🐈\r\n";
+    for (const [tail, ordered, start] of [
+      ["2. Read\r\n3. Review", true, 2],
+      ["   0) Read", true, 0],
+      ["2.", true, 2],
+      ["-", false, 1],
+    ] as const) {
+      expect(parseMarkdown(quote + tail, { dialect }).children).toMatchObject([
+        { kind: "blockQuote", range: { from: 0, to: quote.length } },
+        { kind: "list", ordered, start, range: { from: quote.length } },
+      ]);
+    }
+    expect(parseMarkdown("> > Note\n> 2. Next", { dialect }).children).toMatchObject([
+      { kind: "blockQuote", children: [{ kind: "blockQuote" }, { kind: "list", start: 2 }] },
+    ]);
+    expect(parseMarkdown("- > Note\n  2. Next", { dialect }).children).toMatchObject([
+      {
+        kind: "list",
+        children: [{ children: [{ kind: "blockQuote" }, { kind: "list", start: 2 }] }],
+      },
+    ]);
+  });
+
+  it.each(dialects)("%s keeps genuine numbered-looking paragraph continuations", (dialect) => {
+    for (const [continuation, text] of [
+      ["> 2. inside", "2. inside"],
+      ["    2. indented", "2. indented"],
+      ["2.not a marker", "2.not a marker"],
+    ]) {
+      expect(parseMarkdown("> Note\n" + continuation, { dialect }).children).toMatchObject([
+        {
+          kind: "blockQuote",
+          children: [
+            {
+              kind: "paragraph",
+              children: [{ value: "Note" }, { kind: "softBreak" }, { kind: "text", value: text }],
+            },
+          ],
+        },
+      ]);
+    }
+  });
 });
 
 describe("list spacing around reference definitions", () => {
