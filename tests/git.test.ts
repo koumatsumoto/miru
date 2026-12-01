@@ -254,22 +254,31 @@ it("does not present ignored untracked text as a Git addition", async () => {
   });
   expect(await readContent(ignored, root)).toMatchObject({ text: "ignored text\n" });
 });
-it("explains an oversized Git comparison without blocking ordinary file reading", async () => {
-  const root = await repo();
-  const name = "large-generated.txt";
-  const target = path.join(root, name);
-  await writeFile(target, "x".repeat(2 * 1024 * 1024 + 1));
-  git(root, "add", name);
-  git(root, "commit", "-qm", "large generated text");
-  await writeFile(target, "current file\n");
-  git(root, "add", name);
-  const index = path.join(root, ".git", "index");
-  const unchanged = await readFile(index);
-  const changes = await getStatus(root, root);
-  await expect(readDiff(root, target, "staged", changes, root)).rejects.toThrow("上限 2 MiB");
-  expect(await readContent(target, root)).toMatchObject({ text: "current file\n" });
-  expect(await readFile(index)).toEqual(unchanged);
-});
+it.each(["変更前", "変更後"] as const)(
+  "explains an oversized Git %s without blocking ordinary file reading",
+  async (side) => {
+    const root = await repo();
+    const name = "large-generated.txt";
+    const target = path.join(root, name);
+    const oversized = "x".repeat(2 * 1024 * 1024 + 1);
+    const current = "current file\n";
+    const exceedsBefore = side === "変更前";
+    await writeFile(target, exceedsBefore ? oversized : "previous file\n");
+    git(root, "add", name);
+    git(root, "commit", "-qm", "initial text");
+    await writeFile(target, exceedsBefore ? current : oversized);
+    git(root, "add", name);
+    if (!exceedsBefore) await writeFile(target, current);
+    const index = path.join(root, ".git", "index");
+    const unchanged = await readFile(index);
+    const changes = await getStatus(root, root);
+    await expect(readDiff(root, target, "staged", changes, root)).rejects.toThrow(
+      `Gitの${side}が大きすぎるため差分表示できません（上限 2 MiB）。`,
+    );
+    expect(await readContent(target, root)).toMatchObject({ text: current });
+    expect(await readFile(index)).toEqual(unchanged);
+  },
+);
 it("uses metadata for PDF renames and only reports changes in the selected stage", async () => {
   const root = await repo();
   const pdf = "%PDF-1.4\n% ASCII-only PDF fixture\n%%EOF\n";

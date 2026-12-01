@@ -340,7 +340,12 @@ async function hasHead(repo: string): Promise<boolean> {
     throw error;
   }
 }
-async function blob(repo: string, rev: string, target: string): Promise<Buffer | undefined> {
+async function blob(
+  repo: string,
+  rev: string,
+  target: string,
+  side: "変更前" | "変更後",
+): Promise<Buffer | undefined> {
   const relative = path.relative(repo, target).split(path.sep).join("/");
   if (!inside(repo, target)) throw new Error("Path outside repository.");
   if (rev && !(await hasHead(repo))) return;
@@ -370,7 +375,7 @@ async function blob(repo: string, rev: string, target: string): Promise<Buffer |
     const code = nodeErrorCode(error);
     if (code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
       throw new UserError(
-        `Gitの比較元が大きすぎるため差分表示できません（上限 ${LIMIT / 1024 / 1024} MiB）。`,
+        `Gitの${side}が大きすぎるため差分表示できません（上限 ${LIMIT / 1024 / 1024} MiB）。`,
       );
     if (code === 128 || code === 1)
       throw new UserError(
@@ -443,9 +448,9 @@ export async function readDiff(
   if (!inside(boundary, source)) {
     notice = "移動元が表示範囲外のため、変更前は読み込まず追加として表示します。";
   } else if (staged || change?.indexStatus !== "?") {
-    before = await blob(repo, staged ? "HEAD" : "", source);
+    before = await blob(repo, staged ? "HEAD" : "", source, "変更前");
   }
-  if (staged) after = await blob(repo, "", file);
+  if (staged) after = await blob(repo, "", file, "変更後");
   else if (change || before !== undefined) {
     try {
       after = await readRegular(file, LIMIT, root);
