@@ -225,6 +225,15 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
       if (body.stage !== "staged" && body.stage !== "unstaged")
         throw new UserError("比較対象を選んでください。");
       const target = await workspace.resolve(body.id, true);
+      // Source display may follow a link. Git compares the selected path, not its target.
+      if (path.relative(workspace.entryPath(body.id), target) !== "")
+        return {
+          before: "",
+          after: "",
+          binary: false,
+          message:
+            "シンボリックリンク自体の差分は表示できません。リンク先は通常のファイル表示で確認できます。",
+        };
       const { repo, changes, gitMessage } = await repositoryState(workspace.root!, signal);
       if (!repo || gitMessage)
         return {

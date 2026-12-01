@@ -492,6 +492,71 @@ it.skipIf(process.platform !== "linux")(
   },
 );
 
+it.skipIf(process.platform === "win32")(
+  "keeps viewing a file through its link without comparing the link target instead",
+  async () => {
+    const { root, api } = await fixture();
+    const top = path.join(root, "files");
+    const link = path.join(top, "latest.txt");
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: top, encoding: "utf8" });
+    await writeFile(path.join(top, "before.txt"), "First draft\n");
+    await writeFile(path.join(top, "after.txt"), "Next draft\n");
+    await symlink("before.txt", link);
+    git("init", "-q", "--template=");
+    git("add", "--", "before.txt", "after.txt", "latest.txt");
+    git(
+      "-c",
+      "user.name=Miru test",
+      "-c",
+      "user.email=local-test@example.test",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "-qm",
+      "Track the two drafts and the link",
+    );
+    await rm(link);
+    await symlink("after.txt", link);
+
+    const { root: viewed } = (await (await api("state")).json()) as {
+      root: { id: string; displayPath: string };
+    };
+    const { entries } = (await (
+      await api("list", { id: viewed.id, phase: "plain", excludeGit: true })
+    ).json()) as { entries: { name: string; id: string; symlink: boolean }[] };
+    const entry = entries.find(({ name }) => name === "latest.txt");
+    if (!entry) throw new Error("Expected the tracked link in the displayed tree");
+    expect(entry.symlink).toBe(true);
+    const context = { root: viewed.displayPath, selected: entry.id, diffMode: true };
+    const restored = await api("refresh", { context });
+    expect(await restored.json()).toMatchObject({
+      selected: { name: "latest.txt", id: entry.id },
+    });
+    expect(await (await api("read", { context, id: entry.id })).json()).toMatchObject({
+      text: "Next draft\n",
+      relativePath: "latest.txt",
+    });
+
+    const unavailable = async (stage: "staged" | "unstaged") => {
+      const response = await api("diff", { context, id: entry.id, stage });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        before: "",
+        after: "",
+        binary: false,
+        message:
+          "シンボリックリンク自体の差分は表示できません。リンク先は通常のファイル表示で確認できます。",
+      });
+    };
+    expect(git("status", "--porcelain=v1", "--", "latest.txt")).toBe(" M latest.txt\n");
+    await unavailable("unstaged");
+    git("add", "--", "latest.txt");
+    expect(git("status", "--porcelain=v1", "--", "latest.txt")).toBe("M  latest.txt\n");
+    await unavailable("staged");
+  },
+);
+
 it("reads UTF-8 SVG source and reports unsupported SVG encodings as binary", async () => {
   const { root, api } = await fixture();
   const source =
