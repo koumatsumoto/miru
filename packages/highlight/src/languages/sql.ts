@@ -68,7 +68,8 @@ export const sql: Language = {
         parameterIndex.lastIndex = at;
         if (parameterIndex.test(source)) at = parameterIndex.lastIndex;
         emit(start, at, "property");
-      } else if (c === ":" || c === "@" || c === "$") {
+      } else if (c === ":" || c === "@" || c === "$" || (c === "#" && !/[0-9]/u.test(next))) {
+        // Numeric # registers are internal to SQLite; only named # binds use this path.
         bindName.lastIndex = at;
         if (bindName.test(source)) {
           at = bindName.lastIndex;

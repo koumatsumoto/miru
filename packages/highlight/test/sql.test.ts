@@ -202,3 +202,24 @@ it("treats a byte-order marker at a token boundary as space, but preserves one i
   ]);
   expect(marks).toContainEqual(["string", "'\ufeff'"]);
 });
+
+it("keeps hash-prefixed SQLite binds opaque and leaves numeric registers unbound", () => {
+  const source =
+    "SELECT #memo(--note), #select, #jp::銘柄(asof), #::root, 42,\r\n" +
+    "'#inside(--text)', :deadline, @category, $budget /* #metadata */;";
+  const marks = ranges(source);
+  expect(marks.filter(([kind]) => kind === "property")).toEqual([
+    ["property", "#memo(--note)"],
+    ["property", "#select"],
+    ["property", "#jp::銘柄(asof)"],
+    ["property", "#::root"],
+    ["property", ":deadline"],
+    ["property", "@category"],
+    ["property", "$budget"],
+  ]);
+  expect(marks.filter(([kind]) => kind === "comment")).toEqual([["comment", "/* #metadata */"]]);
+  expect(marks.filter(([kind]) => kind === "keyword")).toEqual([["keyword", "SELECT"]]);
+  expect(marks).toContainEqual(["string", "'#inside(--text)'"]);
+  expect(marks).toContainEqual(["number", "42"]);
+  expect(ranges("SELECT #2;").some(([kind]) => kind === "property")).toBe(false);
+});
