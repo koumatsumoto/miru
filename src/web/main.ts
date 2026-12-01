@@ -56,7 +56,7 @@ const workspaceControls = [
 let selecting = false;
 
 function updateFileControls() {
-  filePane.updateControls(selected, tab.current()?.mode, busy);
+  filePane.updateControls(selected, busy);
   setExternalBusy();
 }
 function show(keepContent = false, location?: LineLocation) {
@@ -72,7 +72,7 @@ const tree = createTree(
     const view = tab.current();
     if (busy || !view) return;
     setSettings(false);
-    selected = entry;
+    selected = { ...entry };
     tab.update({
       context: { ...view.context, selected: entry.id },
       mode: keepDiff || view.context.diffMode ? "diff" : "preview",
@@ -109,6 +109,12 @@ const tree = createTree(
     updateFileControls();
     if (restored) void show();
     return id;
+  },
+  (id) => {
+    const file = selected;
+    if (!file || file.id !== id || file.deleted) return;
+    selected = { ...file, deleted: true, externalKind: null };
+    updateFileControls();
   },
 );
 const filters = bindTreeFilterControls(() => busy, renderTree, changeFilter);
@@ -274,7 +280,7 @@ function showSelectedTheme() {
 function applyTheme(theme: Theme) {
   if (theme === currentTheme()) return;
   setTheme(theme);
-  if (filePane.needsThemeRefresh()) void show();
+  if (!selected?.deleted && filePane.needsThemeRefresh()) void show();
 }
 async function loadTheme() {
   // Folder recovery can start before an earlier read or a user save has settled.

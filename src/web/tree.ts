@@ -103,6 +103,7 @@ export function createTree(
   expansionChanged: (id: string, expanded: boolean) => void,
   doubleClickInterval: () => number,
   presentStatus: (result: TreeStatus) => string | null | undefined,
+  presentSelectedDeletion: (id: string) => void,
 ) {
   const tree = element("tree");
   const heading = element("folder-name");
@@ -698,6 +699,7 @@ export function createTree(
         row.decorate();
         if (menuChanged) close(context.contains(document.activeElement));
       }
+      if (selectedId && deleted.has(selectedId)) presentSelectedDeletion(selectedId);
       const additional: Entry[] = delta.deleted
         .filter(({ id }) => !listing.rows.has(id))
         .map((entry) => ({

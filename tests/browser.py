@@ -566,8 +566,13 @@ def check_filesystem_first_tree(browser, url, folder):
         readme.evaluate("(element) => { window.menuRowBeforeGit = element; }")
         readme_path = folder / "readme.md"
         original_readme = readme_path.read_bytes()
+        selected_path = folder / "test.txt"
+        original_selected = selected_path.read_bytes()
+        expect(probe.locator("#content")).not_to_have_attribute("aria-busy", "true")
+        diffs_before = sum(item.get("op") == "diff" for item in requests)
         try:
             readme_path.unlink()
+            selected_path.unlink()
             pause_git = False
             held_git.pop().continue_()
             expect(readme).to_have_attribute("aria-label", re.compile("削除済み"))
@@ -575,6 +580,16 @@ def check_filesystem_first_tree(browser, url, folder):
             expect(readme).to_be_focused()
             assert readme.evaluate("(element) => element === window.menuRowBeforeGit")
             expect(row).to_have_attribute("aria-current", "true")
+            expect(row).to_have_attribute("aria-label", re.compile("削除済み"))
+            # Confirmed deletion disables unavailable views, not the existing pane.
+            expect(probe.locator("[data-mode=preview]")).to_be_disabled()
+            expect(probe.locator("[data-mode=code]")).to_be_disabled()
+            diff = probe.locator("[data-mode=diff]")
+            expect(diff).to_be_enabled()
+            expect(diff).to_have_attribute("aria-pressed", "false")
+            expect(probe.locator("#diff-options")).to_be_hidden()
+            expect(probe.locator("#content")).to_contain_text("unstaged")
+            assert sum(item.get("op") == "diff" for item in requests) == diffs_before
             readme.press("Shift+F10")
             expect(file_menu.get_by_role("menuitem", name="パスをコピー")).to_be_focused()
             expect(file_menu.get_by_role("menuitem", name="編集する")).to_have_count(0)
@@ -583,6 +598,7 @@ def check_filesystem_first_tree(browser, url, folder):
             expect(readme).to_be_focused()
         finally:
             readme_path.write_bytes(original_readme)
+            selected_path.write_bytes(original_selected)
 
         # A volume root has no parent, but still offers its other folder actions.
         def no_parent(route):

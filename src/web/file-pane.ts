@@ -12,6 +12,7 @@ import { sourceLines } from "./reading/source-locations";
 
 export function createFilePane(api: ViewerClient) {
   const content = element("content");
+  const modeButtons = document.querySelectorAll<HTMLButtonElement>("[data-mode]");
   let pendingRead: { controller: AbortController; selection: SourceSelection | undefined } | undefined;
   let themedPreview = false;
   let rangeGutter: ReturnType<typeof createCodeRangeGutter> | undefined;
@@ -22,18 +23,24 @@ export function createFilePane(api: ViewerClient) {
     p.textContent = text;
     content.replaceChildren(p);
   }
-  function updateControls(entry: State["selected"], mode: Mode | undefined, busy: boolean) {
+  function updateControls(entry: State["selected"], busy: boolean) {
     element("file-bar").hidden = !entry;
     element("external").hidden = !externalKind(entry);
-    mode = displayMode(entry, mode);
-    for (const button of document.querySelectorAll<HTMLButtonElement>("[data-mode]")) {
+    const choices = availableModes(entry);
+    for (const button of modeButtons) {
+      const choice = readMode(button.dataset["mode"]);
+      button.disabled = busy || !choice || !choices.includes(choice);
+    }
+  }
+  // A Git update can change which modes are available without displaying a different mode.
+  function presentMode(mode: Mode | undefined) {
+    for (const button of modeButtons) {
       const choice = readMode(button.dataset["mode"]);
       const active = choice !== undefined && choice === mode;
       button.classList.toggle("active", active);
       button.setAttribute("aria-pressed", String(active));
-      button.disabled = busy || !choice || !availableModes(entry).includes(choice);
     }
-    element("diff-options").hidden = mode !== "diff" || !entry;
+    element("diff-options").hidden = mode !== "diff";
   }
   async function show(
     entry: State["selected"],
@@ -54,6 +61,7 @@ export function createFilePane(api: ViewerClient) {
     themedPreview = false;
     const { context, stage } = view;
     const mode = displayMode(entry, view.mode);
+    presentMode(mode);
     disposePreview();
     if (!entry) {
       element("file-name").textContent = "";

@@ -39,6 +39,9 @@ function stubElement() {
   const attributes = new Map<string, string>();
   return {
     textContent: "",
+    hidden: false,
+    disabled: false,
+    classList: { toggle: () => false },
     replaceChildren(...children: { textContent: string }[]) {
       this.textContent = children.map((child) => child.textContent).join("");
     },
@@ -70,13 +73,23 @@ function fixture() {
   const content = stubElement();
   const fileName = stubElement();
   const status = stubElement();
+  const diffOptions = stubElement();
+  const buttons = {
+    preview: { ...stubElement(), dataset: { mode: "preview" } },
+    code: { ...stubElement(), dataset: { mode: "code" } },
+    diff: { ...stubElement(), dataset: { mode: "diff" } },
+  };
   const elements = new Map([
     ["content", content],
+    ["file-bar", stubElement()],
     ["file-name", fileName],
+    ["external", stubElement()],
+    ["diff-options", diffOptions],
     ["status", status],
   ]);
   vi.stubGlobal("document", {
     getElementById: (id: string) => elements.get(id) ?? null,
+    querySelectorAll: () => Object.values(buttons),
     createElement: stubElement,
   });
 
@@ -104,7 +117,15 @@ function fixture() {
     waiting = wait.resolve;
     return wait.promise;
   }
-  return { pane: createFilePane(api as unknown as ViewerClient), next, content, fileName, status };
+  return {
+    pane: createFilePane(api as unknown as ViewerClient),
+    next,
+    content,
+    fileName,
+    status,
+    buttons,
+    diffOptions,
+  };
 }
 
 const entry = (name: string) => ({ name, id: name });
@@ -196,4 +217,40 @@ it("still reports the active read's error and clears it on the next selection", 
   await current;
   expect(content.textContent).toBe("recovered");
   expect(status.textContent).toBe("");
+});
+
+it("disables removed file modes without switching the pane", async () => {
+  const { pane, next, content, buttons, diffOptions } = fixture();
+  const file = entry("old.txt");
+  pane.updateControls(file, false);
+  const reading = pane.show(file, view());
+  const read = await next();
+  expect(buttons.preview.disabled).toBe(false);
+  expect(buttons.code.disabled).toBe(false);
+  expect(buttons.preview.getAttribute("aria-pressed")).toBe("true");
+
+  const deleted = { ...file, deleted: true };
+  pane.updateControls(deleted, false);
+  expect(buttons.preview.disabled).toBe(true);
+  expect(buttons.code.disabled).toBe(true);
+  expect(buttons.diff.disabled).toBe(false);
+  expect(buttons.preview.getAttribute("aria-pressed")).toBe("true");
+  expect(buttons.diff.getAttribute("aria-pressed")).toBe("false");
+  expect(diffOptions.hidden).toBe(true);
+
+  read.fail(new Error("Cannot read the removed file"));
+  await reading;
+  expect(content.textContent).toBe("Cannot read the removed file");
+  expect(content.getAttribute("aria-busy")).toBeUndefined();
+  expect(buttons.code.disabled).toBe(true);
+  expect(buttons.diff.getAttribute("aria-pressed")).toBe("false");
+
+  const compare = pane.show(deleted, view("diff"));
+  const diff = await next();
+  expect(diff.op).toBe("diff");
+  diff.respond({ before: "before", after: "", binary: false });
+  await compare;
+  expect(buttons.preview.getAttribute("aria-pressed")).toBe("false");
+  expect(buttons.diff.getAttribute("aria-pressed")).toBe("true");
+  expect(diffOptions.hidden).toBe(false);
 });
