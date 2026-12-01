@@ -12,7 +12,7 @@ import { sourceLines } from "./reading/source-locations";
 
 export function createFilePane(api: ViewerClient) {
   const content = element("content");
-  let generation = 0;
+  let pendingRead: AbortController | undefined;
   let themedPreview = false;
   let rangeGutter: ReturnType<typeof createCodeRangeGutter> | undefined;
   let clearFailure: (() => void) | undefined;
@@ -41,7 +41,8 @@ export function createFilePane(api: ViewerClient) {
     keepContent = false,
     location?: LineLocation,
   ) {
-    const current = ++generation;
+    pendingRead?.abort();
+    pendingRead = undefined;
     clearFailure?.();
     clearFailure = undefined;
     rangeGutter?.dispose();
@@ -63,17 +64,19 @@ export function createFilePane(api: ViewerClient) {
       content.removeAttribute("aria-busy");
       return;
     }
+    pendingRead = new AbortController();
+    const { signal } = pendingRead;
     if (!keepContent) content.replaceChildren();
     content.setAttribute("aria-busy", "true");
     const loadingTimer = setTimeout(() => {
-      if (current === generation) content.replaceChildren(createLoadingSkeleton());
+      if (!signal.aborted) content.replaceChildren(createLoadingSkeleton());
     }, skeletonDelay);
     try {
       let view: HTMLElement;
       let lineSource: (SourceView & { relativePath: string }) | undefined;
       if (mode === "diff") {
-        const result = await api("diff", { id: entry.id, stage }, context);
-        if (current !== generation) return;
+        const result = await api("diff", { id: entry.id, stage }, context, signal);
+        if (signal.aborted) return;
         if (result.message) {
           message(result.message);
           return;
@@ -89,21 +92,21 @@ export function createFilePane(api: ViewerClient) {
           view = wrapper;
         }
       } else {
-        const file = await api("read", { id: entry.id }, context);
-        if (current !== generation) return;
+        const file = await api("read", { id: entry.id }, context, signal);
+        if (signal.aborted) return;
         // Only the isolated Markdown document bakes its theme into the rendered result.
         const rawMode = mode === "code" || file.mime === "text/html";
         themedPreview = !rawMode && !file.binary && file.mime === "text/markdown";
         const rendered = rawMode
           ? await renderSource(file, entry.name)
           : await renderPreview(file, currentTheme(), entry.name, (reference) =>
-              api("resource", { id: entry.id, reference }, context),
+              api("resource", { id: entry.id, reference }, context, signal),
             );
         view = rendered.element;
         if ("source" in rendered && file.relativePath)
           lineSource = { ...rendered, relativePath: file.relativePath };
       }
-      if (current !== generation) return;
+      if (signal.aborted) return;
       if (lineSource) {
         if (location && !sourceLines(lineSource.source, location)) {
           notify("指定された行はファイルの範囲外です。");
@@ -122,14 +125,17 @@ export function createFilePane(api: ViewerClient) {
         if (location) notify("行番号はUTF-8のコード表示でのみ指定できます。");
       }
     } catch (error) {
-      if (current === generation) {
+      if (!signal.aborted) {
         const text = errorMessage(error);
         message(text);
         clearFailure = notify(text);
       }
     } finally {
       clearTimeout(loadingTimer);
-      if (current === generation) content.removeAttribute("aria-busy");
+      if (!signal.aborted) {
+        pendingRead = undefined;
+        content.removeAttribute("aria-busy");
+      }
     }
   }
   return {

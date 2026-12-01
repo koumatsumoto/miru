@@ -311,33 +311,39 @@ def check_mermaid_previews(page, choose, settings_action, url, requested_paths):
     expect(limit.locator(".mermaid-error")).to_contain_text("8個まで")
     assert limit.locator("pre").last.text_content() == LIMIT_DIAGRAM
 
-    # Keep a real local raster request pending after Markdown parsing, not the
-    # implementation's renderer. The old result cannot replace a new selection.
+    # Keep the real local raster request pending until the selection changes.
+    # Observe the browser's cancellation before releasing the test interception.
     held_images = []
+
+    def is_local_image(request):
+        body = request.post_data_json or {}
+        return (
+            request.url == url + "/api"
+            and body.get("op") == "resource"
+            and body.get("reference") == "pixel.png"
+        )
+
     def delay_image(route):
-        body = route.request.post_data_json or {}
-        if body.get("op") == "resource" and body.get("reference") == "pixel.png":
+        if is_local_image(route.request):
             held_images.append(route)
         else:
             route.continue_()
+
     page.route(url + "/api", delay_image)
     try:
         choose("one-diagram.md")
         expect(page.locator("#content .loading-skeleton")).to_be_visible()
         assert len(held_images) == 1
-        choose("test.txt")
-        expect(page.locator("#content")).to_contain_text("unstaged")
-        with page.expect_request_finished(
-            lambda request: request.url == url + "/api"
-            and (request.post_data_json or {}).get("op") == "resource",
-        ):
-            held_images.pop().continue_()
-        page.evaluate("async () => { await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); }")
+        with page.expect_event("requestfailed", predicate=is_local_image) as cancelled:
+            choose("test.txt")
+        assert re.search(r"abort|cancel", cancelled.value.failure or "", re.IGNORECASE)
         expect(page.locator("#file-name")).to_have_text("test.txt")
         expect(page.locator("#content")).to_contain_text("unstaged")
         expect(page.locator("#content iframe")).to_have_count(0)
     finally:
         page.unroute(url + "/api", delay_image)
+        for route in held_images:
+            route.continue_()
     choose("one-diagram.md")
     recovered = page.frame_locator("iframe.document-preview")
     read_png(recovered.locator(".mermaid-figure"))
