@@ -122,11 +122,9 @@ function contextual(
   }
   if (!["record", "var", "yield", "global", "await", "partial", "file"].includes(word))
     return false;
-  // These existing token pairs are unambiguous across code trivia.
+  // Keep ambiguous record and var declarations local; exact token pairs may skip trivia.
   const i =
-    word === "global" || word === "yield" || word === "await"
-      ? afterCodeTrivia(source, end)
-      : afterPadding(source, end);
+    word === "record" || word === "var" ? afterPadding(source, end) : afterCodeTrivia(source, end);
   if (word === "global" && source.startsWith("::", i)) return allowAlias;
   const name = i + Number(source[i] === "@");
   const nextEnd = identifierEnd(source, name);

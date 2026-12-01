@@ -194,6 +194,43 @@ describe("C# names and expressions", () => {
     expect(pieces("comment")).toEqual(comment ? Array(6).fill(comment) : []);
   });
 
+  it.each(["\n", "\r\n", "\r", "\u0085", "\u2028", "\u2029"])(
+    "keeps partial and file type modifiers across code trivia with %j",
+    (newline) => {
+      const source = [
+        "partial /* declaration 🐈 */ class Report { }",
+        "file // local to this source",
+        "  class Filter { }",
+        "class State { int partial; int @file;",
+        "  int Read() => this.partial + @file;",
+        "}",
+        "partial",
+        "#if OPTIONAL",
+        "class Preview { }",
+        "#endif",
+        "file /* unfinished comment",
+      ].join(newline);
+      expectSpans(source, [
+        ["partial", "keyword"],
+        ["/* declaration 🐈 */", "comment"],
+        ["class", "keyword"],
+        ["file", "keyword"],
+        ["// local to this source", "comment"],
+        ["class", "keyword"],
+        ["partial", "plain"],
+        ["@file", "plain"],
+        ["this", "keyword"],
+        ["partial", "plain"],
+        ["@file", "plain"],
+        ["partial", "plain"],
+        ["#if", "keyword"],
+        ["#endif", "keyword"],
+        ["file", "plain"],
+        ["/* unfinished comment", "comment"],
+      ]);
+    },
+  );
+
   it("leaves contextual-looking identifiers plain outside supported token pairs", () => {
     expectSpans(
       "class Row { int global; int yield; int @await; " +
