@@ -3,17 +3,32 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite-plus";
 import { version } from "./package.json";
+import { checkoutEnvironment } from "./src/server/git-environment";
 const outDir = path.resolve(
   process.env["MIRU_BUILD_DIR"] ?? fileURLToPath(new URL("./dist", import.meta.url)),
 );
-let revision = "";
-try {
-  revision = execFileSync("git", ["rev-parse", "--short=8", "HEAD"], {
-    cwd: fileURLToPath(new URL(".", import.meta.url)),
-    stdio: ["ignore", "pipe", "ignore"],
-    encoding: "utf8",
-  }).trim();
-} catch {}
+export function buildRevision(root: string): string {
+  try {
+    const [prefix, revision, ...extra] = execFileSync(
+      "git",
+      ["rev-parse", "--show-prefix", "--short=8", "HEAD"],
+      {
+        cwd: root,
+        env: checkoutEnvironment(),
+        stdio: ["ignore", "pipe", "ignore"],
+        encoding: "utf8",
+      },
+    )
+      .trimEnd()
+      .split(/\r?\n/u);
+    // A source archive nested in another checkout does not inherit its revision.
+    return prefix === "" && extra.length === 0 ? (revision ?? "") : "";
+  } catch {
+    return "";
+  }
+}
+
+const revision = buildRevision(fileURLToPath(new URL(".", import.meta.url)));
 export default defineConfig({
   root: "src/web",
   define: { __MIRU_VERSION__: JSON.stringify(`v${version}${revision ? ` · ${revision}` : ""}`) },
