@@ -56,7 +56,7 @@ npm link
 miru server          # start the local server in the background (optional)
 miru .               # open this folder without occupying the terminal
 miru notes.md        # open this file in its own view
-miru diff            # open this repository's changes
+miru diff            # show changes under the current folder
 miru status          # show whether the resident server is running
 miru stop            # stop the resident server
 miru update          # fetch official main, build and switch to it
@@ -70,7 +70,7 @@ a different port; stop Miru before changing it. The resident process keeps runni
 after the terminal closes but does not start at login or survive a WSL shutdown.
 To open the literal filename `update`, use `miru -- update`. The `ev` alias is unchanged.
 
-**Updating after a GitHub change:** run **`miru update`** from any directory. It
+**Updating on WSL/Linux/macOS:** run **`miru update`** from any directory. It
 fetches only the official `koumatsumoto/miru` main branch, installs that commit's
 locked build dependencies (`npm ci` with dev dependencies and no lifecycle
 scripts) in a temporary worktree, and builds there. Once the new server starts
@@ -105,8 +105,7 @@ in the clean linked official checkout on `main`, rebuild the launcher and
 explicitly update the local build. The old launcher cannot validate the new
 asset format. The same link and browser tabs can use the new generation after
 this change. Subsequent updates use `miru update`. For a packed installation,
-install the new tarball. For native Windows foreground use, restart the viewer
-from the rebuilt checkout instead of running a resident update.
+install the new tarball.
 
 ```sh
 git pull --ff-only origin main
@@ -115,8 +114,10 @@ npm run build
 node ./dist/cli.mjs update --local
 ```
 
-Use `miru --foreground <path>` to run a single view until Ctrl+C. Direct
-Windows Node uses foreground mode; use WSL for the local background workflow.
+Use `miru --foreground <path>` to run a single view until Ctrl+C. Native Windows
+runs in the foreground and does not support `miru update`. Update and rebuild
+your checkout before restarting, or install a newer tarball. Use WSL for
+the background workflow.
 If automatic opening fails, open the printed launch link promptly in a new tab. The resident
 launch link grants the browser access once, expires, and should not be shared.
 `MIRU_NO_OPEN=1` (or `EV_NO_OPEN=1`) prints the launch link without opening a browser.
@@ -140,8 +141,9 @@ do not navigate there expecting Miru.
   An explicit path opens that file or folder. A nonexistent path produces an
   error; there is no ambiguous or single-match filename fallback.
 - Regular browsing is not limited to changed paths and offers per-file Git comparison.
-  Launch with `miru diff` to show only changed paths and open diffs by default.
-  Detecting a parent repository never silently widens the visible top.
+  Launch `miru diff` from the folder you want to inspect. It keeps that folder as
+  the viewing top, shows only changed paths, and opens diffs by default.
+  Detecting a parent repository never widens the visible top.
   Both views are read-only, not an editor or a Git client.
 - Light and dark GitHub-style colors follow the browser preference initially, with
   a manual choice saved in `~/.miru/settings.json`. Document, code and diff colors change together.

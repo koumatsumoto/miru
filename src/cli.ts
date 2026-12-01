@@ -106,7 +106,7 @@ async function main() {
     console.log(`Miru (read-only browser viewer)
 
   miru [path]           Open HOME, a directory, or a file
-  miru diff             Open the current repository in diff mode
+  miru diff             Open the current folder in diff mode
   miru -- <path>        Open a literal name such as update
   miru src/example.ts:42            Open a text file at its 1-based line
   miru src/example.ts:42-48         Open and select an inclusive line range
@@ -117,15 +117,20 @@ async function main() {
   miru update --local   Build current local edits without fetching or installing
   miru --foreground [path | diff]   Run this view until Ctrl+C
 
-Background server: WSL/Linux/macOS. Windows Node uses foreground mode.`);
+Resident server and self-update: WSL/Linux/macOS. Native Windows uses foreground mode.`);
     return;
   }
 
   if (command.kind !== "view") {
-    if (!supportsResident)
+    if (!supportsResident) {
+      if (process.platform === "win32" && command.kind === "update")
+        throw new Error(
+          "Windowsでは miru update を使えません。チェックアウトを更新してから npm run build を実行して再起動するか、新しい配布版をインストールしてください。",
+        );
       throw new Error(
         "常駐サーバーはWSL/Linux/macOSで利用できます。Windowsでは前面起動を使ってください。",
       );
+    }
     switch (command.kind) {
       case "server":
         printStatus(await ensureResident(entry));
