@@ -82,7 +82,11 @@ export async function detectRepository(top: string): Promise<string | null> {
     return (await git(top, ["rev-parse", "--show-toplevel"]))
       .toString("utf8")
       .replace(/\r?\n$/u, "");
-  } catch {
+  } catch (error) {
+    if (nodeErrorCode(error) === "ENOENT")
+      throw new UserError(
+        "Gitコマンドが見つかりません。Gitをインストールし、PATHを確認してください。通常のファイル閲覧は利用できます。",
+      );
     return null;
   }
 }
@@ -385,10 +389,11 @@ async function blob(
   }
 }
 export async function repositoryState(root: string) {
-  const repo = await detectRepository(root);
+  let repo: string | null = null;
   let changes: GitChange[] = [];
   let gitMessage: string | null = null;
   try {
+    repo = await detectRepository(root);
     if (repo) changes = await getStatus(repo, root);
   } catch (error) {
     gitMessage =

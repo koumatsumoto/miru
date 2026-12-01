@@ -44,7 +44,7 @@ function effectiveFilters(
   repo: string | null,
   gitMessage: string | null,
 ): TreeFilterState {
-  const gitRequired = "このフォルダではGitを利用できません。";
+  const gitRequired = gitMessage ?? "このフォルダではGitを利用できません。";
   const unavailable = !repo
     ? { excludeIgnored: gitRequired, changedOnly: gitRequired }
     : gitMessage
