@@ -6,6 +6,11 @@ import { fileURLToPath } from "node:url";
 import { expect, it } from "vite-plus/test";
 
 const checker = fileURLToPath(new URL("../scripts/check-package-boundaries.mjs", import.meta.url));
+const diagramManifest = {
+  name: "@example/diagram",
+  exports: { ".": "./src/index.ts", "./browser": "./src/browser.ts" },
+  dependencies: { "@example/text": "0.0.0" },
+};
 const fixture: Record<string, string> = {
   "package.json": JSON.stringify({ name: "app", workspaces: ["packages/*"] }),
   "src/cli.ts": 'import "./server/server.js"; import "./shared/example.js";',
@@ -24,11 +29,7 @@ const fixture: Record<string, string> = {
     exports: { ".": "./src/index.ts" },
   }),
   "packages/text/src/index.ts": 'export const text = "example";',
-  "packages/diagram/package.json": JSON.stringify({
-    name: "@example/diagram",
-    exports: { ".": "./src/index.ts", "./browser": "./src/browser.ts" },
-    dependencies: { "@example/text": "0.0.0" },
-  }),
+  "packages/diagram/package.json": JSON.stringify(diagramManifest),
   "packages/diagram/src/index.ts": 'export { text as label } from "@example/text";',
   "packages/diagram/src/browser.ts": 'export { label as paint } from "./index.ts";',
 };
@@ -162,3 +163,14 @@ it.each([
   expect(result.status).toBe(1);
   expect(result.stderr).toContain(reason);
 });
+
+it.each(["bundleDependencies", "bundledDependencies"])(
+  "does not let a workspace bundle its declared dependencies via %s",
+  (field) => {
+    const result = run({
+      "packages/diagram/package.json": JSON.stringify({ ...diagramManifest, [field]: true }),
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("@example/diagram cannot declare " + field);
+  },
+);

@@ -35,9 +35,11 @@ function appLayer(file) {
 }
 
 function rejectExtras(manifest, fields) {
-  for (const field of fields)
-    if (Object.keys(manifest[field] ?? {}).length)
+  for (const field of fields) {
+    const declaration = manifest[field];
+    if (declaration === true || Object.keys(declaration ?? {}).length)
       throw new Error(manifest.name + " cannot declare " + field);
+  }
 }
 rejectExtras(manifestAt(root), ["dependencies", ...extraDependencies]);
 
