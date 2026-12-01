@@ -122,6 +122,12 @@ function infoForList(line: Line) {
   };
 }
 
+// A blank line may belong to a fence at the end of a nested list.
+function endsAtFencedCode(block: Block | undefined, end: number) {
+  while (block?.kind === "list") block = block.children.at(-1)?.children.at(-1);
+  return block?.kind === "codeBlock" && block.form === "fenced" && block.range.to === end;
+}
+
 export function parseMarkdown(source: string, options: ParseOptions): DocumentNode {
   const gfm = options.dialect === "gfm";
   const tagFilter = gfm && options.tagFilter !== false;
@@ -523,13 +529,17 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
           let firstVisible = 0;
           while (itemNodes[firstVisible]?.kind === "definition") firstVisible++;
           for (let j = firstVisible + 1; j < itemNodes.length; j++) {
+            const previous = itemNodes[j - 1];
+            const boundary = previous.range.to;
             const gap = content.find(
-              (l) =>
-                l.start >= itemNodes[j - 1].range.to &&
-                l.after <= itemNodes[j].range.from &&
-                blank(l),
+              (line) =>
+                line.start >= boundary && line.after <= itemNodes[j].range.from && blank(line),
             );
-            if (gap || content.some((l) => blank(l) && l.after === itemNodes[j - 1].range.to))
+            if (
+              gap ||
+              (content.some((line) => blank(line) && line.after === boundary) &&
+                !endsAtFencedCode(previous, boundary))
+            )
               tight = false;
           }
           const next = lines[i] && infoForList(lines[i]);
@@ -538,7 +548,8 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
             next &&
             next.marker === first.marker &&
             next.ordered === first.ordered &&
-            !thematic.test(trimIndent(lines[i].text))
+            !thematic.test(trimIndent(lines[i].text)) &&
+            !endsAtFencedCode(itemNodes.at(-1), content.at(-1)!.after)
           )
             tight = false;
           use(depth + 1);
