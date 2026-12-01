@@ -2,7 +2,7 @@ import { sourceLineBreaks } from "../../shared/source-line-breaks";
 import type { LineLocation } from "../../shared/viewer-api";
 export type { LineLocation } from "../../shared/viewer-api";
 
-export interface SourceLines {
+interface SourceLines {
   start: number;
   contentEnd: number;
   copyEnd: number;
@@ -32,31 +32,6 @@ export function sourceLines(source: string, { from, to }: LineLocation): SourceL
     contentEnd: ending?.index ?? source.length,
     copyEnd: ending ? breaks.lastIndex : source.length,
   };
-}
-
-export function selectedLines(
-  source: string,
-  start: number,
-  end: number,
-): LineLocation | undefined {
-  if (
-    !Number.isInteger(start) ||
-    !Number.isInteger(end) ||
-    start < 0 ||
-    end < start ||
-    end > source.length
-  )
-    return;
-  // A selection ending just before the next line does not include that line.
-  const last = end > start ? end - 1 : start;
-  let from = 1;
-  let to = 1;
-  const breaks = sourceLineBreaks();
-  while (breaks.test(source) && breaks.lastIndex <= last) {
-    to++;
-    if (breaks.lastIndex <= start) from++;
-  }
-  return { from, to };
 }
 
 export function locationReference(path: string, { from, to }: LineLocation) {
