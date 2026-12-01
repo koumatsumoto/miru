@@ -125,6 +125,56 @@ describe("C# names and expressions", () => {
     ]);
   });
 
+  it.each([
+    ["a block comment", " /* 説明 🐈 */ ", "/* 説明 🐈 */"],
+    ["a line comment", " // description\r\n ", "// description"],
+    ["a Unicode line break", "\u0085", ""],
+  ])("keeps existing contextual token pairs across %s", (_name, trivia, comment) => {
+    const source = [
+      "global" + trivia + "using System;",
+      "class Report {",
+      "  global" + trivia + "::System.String Caption => System.String.Empty;",
+      "  System.Collections.Generic.IEnumerable<int> Values() {",
+      "    yield" + trivia + "return 42;",
+      "    yield" + trivia + "break;",
+      "  }",
+      "  async System.Threading.Tasks.Task Read(System.IAsyncDisposable item,",
+      "      System.Collections.Generic.IAsyncEnumerable<int> rows) {",
+      "    await" + trivia + "using (item) { }",
+      "    await" + trivia + "foreach (int row in rows) { }",
+      "  }",
+      "}",
+    ].join("\r\n");
+    const pieces = (kind: TokenKind) =>
+      highlighted(source)
+        .filter((token) => token.kind === kind)
+        .map(({ from, to }) => source.slice(from, to));
+    expect(
+      pieces("keyword").filter((word) => ["global", "yield", "await"].includes(word)),
+    ).toEqual(["global", "global", "yield", "yield", "await", "await"]);
+    expect(pieces("comment")).toEqual(comment ? Array(6).fill(comment) : []);
+  });
+
+  it("leaves contextual-looking identifiers plain outside supported token pairs", () => {
+    expectSpans(
+      "class Row { int global; int yield; int @await; " +
+        "int Read() => this.global + yield + @await; }",
+      [
+        ["global", "plain"],
+        ["yield", "plain"],
+        ["@await", "plain"],
+        ["this", "keyword"],
+        ["global", "plain"],
+        ["yield", "plain"],
+        ["@await", "plain"],
+      ],
+    );
+    expectSpans("global /* using is part of the unfinished comment", [
+      ["global", "plain"],
+      ["/* using is part of the unfinished comment", "comment"],
+    ]);
+  });
+
   it("keeps radix prefixes, legal separators, exponents and typed suffixes with the value", () => {
     const source = "0x_FaCEuL 0b__1010_0011LU 1__034L .5e-2m 1.25E+2F 2D 1m 1..3 1.ToString()";
     const numbers = highlighted(source).filter((part) => part.kind === "number");

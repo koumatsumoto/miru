@@ -80,9 +80,26 @@ function lineEnd(source: string, i: number) {
   while (i < source.length && !lineBreak.test(source.charAt(i))) i++;
   return i;
 }
+function commentEnd(source: string, i: number) {
+  if (source.startsWith("//", i)) return lineEnd(source, i + 2);
+  if (!source.startsWith("/*", i)) return undefined;
+  const end = source.indexOf("*/", i + 2);
+  return end < 0 ? source.length : end + 2;
+}
 function afterPadding(source: string, i: number) {
   while (i < source.length && horizontal.test(source.charAt(i))) i++;
   return i;
+}
+function afterCodeTrivia(source: string, i: number) {
+  for (;;) {
+    i = afterPadding(source, i);
+    if (lineBreak.test(source.charAt(i))) i++;
+    else {
+      const end = commentEnd(source, i);
+      if (end === undefined) return i;
+      i = end;
+    }
+  }
 }
 function isDirectiveStart(source: string, i: number) {
   while (i > 0 && horizontal.test(source.charAt(i - 1))) i--;
@@ -104,7 +121,11 @@ function contextual(
   }
   if (!["record", "var", "yield", "global", "await", "partial", "file"].includes(word))
     return false;
-  const i = afterPadding(source, end);
+  // These existing token pairs are unambiguous across code trivia.
+  const i =
+    word === "global" || word === "yield" || word === "await"
+      ? afterCodeTrivia(source, end)
+      : afterPadding(source, end);
   if (word === "global" && source.startsWith("::", i)) return allowAlias;
   const name = i + Number(source[i] === "@");
   const nextEnd = identifierEnd(source, name);
@@ -313,13 +334,10 @@ function scan({ source, emit }: ScanContext) {
     const start = i,
       c = source.charAt(i),
       next = source.charAt(i + 1);
-    if (c === "/" && (next === "/" || next === "*")) {
-      if (next === "/") i = lineEnd(source, i + 2);
-      else {
-        const end = source.indexOf("*/", i + 2);
-        i = end < 0 ? source.length : end + 2;
-      }
-      emit(start, i, "comment");
+    const comment = c === "/" ? commentEnd(source, i) : undefined;
+    if (comment !== undefined) {
+      emit(start, comment, "comment");
+      i = comment;
       continue;
     }
     if (c === "#" && isDirectiveStart(source, i)) {
