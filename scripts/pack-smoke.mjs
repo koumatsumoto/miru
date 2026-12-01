@@ -61,8 +61,8 @@ try {
     const launcher = windows
       ? process.execPath
       : path.join(install, "node_modules", ".bin", "miru");
-    const helpArgs = windows ? [path.join(root, "dist", "cli.mjs"), "--help"] : ["--help"];
-    if (!execFileSync(launcher, helpArgs, { encoding: "utf8" }).includes("Miru"))
+    const launcherArgs = windows ? [path.join(root, "dist", "cli.mjs")] : [];
+    if (!execFileSync(launcher, [...launcherArgs, "--help"], { encoding: "utf8" }).includes("Miru"))
       throw new Error("Packaged CLI help unavailable.");
     const missingHome = path.join(directory, "missing-home");
     const failedLaunch = spawnSync(
@@ -129,10 +129,10 @@ try {
       throw new Error("Invalid packed layout.");
     const viewRoot = path.join(directory, "view");
     await mkdir(viewRoot);
-    const fixture = path.join(viewRoot, "sample.txt");
+    const fixture = path.join(viewRoot, "sample 日本語.txt");
     const expectedText = "日本語のテキスト\r\nMIRU の配布テスト\r\n";
     await writeFile(fixture, expectedText, "utf8");
-    child = spawn(process.execPath, [path.join(root, "dist", "cli.mjs"), "--foreground", fixture], {
+    child = spawn(launcher, [...launcherArgs, "--foreground", fixture + ":1-2"], {
       env: { ...process.env, EV_NO_OPEN: "1" },
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -179,9 +179,13 @@ try {
       if (!response.ok) throw new Error(`Packaged ${body.op} failed: HTTP ${response.status}.`);
       return response.json();
     }
-    const { root: view, selected, diffMode } = await api({ op: "state" });
+    const { root: view, selected, diffMode, location } = await api({ op: "state" });
     if (selected?.name !== path.basename(fixture))
       throw new Error("Packaged CLI did not select the fixture file.");
+    if (location?.from !== 1 || location.to !== 2)
+      throw new Error("Packaged CLI did not open the requested inclusive line range.");
+    if ((await api({ op: "state" })).location !== undefined)
+      throw new Error("Packaged CLI repeated the one-time line range.");
     const content = await api({
       op: "read",
       id: selected.id,
@@ -201,7 +205,7 @@ try {
         throw new Error("Packaged asset missing: " + asset);
     }
     console.log(
-      "PASS: offline-installed CLI reads the selected file; HTML, assets, worker and licenses present.",
+      "PASS: offline-installed CLI opens the requested range; file, HTML, assets, worker and licenses verified.",
     );
   } finally {
     await rm(tarball, { force: true });

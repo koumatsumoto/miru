@@ -193,7 +193,9 @@ do not navigate there expecting Miru.
   `miru src/example.ts:42-48`. Run from the viewing root for copied relative
   references; quote arguments with spaces. A filename consisting of one ASCII
   letter at the viewing root is copied as `./a:42` so Windows does not read it
-  as a drive path. Use `miru -- 'name:42'` for a literal colon in a filename.
+  as a drive path. On Linux (including WSL) and macOS, use
+  `miru -- 'name:42'` for a filename that ends in a literal colon and number.
+  Native Windows does not allow colons in filenames.
   In source views, drag over the line numbers to mark a range. Right-click a
   line number to copy its location, or the whole selected range when the line
   is within it. This copies the local reference, not the source text.
