@@ -19,7 +19,7 @@ import { listDirectory, openSearchResult, readRegular, searchInRoot } from "../s
 import { localResource } from "../src/server/preview-resources";
 const dirs: string[] = [];
 async function fixture() {
-  const root = await mkdtemp(path.join(os.tmpdir(), "ev-scope-"));
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "ev-scope-")));
   dirs.push(root);
   await mkdir(path.join(root, "visible"));
   await mkdir(path.join(root, "outside"));
