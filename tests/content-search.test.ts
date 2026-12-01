@@ -236,6 +236,44 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   },
 );
 
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "keeps queued and sibling matches when a folder cannot be read",
+  async () => {
+    const { root, workspace } = await fixture();
+    const blocked = path.join(root, "blocked");
+    await put(root, "top.txt", "SearchMarker");
+    await put(root, "blocked/private.txt", "SearchMarker");
+    await put(root, "reports/readable.txt", "SearchMarker");
+    await chmod(blocked, 0);
+    try {
+      const result = await searchContents(workspace, "SearchMarker");
+      expect(result.results.map(({ displayPath }) => displayPath).sort()).toEqual([
+        "reports/readable.txt",
+        "top.txt",
+      ]);
+      expect(result.truncated).toBe(true);
+    } finally {
+      await chmod(blocked, 0o700);
+    }
+  },
+);
+
+it("keeps other matches without falling back inside a nested Git folder whose inventory fails", async () => {
+  const { root, workspace } = await fixture();
+  const nested = path.join(root, "nested");
+  await put(root, "top.txt", "SearchMarker");
+  await put(root, "reports/readable.txt", "SearchMarker");
+  await put(root, "nested/private.txt", "SearchMarker");
+  git(nested, "init", "-q");
+  await put(nested, ".git/config", "[corrupt");
+  const result = await searchContents(workspace, "SearchMarker");
+  expect(result.results.map(({ displayPath }) => displayPath).sort()).toEqual([
+    "reports/readable.txt",
+    "top.txt",
+  ]);
+  expect(result.truncated).toBe(true);
+});
+
 it.skipIf(process.platform === "win32")(
   "keeps normally deleted Git paths from marking the search partial",
   async () => {

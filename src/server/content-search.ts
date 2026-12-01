@@ -25,32 +25,56 @@ const excludes = (root: string, target: string) => {
   });
 };
 
-async function* regularCandidates(root: string, signal: AbortSignal, visit: () => boolean) {
+function missingEntry(error: unknown) {
+  const code = nodeErrorCode(error);
+  return code === "ENOENT" || code === "ENOTDIR";
+}
+
+async function* regularCandidates(
+  root: string,
+  signal: AbortSignal,
+  visit: () => boolean,
+  incomplete: () => void,
+) {
   const pending = [root];
   for (const [i, dir] of pending.entries()) {
     if (signal.aborted) return;
-    let repository: string[] | null = null;
-    // Check the root, and any nested Git roots reached while browsing an ordinary folder.
-    if (path.relative(dir, await realpath(dir)) !== "") continue;
-    if (i === 0 || (await lstat(path.join(dir, ".git")).catch(() => null)))
-      repository = await searchWorktreePaths(dir, signal);
-    if (repository) {
-      for (const name of repository) {
-        if (signal.aborted) return;
-        const target = path.resolve(dir, name);
-        if (target === dir || !inside(dir, target) || excludes(root, target)) continue;
-        if (!visit()) return;
-        yield target;
+    try {
+      if (path.relative(dir, await realpath(dir)) !== "") continue;
+      let repository: string[] | null = null;
+      try {
+        // A failed Git inventory skips this subtree; it never permits a plain scan.
+        const metadata =
+          i === 0 ||
+          (await lstat(path.join(dir, ".git")).catch((error: unknown) => {
+            if (!missingEntry(error)) throw error;
+            return null;
+          }));
+        if (metadata) repository = await searchWorktreePaths(dir, signal);
+      } catch {
+        incomplete();
+        continue;
       }
-      continue;
-    }
-    for await (const entry of await opendir(dir)) {
-      if (signal.aborted) return;
-      const target = path.join(dir, entry.name);
-      if (excludes(root, target) || entry.isSymbolicLink()) continue;
-      if (!visit()) return;
-      if (entry.isDirectory()) pending.push(target);
-      else if (entry.isFile()) yield target;
+      if (repository) {
+        for (const name of repository) {
+          if (signal.aborted) return;
+          const target = path.resolve(dir, name);
+          if (target === dir || !inside(dir, target) || excludes(root, target)) continue;
+          if (!visit()) return;
+          yield target;
+        }
+        continue;
+      }
+      for await (const entry of await opendir(dir)) {
+        if (signal.aborted) return;
+        const target = path.join(dir, entry.name);
+        if (excludes(root, target) || entry.isSymbolicLink()) continue;
+        if (!visit()) return;
+        if (entry.isDirectory()) pending.push(target);
+        else if (entry.isFile()) yield target;
+      }
+    } catch (error) {
+      if (i === 0 || !missingEntry(error)) incomplete();
     }
   }
 }
@@ -132,8 +156,7 @@ export async function searchContents(
       return body;
     } catch (error) {
       // Git's inventory can contain a path whose file or parent no longer exists.
-      const code = nodeErrorCode(error);
-      if (code !== "ENOENT" && code !== "ENOTDIR") truncated = true;
+      if (!missingEntry(error)) truncated = true;
       return null;
     }
   }
@@ -165,13 +188,17 @@ export async function searchContents(
         }
       }
     }
-    for await (const target of regularCandidates(root, signal, () => {
+    const visit = () => {
       if (shouldStop() || ++visited > entryLimit) {
         truncated = true;
         return false;
       }
       return true;
-    })) {
+    };
+    const incomplete = () => {
+      truncated = true;
+    };
+    for await (const target of regularCandidates(root, signal, visit, incomplete)) {
       if (seen.has(target)) continue;
       seen.add(target);
       batch.push(target);
