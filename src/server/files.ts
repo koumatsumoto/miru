@@ -79,14 +79,20 @@ export async function readRegular(
         `大きすぎるため表示できません（上限 ${Math.round(limit / 1024 / 1024)} MiB）。`,
       );
     if (root) {
-      const actual = await realpath(
-        process.platform === "linux" ? `/proc/self/fd/${handle.fd}` : target,
-      );
-      if (!inside(root, actual) || (exactPath && path.relative(target, actual) !== ""))
-        throw new UserError("ファイルが表示範囲外です。");
-      const current = await lstat(actual);
-      if (current.ino !== info.ino || current.dev !== info.dev)
-        throw new UserError("ファイルが変わりました。更新して再度選んでください。");
+      const changed = () => new UserError("ファイルが変わりました。更新して再度選んでください。");
+      try {
+        const actual = await realpath(
+          process.platform === "linux" ? `/proc/self/fd/${handle.fd}` : target,
+        );
+        if (!inside(root, actual) || (exactPath && path.relative(target, actual) !== ""))
+          throw new UserError("ファイルが表示範囲外です。");
+        const current = await lstat(actual);
+        if (current.ino !== info.ino || current.dev !== info.dev) throw changed();
+      } catch (error) {
+        // The name can be replaced after open. This is not a missing file at open.
+        if (missingPath(error)) throw changed();
+        throw error;
+      }
     }
     let bytes = Buffer.alloc(info.size + 1);
     let length = 0;

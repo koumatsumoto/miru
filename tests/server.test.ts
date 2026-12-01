@@ -6,6 +6,30 @@ import { request } from "node:http";
 import path from "node:path";
 import { startServer } from "../src/server/server";
 import { randomBytes } from "node:crypto";
+
+const fileOpen = vi.hoisted(() => ({
+  afterOpen: undefined as ((target: string) => Promise<void>) | undefined,
+}));
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    open: async (...args: Parameters<typeof actual.open>) => {
+      const handle = await actual.open(...args);
+      const afterOpen = fileOpen.afterOpen;
+      if (!afterOpen || typeof args[0] !== "string") return handle;
+      try {
+        await afterOpen(args[0]);
+        return handle;
+      } catch (error) {
+        await handle.close();
+        throw error;
+      }
+    },
+  };
+});
+
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
   for (const action of cleanup.splice(0).reverse()) await action();
@@ -407,6 +431,66 @@ it("reports a stale selected file consistently if its former parent is now a fil
   expect(recovered.status).toBe(200);
   expect(await recovered.json()).toMatchObject({ text: "Notes", relativePath: "archive/guide.txt" });
 });
+
+it.skipIf(process.platform !== "linux")(
+  "reports a file replaced during an ordinary save rather than showing a deletion",
+  async () => {
+    const { root, api } = await fixture();
+    const directory = path.join(root, "files");
+    const file = path.join(directory, "test.md");
+    const replacement = path.join(directory, "test-next.md");
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: directory });
+    git("init", "-q", "--template=");
+    git("add", "--", "test.md");
+    git(
+      "-c",
+      "user.name=Miru test",
+      "-c",
+      "user.email=local-test@example.test",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "-qm",
+      "Original text",
+    );
+    await writeFile(file, "Working text");
+    const { selected } = (await (await api("state", { target: file })).json()) as Snapshot;
+    const id = selected!.id;
+    const read = (op: "read" | "diff") =>
+      op === "read" ? api("read", { id }) : api("diff", { id, stage: "unstaged" });
+
+    try {
+      for (const op of ["read", "diff"] as const) {
+        const newText = `Saved during ${op}`;
+        await writeFile(replacement, newText);
+        fileOpen.afterOpen = async (target) => {
+          if (target !== file) return;
+          fileOpen.afterOpen = undefined;
+          await rename(replacement, file);
+        };
+        const response = await read(op);
+        expect(await readFile(file, "utf8")).toBe(newText);
+        expect(response.status).toBe(400);
+        expect(await response.json()).toEqual({
+          error: "ファイルが変わりました。更新して再度選んでください。",
+        });
+
+        const refreshed = await read(op);
+        expect(refreshed.status).toBe(200);
+        expect(await refreshed.json()).toMatchObject(
+          op === "read" ? { text: newText } : { before: "# Local", after: newText },
+        );
+      }
+    } finally {
+      fileOpen.afterOpen = undefined;
+    }
+
+    await rm(file);
+    const removed = await read("diff");
+    expect(removed.status).toBe(200);
+    expect(await removed.json()).toMatchObject({ before: "# Local", after: "" });
+  },
+);
 
 it("reads UTF-8 SVG source and reports unsupported SVG encodings as binary", async () => {
   const { root, api } = await fixture();
