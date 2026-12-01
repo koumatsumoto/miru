@@ -125,6 +125,45 @@ describe("C# names and expressions", () => {
     ]);
   });
 
+  it.each(["\n", "\r\n", "\r", "\u0085", "\u2028", "\u2029"])(
+    "colors accessor keywords across a line break %j and keeps lambda parameters plain",
+    (newline) => {
+      const source = [
+        "class Review {",
+        "  private int count;",
+        "  public int 件数 {",
+        "    get",
+        "    { return count; }",
+        "    set // 価格 🐈",
+        "    { count = value; }",
+        "  }",
+        "  public int 更新 { get;",
+        "    init /* initial value 🐾 */",
+        "      ;",
+        "  }",
+        "  System.Func<int, int>[] Readers = {",
+        "    get /* lambda parameter */",
+        "      => get + 1",
+        "  };",
+        "}",
+      ].join(newline);
+
+      expectSpans(source, [
+        ["get", "keyword"],
+        ["return", "keyword"],
+        ["set", "keyword"],
+        ["// 価格 🐈", "comment"],
+        ["get", "keyword"],
+        ["init", "keyword"],
+        ["/* initial value 🐾 */", "comment"],
+        ["get", "plain"],
+        ["/* lambda parameter */", "comment"],
+        ["=>", "operator"],
+        ["get", "plain"],
+      ]);
+    },
+  );
+
   it.each([
     ["a block comment", " /* 説明 🐈 */ ", "/* 説明 🐈 */"],
     ["a line comment", " // description\r\n ", "// description"],

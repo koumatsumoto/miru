@@ -116,8 +116,9 @@ function contextual(
 ) {
   if (previous === "." || previous === "?." || previous === "::" || previous === "->") return false;
   if (word === "get" || word === "set" || word === "init") {
-    const i = afterPadding(source, end);
-    return ["{", "}", ";"].includes(previous) && (source[i] === ";" || source[i] === "{");
+    if (!["{", "}", ";"].includes(previous)) return false;
+    const i = afterCodeTrivia(source, end);
+    return source[i] === ";" || source[i] === "{";
   }
   if (!["record", "var", "yield", "global", "await", "partial", "file"].includes(word))
     return false;
