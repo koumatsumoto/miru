@@ -7,6 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parsePublicCommand } from "./cli/arguments.js";
 import { startServer } from "./server/server.js";
+import { explicitTargetError } from "./server/workspace.js";
 import { openBrowser } from "./server/browser.js";
 import { serveDaemon } from "./server/daemon.js";
 import { residentHost } from "./server/daemon-protocol.js";
@@ -162,7 +163,13 @@ Resident server and self-update: WSL/Linux/macOS. Native Windows uses foreground
   const { target, diff, foreground, location } = command;
   const requested = target ?? homedir();
   const absoluteTarget = path.resolve(requested);
-  const info = requested ? await stat(absoluteTarget).catch(() => undefined) : undefined;
+  const info = requested
+    ? await stat(absoluteTarget).catch((error: unknown) => {
+        const pathError = target === undefined ? undefined : explicitTargetError(error);
+        if (pathError) throw pathError;
+        return undefined;
+      })
+    : undefined;
   if (target === undefined && !info?.isDirectory())
     throw new Error(
       "ホームフォルダを開けません。閲覧するパスを指定するか、ホームフォルダの設定を確認してください。",

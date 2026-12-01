@@ -3,7 +3,7 @@ import { lstat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { nodeErrorCode } from "./node-errors.js";
-import { absolutePath, Workspace, UserError } from "./workspace.js";
+import { absolutePath, explicitTargetError, Workspace, UserError } from "./workspace.js";
 import {
   readContent,
   inspectSelection,
@@ -149,7 +149,10 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
     state: async ({ body, context, workspace, diffMode }) => {
       if (body.target !== undefined || !context?.root) {
         const target = body.target !== undefined ? absolutePath(body.target) : options.target;
-        if (target !== undefined) await workspace.open(target);
+        if (target !== undefined)
+          await workspace.open(target).catch((error: unknown) => {
+            throw explicitTargetError(error) ?? error;
+          });
         else await workspace.openHome();
         const result = await state(workspace, diffMode);
         // The foreground server has one launch selection. Only its first

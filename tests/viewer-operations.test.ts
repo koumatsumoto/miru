@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
-import { mkdir, mkdtemp, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rename, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createViewerOperation } from "../src/server/viewer-operations";
@@ -83,6 +83,44 @@ it("keeps the launch default, entry validation and opener dispatch request-local
   expect(opener).toHaveBeenCalledExactlyOnceWith(file);
   expect(await operation({ op: "refresh", context })).toEqual(initial);
 });
+
+it("reports missing explicit launch paths without changing an existing file view", async () => {
+  const { folder, file, operation } = await fixture();
+  const { selected } = (await operation({ op: "state" })) as {
+    selected: { id: string };
+  };
+  const context = { root: folder, selected: selected.id, diffMode: false };
+
+  for (const target of [path.join(folder, "missing.txt"), path.join(file, "child.txt")]) {
+    await expect(operation({ op: "state", target })).rejects.toThrow(
+      "指定されたファイル・フォルダが見つかりません。",
+    );
+  }
+  await expect(operation({ op: "read", id: selected.id, context })).resolves.toMatchObject({
+    text: "<h1>Local</h1>",
+  });
+});
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "reports a genuinely unreadable explicit launch path as a permission error",
+  async () => {
+    const { folder, operation } = await fixture();
+    const inaccessible = path.join(folder, "restricted");
+    const target = path.join(inaccessible, "report.txt");
+    await mkdir(inaccessible);
+    await writeFile(target, "draft");
+    try {
+      await chmod(inaccessible, 0);
+      await expect(operation({ op: "state", target })).rejects.toThrow("開く権限がありません。");
+    } finally {
+      await chmod(inaccessible, 0o700);
+    }
+    await expect(operation({ op: "state", target })).resolves.toMatchObject({
+      root: { displayPath: inaccessible },
+      selected: { name: "report.txt" },
+    });
+  },
+);
 
 it("reserves source-line paths for text and SVG, not for an empty raster", async () => {
   const { folder, operation } = await fixture();

@@ -4,6 +4,16 @@ import { lstat, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 
 export class UserError extends Error {}
+
+export function explicitTargetError(reason: unknown): UserError | undefined {
+  const code = nodeErrorCode(reason);
+  if (code === "ENOENT" || code === "ENOTDIR")
+    return new UserError("指定されたファイル・フォルダが見つかりません。パスを確認してください。");
+  if (code === "EACCES" || code === "EPERM")
+    return new UserError("指定されたファイル・フォルダを開く権限がありません。");
+  return undefined;
+}
+
 export const inside = (root: string, target: string): boolean => {
   const relative = path.relative(root, target);
   return (
