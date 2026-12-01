@@ -94,6 +94,51 @@ it("reads staged/unstaged/rename/deletion/untracked/Japanese paths without chang
   expect(await readFile(path.join(root, ".git", "index"))).toEqual(indexBefore);
   expect((await stat(path.join(root, ".git", "index"))).mtimeMs).toBe(mtime);
 });
+it("names path-only moves and copies without inventing text changes in another stage", async () => {
+  const root = await realpath(await repo());
+  const visible = path.join(root, "visible");
+  await mkdir(visible);
+  git(root, "config", "status.renames", "copies");
+  const copyText = "Copy source\nA draft\nA timeline\n";
+  const movedText = "Moved text\nA decision\n";
+  const examples = [
+    ["original.txt", "移動後.txt", movedText, "R", "移動・名前変更"],
+    ["empty.txt", "空の移動.txt", "", "R", "移動・名前変更"],
+    ["source.txt", "コピー.txt", copyText, "C", "コピー"],
+  ] as const;
+  for (const [original, , body] of examples) await writeFile(path.join(visible, original), body);
+  git(root, "add", "visible");
+  git(root, "commit", "-qm", "Original");
+  for (const [original, destination, body, status] of examples) {
+    if (status === "R") git(root, "mv", "visible/" + original, "visible/" + destination);
+    else {
+      await writeFile(path.join(visible, destination), body);
+      await writeFile(path.join(visible, original), body + "Revised original\n");
+      git(root, "add", "visible/" + original, "visible/" + destination);
+    }
+  }
+
+  const changes = await getStatus(root, visible);
+  for (const [original, destination, body, status, action] of examples) {
+    const target = path.join(visible, destination);
+    expect(changes.find(({ path }) => path === target)).toMatchObject({
+      indexStatus: status,
+      worktreeStatus: " ",
+      originalPath: path.join(visible, original),
+    });
+    expect(await readDiff(root, target, "staged", changes, visible)).toEqual({
+      before: body,
+      after: body,
+      binary: false,
+      notice: `${action}: ${original} → ${destination}（本文の変更なし）`,
+    });
+    expect(await readDiff(root, target, "unstaged", changes, visible)).toEqual({
+      before: body,
+      after: body,
+      binary: false,
+    });
+  }
+});
 it("keeps a real unresolved merge read-only and resumes comparisons after resolution", async () => {
   const root = await realpath(await repo());
   const name = "draft.txt";

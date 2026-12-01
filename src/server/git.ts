@@ -462,6 +462,18 @@ export async function readDiff(
       binary: false,
       message: "このファイルはGitの比較対象ではありません。通常のファイル表示で確認できます。",
     };
+  if (
+    !notice &&
+    source !== file &&
+    (status === "R" || status === "C") &&
+    before !== undefined &&
+    after !== undefined &&
+    before.equals(after)
+  ) {
+    const action = status === "R" ? "移動・名前変更" : "コピー";
+    const relative = (target: string) => path.relative(boundary, target).split(path.sep).join("/");
+    notice = `${action}: ${relative(source)} → ${relative(file)}（本文の変更なし）`;
+  }
   before ??= Buffer.alloc(0);
   after ??= Buffer.alloc(0);
   if (before.includes(0) || after.includes(0) || !isUtf8(before) || !isUtf8(after))
