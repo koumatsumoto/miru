@@ -1860,6 +1860,16 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
                 expect(diff_page.locator("#tree")).not_to_contain_text("readme.md")
                 diff_page.locator("#tree .tree-entry").filter(has_text="test.txt").click()
                 expect(diff_page.locator(".diff-side").last).to_contain_text("unstaged")
+
+                # Opening a clean search result leaves diff browsing and reveals it in the tree.
+                diff_page.locator("#query").fill("readme.md")
+                diff_page.locator("#results").get_by_role(
+                    "button", name="· readme.md", exact=True,
+                ).click()
+                expect(diff_page.locator("#file-name")).to_have_text("readme.md")
+                readme_row = diff_page.locator("#tree").get_by_role("button", name="readme.md", exact=True)
+                expect(readme_row).to_have_attribute("aria-current", "true")
+                expect(diff_page.locator("#changed-only")).not_to_be_checked()
                 diff_page.close()
             finally:
                 diff_process.send_signal(signal.SIGINT)
