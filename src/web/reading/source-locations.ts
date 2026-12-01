@@ -60,5 +60,7 @@ export function selectedLines(
 }
 
 export function locationReference(path: string, { from, to }: LineLocation) {
-  return path + ":" + from + (from === to ? "" : "-" + to);
+  // A bare a:42 would be a drive-relative path on Windows, not a line reference.
+  const target = path.length === 1 && /[A-Za-z]/u.test(path) ? "./" + path : path;
+  return target + ":" + from + (from === to ? "" : "-" + to);
 }

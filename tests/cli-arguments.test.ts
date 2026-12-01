@@ -1,5 +1,6 @@
 import { expect, it } from "vite-plus/test";
 import { parsePublicCommand } from "../src/cli/arguments";
+import { locationReference } from "../src/web/reading/source-locations";
 
 it("recognizes commands only as complete invocations", () => {
   for (const kind of ["server", "status", "stop"]) {
@@ -164,4 +165,28 @@ it("preserves native drive and UNC separators and does not interpret other colon
   });
   for (const argv of [["C:\\file.txt:media"], ["C:\\file.txt:media:42"], ["--", "C:\\file.txt:42"]])
     expect(() => parsePublicCommand(argv, "win32")).toThrow("Windowsのファイル名");
+});
+
+it.each([
+  ["a", "./a"],
+  ["Z", "./Z"],
+  ["K", "K"],
+  ["ſ", "ſ"],
+  ["src/a", "src/a"],
+  ["folder/資料.ts", "folder/資料.ts"],
+] as const)("reopens the copied line or range for %s on all supported platforms", (filename, target) => {
+  for (const platform of ["win32", "linux", "darwin"] as const) {
+    for (const to of [2, 3]) {
+      const location = { from: 2, to };
+      const reference = locationReference(filename, location);
+      expect(reference).toBe(target + (to === 2 ? ":2" : ":2-3"));
+      expect(parsePublicCommand([reference], platform)).toEqual({
+        kind: "view",
+        diff: false,
+        foreground: false,
+        target,
+        location,
+      });
+    }
+  }
 });

@@ -7,7 +7,7 @@ type PublicCommand =
 
 function drivePrefixLength(target: string) {
   const start = target.startsWith("\\\\?\\") ? 4 : 0;
-  return /^[a-z]:/iu.test(target.slice(start)) ? start + 2 : 0;
+  return /^[A-Za-z]:/u.test(target.slice(start)) ? start + 2 : 0;
 }
 
 function pathAndLocation(target: string | undefined, literal: boolean, windows: boolean) {
