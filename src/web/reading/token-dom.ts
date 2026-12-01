@@ -29,3 +29,6 @@ export function plainCode(source: string) {
   pre.textContent = source;
   return pre;
 }
+
+// DOM text does not break on CR. Keep the visible text the same UTF-16 length as its source.
+export const codeDisplayText = (source: string) => source.replace(/\r(?!\n)/gu, "\n");

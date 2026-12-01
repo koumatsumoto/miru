@@ -4,7 +4,7 @@ import { availableModes, displayMode, externalKind } from "./file-modes";
 import { renderDiff } from "./diff";
 import { element, errorMessage, notify } from "./dom";
 import { createLoadingSkeleton, skeletonDelay } from "./loading-skeleton";
-import { disposePreview, renderPreview, renderSource } from "./preview/document";
+import { disposePreview, renderPreview, renderSource, type SourceView } from "./preview/document";
 import { readMode, type Mode, type TabView } from "./tab-view";
 import { currentTheme } from "./theme";
 import { createCodeRangeGutter } from "./reading/code-range-gutter";
@@ -70,7 +70,7 @@ export function createFilePane(api: ViewerClient) {
     }, skeletonDelay);
     try {
       let view: HTMLElement;
-      let lineSource: { text: string; relativePath: string } | undefined;
+      let lineSource: (SourceView & { relativePath: string }) | undefined;
       if (mode === "diff") {
         const result = await api("diff", { id: entry.id, stage }, context);
         if (current !== generation) return;
@@ -91,32 +91,26 @@ export function createFilePane(api: ViewerClient) {
       } else {
         const file = await api("read", { id: entry.id }, context);
         if (current !== generation) return;
-        if (mode === "code" || file.mime === "text/html") {
-          view = await renderSource(file, entry.name);
-        } else {
-          // Only the isolated Markdown document bakes its theme into the rendered result.
-          themedPreview = !file.binary && file.mime === "text/markdown";
-          view = await renderPreview(file, currentTheme(), entry.name, (reference) =>
-            api("resource", { id: entry.id, reference }, context),
-          );
-        }
-        if (
-          view instanceof HTMLPreElement &&
-          !file.binary &&
-          file.relativePath &&
-          (!file.data || file.mime === "image/svg+xml") &&
-          (mode === "code" || file.mime !== "text/markdown")
-        )
-          lineSource = { text: view.textContent ?? "", relativePath: file.relativePath };
+        // Only the isolated Markdown document bakes its theme into the rendered result.
+        const rawMode = mode === "code" || file.mime === "text/html";
+        themedPreview = !rawMode && !file.binary && file.mime === "text/markdown";
+        const rendered = rawMode
+          ? await renderSource(file, entry.name)
+          : await renderPreview(file, currentTheme(), entry.name, (reference) =>
+              api("resource", { id: entry.id, reference }, context),
+            );
+        view = rendered.element;
+        if ("source" in rendered && file.relativePath)
+          lineSource = { ...rendered, relativePath: file.relativePath };
       }
       if (current !== generation) return;
-      if (lineSource && view instanceof HTMLPreElement) {
-        if (location && !sourceLines(lineSource.text, location)) {
+      if (lineSource) {
+        if (location && !sourceLines(lineSource.source, location)) {
           notify("指定された行はファイルの範囲外です。");
           location = undefined;
         }
-        rangeGutter = createCodeRangeGutter(view, {
-          source: lineSource.text,
+        rangeGutter = createCodeRangeGutter(lineSource.element, {
+          source: lineSource.source,
           relativePath: lineSource.relativePath,
           ...(location ? { location } : {}),
           clipboard: (text) => navigator.clipboard.writeText(text),

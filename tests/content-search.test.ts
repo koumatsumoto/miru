@@ -68,6 +68,20 @@ it("searches literal Unicode text, counts CRLF lines like the code pane, and pro
   await expect(searchContents(workspace, "two\nlines")).rejects.toThrow("1行");
 });
 
+it("counts bare CR in search and confines snippets to the matching source line", async () => {
+  const { root, workspace } = await fixture();
+  const filename = "bare-cr.txt";
+  await put(root, filename, "x".repeat(200) + "\rNeedle 🐈\r\rmore needle text\r");
+  const id = workspace.searchId(root, path.join(root, filename));
+  expect(await searchContents(workspace, "needle")).toEqual({
+    results: [
+      { id, displayPath: filename, line: 2, snippet: "Needle 🐈" },
+      { id, displayPath: filename, line: 4, snippet: "more needle text" },
+    ],
+    truncated: false,
+  });
+});
+
 it("requires two original Unicode code points for both name and full-text search", async () => {
   const { root, workspace } = await fixture();
   const name = "𠮷野-İz-か\u3099.txt";

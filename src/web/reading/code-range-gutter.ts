@@ -1,5 +1,5 @@
 import { notify } from "../dom";
-import { locationReference, type LineLocation } from "./source-locations";
+import { countSourceLines, locationReference, type LineLocation } from "./source-locations";
 import "./code-range-gutter.css";
 
 interface Options {
@@ -15,11 +15,7 @@ export function createCodeRangeGutter(pre: HTMLPreElement, options: Options) {
   const scope = new AbortController();
   const { signal } = scope;
 
-  let lineCount = 1;
-  for (let newline = options.source.indexOf("\n"); newline >= 0;) {
-    lineCount++;
-    newline = options.source.indexOf("\n", newline + 1);
-  }
+  const lineCount = countSourceLines(options.source);
   const location = options.location;
   const initial =
     location &&

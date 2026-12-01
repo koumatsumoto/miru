@@ -1,3 +1,4 @@
+import { sourceLineBreaks } from "../../shared/source-line-breaks";
 import type { LineLocation } from "../../shared/viewer-api";
 export type { LineLocation } from "../../shared/viewer-api";
 
@@ -7,27 +8,29 @@ export interface SourceLines {
   copyEnd: number;
 }
 
+export function countSourceLines(source: string) {
+  const breaks = sourceLineBreaks();
+  let count = 1;
+  while (breaks.test(source)) count++;
+  return count;
+}
+
 // Locations are 1-based and inclusive. A final newline starts a last empty line.
 export function sourceLines(source: string, { from, to }: LineLocation): SourceLines | undefined {
   if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 1 || to < from) return;
-  let start = 0;
+  const breaks = sourceLineBreaks();
   for (let line = 1; line < from; line++) {
-    const newline = source.indexOf("\n", start);
-    if (newline < 0) return;
-    start = newline + 1;
+    if (!breaks.test(source)) return;
   }
-  let cursor = start;
+  const start = breaks.lastIndex;
   for (let line = from; line < to; line++) {
-    const newline = source.indexOf("\n", cursor);
-    if (newline < 0) return;
-    cursor = newline + 1;
+    if (!breaks.test(source)) return;
   }
-  const newline = source.indexOf("\n", cursor);
-  if (newline < 0) return { start, contentEnd: source.length, copyEnd: source.length };
+  const ending = breaks.exec(source);
   return {
     start,
-    contentEnd: newline > cursor && source[newline - 1] === "\r" ? newline - 1 : newline,
-    copyEnd: newline + 1,
+    contentEnd: ending?.index ?? source.length,
+    copyEnd: ending ? breaks.lastIndex : source.length,
   };
 }
 
@@ -48,12 +51,11 @@ export function selectedLines(
   const last = end > start ? end - 1 : start;
   let from = 1;
   let to = 1;
-  for (let offset = source.indexOf("\n"); offset >= 0 && offset < last;) {
+  const breaks = sourceLineBreaks();
+  while (breaks.test(source) && breaks.lastIndex <= last) {
     to++;
-    if (offset < start) from++;
-    offset = source.indexOf("\n", offset + 1);
+    if (breaks.lastIndex <= start) from++;
   }
-  if (start === last) from = to;
   return { from, to };
 }
 

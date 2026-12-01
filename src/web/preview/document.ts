@@ -6,7 +6,7 @@ import documentCss from "../document.css?inline";
 import syntaxCss from "../reading/syntax.css?inline";
 import { cancelReading, highlightBlocks, parseDocument } from "../reading/worker-client";
 import { isHighlightable } from "../reading/limits";
-import { applyTokens, plainCode } from "../reading/token-dom";
+import { applyTokens, codeDisplayText, plainCode } from "../reading/token-dom";
 import { checkDocumentLimits, markdownDom } from "./markdown-dom";
 import { resolveImages } from "./images";
 
@@ -157,23 +157,31 @@ async function markdown(
     return previewFallback(source);
   }
 }
-async function renderCode(source: string, filename: string) {
-  const pre = plainCode(source);
-  if (isHighlightable(source)) {
-    const [result] = await highlightBlocks([{ source, hint: { filename } }]);
-    applyTokens(pre, source, result);
-  }
-  return pre;
+export interface SourceView {
+  element: HTMLPreElement;
+  source: string;
 }
 
-export function renderSource(content: Content, filename: string) {
+type FileView = { element: HTMLElement } | SourceView;
+
+async function renderCode(source: string, filename: string): Promise<SourceView> {
+  const display = codeDisplayText(source);
+  const element = plainCode(display);
+  if (isHighlightable(source)) {
+    const [result] = await highlightBlocks([{ source, hint: { filename } }]);
+    applyTokens(element, display, result);
+  }
+  return { element, source };
+}
+
+export async function renderSource(content: Content, filename: string): Promise<FileView> {
   if (!content.binary && content.mime === "image/svg+xml") {
     // SVG is still delivered as image bytes; only the selected file's source is displayed.
     const bytes = Uint8Array.from(atob(content.data), (char) => char.charCodeAt(0));
     return renderCode(new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes), filename);
   }
   if (content.binary || content.data || isRasterMime(content.mime))
-    return plainCode("この画像・バイナリのソースは表示できません。");
+    return { element: plainCode("この画像・バイナリのソースは表示できません。") };
   return renderCode(content.text, filename);
 }
 
@@ -182,16 +190,17 @@ export async function renderPreview(
   theme: Theme,
   filename: string,
   resource: (reference: string) => Promise<Resource>,
-): Promise<HTMLElement> {
+): Promise<FileView> {
   if (content.binary || (isRasterMime(content.mime) && !content.data)) {
     const notice = document.createElement("p");
     notice.className = "message";
     notice.textContent = content.binary
       ? "このバイナリ形式は表示できません。"
       : "画像ファイルが空です。";
-    return notice;
+    return { element: notice };
   }
-  if (content.mime === "text/markdown") return markdown(content.text, theme, resource);
+  if (content.mime === "text/markdown")
+    return { element: await markdown(content.text, theme, resource) };
   if (content.mime === "image/svg+xml") return renderSource(content, filename);
   if (content.mime.startsWith("image/")) {
     const wrapper = document.createElement("div");
@@ -200,7 +209,7 @@ export async function renderPreview(
     image.alt = "選択した画像";
     image.src = "data:" + content.mime + ";base64," + content.data;
     wrapper.append(image);
-    return wrapper;
+    return { element: wrapper };
   }
   return renderCode(content.text, filename);
 }

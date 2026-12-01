@@ -2,6 +2,7 @@ import { isUtf8 } from "node:buffer";
 import { lstat, opendir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { dependencyFolderKind } from "../shared/dependency-folders.js";
+import { sourceLineBreaks } from "../shared/source-line-breaks.js";
 import { hasTwoSearchCharacters, isRasterMime, type ContentSearch } from "../shared/viewer-api.js";
 import { mediaType, readRegular } from "./files.js";
 import { searchWorktreePaths } from "./git.js";
@@ -95,10 +96,10 @@ function isLowSurrogate(code: number) {
 }
 
 function* matchingLines(source: string, needle: string) {
+  const breaks = sourceLineBreaks();
   for (let offset = 0, n = 1; offset < source.length; n++) {
-    const newline = source.indexOf("\n", offset);
-    const end = newline < 0 ? source.length : newline;
-    const line = source.slice(offset, end).replace(/\r$/u, "");
+    const ending = breaks.exec(source);
+    const line = source.slice(offset, ending?.index ?? source.length);
     const lowered = line.toLowerCase();
     const match = lowered.indexOf(needle);
     if (match >= 0) {
@@ -115,7 +116,8 @@ function* matchingLines(source: string, needle: string) {
           (line.length > snippetEnd ? "…" : ""),
       };
     }
-    offset = end + 1;
+    if (!ending) return;
+    offset = breaks.lastIndex;
   }
 }
 
