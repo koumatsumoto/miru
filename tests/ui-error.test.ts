@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vite-plus/test";
-import { errorMessage, notify } from "../src/web/dom";
+import { errorMessage, notify, notifyOnCompletion } from "../src/web/dom";
 
 it("keeps the diagnostic from a failed viewer operation", () => {
   expect(errorMessage(new TypeError("ファイルを開けませんでした。"))).toBe(
@@ -27,6 +27,26 @@ it("dismisses only the exact live notification even when two messages use the sa
     notify("開きました。");
     newer();
     expect(status.textContent).toBe("開きました。");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("does not replace a later result when an earlier asynchronous action finishes", () => {
+  const status = { textContent: "" };
+  vi.stubGlobal("document", { getElementById: (id: string) => (id === "status" ? status : null) });
+  try {
+    const older = notifyOnCompletion();
+    const newer = notifyOnCompletion();
+    older("先の操作が完了しました。");
+    expect(status.textContent).toBe("");
+    newer("次の操作が完了しました。");
+    expect(status.textContent).toBe("次の操作が完了しました。");
+
+    const copy = notifyOnCompletion();
+    notify("ファイルの場所を表示しました。");
+    copy("パスをコピーできませんでした。");
+    expect(status.textContent).toBe("ファイルの場所を表示しました。");
   } finally {
     vi.unstubAllGlobals();
   }

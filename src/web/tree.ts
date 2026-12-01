@@ -16,7 +16,7 @@ import {
   type ViewContext,
 } from "../shared/viewer-api";
 import type { ViewerClient } from "./api";
-import { element, errorMessage, notify } from "./dom";
+import { element, errorMessage, notify, notifyOnCompletion } from "./dom";
 
 export type NavigateArgs = ["parent"] | ["top", string] | ["openSearch", string, LineLocation?];
 const dependencyLabels = {
@@ -195,11 +195,12 @@ export function createTree(
     }
     if (entry) {
       addItem("パスをコピー", async () => {
+        const finish = notifyOnCompletion();
         try {
           await navigator.clipboard.writeText(entry.path);
-          notify("パスをコピーしました。");
+          finish("パスをコピーしました。");
         } catch {
-          notify(
+          finish(
             "パスをコピーできませんでした。ブラウザーのクリップボード設定を確認してください。",
           );
         }

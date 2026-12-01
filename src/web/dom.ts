@@ -13,6 +13,15 @@ export function notify(message: string): () => void {
   };
 }
 
+/** Publish an async result only while this action still owns the status. */
+export function notifyOnCompletion(): (message: string) => void {
+  notify("");
+  const owner = noticeRevision;
+  return (message) => {
+    if (noticeRevision === owner) notify(message);
+  };
+}
+
 /** Unknown promise rejections still need a readable status, never a second exception. */
 export function errorMessage(reason: unknown): string {
   return reason instanceof Error && typeof reason.message === "string" && reason.message.trim()

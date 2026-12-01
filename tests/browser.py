@@ -1665,6 +1665,31 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             expect(page.locator("#context-menu")).to_be_hidden()
             assert [action["op"] for action in file_actions] == ["reveal", "edit", "open-folder", "open-folder"]
             assert len({file_actions[0]["id"], file_actions[2]["id"], file_actions[3]["id"]}) == 3
+            # An older clipboard result must not erase the latest action's status.
+            page.evaluate("""() => {
+                const clipboard = navigator.clipboard;
+                const write = clipboard.writeText;
+                clipboard.writeText = () => new Promise((_resolve, reject) => {
+                    window.rejectPreviousPathCopy = reject;
+                });
+                window.restorePathWriter = () => { clipboard.writeText = write; };
+            }""")
+            try:
+                root_file.press("Shift+F10")
+                page.get_by_role("menuitem", name="パスをコピー", exact=True).press("Enter")
+                page.wait_for_function("typeof window.rejectPreviousPathCopy === 'function'")
+                expect(root_file).to_be_focused()
+                root_file.press("Shift+F10")
+                reveal.press("Enter")
+                expect(page.locator("#status")).to_have_text("ファイルの場所を表示しました。")
+                page.evaluate("""async () => {
+                    window.rejectPreviousPathCopy(new Error('test rejection'));
+                    await Promise.resolve();
+                }""")
+                expect(page.locator("#status")).to_have_text("ファイルの場所を表示しました。")
+                expect(root_file).to_be_focused()
+            finally:
+                page.evaluate("window.restorePathWriter()")
             page.unroute(url + "/api", capture_file_action)
             check_copied_path(root_file, folder / "test.txt")
             check_copied_path(folder_button, folder / "nested")
