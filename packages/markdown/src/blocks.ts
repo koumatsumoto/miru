@@ -220,6 +220,9 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
       let start = 0;
       let offset = 0;
       while (start < original.length) {
+        // Missing container markers leave the lazy line's indentation in the paragraph.
+        // Indented text cannot start another leading definition there.
+        if (original[start].lazy && indent(original[start]) > 0) break;
         const hit = definitionAt(value, offset, gfm);
         if (!hit) break;
         let end = start;

@@ -188,6 +188,83 @@ describe("list spacing around reference definitions", () => {
   });
 });
 
+describe("reference definitions at container boundaries", () => {
+  const guide = { kind: "definition", label: "guide", destination: "guide.md" };
+  const notes = { kind: "definition", label: "notes", destination: "notes.md" };
+  const body = "Open [guide] and [notes].";
+
+  it.each(dialects)("%s keeps an indented, unmarked definition-shaped line visible", (dialect) => {
+    const paragraph = {
+      kind: "paragraph",
+      children: [
+        { kind: "text", value: "[notes]: notes.md" },
+        { kind: "softBreak" },
+        { kind: "text", value: "Open " },
+        { kind: "link", destination: "guide.md" },
+        { kind: "text", value: " and [notes]." },
+      ],
+    };
+    for (const indent of ["  ", "    ", "\t"]) {
+      const source = `> [guide]: guide.md\r\n${indent}[notes]: notes.md\r\n${body}`;
+      expect(parseMarkdown(source, { dialect }).children).toMatchObject([
+        { kind: "blockQuote", children: [guide, paragraph] },
+      ]);
+    }
+    const inner = { kind: "blockQuote", children: [guide, paragraph] };
+    const inQuote = `> > [guide]: guide.md\n>   [notes]: notes.md\n> ${body}`;
+    const inList = `- > [guide]: guide.md\n    [notes]: notes.md\n  ${body}`;
+    expect(parseMarkdown(inQuote, { dialect }).children).toMatchObject([
+      { kind: "blockQuote", children: [inner] },
+    ]);
+    expect(parseMarkdown(inList, { dialect }).children).toMatchObject([
+      { kind: "list", children: [{ children: [inner] }] },
+    ]);
+  });
+
+  it.each(dialects)("%s keeps fully marked and unindented lazy definitions", (dialect) => {
+    for (const second of ["[notes]: notes.md", ">   [notes]: notes.md"]) {
+      const source = `> [guide]: guide.md\n${second}\n${body}`;
+      expect(parseMarkdown(source, { dialect }).children).toMatchObject([
+        {
+          kind: "blockQuote",
+          children: [
+            guide,
+            notes,
+            {
+              kind: "paragraph",
+              children: [
+                { kind: "text", value: "Open " },
+                { kind: "link", destination: "guide.md" },
+                { kind: "text", value: " and " },
+                { kind: "link", destination: "notes.md" },
+                { kind: "text", value: "." },
+              ],
+            },
+          ],
+        },
+      ]);
+    }
+
+    const multiline = '> [guide]:\n  guide.md\n  "A title"\nOpen [guide].';
+    expect(parseMarkdown(multiline, { dialect }).children).toMatchObject([
+      {
+        kind: "blockQuote",
+        children: [
+          { ...guide, title: "A title" },
+          {
+            kind: "paragraph",
+            children: [
+              { kind: "text", value: "Open " },
+              { kind: "link", destination: "guide.md", title: "A title" },
+              { kind: "text", value: "." },
+            ],
+          },
+        ],
+      },
+    ]);
+  });
+});
+
 describe("HTML block boundaries", () => {
   it.each([
     ["commonmark", "search", "source"],
