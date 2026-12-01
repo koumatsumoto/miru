@@ -256,7 +256,10 @@ if (process.env.MIRU_SMOKE_BUILD === "bad") {
     await writeFile(marker, legacyPointer, { flag: "wx", mode: 0o600 });
     try {
       await assert.rejects(command(["--help"]), { code: 73 });
-      await command(["update", "--local"], { MIRU_SMOKE_BUILD: "success", MIRU_PORT: undefined });
+      assert.match(
+        await command(["update", "--local"], { MIRU_SMOKE_BUILD: "success", MIRU_PORT: undefined }),
+        /同じ URL のタブを再読み込み/u,
+      );
       assert.notEqual(await readFile(marker, "utf8"), legacyPointer);
     } finally {
       // If the migration failed, allow the outer cleanup to stop the live
@@ -335,6 +338,12 @@ if (process.env.MIRU_SMOKE_BUILD === "bad") {
       resident,
       openView: async () => view(urlOf(await command([firstFile]))),
     });
+    await command(["stop"]);
+    await closed(a.url);
+
+    const restarted = await command(["update", "--local"], { MIRU_SMOKE_BUILD: "success" });
+    assert.match(restarted, /miru <path> で新しいタブを開いてください/u);
+    await request(a.url, reopened[0].token, { op: "state" }, 403);
     await command(["stop"]);
     await closed(a.url);
 

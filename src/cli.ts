@@ -148,13 +148,16 @@ Resident server and self-update: WSL/Linux/macOS. Native Windows uses foreground
         const result = await updateLocalBuild(entry, command.mode, replaceResident);
         if (result.warning) console.error(`Miru: ${result.warning}`);
         const revision = result.revision ? ` (main ${result.revision.slice(0, 12)})` : "";
-        console.log(
-          result.unchanged
-            ? `Miru: すでに最新版です${revision}。開いているタブはそのまま使えます。`
-            : result.migrated
-              ? `Miru: 更新しました${revision}。旧方式のタブだけ一度 miru <path> で開き直してください。`
-              : `Miru: 更新しました${revision}。同じ URL のタブを再読み込みできます。`,
-        );
+        if (result.unchanged) {
+          console.log(`Miru: すでに最新版です${revision}。開いているタブはそのまま使えます。`);
+          return;
+        }
+        const tabs = result.migrated
+          ? "旧方式のタブだけ一度 miru <path> で開き直してください。"
+          : result.freshStart
+            ? "miru <path> で新しいタブを開いてください。"
+            : "同じ URL のタブを再読み込みできます。";
+        console.log(`Miru: 更新しました${revision}。${tabs}`);
         return;
       }
     }

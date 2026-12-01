@@ -295,6 +295,7 @@ type UpdateResult = {
   warning?: string;
   revision?: string;
   migrated?: boolean;
+  freshStart?: boolean;
 };
 
 class MarkerRecoveryError extends Error {}

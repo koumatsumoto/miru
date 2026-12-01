@@ -397,7 +397,9 @@ export async function stopResident(): Promise<boolean> {
 export async function replaceResident(
   entryPath: string,
   commit: (publishServer: () => Promise<void>) => Promise<void>,
-): Promise<DaemonStatus & { warning?: string; unchanged?: boolean; migrated?: boolean }> {
+): Promise<
+  DaemonStatus & { warning?: string; unchanged?: boolean; migrated?: boolean; freshStart?: boolean }
+> {
   const directory = await runtimeDirectory();
   return locked(directory, async () => {
     const old = await readPublishedDaemon(directory);
@@ -457,6 +459,7 @@ export async function replaceResident(
 
     const result = {
       ...(running ?? current.status),
+      freshStart: status === undefined,
       migrated: Boolean(status && status.port === undefined),
     };
     if (!old) return result;
