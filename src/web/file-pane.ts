@@ -7,12 +7,12 @@ import { createLoadingSkeleton, skeletonDelay } from "./loading-skeleton";
 import { disposePreview, renderPreview, renderSource, type SourceView } from "./preview/document";
 import { readMode, type Mode, type TabView } from "./tab-view";
 import { currentTheme } from "./theme";
-import { createCodeRangeGutter } from "./reading/code-range-gutter";
+import { createCodeRangeGutter, type SourceSelection } from "./reading/code-range-gutter";
 import { sourceLines } from "./reading/source-locations";
 
 export function createFilePane(api: ViewerClient) {
   const content = element("content");
-  let pendingRead: AbortController | undefined;
+  let pendingRead: { controller: AbortController; selection: SourceSelection | undefined } | undefined;
   let themedPreview = false;
   let rangeGutter: ReturnType<typeof createCodeRangeGutter> | undefined;
   let clearFailure: (() => void) | undefined;
@@ -41,7 +41,11 @@ export function createFilePane(api: ViewerClient) {
     keepContent = false,
     location?: LineLocation,
   ) {
-    pendingRead?.abort();
+    // An in-app sync keeps this file and mode. Keep its range even if another
+    // sync supersedes the replacement read before a new gutter can render.
+    const selection =
+      keepContent && !location ? (rangeGutter?.selection() ?? pendingRead?.selection) : undefined;
+    pendingRead?.controller.abort();
     pendingRead = undefined;
     clearFailure?.();
     clearFailure = undefined;
@@ -64,8 +68,9 @@ export function createFilePane(api: ViewerClient) {
       content.removeAttribute("aria-busy");
       return;
     }
-    pendingRead = new AbortController();
-    const { signal } = pendingRead;
+    const controller = new AbortController();
+    const { signal } = controller;
+    pendingRead = { controller, selection };
     if (!keepContent) content.replaceChildren();
     content.setAttribute("aria-busy", "true");
     const loadingTimer = setTimeout(() => {
@@ -116,6 +121,7 @@ export function createFilePane(api: ViewerClient) {
           source: lineSource.source,
           relativePath: lineSource.relativePath,
           ...(location ? { location } : {}),
+          ...(selection ? { selection } : {}),
           clipboard: (text) => navigator.clipboard.writeText(text),
         });
         content.replaceChildren(rangeGutter.element);

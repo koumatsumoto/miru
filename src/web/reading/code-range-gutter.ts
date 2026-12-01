@@ -2,10 +2,16 @@ import { notify } from "../dom";
 import { countSourceLines, locationReference, type LineLocation } from "./source-locations";
 import "./code-range-gutter.css";
 
+export interface SourceSelection {
+  anchor: number;
+  active: number;
+}
+
 interface Options {
   source: string;
   relativePath: string;
   location?: LineLocation;
+  selection?: SourceSelection;
   clipboard(text: string): void | Promise<void>;
 }
 
@@ -16,16 +22,15 @@ export function createCodeRangeGutter(pre: HTMLPreElement, options: Options) {
   const { signal } = scope;
 
   const lineCount = countSourceLines(options.source);
-  const location = options.location;
+  const { location, selection } = options;
+  const validLine = (line: number) =>
+    Number.isSafeInteger(line) && line > 0 && line <= lineCount;
   const initial =
-    location &&
-    Number.isSafeInteger(location.from) &&
-    Number.isSafeInteger(location.to) &&
-    location.from > 0 &&
-    location.from <= location.to &&
-    location.to <= lineCount
+    location && validLine(location.from) && validLine(location.to) && location.from <= location.to
       ? location
       : undefined;
+  const restored =
+    selection && validLine(selection.anchor) && validLine(selection.active) ? selection : undefined;
 
   const element = doc.createElement("div");
   element.className = "code-range-view";
@@ -79,9 +84,9 @@ export function createCodeRangeGutter(pre: HTMLPreElement, options: Options) {
   let lastDrawn = 0;
   let menuScrollTop = 0;
   let menuScrollLeft = 0;
-  let anchor = initial?.to ?? 0;
-  let active = initial?.from ?? 0;
-  let revealLine = initial?.from;
+  let anchor = initial?.to ?? restored?.anchor ?? 0;
+  let active = initial?.from ?? restored?.active ?? 0;
+  let revealLine = initial?.from ?? restored?.active;
   let drag: { pointer: number; anchor: number; y: number } | undefined;
   const clampLine = (value: number) => Math.max(1, Math.min(value, lineCount));
   const selected = (): LineLocation | undefined =>
@@ -292,6 +297,7 @@ export function createCodeRangeGutter(pre: HTMLPreElement, options: Options) {
 
   return {
     element,
+    selection: (): SourceSelection | undefined => (active ? { anchor, active } : undefined),
     reveal() {
       if (signal.aborted || scroller || !element.parentElement) return;
       scroller = element.parentElement;

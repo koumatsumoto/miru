@@ -67,7 +67,31 @@ def check_code_ranges(browser, url, home):
             code_mode.click()
             expect(selection).to_have_text(f"{lines}〜{lines + 1}行を選択")
             assert len(reads) == 1
+
+            page.locator("#tree-filter-toggle").click()
+            query = page.locator("#tree-query")
+            query.fill("blank")
+            expect(tree.get_by_text("wide.txt", exact=True)).to_have_count(0)
+            expect(selection).to_have_text(f"{lines}〜{lines + 1}行を選択")
+            query.fill("")
+            expect(tree.get_by_text("wide.txt", exact=True)).to_be_visible()
+            assert len(reads) == 1
+
+            # Manual sync rereads the file without discarding its active range.
+            page.locator("#folder-name").click(button="right")
+            page.get_by_role("menuitem", name="最新に同期", exact=True).click()
+            expect(page.locator("body")).to_have_attribute("aria-busy", "false")
+            expect(pane).not_to_have_attribute("aria-busy", "true")
+            expect(code_mode).to_have_attribute("aria-pressed", "true")
+            expect(selection).to_have_text(f"{lines}〜{lines + 1}行を選択")
+            assert len(reads) == 2
             page.remove_listener("request", record_read)
+
+            # The active (lower-numbered) endpoint still extends in the same direction.
+            gutter.press("Shift+ArrowUp")
+            expect(selection).to_have_text(f"{lines - 1}〜{lines + 1}行を選択")
+            gutter.press("Shift+ArrowDown")
+            expect(selection).to_have_text(f"{lines}〜{lines + 1}行を選択")
             gutter.press("Shift+F10")
             copy = menu.get_by_role("menuitem", name="行の範囲をコピー", exact=True)
             expect(copy).to_be_focused()
