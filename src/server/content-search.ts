@@ -82,15 +82,18 @@ async function* regularCandidates(
   }
 }
 
-function originalOffset(line: string, index: number) {
+function originalMatchRange(line: string, start: number, end: number): [number, number] {
+  let from = 0;
   let original = 0;
   let lowered = 0;
   for (const char of line) {
     lowered += char.toLowerCase().length;
-    if (lowered > index) return original;
     original += char.length;
+    // Include the whole source character if either edge is inside its expanded form.
+    if (lowered <= start) from = original;
+    if (lowered >= end) break;
   }
-  return original;
+  return [from, original];
 }
 
 function isLowSurrogate(code: number) {
@@ -105,8 +108,13 @@ function* matchingLines(source: string, needle: string) {
     const lowered = foldSearchText(line);
     const match = lowered.indexOf(needle);
     if (match >= 0) {
-      const origin = lowered.length === line.length ? match : originalOffset(line, match);
-      let start = Math.max(0, origin - 36);
+      const matchEnd = match + needle.length;
+      const [from, to]: [number, number] =
+        lowered.length === line.length
+          ? [match, matchEnd]
+          : originalMatchRange(line, match, matchEnd);
+      let start = Math.max(0, from - 36);
+      if (to - from <= snippetLimit) start = Math.max(start, to - snippetLimit);
       if (isLowSurrogate(line.charCodeAt(start))) start++;
       let snippetEnd = start + snippetLimit;
       if (isLowSurrogate(line.charCodeAt(snippetEnd))) snippetEnd--;

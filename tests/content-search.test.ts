@@ -429,6 +429,41 @@ it("keeps the match in the excerpt after Unicode case folding expands earlier ch
   expect(results[0].snippet).toContain("ResultMarker");
 });
 
+it("gives up only enough leading context to show a match that fits the excerpt", async () => {
+  const { root, workspace } = await fixture();
+  for (const [length, leading] of [
+    [124, 36],
+    [125, 35],
+    [160, 0],
+    [161, 36],
+  ] as const) {
+    const match = "M".repeat(length);
+    await put(root, "long.txt", "x".repeat(80) + match + "z".repeat(80));
+    const { results } = await searchContents(workspace, match.toLowerCase());
+    expect(results.map(({ snippet }) => snippet)).toEqual([
+      "…" + "x".repeat(leading) + match.slice(0, 160 - leading) + "…",
+    ]);
+  }
+});
+
+it("measures a folded match in source characters, including partial matches of expanded letters", async () => {
+  const { root, workspace } = await fixture();
+  const middle = "M".repeat(140);
+  const sourceMatch = "İ" + middle + "İ";
+  await put(root, "folded.txt", "İ".repeat(80) + sourceMatch + "z".repeat(80));
+  // The first combining dot and the last i each match only part of an original İ.
+  const { results } = await searchContents(workspace, "\u0307" + middle.toLowerCase() + "i");
+  expect(results.map(({ snippet }) => snippet)).toEqual(["…" + "İ".repeat(18) + sourceMatch + "…"]);
+});
+
+it("preserves a fitting match and leaves complete emoji at the new excerpt boundaries", async () => {
+  const { root, workspace } = await fixture();
+  const match = "M".repeat(157) + "🌲";
+  await put(root, "unicode.txt", "x".repeat(80) + "🐈" + match + "🦀" + "z".repeat(80));
+  const { results } = await searchContents(workspace, match);
+  expect(results.map(({ snippet }) => snippet)).toEqual(["…" + match + "…"]);
+});
+
 it("keeps emoji intact at both excerpt boundaries as well as inside the excerpt", async () => {
   const { root, workspace } = await fixture();
   const beforeMatch = "x".repeat(6) + "🐈" + "y".repeat(35) + "Match" + "z".repeat(140);
