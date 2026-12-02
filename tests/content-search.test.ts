@@ -91,6 +91,25 @@ it("matches all Greek sigma forms in names and text without rewriting the source
   }
 });
 
+it("uses consistent locale-neutral matching for ASCII case in Unicode names and text", async () => {
+  const { root, workspace } = await fixture();
+  const name = "INDEX_資料.txt";
+  await put(root, name, "INDEX 資料");
+
+  const header = await searchInRoot(workspace, "index");
+  const tree = await searchTree(workspace, parseTreeQuery("index"), {
+    repo: null,
+    changes: [],
+    excludeIgnored: false,
+    changedOnly: false,
+  });
+  const body = await searchContents(workspace, "index");
+
+  expect(header.results.map(({ displayPath }) => displayPath)).toEqual([name]);
+  expect(tree.entries.map(({ displayPath }) => displayPath)).toEqual([name]);
+  expect(body.results.map(({ snippet }) => snippet)).toEqual(["INDEX 資料"]);
+});
+
 it("counts bare CR in search and confines snippets to the matching source line", async () => {
   const { root, workspace } = await fixture();
   const filename = "bare-cr.txt";

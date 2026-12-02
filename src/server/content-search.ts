@@ -7,7 +7,7 @@ import { hasTwoSearchCharacters, isRasterMime, type ContentSearch } from "../sha
 import { mediaType, readRegular } from "./files.js";
 import { searchWorktreePaths } from "./git.js";
 import { nodeErrorCode } from "./node-errors.js";
-import { unifySearchSigma } from "./search-case.js";
+import { foldSearchText } from "./search-case.js";
 import { inside, UserError, type Workspace } from "./workspace.js";
 
 const fileLimit = 512 * 1024;
@@ -102,7 +102,7 @@ function* matchingLines(source: string, needle: string) {
   for (let offset = 0, n = 1; offset < source.length; n++) {
     const ending = breaks.exec(source);
     const line = source.slice(offset, ending?.index ?? source.length);
-    const lowered = unifySearchSigma(line.toLowerCase());
+    const lowered = foldSearchText(line);
     const match = lowered.indexOf(needle);
     if (match >= 0) {
       const origin = lowered.length === line.length ? match : originalOffset(line, match);
@@ -133,7 +133,7 @@ export async function searchContents(
   if (excludes(path.parse(root).root, root)) return { results: [], truncated: false };
   const value = typeof query === "string" ? query.trim() : "";
   if (!hasTwoSearchCharacters(value)) return { results: [], truncated: false };
-  const needle = unifySearchSigma(value.toLowerCase());
+  const needle = foldSearchText(value);
   if (needle.length > 256 || /[\r\n\0]/u.test(needle))
     throw new UserError("本文の検索語は256文字以内の1行にしてください。");
   const clock = AbortSignal.timeout(2_000);
