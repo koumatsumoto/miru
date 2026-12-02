@@ -14,6 +14,8 @@ const auto =
   /^<(?:([a-zA-Z][a-zA-Z0-9+.-]{1,31}:[^<>\u0000-\u0020\u007f]*)|([a-zA-Z0-9.!#$%&'*+/=?^_\x60{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*))>/u;
 interface Delimiter {
   char: string;
+  // The rule of three uses the whole source run, even after a pair consumes part of it.
+  readonly originalLength: number;
   start: number;
   end: number;
   open: boolean;
@@ -108,17 +110,16 @@ export function parseInlines(
       const close = closer.delimiter;
       if (!close?.close) continue;
       const size = close.end - close.start;
-      const key = close.char + Number(close.open) + (size % 3);
+      const key = close.char + Number(close.open) + (close.originalLength % 3);
       let oi = ci - 1;
       for (; oi >= Math.max(bottom, floor.get(key) ?? bottom); oi--) {
         const open = delimiters[oi].delimiter;
         if (!open?.open || open.char !== close.char) continue;
-        const len = open.end - open.start;
         if (
           !(
             (open.close || close.open) &&
-            (len + size) % 3 === 0 &&
-            (len % 3 !== 0 || size % 3 !== 0)
+            (open.originalLength + close.originalLength) % 3 === 0 &&
+            (open.originalLength % 3 !== 0 || close.originalLength % 3 !== 0)
           )
         )
           break;
@@ -335,6 +336,7 @@ export function parseInlines(
         const right = !spaceBefore && (!punctBefore || spaceAfter || punctAfter);
         append(literal(i, end), {
           char: c,
+          originalLength: end - i,
           start: i,
           end,
           open: left && (c !== "_" || !right || punctBefore),

@@ -728,6 +728,26 @@ it("keeps an actual ASCII DEL literal out of URI autolinks but accepts the encod
 });
 
 it.each([
+  ["*foo***bar*", "<em>foo</em>*<em>bar</em>", [0, 4, 6, 10]],
+  ["a*foo *bar**", "a*foo <em>bar</em>*", [6, 10]],
+  ["_one:___!two_", "<em>one:</em>_<em>!two</em>", [0, 5, 7, 12]],
+] as const)(
+  "pairs %s using the original delimiter runs and marks only consumed characters",
+  (source, html, offsets) => {
+    for (const dialect of ["commonmark", "gfm"] as const) {
+      const document = parseMarkdown(source, { dialect });
+      expect(renderSpecHtml(document)).toBe("<p>" + html + "</p>\n");
+      const paragraph = document.children[0];
+      if (paragraph.kind !== "paragraph") throw new Error("paragraph missing");
+      const marks = paragraph.children.flatMap((node) => node.marks);
+      expect(marks).toEqual(
+        offsets.map((from) => ({ role: "emphasisDelimiter", range: { from, to: from + 1 } })),
+      );
+    }
+  },
+);
+
+it.each([
   ["an emoji before emphasis", "🚧_準備中_", "🚧<em>準備中</em>", "_準備中_", "emphasis"],
   [
     "a currency sign after strong emphasis",
