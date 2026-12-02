@@ -260,6 +260,32 @@ it("distinguishes an ignored file, an untracked file, and an empty tracked file 
   });
   expect(await readContent(ignored, root)).toMatchObject({ text: "ignored text\n" });
 });
+it("names empty file additions and removals in only the comparison stage where they occur", async () => {
+  const root = await repo();
+  const file = path.join(root, ".gitkeep");
+  const plain = { before: "", after: "", binary: false };
+  const added = { ...plain, notice: "空のファイルを追加（本文の変更なし）" };
+  const removed = { ...plain, notice: "空のファイルを削除（本文の変更なし）" };
+  async function stages() {
+    const changes = await getStatus(root, root);
+    return Promise.all(
+      (["staged", "unstaged"] as const).map((stage) => readDiff(root, file, stage, changes, root)),
+    );
+  }
+  await writeFile(file, "");
+  expect((await stages())[1]).toEqual(added);
+  git(root, "add", "-N", "--", ".gitkeep");
+  expect(await stages()).toEqual([plain, added]);
+  git(root, "add", "--", ".gitkeep");
+  expect(await stages()).toEqual([added, plain]);
+  git(root, "commit", "-qm", "Keep the directory");
+  expect(await stages()).toEqual([plain, plain]);
+  await rm(file);
+  expect(await stages()).toEqual([plain, removed]);
+  git(root, "add", "-u", "--", ".gitkeep");
+  expect(await stages()).toEqual([removed, plain]);
+});
+
 it.each(["変更前", "変更後"] as const)(
   "explains an oversized Git %s without blocking ordinary file reading",
   async (side) => {

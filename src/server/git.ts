@@ -532,6 +532,12 @@ export async function readDiff(
     const relative = (target: string) => path.relative(boundary, target).split(path.sep).join("/");
     notice = `${action}: ${relative(source)} → ${relative(file)}（本文の変更なし）`;
   }
+  if (!notice && !before?.length && !after?.length) {
+    if ((status === "A" || status === "?") && after !== undefined)
+      notice = "空のファイルを追加（本文の変更なし）";
+    else if (status === "D" && before !== undefined && after === undefined)
+      notice = "空のファイルを削除（本文の変更なし）";
+  }
   before ??= Buffer.alloc(0);
   after ??= Buffer.alloc(0);
   if (before.includes(0) || after.includes(0) || !isUtf8(before) || !isUtf8(after))
