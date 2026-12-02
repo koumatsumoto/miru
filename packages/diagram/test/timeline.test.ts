@@ -107,6 +107,42 @@ it("preserves time, URL colons, semicolons, and markup as literal text", () => {
   });
 });
 
+it("ignores hash comments after a period without dropping hashes in events or headings", () => {
+  expect(
+    parseDiagram(
+      "timeline\ntitle Plan #1\nsection Phase #2\n" +
+        "Q1 # planning note: deferred\n    : Read #docs\n" +
+        "Q2#review only:\nQ3 : Tag #alpha : Next #beta",
+    ),
+  ).toEqual({
+    kind: "timeline",
+    direction: "LR",
+    title: "Plan #1",
+    sections: [
+      {
+        label: "Phase #2",
+        periods: [
+          { label: "Q1", events: ["Read #docs"] },
+          { label: "Q2", events: [] },
+          { label: "Q3", events: ["Tag #alpha", "Next #beta"] },
+        ],
+      },
+    ],
+  });
+});
+
+it("keeps entity spellings in periods before or without a real comment", () => {
+  const source =
+    "timeline\nIssue #35;5 : Deploy\n#nbsp;Phase # review: postponed\n" +
+    ": Keep #35; in the event\n# ordinary comment: ignore";
+  const result = parseDiagram(source);
+  if (result.kind !== "timeline") throw new Error("Expected a timeline");
+  expect(result.sections[0].periods).toEqual([
+    { label: "Issue #35;5", events: ["Deploy"] },
+    { label: "#nbsp;Phase", events: ["Keep #35; in the event"] },
+  ]);
+});
+
 it("does not carry a continuation into another section or invent a period", () => {
   expect(() => timeline(": 孤立したイベント")).toThrow("2行目");
   expect(() => timeline("section 最初\n春 : 計画\nsection 次\n: 所属なし")).toThrow("5行目");
