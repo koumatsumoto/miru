@@ -18,21 +18,17 @@ const directory = await mkdtemp(path.join(os.tmpdir(), "ev-package-"));
 const npmCache = path.join(directory, "npm-cache");
 let child;
 try {
+  const pack = [
+    "pack",
+    "--json",
+    "--offline",
+    "--no-update-notifier",
+    "--ignore-scripts",
+    "--cache",
+    npmCache,
+  ];
   const info = JSON.parse(
-    runNpm(
-      [
-        "pack",
-        "--json",
-        "--offline",
-        "--no-update-notifier",
-        "--ignore-scripts",
-        "--pack-destination",
-        directory,
-        "--cache",
-        npmCache,
-      ],
-      { encoding: "utf8" },
-    ),
+    runNpm([...pack, "--pack-destination", directory], { encoding: "utf8" }),
   )[0];
   const tarball = path.join(directory, info.filename);
   try {
@@ -133,18 +129,36 @@ try {
     )
       throw new Error("Obsolete assets or workspace sources in tarball.");
     const layout = JSON.parse(await readFile(path.join(root, "dist/build-manifest.json"), "utf8"));
-    const packagedAssets = info.files
-      .map(({ path: file }) => file)
-      .filter((file) => file.startsWith("dist/web/assets/"))
-      .map((file) => file.slice("dist/".length))
-      .sort();
+    const rootEntries = [
+      "LICENSE",
+      "README.md",
+      "package.json",
+      "dist/cli.mjs",
+      "dist/build-manifest.json",
+      "dist/THIRD_PARTY_LICENSES.txt",
+      "dist/web/index.html",
+    ];
+    function verifyContents(archive) {
+      const files = archive.files.map((file) => file.path);
+      const assets = files.filter((file) => file.startsWith("dist/web/assets/")).sort();
+      if (
+        files.length !== rootEntries.length + assets.length ||
+        !rootEntries.every((entry) => files.includes(entry)) ||
+        JSON.stringify(assets) !== JSON.stringify(layout.webAssets.map((file) => "dist/" + file))
+      )
+        throw new Error("Tarball contents do not match the release manifest.");
+    }
     if (
       layout.format !== 3 ||
       Object.hasOwn(layout.entries, "mermaid") ||
-      !layout.webAssets.includes(layout.entries.worker) ||
-      JSON.stringify(layout.webAssets) !== JSON.stringify(packagedAssets)
+      !layout.webAssets.includes(layout.entries.worker)
     )
       throw new Error("Invalid packed layout.");
+    verifyContents(info);
+    // Users can pack a previously built checkout. Exercise npm's real inclusion
+    // rules without leaving a test artifact in the developer's dist directory.
+    await writeFile(path.join(root, "dist", "retired-cli-map.txt"), "old build output\n");
+    verifyContents(JSON.parse(runNpm([...pack, "--dry-run"], { cwd: root, encoding: "utf8" }))[0]);
     const viewRoot = path.join(directory, "view");
     await mkdir(viewRoot);
     const fixture = path.join(viewRoot, "sample 日本語.txt");

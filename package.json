@@ -16,7 +16,11 @@
     "packages/*"
   ],
   "files": [
-    "dist",
+    "dist/cli.mjs",
+    "dist/build-manifest.json",
+    "dist/THIRD_PARTY_LICENSES.txt",
+    "dist/web/index.html",
+    "dist/web/assets",
     "README.md"
   ],
   "type": "module",
