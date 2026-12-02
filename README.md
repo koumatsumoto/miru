@@ -184,6 +184,8 @@ do not navigate there expecting Miru.
   file and 64 MiB total, with a limit of 150 matching lines or 10,000 entries.
   It stops starting file reads at about two seconds and waits for reads already
   in progress before responding. Partial results are labeled; no index is created.
+  Header search, tree filtering, and full-text search match lowercased text and
+  treat Greek sigma forms (Σ, σ, ς) as the same letter without normalizing the source.
 - Click a folder to expand its children. The normal tree hides `.git` by default;
   uncheck **.git を除外** to show it. `node_modules` is not hidden by default. The funnel beside the folder heading filters the current tree by filename or
   relative path (not file contents), hides Git-ignored entries, or keeps only

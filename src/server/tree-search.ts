@@ -5,6 +5,7 @@ import { detectRepository, ignoredNames, type GitChange } from "./git.js";
 import { externalKind, isGitDeletion } from "./files.js";
 import { dependencyFolderKind } from "../shared/dependency-folders.js";
 import type { ExternalKind } from "../shared/viewer-api.js";
+import { unifySearchSigma } from "./search-case.js";
 import { inside, UserError, type Workspace } from "./workspace.js";
 
 interface SearchOptions {
@@ -70,7 +71,7 @@ async function checkChange(
 
 export function parseTreeQuery(value: unknown) {
   if (typeof value !== "string") throw new UserError("絞り込みの指定が不正です。");
-  const needle = value.trim().toLocaleLowerCase();
+  const needle = unifySearchSigma(value.trim().toLocaleLowerCase());
   if (needle.length > 256) throw new UserError("検索文字列が長すぎます。");
   return { needle, portableNeedle: needle.replaceAll("\\", "/") };
 }
@@ -86,7 +87,7 @@ export async function searchTree(
   if (!root) throw new UserError("先にフォルダを開いてください。");
   const format = (target: string) => slash(path.relative(root, target));
   const matches = (target: string) => {
-    const value = format(target).toLocaleLowerCase();
+    const value = unifySearchSigma(format(target).toLocaleLowerCase());
     return value.includes(portableNeedle) || value.includes(needle);
   };
   function insideDependency(target: string) {

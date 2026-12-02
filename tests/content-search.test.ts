@@ -17,6 +17,7 @@ import path from "node:path";
 import { searchContents } from "../src/server/content-search";
 import { searchInRoot } from "../src/server/files";
 import { searchWorktreePaths } from "../src/server/git";
+import { parseTreeQuery, searchTree } from "../src/server/tree-search";
 import { createViewerOperation } from "../src/server/viewer-operations";
 import { Workspace } from "../src/server/workspace";
 import type { ContentSearch } from "../src/shared/viewer-api";
@@ -66,6 +67,28 @@ it("searches literal Unicode text, counts CRLF lines like the code pane, and pro
   expect(await searchContents(workspace, " ")).toEqual({ results: [], truncated: false });
   await expect(searchContents(workspace, "x".repeat(257))).rejects.toThrow("256");
   await expect(searchContents(workspace, "two\nlines")).rejects.toThrow("1行");
+});
+
+it("matches all Greek sigma forms in names and text without rewriting the source", async () => {
+  const { root, workspace } = await fixture();
+  const first = "ΛΟΓΟΣ 2026.txt";
+  const second = "ΛΟΓΟΣ.txt";
+  await put(root, first, "not a hit\r\nΛΟΓΟΣ 2026\r\n");
+  await put(root, second, "not a hit\r\nλογοσ.\r\n");
+  const options = { repo: null, changes: [], excludeIgnored: false, changedOnly: false };
+
+  for (const needle of ["ΛΟΓΟΣ", "λογοσ", "λογος", "λογοζ"]) {
+    const misses = needle === "λογοζ";
+    const paths = misses ? [] : [first, second];
+    const body = await searchContents(workspace, needle);
+    const header = await searchInRoot(workspace, needle);
+    const tree = await searchTree(workspace, parseTreeQuery(needle), options);
+    expect([body.truncated, header.truncated, tree.truncated]).toEqual([false, false, false]);
+    expect(header.results.map(({ displayPath }) => displayPath).sort()).toEqual(paths);
+    expect(tree.entries.map(({ displayPath }) => displayPath).sort()).toEqual(paths);
+    const hits = body.results.map(({ displayPath, line, snippet }) => [displayPath, line, snippet]);
+    expect(hits.sort()).toEqual(misses ? [] : [[first, 2, "ΛΟΓΟΣ 2026"], [second, 2, "λογοσ."]]);
+  }
 });
 
 it("counts bare CR in search and confines snippets to the matching source line", async () => {

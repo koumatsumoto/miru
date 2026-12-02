@@ -13,6 +13,7 @@ import { lstat, opendir, open, realpath } from "node:fs/promises";
 import path from "node:path";
 import { constants } from "node:fs";
 import { isUtf8 } from "node:buffer";
+import { unifySearchSigma } from "./search-case.js";
 import { inside, UserError, Workspace } from "./workspace.js";
 import type { GitChange } from "./git.js";
 export const MAX_BYTES = 2 * 1024 * 1024;
@@ -222,7 +223,7 @@ export async function searchInRoot(workspace: Workspace, query: string): Promise
   if (!root) throw new UserError("先にフォルダを開いてください。");
   const value = query.trim();
   if (!hasTwoSearchCharacters(value)) return { results: [], truncated: false };
-  const needle = value.toLocaleLowerCase();
+  const needle = unifySearchSigma(value.toLocaleLowerCase());
   if (needle.length > 256) throw new UserError("検索文字列が長すぎます。");
   const portableNeedle = needle.replaceAll("\\", "/");
   const pending = [root];
@@ -248,7 +249,7 @@ export async function searchInRoot(workspace: Workspace, query: string): Promise
           continue;
         }
         const relative = path.relative(root, target);
-        const value = relative.toLocaleLowerCase().split(path.sep).join("/");
+        const value = unifySearchSigma(relative.toLocaleLowerCase()).split(path.sep).join("/");
         if (
           value.includes(needle) ||
           (portableNeedle !== needle && value.includes(portableNeedle))
