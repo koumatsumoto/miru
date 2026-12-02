@@ -30,7 +30,9 @@ function valid(source: string, from: number, to: number, kind: TokenKind, floor:
 }
 export function validTokens(source: string, tokens: readonly Token[]): boolean {
   let end = 0;
-  for (const { from, to, kind } of tokens) {
+  for (const token of tokens) {
+    if (token === null || typeof token !== "object") return false;
+    const { from, to, kind } = token;
     if (!valid(source, from, to, kind, end)) return false;
     end = to;
   }

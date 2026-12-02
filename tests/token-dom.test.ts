@@ -84,12 +84,16 @@ it("renders supplied UTF-16 tokens as literal text without interpreting source m
 
 it("keeps the original plain text node for missing, plain, empty, or invalid tokens", () => {
   const source = "🐈\r\n<draft>";
+  const valid = { from: 0, to: 2, kind: "string" };
+  const sparse = Object.assign(new Array<unknown>(2), [valid]);
+  const malformed = [[valid, null], [valid, undefined], [valid, 0], sparse];
   const results: Array<TokenResult | undefined> = [
     undefined,
     { status: "plain", reason: "limit" },
     { status: "ok", tokens: [] },
     // Offset 1 splits the surrogate pair.
     { status: "ok", tokens: [{ from: 1, to: 2, kind: "string" }] },
+    ...malformed.map((tokens) => ({ status: "ok", tokens }) as TokenResult),
   ];
   for (const result of results) {
     const fixture = codeFixture(source);
