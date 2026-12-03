@@ -200,6 +200,49 @@ it("marks each leading environment assignment, but not subsequent command argume
   ]);
 });
 
+it("keeps leading assignments before and after redirect words, including numbered redirects", () => {
+  const source = [
+    ">tag=ready FIRST=yes ./report ARG=suffix",
+    'FRONT=1 <"$source".cfg MID+=yes 2>out.log LAST=ok ./report LAST=argument',
+    "3\\",
+    "<input NEXT=ok ./report | < input PIPE=1 ./report",
+    "<<'NOTE' MODE=ready ./report",
+    "opaque $literal",
+    "NOTE",
+    "echo $after",
+  ].join("\n");
+  const marks = ranges(source);
+  expect(marks.filter(([kind]) => kind === "property")).toEqual([
+    ["property", "FIRST"],
+    ["property", "FRONT"],
+    ["property", "$source"],
+    ["property", "MID"],
+    ["property", "LAST"],
+    ["property", "NEXT"],
+    ["property", "PIPE"],
+    ["property", "MODE"],
+    ["property", "$after"],
+  ]);
+  expect(marks.filter(([kind]) => kind === "marker")).toEqual([
+    ["marker", "'NOTE'"],
+    ["marker", "NOTE"],
+  ]);
+  expect(marks).toContainEqual(["string", "opaque $literal\n"]);
+});
+
+it("does not start a second command prefix after a redirect in command arguments", () => {
+  const source = [
+    'printf "%s" >"output name".log IGNORE=value "$keep"',
+    "printf 2 >> out.log IGNORE2=value && <then NEXT=ok ./report",
+  ].join("\n");
+  const marks = ranges(source);
+  expect(marks.filter(([kind]) => kind === "property")).toEqual([
+    ["property", "$keep"],
+    ["property", "NEXT"],
+  ]);
+  expect(marks.some(([kind]) => kind === "keyword")).toBe(false);
+});
+
 it("joins continued heredoc operators without highlighting variables in their bodies", () => {
   const source = [
     "cat <\\",

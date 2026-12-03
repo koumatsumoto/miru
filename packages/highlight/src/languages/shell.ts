@@ -27,6 +27,8 @@ const isBlank = (c: string | undefined) => c === " " || c === "\t";
 const isBoundary = (c: string | undefined) =>
   c === undefined || isNewline(c) || isBlank(c) || "|&;()<>".includes(c);
 const name = /[A-Za-z_][A-Za-z_0-9]*/y;
+// An IO number is part of a redirection only when adjacent to < or >.
+const redirectFd = /[0-9](?:[0-9]|\\(?:\r\n?|\n))*(?=[<>])/y;
 const maxPendingHereDocs = 32;
 const maxGroupDepth = 64;
 const isDoubleEscape = (c: string | undefined) =>
@@ -280,10 +282,14 @@ export const shell: Language = {
     const { source, emit } = context;
     const pending: HereDoc[] = [];
     let wordStart = true;
-    // An assignment prefix allows another assignment, but not a reserved word.
-    let position: "command" | "assignment" | "argument" = "command";
+    // Assignments and redirections may precede the command name.
+    let position: "command" | "prefix" | "argument" = "command";
+    let redirect: "target" | "word" | undefined;
     function takeWord() {
-      if (wordStart) position = "argument";
+      if (wordStart) {
+        if (redirect !== undefined) redirect = "word";
+        else position = "argument";
+      }
       wordStart = false;
     }
     let at = source[0] === "\ufeff" ? 1 : 0;
@@ -293,11 +299,13 @@ export const shell: Language = {
       const next = source[at + 1];
       if (isBlank(c)) {
         at++;
+        if (redirect === "word") redirect = undefined;
         wordStart = true;
       } else if (isNewline(c)) {
         at = nextLine(source, at);
         for (const doc of pending) at = hereBody(context, at, doc);
         pending.length = 0;
+        redirect = undefined;
         wordStart = true;
         position = "command";
       } else if (wordStart && c === "#") {
@@ -341,6 +349,14 @@ export const shell: Language = {
         const [operator, end] = operatorAt(source, at);
         at = end;
         emit(start, at, "operator");
+        if (operator.includes("<") || operator.includes(">")) {
+          // Consume the target as a word without consuming the command name.
+          if (position === "command") position = "prefix";
+          redirect = "target";
+        } else {
+          position = "command";
+          redirect = undefined;
+        }
         if (operator === "<<" || operator === "<<-") {
           const delimiter = hereDelimiter(source, at, operator === "<<-");
           if (delimiter) {
@@ -349,16 +365,30 @@ export const shell: Language = {
             emit(delimiter.from, delimiter.to, "marker");
             at = delimiter.to;
             wordStart = false;
-            position = "argument";
+            redirect = undefined;
             continue;
           }
         }
         wordStart = true;
-        position = operator.includes("<") || operator.includes(">") ? "argument" : "command";
       } else {
+        if (
+          wordStart &&
+          redirect === undefined &&
+          position !== "argument" &&
+          c >= "0" &&
+          c <= "9"
+        ) {
+          redirectFd.lastIndex = at;
+          if (redirectFd.test(source)) {
+            at = redirectFd.lastIndex;
+            continue;
+          }
+        }
         name.lastIndex = at;
         const word: string | undefined =
-          wordStart && position !== "argument" ? name.exec(source)?.[0] : undefined;
+          wordStart && redirect === undefined && position !== "argument"
+            ? name.exec(source)?.[0]
+            : undefined;
         if (word) {
           at = name.lastIndex;
           const assignment = source.startsWith("+=", at) ? 2 : source[at] === "=" ? 1 : 0;
@@ -366,7 +396,7 @@ export const shell: Language = {
             emit(start, at, "property");
             emit(at, at + assignment, "operator");
             at += assignment;
-            position = "assignment";
+            position = "prefix";
           } else if (position === "command" && isBoundary(source[at]) && commandWords.has(word)) {
             emit(start, at, "keyword");
             if (!commandFollows.has(word)) position = "argument";
