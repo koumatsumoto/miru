@@ -2,7 +2,7 @@ import { missingPath, nodeErrorCode } from "./node-errors.js";
 import type { GitDiff } from "../shared/viewer-api.js";
 import { execFile } from "node:child_process";
 import path from "node:path";
-import { lstat } from "node:fs/promises";
+import { lstat, realpath } from "node:fs/promises";
 import { isUtf8 } from "node:buffer";
 import { externalKind, readRegular } from "./files.js";
 import { inside, UserError } from "./workspace.js";
@@ -515,7 +515,12 @@ export async function readDiff(
   else if (change || before !== undefined) {
     try {
       signal?.throwIfAborted();
-      after = await readRegular(file, LIMIT, root);
+      // A directory at a deleted file's path has no working-tree file contents.
+      const replacedByDirectory =
+        (status === "D" || change?.indexStatus === "D") &&
+        (await lstat(file)).isDirectory() &&
+        path.relative(file, await realpath(file)) === "";
+      if (!replacedByDirectory) after = await readRegular(file, LIMIT, root);
     } catch (error) {
       if (!missingPath(error)) throw error;
     }

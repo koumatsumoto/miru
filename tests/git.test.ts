@@ -390,6 +390,40 @@ it("shows the staged addition when a file replaces a directory at the same path"
   expect(await diff("staged")).toEqual({ before: "", after: body, binary: false });
   expect(await diff("unstaged")).toEqual({ before: body, after: "", binary: false });
 });
+it("shows deletion in the right stage when a selected file becomes a directory", async () => {
+  const root = await repo();
+  const name = "chapter.txt";
+  const file = path.join(root, name);
+  const body = "Original chapter.\n";
+  const modified = "Working draft.\n";
+  await writeFile(file, body);
+  git(root, "add", "--", name);
+  git(root, "commit", "-qm", "Track the chapter");
+  await writeFile(file, modified);
+
+  const operation = createViewerOperation({ home: root, target: file, diff: true }, Buffer.alloc(32));
+  const opened = await operation({ op: "state" });
+  if (!("root" in opened) || !opened.selected) throw new Error("Expected an open file");
+  const { id } = opened.selected;
+  const context = { root: opened.root.displayPath, selected: id, diffMode: true };
+  const diff = (stage: "staged" | "unstaged") => operation({ op: "diff", context, id, stage });
+  const deletion = { before: body, after: "", binary: false };
+  const unchanged = { before: body, after: body, binary: false };
+
+  expect(await diff("unstaged")).toEqual({ ...unchanged, after: modified });
+  await rm(file);
+  await mkdir(file);
+  await writeFile(path.join(file, "part.txt"), "A new part.\n");
+  expect(await diff("staged")).toEqual(unchanged);
+  expect(await diff("unstaged")).toEqual(deletion);
+
+  git(root, "add", "--", name);
+  const index = path.join(root, ".git", "index");
+  const beforeRead = await readFile(index);
+  expect(await diff("staged")).toEqual(deletion);
+  expect(await diff("unstaged")).toEqual({ before: "", after: "", binary: false });
+  expect(await readFile(index)).toEqual(beforeRead);
+});
 it.each(["変更前", "変更後"] as const)(
   "explains an oversized Git %s without blocking ordinary file reading",
   async (side) => {
