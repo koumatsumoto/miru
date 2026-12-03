@@ -1,10 +1,11 @@
-import { afterEach, expect, it } from "vite-plus/test";
+import { afterEach, expect, it, vi } from "vite-plus/test";
 import { execFileSync } from "node:child_process";
 import {
   chmod,
   lstat,
   mkdir,
   mkdtemp,
+  open,
   readFile,
   realpath,
   rename,
@@ -21,6 +22,11 @@ import { parseTreeQuery, searchTree } from "../src/server/tree-search";
 import { createViewerOperation } from "../src/server/viewer-operations";
 import { Workspace } from "../src/server/workspace";
 import type { ContentSearch } from "../src/shared/viewer-api";
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...fs, open: vi.fn(fs.open) };
+});
 
 const homes: string[] = [];
 afterEach(async () => {
@@ -404,6 +410,58 @@ it("caps the result list and excerpt, and doesn't continue a cancelled request",
     results: [],
     truncated: true,
   });
+});
+
+it("waits for an in-flight file read after cancellation without opening more files", async () => {
+  const { root, workspace } = await fixture();
+  for (let i = 0; i < 9; i++) await put(root, `file-${i}.txt`, "line one\nDataMarker\n");
+
+  const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  let onOpen!: () => void;
+  let resume!: () => void;
+  const opened = new Promise<void>((resolve) => {
+    onOpen = resolve;
+  });
+  const paused = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  let held: Awaited<ReturnType<typeof open>> | undefined;
+  const fileOpen = vi.mocked(open).mockClear();
+  fileOpen.mockImplementationOnce(async (...args) => {
+    const handle = await fs.open(...args);
+    held = handle;
+    onOpen();
+    await paused;
+    return handle;
+  });
+
+  const cancel = new AbortController();
+  let finished = false;
+  const search = searchContents(workspace, "DataMarker", cancel.signal).then((result) => {
+    finished = true;
+    return result;
+  });
+  try {
+    expect(await Promise.race([opened.then(() => true), search.then(() => false)])).toBe(true);
+    const inFlight = fileOpen.mock.calls.length;
+    expect(inFlight).toBeLessThan(9);
+    cancel.abort();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(finished).toBe(false);
+
+    resume();
+    expect(await search).toEqual({ results: [], truncated: true });
+    expect(fileOpen).toHaveBeenCalledTimes(inFlight);
+    expect(held?.fd).toBe(-1);
+  } finally {
+    resume();
+    fileOpen.mockReset();
+    try {
+      await search;
+    } finally {
+      await held?.close();
+    }
+  }
 });
 
 it("uses nested repository ignore rules when the displayed top itself is not a repository", async () => {
