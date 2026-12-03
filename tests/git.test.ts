@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vite-plus/test";
 import { execFileSync } from "node:child_process";
 import {
+  chmod,
   mkdtemp,
   mkdir,
   writeFile,
@@ -286,6 +287,47 @@ it("names empty file additions and removals in only the comparison stage where t
   expect(await stages()).toEqual([removed, plain]);
 });
 
+it.skipIf(process.platform === "win32")(
+  "shows a Git change with identical text only in the selected comparison stage",
+  async () => {
+    const root = await repo();
+    git(root, "config", "core.filemode", "true");
+    const [working, staged, binary, edited] = [
+      "worktree.sh",
+      "staged.sh",
+      "binary.dat",
+      "edited.sh",
+    ] as const;
+    const body = "echo ready\n";
+    const file = (name: string) => path.join(root, name);
+    for (const name of [working, staged, binary, edited]) {
+      await writeFile(file(name), name === binary ? Buffer.from([0, 1, 2]) : body);
+      await chmod(file(name), 0o644);
+    }
+    git(root, "add", "--", working, staged, binary, edited);
+    git(root, "commit", "-qm", "Track normal files");
+    for (const name of [working, staged, binary]) await chmod(file(name), 0o755);
+    git(root, "add", "--", staged);
+    await writeFile(file(edited), "echo changed\n");
+
+    const changes = await getStatus(root, root);
+    const diff = (name: string, stage: "staged" | "unstaged") =>
+      readDiff(root, file(name), stage, changes, root);
+    const plain = { before: body, after: body, binary: false };
+    const modeOnly = { ...plain, notice: "Gitの変更あり（本文の変更なし）" };
+    expect(await diff(working, "staged")).toEqual(plain);
+    expect(await diff(working, "unstaged")).toEqual(modeOnly);
+    expect(await diff(staged, "staged")).toEqual(modeOnly);
+    expect(await diff(staged, "unstaged")).toEqual(plain);
+    expect(await diff(edited, "unstaged")).toEqual({ ...plain, after: "echo changed\n" });
+    expect(await diff(binary, "unstaged")).toEqual({
+      before: "",
+      after: "",
+      binary: true,
+      message: "バイナリの差分はテキスト表示できません。",
+    });
+  },
+);
 it.each(["変更前", "変更後"] as const)(
   "explains an oversized Git %s without blocking ordinary file reading",
   async (side) => {

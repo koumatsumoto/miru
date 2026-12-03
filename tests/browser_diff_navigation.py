@@ -236,6 +236,8 @@ def check_diff_navigation(browser, url, home, git_env):
             next_file.press("Enter")
             expect(row(extra.name)).to_have_attribute("aria-current", "true")
             expect(stage).to_have_value("staged")
+            expect(position).to_have_text("本文の変更なし")
+            expect(page.locator("#content .diff-notice")).to_have_count(0)
             expect(next_file).to_be_focused()
             previous_file.press("Enter")
             expect(row(primary.name)).to_have_attribute("aria-current", "true")

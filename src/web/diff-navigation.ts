@@ -56,7 +56,7 @@ export function bindDiffNavigation(
       : !grid
         ? "変更位置を表示できません"
         : !hunks.length
-          ? "変更なし"
+          ? "本文の変更なし"
           : `${current < 0 ? "–" : current + 1} / ${hunks.length}`;
     if (position.textContent !== label) position.textContent = label;
     enable(previousHunk, current > 0);

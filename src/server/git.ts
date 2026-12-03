@@ -538,6 +538,8 @@ export async function readDiff(
     else if (status === "D" && before !== undefined && after === undefined)
       notice = "空のファイルを削除（本文の変更なし）";
   }
+  if (!notice && status === "M" && before && after && before.equals(after))
+    notice = "Gitの変更あり（本文の変更なし）";
   before ??= Buffer.alloc(0);
   after ??= Buffer.alloc(0);
   if (before.includes(0) || after.includes(0) || !isUtf8(before) || !isUtf8(after))
