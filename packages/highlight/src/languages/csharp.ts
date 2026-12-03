@@ -122,9 +122,8 @@ function contextual(
   }
   if (!["record", "var", "yield", "global", "await", "partial", "file"].includes(word))
     return false;
-  // Keep ambiguous record and var declarations local; exact token pairs may skip trivia.
-  const i =
-    word === "record" || word === "var" ? afterPadding(source, end) : afterCodeTrivia(source, end);
+  const adjacent = afterPadding(source, end);
+  const i = word === "var" ? adjacent : afterCodeTrivia(source, adjacent);
   if (word === "global" && source.startsWith("::", i)) return allowAlias;
   const name = i + Number(source[i] === "@");
   const nextEnd = identifierEnd(source, name);
@@ -137,10 +136,10 @@ function contextual(
     return ["class", "struct", "interface", "record"].includes(next);
   const tail = afterPadding(source, nextEnd);
   if (word === "record") {
-    // A type also named "record" can be used in many declaration-shaped places.
-    // Limit the heuristic to explicit record forms and a visible type body/header.
+    // Only the explicit record forms may cross trivia. Keep the heuristic for
+    // an implicit declaration local, since "record" can also be an identifier.
     if (next === "struct" || next === "class") return true;
-    if (next === "with" && source[tail] === "{") return false;
+    if (i !== adjacent || (next === "with" && source[tail] === "{")) return false;
     return (
       !keywords.has(next) && !types.has(next) && ["(", "{", ":", "<"].includes(source.charAt(tail))
     );

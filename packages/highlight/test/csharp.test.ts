@@ -116,6 +116,57 @@ describe("C# names and expressions", () => {
     );
   });
 
+  it.each([
+    ["a block comment", " /* data shape 🐈 */ ", "/* data shape 🐈 */"],
+    ["a line comment", " // data shape\r\n ", "// data shape"],
+    ["a Unicode line break", "\u0085", ""],
+  ])("colors explicit record declarations across %s", (_name, trivia, comment) => {
+    const source = [
+      `public record${trivia}class Report(int Count);`,
+      `public readonly record${trivia}struct Coordinate(int X);`,
+    ].join("\r\n");
+    const comments = comment ? [[comment, "comment"] as const] : [];
+    expectSpans(source, [
+      ["record", "keyword"],
+      ...comments,
+      ["class", "keyword"],
+      ["record", "keyword"],
+      ...comments,
+      ["struct", "keyword"],
+    ]);
+  });
+
+  it("keeps a record alias plain in a switch type pattern across a comment", () => {
+    const source = [
+      "using @record = System.String;",
+      'object value = "text";',
+      "switch (value) {",
+      "  case record /* alias type */ text: _ = text.Length; break;",
+      "}",
+    ].join("\n");
+    expectSpans(source, [
+      ["@record", "plain"],
+      ["case", "keyword"],
+      ["record", "plain"],
+      ["/* alias type */", "comment"],
+      ["text", "plain"],
+    ]);
+  });
+
+  it("does not infer an explicit record across a directive or an unfinished comment", () => {
+    expectSpans(
+      "record\r\n#if OPTIONAL\r\nclass Report(int Count);\r\n#endif\r\nrecord /* unfinished struct",
+      [
+        ["record", "plain"],
+        ["#if", "keyword"],
+        ["class", "keyword"],
+        ["#endif", "keyword"],
+        ["record", "plain"],
+        ["/* unfinished struct", "comment"],
+      ],
+    );
+  });
+
   it("keeps an ambiguous getter-like lambda name plain without hiding plain accessors", () => {
     expectSpans("new Func<int, int>[] { get => get + 1 }; int Value { get; set; }", [
       ["get", "plain"],
