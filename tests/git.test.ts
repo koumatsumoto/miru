@@ -9,6 +9,7 @@ import {
   rename,
   rm,
   stat,
+  symlink,
   readdir,
   realpath,
 } from "node:fs/promises";
@@ -326,6 +327,35 @@ it.skipIf(process.platform === "win32")(
       binary: true,
       message: "バイナリの差分はテキスト表示できません。",
     });
+  },
+);
+it.skipIf(process.platform === "win32")(
+  "shows a symlink-to-file type change with identical text only in the changed comparison stage",
+  async () => {
+    const root = await repo();
+    git(root, "config", "core.symlinks", "true");
+    const name = "changed.txt";
+    const file = path.join(root, name);
+    const body = "link-target.txt";
+    await writeFile(path.join(root, body), "The target is not the blob being compared.\n");
+    await symlink(body, file);
+    git(root, "add", "--", name, body);
+    git(root, "commit", "-qm", "Track the symlink");
+
+    await rm(file);
+    await writeFile(file, body);
+    const plain = { before: body, after: body, binary: false };
+    const typeChange = { ...plain, notice: "Gitの変更あり（本文の変更なし）" };
+    async function stages() {
+      const changes = await getStatus(root, root);
+      return Promise.all(
+        (["staged", "unstaged"] as const).map((stage) => readDiff(root, file, stage, changes, root)),
+      );
+    }
+
+    expect(await stages()).toEqual([plain, typeChange]);
+    git(root, "add", "--", name);
+    expect(await stages()).toEqual([typeChange, plain]);
   },
 );
 it.each(["変更前", "変更後"] as const)(
