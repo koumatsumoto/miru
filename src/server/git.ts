@@ -381,6 +381,7 @@ async function blob(
   target: string,
   side: "変更前" | "変更後",
   bounds?: GitBounds,
+  stagedAddition = false,
 ): Promise<Buffer | undefined> {
   const relative = path.relative(repo, target).split(path.sep).join("/");
   if (!inside(repo, target)) throw new Error("Path outside repository.");
@@ -402,6 +403,8 @@ async function blob(
   const metadata = record.slice(0, record.indexOf("\t")).split(" ");
   const [mode, second, third] = metadata;
   if (mode === "160000") throw new UserError("サブモジュールの内容は差分表示できません。");
+  // A staged file replacing a directory has no old file at this path.
+  if (rev && stagedAddition && mode === "040000" && second === "tree") return;
   if ((!rev && third !== "0") || (rev && second !== "blob"))
     throw new UserError("このGitエントリは通常のファイルではありません。");
   const oid = rev ? third : second;
@@ -499,7 +502,14 @@ export async function readDiff(
   if (!inside(boundary, source)) {
     notice = "移動元が表示範囲外のため、変更前は読み込まず追加として表示します。";
   } else if (staged || change?.indexStatus !== "?") {
-    before = await blob(repo, staged ? "HEAD" : "", source, "変更前", bounds);
+    before = await blob(
+      repo,
+      staged ? "HEAD" : "",
+      source,
+      "変更前",
+      bounds,
+      staged && status === "A",
+    );
   }
   if (staged) after = await blob(repo, "", file, "変更後", bounds);
   else if (change || before !== undefined) {

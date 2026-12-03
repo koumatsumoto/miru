@@ -358,6 +358,38 @@ it.skipIf(process.platform === "win32")(
     expect(await stages()).toEqual([typeChange, plain]);
   },
 );
+it("shows the staged addition when a file replaces a directory at the same path", async () => {
+  const root = await repo();
+  const top = path.join(root, "visible");
+  const file = path.join(top, "entry.txt");
+  await mkdir(file, { recursive: true });
+  await writeFile(path.join(file, "old.txt"), "Removed directory child.\n");
+  git(root, "add", "--", "visible/entry.txt/old.txt");
+  git(root, "commit", "-qm", "Track a directory child");
+
+  await rm(file, { recursive: true });
+  const body = "Completely new file contents.\n";
+  await writeFile(file, body);
+  git(root, "add", "--", "visible/entry.txt");
+  expect((await getStatus(root, top)).find((change) => change.path === file)).toMatchObject({
+    indexStatus: "A",
+    worktreeStatus: " ",
+  });
+
+  const key = Buffer.alloc(32, 41);
+  const workspace = new Workspace(root, key);
+  await workspace.open(top);
+  const id = workspace.id(file);
+  const context = { root: top, selected: id, diffMode: true };
+  const operation = createViewerOperation({ home: root }, key);
+  const diff = (stage: "staged" | "unstaged") => operation({ op: "diff", context, id, stage });
+  expect(await diff("staged")).toEqual({ before: "", after: body, binary: false });
+  expect(await diff("unstaged")).toEqual({ before: body, after: body, binary: false });
+
+  await rm(file);
+  expect(await diff("staged")).toEqual({ before: "", after: body, binary: false });
+  expect(await diff("unstaged")).toEqual({ before: body, after: "", binary: false });
+});
 it.each(["変更前", "変更後"] as const)(
   "explains an oversized Git %s without blocking ordinary file reading",
   async (side) => {
