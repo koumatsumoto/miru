@@ -40,7 +40,7 @@ it("uses the five library APIs outside the Miru application", () => {
           import assert from "node:assert/strict";
           import { parseMarkdown } from "@koumatsumoto/miru-markdown";
           import { createRegistry, tokenize } from "@koumatsumoto/miru-highlight";
-          import { javascript, python, yaml, gitignore, gitattributes, dotenv, toml, shell, sql, html, xml, css, csv, tsv } from "@koumatsumoto/miru-highlight/languages";
+          import { javascript, csharp, python, yaml, gitignore, gitattributes, dotenv, toml, shell, sql, html, xml, css, csv, tsv } from "@koumatsumoto/miru-highlight/languages";
           import { markdownLanguage } from "@koumatsumoto/miru-highlight-markdown";
           import { diffLines } from "@koumatsumoto/miru-diff";
           import * as diagram from "@koumatsumoto/miru-diagram";
@@ -52,7 +52,7 @@ it("uses the five library APIs outside the Miru application", () => {
             aliases: ["example"],
             scan(ctx) { ctx.emit(0, 1, "number"); },
           };
-          const registry = createRegistry([javascript, markdownLanguage, toy, python, yaml, gitignore, gitattributes, dotenv, toml, shell, sql, html, xml, css, csv, tsv]);
+          const registry = createRegistry([javascript, markdownLanguage, toy, csharp, python, yaml, gitignore, gitattributes, dotenv, toml, shell, sql, html, xml, css, csv, tsv]);
           const options = { maxTokens: 100, maxEmbeddedDepth: 1 };
           const standalone = tokenize(registry, registry.forFilename("a.toy"), "1", options);
           assert.deepEqual(standalone, { status: "ok", tokens: [{ from: 0, to: 1, kind: "number" }] });
@@ -90,6 +90,20 @@ it("uses the five library APIs outside the Miru application", () => {
             const choice = registry.forFilename(filename);
             assert(choice && choice === registry.forFence(fence), filename);
             assert(tokenize(registry, choice, snippet, options).tokens?.length, filename);
+          }
+
+          const csharpSource = "// 🐈\r\npublic record /* note */ class Reader(int Count);";
+          const csharpFile = registry.forFilename("C:\\work\\Script.CSX");
+          assert.equal(csharpFile, csharp);
+          assert.equal(registry.forFence("C# example"), csharpFile);
+          assert.equal(registry.forFilename("Script.CSX.bak"), undefined);
+          const csharpResult = tokenize(registry, csharpFile, csharpSource, options);
+          assert.equal(csharpResult.status, "ok");
+          for (const word of ["record", "class"]) {
+            const from = csharpSource.indexOf(word);
+            assert(csharpResult.tokens.some(t =>
+              t.kind === "keyword" && t.from === from && t.to === from + word.length
+            ), word);
           }
 
           assert.deepEqual(diffLines("same\nold\n", "same\nnew\n", () => false), [
