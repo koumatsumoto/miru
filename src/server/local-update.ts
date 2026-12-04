@@ -1,3 +1,4 @@
+import { isRecord } from "../shared/viewer-api.js";
 import { readFilePrefix } from "./bounded-read.js";
 import { nodeErrorCode } from "./node-errors.js";
 import { spawn } from "node:child_process";
@@ -89,8 +90,12 @@ async function sourceRoot(originalEntry: string): Promise<string | undefined> {
     if (!root) return;
     const info = await requiredDirectory(root);
     if (uid !== undefined && (info.uid !== uid || (info.mode & 0o022) !== 0)) return;
-    const manifest = JSON.parse(await readSmallFile(path.join(root, "package.json"), 64 * 1024));
-    if (manifest?.name !== PACKAGE_NAME || manifest.bin?.miru !== "dist/cli.mjs") return;
+    const manifest: unknown = JSON.parse(
+      await readSmallFile(path.join(root, "package.json"), 64 * 1024),
+    );
+    if (!isRecord(manifest)) return;
+    const { name, bin } = manifest;
+    if (name !== PACKAGE_NAME || !isRecord(bin) || bin["miru"] !== "dist/cli.mjs") return;
     await Promise.all([
       ordinaryFile(path.join(root, "vite.config.ts")),
       ordinaryFile(path.join(root, "src", "cli.ts")),
@@ -154,15 +159,17 @@ async function validateBuild(directory: string): Promise<Build> {
     throw error;
   });
   if (metadata !== undefined) {
-    const { format, entries, webAssets } = JSON.parse(metadata);
+    const record: unknown = JSON.parse(metadata);
+    const { format, entries, webAssets } = isRecord(record) ? record : {};
     if (
       (format !== 2 && format !== 3) ||
-      entries?.cli !== CLI_NAME ||
-      entries.index !== index ||
-      entries.licenses !== licenses ||
-      (format === 2 ? entries.mermaid !== mermaid : Object.hasOwn(entries, "mermaid")) ||
-      typeof entries.worker !== "string" ||
-      !/^web\/assets\/reading-worker-[\w-]+\.js$/u.test(entries.worker) ||
+      !isRecord(entries) ||
+      entries["cli"] !== CLI_NAME ||
+      entries["index"] !== index ||
+      entries["licenses"] !== licenses ||
+      (format === 2 ? entries["mermaid"] !== mermaid : Object.hasOwn(entries, "mermaid")) ||
+      typeof entries["worker"] !== "string" ||
+      !/^web\/assets\/reading-worker-[\w-]+\.js$/u.test(entries["worker"]) ||
       !sortedAssets(webAssets)
     ) {
       throw new Error("The staged viewer has an invalid build manifest.");
@@ -172,7 +179,7 @@ async function validateBuild(directory: string): Promise<Build> {
       throw new Error("The staged viewer contains the obsolete Mermaid Tiny bundle.");
     const legacy = format === 2 ? [mermaid] : [];
     if (
-      ![...legacy, entries.worker, ...referenced].every((file) => listed.has(file)) ||
+      ![...legacy, entries["worker"], ...referenced].every((file) => listed.has(file)) ||
       !referenced.some((file) => file.endsWith(".js"))
     )
       throw new Error("The staged viewer is missing required manifest entries.");
@@ -231,12 +238,14 @@ function validAsset(value: unknown): value is string {
 
 async function activeBuild(builds: string): Promise<(Build & { revision?: string }) | undefined> {
   try {
-    const marker = JSON.parse(await readSmallFile(path.join(builds, POINTER), 2048, true));
-    if (typeof marker?.build !== "string" || !BUILD_ID.test(marker.build)) return;
-    const build = await validateBuild(path.join(builds, marker.build));
+    const marker: unknown = JSON.parse(await readSmallFile(path.join(builds, POINTER), 2048, true));
+    if (!isRecord(marker)) return;
+    const { build: id, revision } = marker;
+    if (typeof id !== "string" || !BUILD_ID.test(id)) return;
+    const build = await validateBuild(path.join(builds, id));
     return {
       ...build,
-      revision: typeof marker.revision === "string" ? marker.revision : undefined,
+      ...(typeof revision === "string" && { revision }),
     };
   } catch {
     // Missing, unsafe, or incomplete generations never redirect the launcher.

@@ -197,3 +197,54 @@ it("requires a strictly ordered, duplicate-free asset list before activating the
     await rm(root, { recursive: true, force: true });
   }
 });
+
+it("refuses malformed build records without replacing a valid active launcher", async () => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-update-record-")));
+  try {
+    await writeUpdateSources(root, 3);
+    const entry = await linkedLauncher(root, 3);
+    await updateLocalBuild(entry, "local", async (_, publish) => {
+      await publish(async () => {});
+      return {};
+    });
+    const active = await preferredEntry(entry);
+    expect(active).not.toBe(entry);
+    const builds = path.join(root, ".cache/miru-builds");
+    const files = (await readdir(builds)).sort();
+    const marker = path.join(builds, "active.json");
+    const previous = await readFile(marker, "utf8");
+    const builder = path.join(root, "scripts/build.mjs");
+    const script = await readFile(builder, "utf8");
+    for (const invalid of [null, [], { format: 3, entries: null, webAssets: [] }]) {
+      await writeFile(
+        builder,
+        script +
+          '\nawait writeFile(path.join(root,"build-manifest.json"),' +
+          JSON.stringify(JSON.stringify(invalid)) +
+          ");",
+      );
+      await expect(
+        updateLocalBuild(entry, "local", async () => {
+          throw new Error("An invalid candidate reached activation");
+        }),
+      ).rejects.toMatchObject({
+        message:
+          "The local Miru build failed or is incomplete; the existing background server was not changed.",
+        cause: { message: "The staged viewer has an invalid build manifest." },
+      });
+      expect(await readFile(marker, "utf8")).toBe(previous);
+      expect(await preferredEntry(entry)).toBe(active);
+      expect((await readdir(builds)).sort()).toEqual(files);
+    }
+    await writeFile(marker, "null");
+    expect(await preferredEntry(entry)).toBe(entry);
+    await writeFile(marker, previous);
+    await writeFile(
+      path.join(root, "package.json"),
+      JSON.stringify({ ...fixturePackage, bin: [] }),
+    );
+    expect(await preferredEntry(entry)).toBe(entry);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
