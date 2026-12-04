@@ -313,6 +313,7 @@ export function createTree(
     let selectedButton: HTMLButtonElement | undefined;
     let pendingButton: HTMLButtonElement | undefined;
     let rootFilters: TreeFilterState;
+    let rootGitWarning = false;
     const treeContext = (restore: boolean): ViewContext => ({
       ...view,
       selected: restore ? pendingId : null,
@@ -363,6 +364,7 @@ export function createTree(
       if (!active()) return [];
       if (!opening) {
         rootFilters = result.filters;
+        rootGitWarning = Boolean(result.gitMessage);
         showStatus(result);
       } else if (
         !plain &&
@@ -676,7 +678,13 @@ export function createTree(
       if (!entries.length) {
         const { changedOnly, excludeGit, excludeIgnored } = rootFilters.applied;
         if (changedOnly && container === tree)
-          appendEmpty(container, depth, "変更ファイルはありません");
+          appendEmpty(
+            container,
+            depth,
+            rootGitWarning
+              ? "確認できた範囲に変更ファイルはありません"
+              : "変更ファイルはありません",
+          );
         else if (!changedOnly)
           appendEmpty(
             container,

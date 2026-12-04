@@ -575,7 +575,7 @@ def check_long_file_heading(browser, build, home, env):
                 page.close()
 
 
-def check_filtered_empty_tree(browser, url, home):
+def check_filtered_empty_tree(browser, url, home, git_env):
     with tempfile.TemporaryDirectory(dir=home) as metadata, tempfile.TemporaryDirectory(dir=home) as empty:
         (Path(metadata) / ".git").mkdir()
         page = browser.new_page()
@@ -599,6 +599,37 @@ def check_filtered_empty_tree(browser, url, home):
             page.locator("#parent").click()
             open_root(empty)
             expect(listing.locator(".tree-empty")).to_have_text("空のフォルダ")
+
+            root = Path(empty)
+            subprocess.run(["git", "init", "-q", str(root)], env=git_env, check=True)
+            sync_from_heading_in(page)
+            page.get_by_role("button", name="絞り込み", exact=True).click()
+            changed = page.locator("#changed-only")
+            changed.check()
+            expect(listing.locator(".tree-empty")).to_have_text("変更ファイルはありません")
+            page.locator("#tree-query").press("Escape")
+
+            if os.name == "posix" and os.geteuid() != 0:
+                folder = root / "unreadable-directory"
+                folder.mkdir()
+                (folder / "untracked-note.md").write_text("A real change.\n", encoding="utf-8")
+                folder.chmod(0)
+                try:
+                    sync_from_heading_in(page)
+                    expect(listing.locator(".tree-empty")).to_have_text("確認できた範囲に変更ファイルはありません")
+                    expect(page.locator("#status")).to_contain_text("一部確認できませんでした")
+                finally:
+                    folder.chmod(0o700)
+                sync_from_heading_in(page)
+                expect(listing.get_by_role("button", name=f"{folder.name} · Gitの変更あり", exact=True)).to_be_visible()
+
+            # When Git is unavailable, the requested filter yields to the ordinary listing.
+            (root / "ordinary-note.md").write_text("Still readable.\n", encoding="utf-8")
+            (root / ".git").rename(Path(metadata) / "saved-git")
+            sync_from_heading_in(page)
+            expect(changed).to_be_disabled()
+            expect(listing.get_by_role("button", name="ordinary-note.md", exact=True)).to_be_visible()
+            expect(listing.locator(".tree-empty")).to_have_count(0)
         finally:
             page.close()
 
@@ -1522,7 +1553,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             expect(page.locator("aside")).to_have_css("scrollbar-width", "thin")
             expect(page.locator("aside")).not_to_contain_text("件の変更（表示範囲内）")
             check_long_file_heading(browser, build, home, env)
-            check_filtered_empty_tree(browser, url, home)
+            check_filtered_empty_tree(browser, url, home, env)
             check_folder_retry_notice(browser, url, home)
             check_directory_display_order(browser, url, home, env)
             check_filesystem_first_tree(browser, url, folder)
