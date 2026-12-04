@@ -70,6 +70,24 @@ it("leaves malformed existing JSON untouched until a valid explicit selection", 
   expect(await readPreferences(home)).toEqual({ theme: "light" });
 });
 
+it("distinguishes a valid replacement character from malformed UTF-8 without rewriting settings", async () => {
+  const { home, directory, file } = await fixture();
+  await mkdir(directory, { mode: 0o700 });
+  for (const [character, expected] of [
+    [Buffer.from("\uFFFD"), { theme: "dark" }],
+    [Buffer.from([0x80]), {}],
+  ] as const) {
+    const bytes = Buffer.concat([
+      Buffer.from('{"theme":"dark","note":"'),
+      character,
+      Buffer.from('"}'),
+    ]);
+    await writeFile(file, bytes, { mode: 0o600 });
+    expect(await readPreferences(home)).toEqual(expected);
+    expect(await readFile(file)).toEqual(bytes);
+  }
+});
+
 it("accepts the last legal byte but never reads or overwrites oversized or nonregular preferences", async () => {
   const { home, directory, file } = await fixture();
   await mkdir(directory, { mode: 0o700 });
