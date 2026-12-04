@@ -46,7 +46,7 @@ export function bindHeaderSearch({
   let activeGeneration: number | undefined;
   let pending: Search | undefined;
   let activeRequest: AbortController | undefined;
-  let contentFailed = false;
+  let searchFailed = false;
   let clearNotice: (() => void) | undefined;
   let modeOnScreen: Search["mode"] = "path";
 
@@ -71,7 +71,7 @@ export function bindHeaderSearch({
     clearTimeout(timer);
     pending = undefined;
     activeRequest?.abort();
-    contentFailed = false;
+    searchFailed = false;
     if (close) {
       panel.hidden = true;
       setMode("path");
@@ -163,7 +163,7 @@ export function bindHeaderSearch({
       results.hidden = !results.childElementCount;
     } catch (error) {
       if (current === generation) {
-        contentFailed = mode === "content";
+        searchFailed = true;
         summary.textContent = "";
         announce(errorMessage(error));
       }
@@ -190,12 +190,11 @@ export function bindHeaderSearch({
     if (composing || (event as InputEvent).isComposing) return;
     queueSearch("path");
   });
-  paths.onclick = () => {
-    if (modeOnScreen !== "path") queueSearch("path", 0);
-  };
-  contents.onclick = () => {
-    if (modeOnScreen !== "content" || contentFailed) queueSearch("content", 0);
-  };
+  function selectMode(mode: Search["mode"]) {
+    if (modeOnScreen !== mode || searchFailed) queueSearch(mode, 0);
+  }
+  paths.onclick = () => selectMode("path");
+  contents.onclick = () => selectMode("content");
   form.onsubmit = (event) => {
     event.preventDefault();
     if (

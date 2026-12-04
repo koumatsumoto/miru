@@ -174,72 +174,93 @@ it.each([
   }
 });
 
-it("retries a failed full-text search from the selected mode without duplicating an active retry", async () => {
-  const doc = { createElement: node, addEventListener() {} };
-  const form = Object.assign(node(), { ownerDocument: doc });
-  const query = Object.assign(node(), { value: "資料 [*]" });
-  const paths = node();
-  const contents = node();
-  const results = node();
-  const notify = vi.fn<(message: string) => () => void>(() => () => {});
-  const busyMessage = "別の全文検索が処理中です。少し待って再実行してください。";
-  let complete!: (result: ContentSearch) => void;
-  const pending = new Promise<ContentSearch>((resolve) => {
-    complete = resolve;
-  });
-  const searchContents = vi.fn<(value: string, signal: AbortSignal) => Promise<ContentSearch>>();
-  searchContents.mockRejectedValueOnce(new Error(busyMessage)).mockReturnValueOnce(pending);
-  const search = vi.fn(async () => ({ results: [], truncated: false }));
-
-  vi.useFakeTimers();
-  vi.stubGlobal("document", doc);
-  try {
-    bindHeaderSearch({
-      form: form as unknown as HTMLFormElement,
-      query: query as unknown as HTMLInputElement,
-      panel: node() as unknown as HTMLElement,
-      paths: paths as unknown as HTMLButtonElement,
-      contents: contents as unknown as HTMLButtonElement,
-      summary: node() as unknown as HTMLElement,
-      results: results as unknown as HTMLElement,
-      loading: node() as unknown as HTMLElement,
-      isBusy: () => false,
-      search,
-      searchContents,
-      open: async () => {},
-      notify,
+it.each(["path", "content"] as const)(
+  "retries a failed %s search from the selected mode without duplicating an active retry",
+  async (mode) => {
+    const doc = { createElement: node, addEventListener() {} };
+    const form = Object.assign(node(), { ownerDocument: doc });
+    const query = Object.assign(node(), { value: "資料 [*]" });
+    const paths = node();
+    const contents = node();
+    const results = node();
+    const notify = vi.fn<(message: string) => () => void>(() => () => {});
+    const failure = "一時的に検索できません。";
+    const selected = mode === "path" ? paths : contents;
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const acquire = vi.fn<(value: string, signal: AbortSignal) => Promise<void>>();
+    acquire.mockRejectedValueOnce(new Error(failure)).mockReturnValueOnce(pending);
+    const search = vi.fn(async (value: string, signal: AbortSignal) => {
+      await acquire(value, signal);
+      return {
+        results: [{ id: "local", name: "資料.md", displayPath: "資料.md", directory: false }],
+        truncated: false,
+      };
+    });
+    const searchContents = vi.fn(async (value: string, signal: AbortSignal) => {
+      await acquire(value, signal);
+      return {
+        results: [{ id: "local", displayPath: "資料.md", line: 3, snippet: "資料 [*]" }],
+        truncated: false,
+      };
     });
 
-    contents.onclick?.();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(notify).toHaveBeenLastCalledWith(busyMessage);
-    expect(contents.getAttribute("aria-pressed")).toBe("true");
-    expect(searchContents).toHaveBeenCalledTimes(1);
+    vi.useFakeTimers();
+    vi.stubGlobal("document", doc);
+    try {
+      bindHeaderSearch({
+        form: form as unknown as HTMLFormElement,
+        query: query as unknown as HTMLInputElement,
+        panel: node() as unknown as HTMLElement,
+        paths: paths as unknown as HTMLButtonElement,
+        contents: contents as unknown as HTMLButtonElement,
+        summary: node() as unknown as HTMLElement,
+        results: results as unknown as HTMLElement,
+        loading: node() as unknown as HTMLElement,
+        isBusy: () => false,
+        search,
+        searchContents,
+        open: async () => {},
+        notify,
+      });
 
-    contents.onclick?.();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(searchContents).toHaveBeenCalledTimes(2);
-    expect(searchContents.mock.calls[1]?.[0]).toBe("資料 [*]");
-    contents.onclick?.();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(searchContents).toHaveBeenCalledTimes(2);
-    expect(searchContents.mock.calls[1]?.[1].aborted).toBe(false);
+      if (mode === "path") query.emit("input");
+      else selected.onclick?.();
+      await vi.advanceTimersByTimeAsync(220);
+      expect(notify).toHaveBeenLastCalledWith(failure);
+      expect(selected.getAttribute("aria-pressed")).toBe("true");
+      expect(acquire).toHaveBeenCalledTimes(1);
 
-    complete({
-      results: [{ id: "local", displayPath: "資料.md", line: 3, snippet: "資料 [*]" }],
-      truncated: false,
-    });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(results.childElementCount).toBe(1);
-    contents.onclick?.();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(searchContents).toHaveBeenCalledTimes(2);
-    expect(search).not.toHaveBeenCalled();
-  } finally {
-    vi.unstubAllGlobals();
-    vi.useRealTimers();
-  }
-});
+      selected.onclick?.();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(acquire).toHaveBeenCalledTimes(2);
+      expect(acquire.mock.calls[1]?.[0]).toBe("資料 [*]");
+      selected.onclick?.();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(acquire).toHaveBeenCalledTimes(2);
+      expect(acquire.mock.calls[1]?.[1].aborted).toBe(false);
+
+      finish();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(results.childElementCount).toBe(1);
+      selected.onclick?.();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(acquire).toHaveBeenCalledTimes(2);
+      expect(mode === "path" ? searchContents : search).not.toHaveBeenCalled();
+
+      query.value = "";
+      query.emit("input");
+      selected.onclick?.();
+      await vi.advanceTimersByTimeAsync(220);
+      expect(acquire).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  },
+);
 
 const lateReplies = [
   {
@@ -247,7 +268,8 @@ const lateReplies = [
     truncated: false,
   },
   { results: [], truncated: false, skipped: "excluded-root" },
-] satisfies ContentSearch[];
+  new Error("superseded search failed"),
+] satisfies (ContentSearch | Error)[];
 
 it.each(lateReplies)("ignores a late full-text reply after changing query: %s", async (reply) => {
   const doc = { createElement: node, addEventListener() {} };
@@ -258,9 +280,12 @@ it.each(lateReplies)("ignores a late full-text reply after changing query: %s", 
   const summary = node();
   const results = node();
   const notify = vi.fn<(message: string) => () => void>(() => () => {});
-  let complete!: (result: ContentSearch) => void;
-  const waiting = new Promise<ContentSearch>((resolve) => {
-    complete = resolve;
+  let complete!: (value: ContentSearch | Error) => void;
+  const waiting = new Promise<ContentSearch>((resolve, reject) => {
+    complete = (value) => {
+      if (value instanceof Error) reject(value);
+      else resolve(value);
+    };
   });
   const searchContents = vi.fn<(value: string, signal: AbortSignal) => Promise<ContentSearch>>(
     () => waiting,
@@ -315,6 +340,9 @@ it.each(lateReplies)("ignores a late full-text reply after changing query: %s", 
     expect(summary.textContent).toBe("1件");
     expect(results.childElementCount).toBe(1);
     expect(form.getAttribute("aria-busy")).toBeUndefined();
+    paths.onclick?.();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(search).toHaveBeenCalledTimes(1);
   } finally {
     vi.unstubAllGlobals();
     vi.useRealTimers();
