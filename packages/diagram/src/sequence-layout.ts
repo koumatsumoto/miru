@@ -235,6 +235,8 @@ export function layoutSequence(diagram: Sequence, measure: Measure): Layout {
         case "end":
           y = frames.close(y);
           break;
+        default:
+          void (event satisfies never);
       }
     }
   }
