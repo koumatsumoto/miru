@@ -433,7 +433,7 @@ it.skipIf(process.platform === "win32")(
       before: "",
       after: "",
       binary: true,
-      message: "バイナリの差分はテキスト表示できません。",
+      message: "バイナリまたはUTF-8以外のテキストの差分は表示できません。",
     });
   },
 );
@@ -566,8 +566,15 @@ it.each(["変更前", "変更後"] as const)(
 it.each([
   ["NUL bytes", Buffer.from([0, 1]), Buffer.from([0, 2])],
   ["non-UTF-8 bytes", Buffer.from([255]), Buffer.from([254])],
+  // "旧資料" and "新資料", with CRLF, as stored by a Windows Japanese editor.
+  ["CP932 text", Buffer.from("8b8c8e9197bf0d0a", "hex"), Buffer.from("90568e9197bf0d0a", "hex")],
+  [
+    "UTF-16LE text",
+    Buffer.from("\uFEFF旧資料\r\n", "utf16le"),
+    Buffer.from("\uFEFF新資料\r\n", "utf16le"),
+  ],
 ] as const)(
-  "shows a binary notice only in the changed stage for %s",
+  "explains an unsupported text diff only in the changed stage for %s",
   async (_, original, edited) => {
     const root = await repo();
     const file = path.join(root, "asset.bin");
@@ -576,7 +583,7 @@ it.each([
       before: "",
       after: "",
       binary: true,
-      message: "バイナリの差分はテキスト表示できません。",
+      message: "バイナリまたはUTF-8以外のテキストの差分は表示できません。",
     };
     async function stages() {
       const changes = await getStatus(root, root);

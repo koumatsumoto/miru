@@ -623,7 +623,7 @@ export async function readDiff(
       before: "",
       after: "",
       binary: true,
-      message: "バイナリの差分はテキスト表示できません。",
+      message: "バイナリまたはUTF-8以外のテキストの差分は表示できません。",
     };
   }
   return {
