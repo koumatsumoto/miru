@@ -85,7 +85,8 @@ export function createCodeRangeGutter(pre: HTMLPreElement, options: Options) {
   let menuScrollLeft = 0;
   let anchor = initial?.to ?? restored?.anchor ?? 0;
   let active = initial?.from ?? restored?.active ?? 0;
-  let revealLine = initial?.from ?? restored?.active;
+  // Only an explicit location asks to scroll. A restored selection may be well offscreen.
+  let revealLine = initial?.from;
   let drag: { pointer: number; anchor: number; y: number } | undefined;
   const clampLine = (value: number) => Math.max(1, Math.min(value, lineCount));
   const selected = (): LineLocation | undefined =>

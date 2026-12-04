@@ -18,6 +18,7 @@ export function createFilePane(api: ViewerClient) {
     | {
         controller: AbortController;
         selection: SourceSelection | undefined;
+        retainedSource: HTMLElement | undefined;
         location: LineLocation | undefined;
       }
     | undefined;
@@ -61,6 +62,9 @@ export function createFilePane(api: ViewerClient) {
     if (keepContent) location ??= pendingRead?.location;
     const selection =
       keepContent && !location ? (rangeGutter?.selection() ?? pendingRead?.selection) : undefined;
+    // A sync of the same source keeps the reader geometry, even across a second pending sync.
+    const retainedSource =
+      keepContent && !location ? (rangeGutter?.element ?? pendingRead?.retainedSource) : undefined;
     pendingRead?.controller.abort();
     pendingRead = undefined;
     clearFailure?.();
@@ -88,11 +92,12 @@ export function createFilePane(api: ViewerClient) {
     }
     const controller = new AbortController();
     const { signal } = controller;
-    pendingRead = { controller, selection, location };
+    pendingRead = { controller, selection, location, retainedSource };
+    if (retainedSource) retainedSource.inert = true;
     if (!keepContent) content.replaceChildren();
     content.setAttribute("aria-busy", "true");
     const loadingTimer = setTimeout(() => {
-      if (!signal.aborted) content.replaceChildren(createLoadingSkeleton());
+      if (!retainedSource && !signal.aborted) content.replaceChildren(createLoadingSkeleton());
     }, skeletonDelay);
     try {
       let view: HTMLElement;

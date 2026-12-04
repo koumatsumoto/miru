@@ -77,11 +77,34 @@ def check_code_ranges(browser, url, home):
             expect(tree.get_by_text("wide.txt", exact=True)).to_be_visible()
             assert len(reads) == 1
 
-            # Manual sync rereads the file without discarding its active range.
-            page.locator("#folder-name").click(button="right")
-            page.get_by_role("menuitem", name="最新に同期", exact=True).click()
+            # Sync keeps the reading position, not just an old selection far away.
+            position = pane.evaluate("el => { el.scrollTo(85, 740); return [el.scrollLeft, el.scrollTop]; }")
+            assert 0 < position[0] and 0 < position[1] < 1000
+            pending = []
+            endpoint = url + "/api"
+            def hold_read(route):
+                if route.request.post_data_json.get("op") == "read":
+                    pending.append(route)
+                else:
+                    route.continue_()
+            page.route(endpoint, hold_read)
+            try:
+                page.locator("#folder-name").click(button="right")
+                with page.expect_request(lambda r: r.url == endpoint and r.post_data_json.get("op") == "read"):
+                    page.get_by_role("menuitem", name="最新に同期", exact=True).click()
+                expect(pane).to_have_attribute("aria-busy", "true")
+                expect(pane.locator(".code-range-view")).to_have_js_property("inert", True)
+                # Deliberately hold past the skeleton's delay; do not replace the old geometry.
+                page.wait_for_timeout(250)
+                assert pane.evaluate("el => [el.scrollLeft, el.scrollTop]") == position
+                assert len(pending) == 1
+                pending.pop().continue_()
+                expect(pane).not_to_have_attribute("aria-busy", "true")
+                expect(pane.locator(".code-range-view")).to_have_js_property("inert", False)
+                assert pane.evaluate("el => [el.scrollLeft, el.scrollTop]") == position
+            finally:
+                page.unroute(endpoint, hold_read)
             expect(page.locator("body")).to_have_attribute("aria-busy", "false")
-            expect(pane).not_to_have_attribute("aria-busy", "true")
             expect(code_mode).to_have_attribute("aria-pressed", "true")
             expect(selection).to_have_text(f"{lines}〜{lines + 1}行を選択")
             assert len(reads) == 2
