@@ -9,6 +9,7 @@ it("uses the five library APIs outside the Miru application", () => {
   try {
     const scope = path.join(root, "node_modules", "@koumatsumoto");
     mkdirSync(scope, { recursive: true });
+    const covered: string[] = [];
     for (const name of ["markdown", "highlight", "highlight-markdown", "diff", "diagram"]) {
       const library = path.join(root, "packages", name);
       const source = new URL("../packages/" + name + "/", import.meta.url);
@@ -26,9 +27,37 @@ it("uses the five library APIs outside the Miru application", () => {
           ? ["@koumatsumoto/miru-highlight", "@koumatsumoto/miru-markdown"]
           : [],
       );
+      covered.push(manifest.name);
       cpSync(manifestPath, path.join(library, "package.json"));
       symlinkSync(library, path.join(scope, "miru-" + name), "junction");
     }
+    // The lockfile/devDependencies can still link an omitted workspace. Use npm's
+    // registration, not directory discovery, to check this independent consumer.
+    const args = [
+      "pkg",
+      "get",
+      "name",
+      "--workspaces",
+      "--json",
+      "--offline",
+      "--no-update-notifier",
+    ];
+    const npmCli =
+      process.env["npm_execpath"] ??
+      (process.platform === "win32"
+        ? path.join(path.dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js")
+        : undefined);
+    const registered = spawnSync(
+      npmCli ? process.execPath : "npm",
+      npmCli ? [npmCli, ...args] : args,
+      {
+        cwd: new URL("../", import.meta.url),
+        timeout: 10_000,
+        encoding: "utf8",
+      },
+    );
+    expect(registered.status, registered.error?.message ?? registered.stderr).toBe(0);
+    expect(Object.keys(JSON.parse(registered.stdout)).sort()).toEqual(covered.sort());
     // These source workspaces can be consumed without the application, not installed
     // as npm registry packages. Junctions keep Node's TypeScript sources outside node_modules.
     const usePackages = spawnSync(
