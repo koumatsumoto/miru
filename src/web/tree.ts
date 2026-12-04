@@ -808,7 +808,9 @@ export function createTree(
         pumping = false;
       }
     }
-    element("folder-name").textContent = state.root?.name ?? "ファイルをすぐに確認。";
+    const heading = element("folder-name");
+    heading.textContent = state.root?.name ?? "ファイルをすぐに確認。";
+    heading.title = state.root?.name ?? "";
     const location = element("location");
     location.textContent =
       state.root?.displayPath ?? "ターミナルから miru <path> でフォルダを開けます。";

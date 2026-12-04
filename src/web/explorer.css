@@ -26,7 +26,9 @@ aside {
 .folder-heading strong {
   font-size: var(--text-folder-title);
   display: block;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .folder-heading small {
   font-size: var(--text-caption);

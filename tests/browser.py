@@ -512,6 +512,10 @@ def check_long_file_heading(browser, build, home, env):
     with tempfile.TemporaryDirectory(dir=home) as temporary:
         root = Path(temporary)
         long_name = "W" * 237 + "日本語.html"
+        folders = ["shared-platform-service-" * 9, "週次予実検討資料" * 10, "短い"]
+        for folder in folders:
+            (root / folder).mkdir()
+            (root / folder / "notes.txt").write_text("source")
         for name in (long_name, "short.html"):
             (root / name).write_text("<p>readable source</p>", encoding="utf-8")
         with foreground(build, env, root, ".") as origin:
@@ -545,6 +549,28 @@ def check_long_file_heading(browser, build, home, env):
                 expect(heading).to_have_attribute("title", "short.html")
                 assert heading.evaluate("el => el.scrollWidth <= el.clientWidth")
                 expect(source).to_be_in_viewport()
+
+                page.set_viewport_size({"width": 900, "height": 650})
+                page.get_by_role("separator", name="サイドナビの幅").press("Home")
+                folder_heading = page.locator("#folder-name")
+                for name in folders:
+                    tree.get_by_text(name, exact=True).click(button="right")
+                    page.get_by_role("menuitem", name="ここをトップにして表示").click()
+                    expect(folder_heading).to_have_text(name)
+                    expect(folder_heading).to_have_attribute("title", name)
+                    assert name in folder_heading.aria_snapshot()
+                    expect(folder_heading).to_have_accessible_description(str(root / name))
+                    clipped = folder_heading.evaluate("el => el.scrollWidth > el.clientWidth")
+                    assert clipped == (name != "短い")
+                    expect(folder_heading).to_have_css("white-space", "nowrap")
+                    expect(folder_heading).to_have_css("text-overflow", "ellipsis")
+                    expect(tree.get_by_text("notes.txt", exact=True)).to_be_in_viewport()
+                    folder_heading.press("Shift+F10")
+                    expect(page.get_by_role("menu", name="フォルダの操作")).to_be_visible()
+                    page.keyboard.press("Escape")
+                    expect(folder_heading).to_be_focused()
+                    page.get_by_role("button", name="親を一段表示", exact=True).click()
+                    expect(folder_heading).to_have_text(root.name)
             finally:
                 page.close()
 
