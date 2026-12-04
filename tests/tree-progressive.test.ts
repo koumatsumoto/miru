@@ -7,6 +7,7 @@ import { createViewerOperation } from "../src/server/viewer-operations";
 import {
   expansionRowLimit,
   type ViewContext,
+  type ViewerInput,
   type ViewerOperation,
   type ViewerOutput,
 } from "../src/shared/viewer-api";
@@ -37,7 +38,7 @@ async function setup() {
   const handle = createViewerOperation({ home }, Buffer.alloc(32, 3));
   async function api<K extends ViewerOperation>(
     op: K,
-    body: Record<string, unknown> = {},
+    body: ViewerInput<NoInfer<K>>,
     context?: ViewContext | null,
   ) {
     return (await handle({ op, ...body, context })) as ViewerOutput<K>;
@@ -351,6 +352,7 @@ it("reports a moved untracked folder instead of treating it as empty", async () 
 
   const original = await api("list", { id: folder, ...filters, phase: "plain" }, context);
   const file = original.entries.find(({ name }) => name === "moved.txt")?.id;
+  if (!file) throw new Error("Missing fixture file: moved.txt");
   expect(await api("read", { id: file }, context)).toMatchObject({ text: "old file" });
 
   const snapshot = {

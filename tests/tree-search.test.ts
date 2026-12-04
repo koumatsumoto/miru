@@ -16,7 +16,12 @@ import path from "node:path";
 import { parseTreeQuery, searchTree as preparedSearchTree } from "../src/server/tree-search.js";
 import { createViewerOperation } from "../src/server/viewer-operations.js";
 import { Workspace } from "../src/server/workspace.js";
-import type { ViewContext, ViewerOperation, ViewerOutput } from "../src/shared/viewer-api.js";
+import type {
+  ViewContext,
+  ViewerInput,
+  ViewerOperation,
+  ViewerOutput,
+} from "../src/shared/viewer-api.js";
 
 const tempRoots: string[] = [];
 afterEach(async () => {
@@ -281,13 +286,15 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     const id = state.root.id;
     const context: ViewContext = { root, selected: null, diffMode: false };
     const filters = { excludeGit: true, excludeIgnored: false, changedOnly: true };
-    async function api<K extends ViewerOperation>(op: K, body: Record<string, unknown>) {
+    async function api<K extends ViewerOperation>(op: K, body: ViewerInput<NoInfer<K>>) {
       return (await handle({ op, ...body, context })) as ViewerOutput<K>;
     }
 
     const initial = await api("tree-search", { query: "note", ...filters });
     expect(initial.truncated).toBe(false);
-    const hidden = initial.entries.find(({ displayPath }) => displayPath === "access/hidden-note.txt");
+    const hidden = initial.entries.find(
+      ({ displayPath }) => displayPath === "access/hidden-note.txt",
+    );
     const visible = initial.entries.find(({ displayPath }) => displayPath === "visible-note.txt");
     if (!hidden || !visible) throw new Error("Missing fixture matches");
     context.selected = hidden.id;
