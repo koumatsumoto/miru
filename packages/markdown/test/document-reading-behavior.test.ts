@@ -874,9 +874,25 @@ describe("GFM additions", () => {
         ],
       },
     ]);
-    expect(
-      parseMarkdown(source, { dialect: "commonmark" }).children.every((n) => n.kind !== "table"),
-    ).toBe(true);
+    expect(parseMarkdown(source, { dialect: "commonmark" }).children).toMatchObject([
+      {
+        kind: "paragraph",
+        range: { from: 0, to: source.length },
+        children: [
+          { value: "在庫の集計。" },
+          { kind: "softBreak" },
+          { value: "| 名 | 値 |" },
+          { kind: "softBreak" },
+          { value: "| --- | :---: |" },
+          { kind: "softBreak" },
+          { value: "| A|B | " },
+          { kind: "strong", children: [{ value: "12" }] },
+          { value: " |" },
+          { kind: "softBreak" },
+          { value: "| C |" },
+        ],
+      },
+    ]);
   });
 
   it.each(["\n", "\r\n", "\r"])("keeps a bare GFM task marker as text across %j", (eol) => {
