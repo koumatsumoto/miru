@@ -740,6 +740,30 @@ it("revalidates a listed HTML file before reading or opening after a symlink rep
   expect(opened).toEqual([]);
 });
 
+it("serves each bundled asset with its MIME and exact bytes, including empty files", async () => {
+  const cases = [
+    ["app.js", "text/javascript"],
+    ["chunk.mjs", "text/javascript"],
+    ["style.css", "text/css"],
+    ["module.wasm", "application/wasm"],
+    ["icon.svg", "image/svg+xml"],
+    ["empty.bin", "application/octet-stream"],
+  ] as const;
+  const bytes = Buffer.from([0, 128, 255]);
+  const assets = new Map(
+    cases.map(([name]) => ["/assets/" + name, name === "empty.bin" ? Buffer.alloc(0) : bytes]),
+  );
+  const server = await startServer({ loadedAssets: { index: "__EV_SESSION__", assets } });
+  cleanup.push(() => server.close());
+  for (const [name, mime] of cases) {
+    const response = await fetch(server.url + "/assets/" + name);
+    expect(response.status, name).toBe(200);
+    expect(response.headers.get("content-type"), name).toBe(mime);
+    expect(Buffer.from(await response.arrayBuffer()), name).toEqual(assets.get("/assets/" + name));
+  }
+  expect((await fetch(server.url + "/assets/absent.bin")).status).toBe(404);
+});
+
 it("does not serve the retired renderer or asset and keeps the main page policy", async () => {
   const { server } = await fixture();
   for (const path of ["/renderer/mermaid", "/assets/mermaid.tiny.js"]) {

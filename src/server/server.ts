@@ -155,16 +155,17 @@ export async function startServer(options: ServerOptions = {}) {
       response.end(index);
       return;
     }
-    const asset = assets.get(request.url ?? "");
+    const assetPath = request.url ?? "";
+    const asset = assets.get(assetPath);
     if (!asset) return reject(404);
     const type =
-      request.url!.endsWith(".js") || request.url!.endsWith(".mjs")
+      assetPath.endsWith(".js") || assetPath.endsWith(".mjs")
         ? "text/javascript"
-        : request.url!.endsWith(".css")
+        : assetPath.endsWith(".css")
           ? "text/css"
-          : request.url!.endsWith(".wasm")
+          : assetPath.endsWith(".wasm")
             ? "application/wasm"
-            : request.url!.endsWith(".svg")
+            : assetPath.endsWith(".svg")
               ? "image/svg+xml"
               : "application/octet-stream";
     response.writeHead(200, { "Content-Type": type });
