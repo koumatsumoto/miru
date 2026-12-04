@@ -173,6 +173,7 @@ export async function listTree(
 export async function listBatch(
   workspace: Workspace,
   body: ReceivedInput<"list-batch">,
+  signal?: AbortSignal,
 ): Promise<TreeBatch> {
   const ids = [...new Set(folderIds(body.ids))];
   const requested = requestedFilters(body);
@@ -182,6 +183,7 @@ export async function listBatch(
   // The plain batch has no Git wait; resolve each folder only when it is walked.
   if (!plain) {
     for (const id of ids) {
+      signal?.throwIfAborted();
       try {
         await resolveFolder(workspace, id);
         walkIds.push(id);
@@ -191,7 +193,7 @@ export async function listBatch(
     }
   }
 
-  const snapshot = !plain && walkIds.length ? await repositoryState(workspace.root!) : null;
+  const snapshot = !plain && walkIds.length ? await repositoryState(workspace.root!, signal) : null;
   const meta = snapshot
     ? gitMetadata(requested, snapshot)
     : {
@@ -201,6 +203,7 @@ export async function listBatch(
   let remaining = expansionRowLimit;
   const deadline = Date.now() + 5000;
   for (const id of walkIds) {
+    signal?.throwIfAborted();
     if (!remaining || Date.now() >= deadline) {
       folders[id] = { limited: true };
       continue;
@@ -213,6 +216,7 @@ export async function listBatch(
         snapshot?.changes ?? [],
         meta.filters.applied,
         !plain,
+        signal,
       );
       if (entries.length > remaining) folders[id] = { limited: true };
       else {
@@ -223,6 +227,7 @@ export async function listBatch(
       folders[id] = folderError(error);
     }
   }
+  signal?.throwIfAborted();
   return { folders, ...meta };
 }
 
@@ -343,10 +348,13 @@ async function filteredEntries(
   changes: readonly GitChange[],
   { excludeGit, excludeIgnored, changedOnly }: TreeFilters,
   allowMissing = true,
+  signal?: AbortSignal,
 ) {
+  signal?.throwIfAborted();
   let entries = (await listDirectory(workspace, target, changes, allowMissing)).filter(
     (entry) => (!excludeGit || entry.name !== ".git") && (!changedOnly || entry.changed),
   );
+  signal?.throwIfAborted();
   if (excludeIgnored && repo && !changedOnly) {
     // Changed paths include deleted files and their parent directories.
     const candidates = entries.filter((entry) => !entry.changed);
@@ -357,6 +365,7 @@ async function filteredEntries(
       new Set(
         candidates.filter((entry) => entry.directory && !entry.symlink).map((entry) => entry.name),
       ),
+      signal,
     );
     entries = entries.filter((entry) => !ignored.has(entry.name));
   }

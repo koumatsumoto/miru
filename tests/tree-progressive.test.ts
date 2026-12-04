@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { mkdtemp, mkdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import * as files from "../src/server/files";
 import { repositoryState } from "../src/server/git";
 import { startServer } from "../src/server/server";
 import { createViewerOperation } from "../src/server/viewer-operations";
@@ -41,8 +42,9 @@ async function setup() {
     op: K,
     body: ViewerInput<NoInfer<K>>,
     context?: ViewContext | null,
+    signal?: AbortSignal,
   ) {
-    return (await handle({ op, ...body, context })) as ViewerOutput<K>;
+    return (await handle({ op, ...body, context }, signal)) as ViewerOutput<K>;
   }
   git.mockResolvedValue({ repo: root, changes: [], gitMessage: null });
   const state = await api("state", { target: path.join(root, "note.txt") });
@@ -84,7 +86,38 @@ it("makes the ordinary path operable while the one delayed Git snapshot is unres
   });
 });
 
-it.each(["tree-git", "tree-search"] as const)("isolates tab disconnects for %s", async (op) => {
+it("stops an obsolete plain expansion after its already-started folder, without blocking a new listing", async () => {
+  const { root, state, context, api } = await setup();
+  const id = state.root!.id;
+  const rootList = await api("list", { id, ...filters, phase: "plain" }, context);
+  const folder = rootList.entries.find((entry) => entry.directory);
+  if (!folder) throw new Error("missing fixture folder");
+  const cancel = new AbortController();
+  const read = files.listDirectory;
+  const listing = vi.spyOn(files, "listDirectory").mockImplementationOnce(async (...args) => {
+    cancel.abort();
+    return read(...args);
+  });
+  try {
+    await expect(
+      api(
+        "list-batch",
+        { ids: [folder.id, id], ...filters, phase: "plain" },
+        context,
+        cancel.signal,
+      ),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(listing.mock.calls.map(([, target]) => target)).toEqual([path.join(root, "folder")]);
+    const next = await api("list-batch", { ids: [id], ...filters, phase: "plain" }, context);
+    expect(next.folders[id]).toMatchObject({ entries: [{ name: "folder" }, { name: "note.txt" }] });
+    expect(git).not.toHaveBeenCalled();
+  } finally {
+    listing.mockRestore();
+  }
+});
+
+const interruptible = ["tree-git", "tree-search", "list-batch"] as const;
+it.each(interruptible)("isolates tab disconnects for %s", async (op) => {
   const { home, root } = await setup();
   const server = await startServer({
     home,
@@ -117,7 +150,7 @@ it.each(["tree-git", "tree-search"] as const)("isolates tab disconnects for %s",
     ).json()) as ViewerOutput<"state">;
     const body = {
       op,
-      ...(op === "tree-git"
+      ...(op !== "tree-search"
         ? { ids: [state.root!.id], excludeGit: true }
         : { ...filters, query: "note" }),
       context: { root, selected: null, diffMode: false },
@@ -155,7 +188,13 @@ it.each(["tree-git", "tree-search"] as const)("isolates tab disconnects for %s",
       git: "ready",
       ...(op === "tree-git"
         ? { folders: { [state.root!.id]: { changedIds: [] } } }
-        : { entries: [{ displayPath: "note.txt" }], truncated: false }),
+        : op === "list-batch"
+          ? {
+              folders: {
+                [state.root!.id]: { entries: [{ name: "folder" }, { name: "note.txt" }] },
+              },
+            }
+          : { entries: [{ displayPath: "note.txt" }], truncated: false }),
     });
   } finally {
     first.abort();

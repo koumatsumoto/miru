@@ -241,6 +241,7 @@ export function createTree(
   let generation = 0;
   let metadataRequest: AbortController | undefined;
   let searchRequest: AbortController | undefined;
+  let listingBatches: AbortController | undefined;
   const cancelSearch = () => searchRequest?.abort();
   let expansion = 0;
   let currentRows = () => false;
@@ -297,6 +298,9 @@ export function createTree(
     const current = ++generation;
     cancelSearch();
     metadataRequest?.abort();
+    // Restored and manually expanded folders may share a render, but never its replacement.
+    listingBatches?.abort();
+    listingBatches = undefined;
     cancelExpansion();
     close();
     tree.replaceChildren();
@@ -439,7 +443,12 @@ export function createTree(
             }
             // Single folders and long IDs use the normal list request.
             if (ids.length > 1)
-              batch = await api("list-batch", { ids, ...filters, ...phase }, treeContext(false));
+              batch = await api(
+                "list-batch",
+                { ids, ...filters, ...phase },
+                treeContext(false),
+                (listingBatches ??= new AbortController()).signal,
+              );
           }
           const descendants = await folder.open(
             () => wanted() && performance.now() < deadline,
