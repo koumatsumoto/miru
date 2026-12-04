@@ -198,6 +198,19 @@ it("offers the default app for existing HTML and PDF but only a diff when they a
   }
 });
 
+it("uses the resolved file kind for aliases, even when the displayed suffix disagrees", () => {
+  for (const [name, kind, modes, preview] of [
+    ["report.pdf", null, ["preview", "code", "diff"], "preview"],
+    ["notes.txt", "pdf", ["diff"], undefined],
+    ["notice.pdf", "html", ["code", "diff"], "code"],
+  ] as const) {
+    const file = { id: "alias", name, externalKind: kind };
+    expect(externalKind(file)).toBe(kind);
+    expect(availableModes(file)).toEqual(modes);
+    expect(displayMode(file, "preview")).toBe(preview);
+  }
+});
+
 it("uses the launch range on the first successful read after a temporary failure", async () => {
   const location = { from: 2, to: 4 };
   const target = "/work/file.txt";
