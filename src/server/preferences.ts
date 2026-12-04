@@ -9,6 +9,8 @@ import { UserError } from "./workspace.js";
 
 const sizeLimit = 8 * 1024;
 const settingsFile = "settings.json";
+const oversizedMessage =
+  "Miruの設定ファイルが大きすぎます（上限 8 KiB）。ホームフォルダー内の .miru/settings.json を別名にしてから、テーマを選び直してください。";
 const noFollow = (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 const sameFile = (a: Stats, b: Stats) => a.ino === b.ino && a.dev === b.dev;
 const samePath = (a: string, b: string) => path.relative(a, b) === "";
@@ -93,8 +95,7 @@ function validateSettingsFile(info: Stats) {
   // An already-open handle can have zero links after an atomic replacement.
   if (!info.isFile() || info.nlink > 1) throw unsafe();
   requireOwner(info, 0o077);
-  if (info.size > sizeLimit)
-    throw new UserError("Miruの設定ファイルが大きすぎます（上限 8 KiB）。");
+  if (info.size > sizeLimit) throw new UserError(oversizedMessage);
 }
 
 async function currentSettings(file: string) {
@@ -127,8 +128,7 @@ export async function readPreferences(home: string): Promise<{ theme?: Theme }> 
             if (!sameFile(current, info)) continue;
           }
           const buffer = await readFilePrefix(handle, sizeLimit + 1);
-          if (buffer.length > sizeLimit)
-            throw new UserError("Miruの設定ファイルが大きすぎます（上限 8 KiB）。");
+          if (buffer.length > sizeLimit) throw new UserError(oversizedMessage);
           try {
             const data: unknown = JSON.parse(
               new TextDecoder("utf-8", { fatal: true }).decode(buffer),

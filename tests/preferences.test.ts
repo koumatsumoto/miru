@@ -78,9 +78,18 @@ it("accepts the last legal byte but never reads or overwrites oversized or nonre
   expect(await readPreferences(home)).toEqual({ theme: "dark" });
   const oversized = " " + valid;
   await writeFile(file, oversized, { mode: 0o600 });
-  await expect(readPreferences(home)).rejects.toThrow("8 KiB");
-  await expect(setThemePreference(home, "dark")).rejects.toThrow("8 KiB");
+  const recovery =
+    /8 KiB.+ホームフォルダー内の \.miru\/settings\.json を別名にしてから、テーマを選び直してください/u;
+  await expect(readPreferences(home)).rejects.toThrow(recovery);
+  await expect(setThemePreference(home, "dark")).rejects.toThrow(recovery);
   expect(await readFile(file, "utf8")).toBe(oversized);
+  // Following the diagnostic preserves the original and permits a new explicit preference.
+  const backup = path.join(directory, "settings.backup");
+  await rename(file, backup);
+  expect(await readPreferences(home)).toEqual({});
+  expect(await setThemePreference(home, "light")).toEqual({ theme: "light" });
+  expect(await readPreferences(home)).toEqual({ theme: "light" });
+  expect(await readFile(backup, "utf8")).toBe(oversized);
   await rm(file);
   await mkdir(file);
   await expect(readPreferences(home)).rejects.toThrow("ユーザー専用");
