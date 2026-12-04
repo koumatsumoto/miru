@@ -89,6 +89,8 @@ function fenceCloseAt(line: Line, opener: string) {
 }
 function tableStart(header: Line, delimiter?: Line, requirePipe = false) {
   if (!delimiter || delimiter.lazy || indent(delimiter) >= 4 || setext.test(delimiter.text)) return;
+  // A leading list marker (e.g. "- | ---") opens a list before the GFM table extension.
+  if (list.test(delimiter.text)) return;
   const align = tableAlignment(delimiter);
   if (!align) return;
   const { cells, pipes } = tableRow(header);

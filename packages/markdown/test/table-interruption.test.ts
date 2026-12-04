@@ -202,3 +202,32 @@ it("keeps an escaped pipe in the next-line destination of a real GFM definition"
   ]);
   expect(renderSpecHtml(doc)).toContain('<p>Read <a href="/actual%7Cguide">guide</a>.</p>');
 });
+
+it("keeps a list marker in a would-be alignment row instead of turning prose into a table", () => {
+  for (const eol of ["\n", "\r\n"]) {
+    for (const dialect of ["gfm", "commonmark"] as const) {
+      for (const indent of ["", "  "]) {
+        const source = ["品名 | 金額", indent + "- | ---:", "東京 | 10"].join(eol);
+        const doc = parseMarkdown(source, { dialect });
+        expect(doc.children.map(({ kind }) => kind)).toEqual(["paragraph", "list"]);
+        expect(renderSpecHtml(doc)).toBe(
+          "<p>品名 | 金額</p>\n<ul>\n<li>| ---:\n東京 | 10</li>\n</ul>\n",
+        );
+      }
+    }
+  }
+});
+
+it("still accepts a single dash in a GFM alignment cell when it is not a list marker", () => {
+  for (const alignment of ["-| ---:", "| - | ---:", ":- | ---:"]) {
+    const source = ["| 地域\\|区分 | 金額", alignment, "| 東京 | 10"].join("\n");
+    expect(parseMarkdown(source, { dialect: "gfm" }).children).toMatchObject([
+      {
+        kind: "table",
+        header: [{ children: [{ value: "地域|区分" }] }, { children: [{ value: "金額" }] }],
+        rows: [[{ children: [{ value: "東京" }] }, { children: [{ value: "10" }] }]],
+      },
+    ]);
+    expect(parseMarkdown(source, { dialect: "commonmark" }).children[0]?.kind).toBe("paragraph");
+  }
+});
