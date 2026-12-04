@@ -367,17 +367,24 @@ export async function filterTree(
   workspace: Workspace,
   body: ReceivedInput<"tree-search">,
   selected?: string | null,
+  signal?: AbortSignal,
 ): Promise<TreeSearch> {
   const query = parseTreeQuery(body.query);
   const requested = requestedFilters(body, true);
-  const snapshot = await repositoryState(workspace.root!);
+  const snapshot = await repositoryState(workspace.root!, signal);
   const { repo, changes } = snapshot;
   const meta = gitMetadata(requested, snapshot);
-  const result = await searchTree(workspace, query, {
-    repo,
-    changes,
-    ...meta.filters.applied,
-  });
+  const result = await searchTree(
+    workspace,
+    query,
+    {
+      repo,
+      changes,
+      ...meta.filters.applied,
+    },
+    signal,
+  );
+  signal?.throwIfAborted();
   return {
     ...result,
     truncated:

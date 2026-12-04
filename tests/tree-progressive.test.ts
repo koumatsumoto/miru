@@ -84,11 +84,14 @@ it("makes the ordinary path operable while the one delayed Git snapshot is unres
   });
 });
 
-it("stops only the disconnected tab's Git overlay while another tab reads the same folder", async () => {
+it.each(["tree-git", "tree-search"] as const)("isolates tab disconnects for %s", async (op) => {
   const { home, root } = await setup();
   const server = await startServer({
     home,
-    loadedAssets: { index: '<meta name="ev-session" content="__EV_SESSION__">', assets: new Map() },
+    loadedAssets: {
+      index: '<meta name="ev-session" content="__EV_SESSION__">',
+      assets: new Map(),
+    },
   });
   const first = new AbortController();
   let releaseOld!: () => void;
@@ -101,7 +104,11 @@ it("stops only the disconnected tab's Git overlay while another tab reads the sa
     const post = (body: object, signal?: AbortSignal) =>
       fetch(server.url + "/api", {
         method: "POST",
-        headers: { Origin: server.url, "X-EV-Session": token, "Content-Type": "application/json" },
+        headers: {
+          Origin: server.url,
+          "X-EV-Session": token,
+          "Content-Type": "application/json",
+        },
         body: JSON.stringify(body),
         ...(signal && { signal }),
       });
@@ -109,9 +116,10 @@ it("stops only the disconnected tab's Git overlay while another tab reads the sa
       await post({ op: "state", target: root })
     ).json()) as ViewerOutput<"state">;
     const body = {
-      op: "tree-git",
-      ids: [state.root!.id],
-      excludeGit: true,
+      op,
+      ...(op === "tree-git"
+        ? { ids: [state.root!.id], excludeGit: true }
+        : { ...filters, query: "note" }),
       context: { root, selected: null, diffMode: false },
     };
     git.mockClear();
@@ -145,7 +153,9 @@ it("stops only the disconnected tab's Git overlay while another tab reads the sa
     releaseOther();
     expect(await (await fresh).json()).toMatchObject({
       git: "ready",
-      folders: { [state.root!.id]: { changedIds: [] } },
+      ...(op === "tree-git"
+        ? { folders: { [state.root!.id]: { changedIds: [] } } }
+        : { entries: [{ displayPath: "note.txt" }], truncated: false }),
     });
   } finally {
     first.abort();

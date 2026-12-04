@@ -5,6 +5,7 @@ export function bindTreeFilterControls(
   isBusy: () => boolean,
   render: (query: string, current: () => boolean) => Promise<void>,
   change: (key: keyof TreeFilters, input: HTMLInputElement) => Promise<void>,
+  cancelSearch: () => void,
 ) {
   const filterToggle = element<HTMLButtonElement>("tree-filter-toggle");
   const filterPanel = element("tree-filters");
@@ -107,8 +108,8 @@ export function bindTreeFilterControls(
   function refreshTreeQuery() {
     updateFilterIndicator();
     notify("");
-    const current = ++treeQueryGeneration;
-    clearTimeout(filterTimer);
+    invalidate();
+    const current = treeQueryGeneration;
     filterTimer = setTimeout(() => void runTreeQuery(current), 130);
   }
   treeQuery.oninput = (event) => {
@@ -120,6 +121,7 @@ export function bindTreeFilterControls(
     clearTimeout(filterTimer);
     treeQueryGeneration++;
     pendingTreeQuery = undefined;
+    cancelSearch();
   }
   return {
     query: () => treeQuery.value,

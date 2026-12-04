@@ -44,6 +44,7 @@ const samePath = (a: string, b: string) => path.relative(a, b) === "";
 async function checkChange(
   root: string,
   change: GitChange,
+  signal?: AbortSignal,
 ): Promise<"file" | "deleted" | "unavailable" | null> {
   try {
     if ((await lstat(change.path)).isFile() && samePath(change.path, await realpath(change.path)))
@@ -58,6 +59,7 @@ async function checkChange(
       inside(root, parent);
       parent = path.dirname(parent)
     ) {
+      signal?.throwIfAborted();
       try {
         const info = await lstat(parent);
         return info.isDirectory() && samePath(parent, await realpath(parent)) ? "deleted" : null;
@@ -83,7 +85,9 @@ export async function searchTree(
   workspace: Workspace,
   { needle, portableNeedle }: ReturnType<typeof parseTreeQuery>,
   options: SearchOptions,
+  signal?: AbortSignal,
 ) {
+  signal?.throwIfAborted();
   const entries: SearchEntry[] = [];
   if (!needle) return { entries, truncated: false };
   const root = workspace.root;
@@ -112,10 +116,14 @@ export async function searchTree(
     options.excludeIgnored && options.repo && !options.changedOnly
       ? AbortSignal.timeout(searchTime)
       : undefined;
+  const gitSignal =
+    gitDeadline && signal ? AbortSignal.any([gitDeadline, signal]) : (gitDeadline ?? signal);
   let visited = 0;
   let truncated = false;
-  const overBudget = () =>
-    gitDeadline?.aborted || performance.now() >= deadline || entries.length >= resultLimit;
+  const overBudget = () => {
+    signal?.throwIfAborted();
+    return gitDeadline?.aborted || performance.now() >= deadline || entries.length >= resultLimit;
+  };
   function add(target: string, deleted: boolean) {
     if (seen.has(target)) return;
     if (entries.length >= resultLimit) {
@@ -162,7 +170,7 @@ export async function searchTree(
     }
     if (!matches(change.path)) continue;
     if (!options.changedOnly && (!isGitDeletion(change) || insideDependency(change.path))) continue;
-    const kind = await checkChange(root, change);
+    const kind = await checkChange(root, change, signal);
     if (kind === "unavailable") truncated = true;
     else if (kind === "deleted" || (options.changedOnly && kind === "file"))
       add(change.path, kind === "deleted");
@@ -190,6 +198,7 @@ export async function searchTree(
         // Do not follow a symlink, even if the directory changed after it was
         // queued or if a link points elsewhere within this same scope.
         if (!samePath(folder.target, await realpath(folder.target))) continue;
+        signal?.throwIfAborted();
         if (
           owner &&
           !samePath(owner, folder.target) &&
@@ -197,10 +206,11 @@ export async function searchTree(
         ) {
           const metadata = await lstat(path.join(folder.target, ".git")).catch(() => null);
           if (metadata?.isDirectory() || metadata?.isFile()) {
-            const detected = await detectRepository(folder.target, gitDeadline);
+            const detected = await detectRepository(folder.target, gitSignal);
             if (detected && samePath(folder.target, detected)) owner = path.resolve(detected);
           }
         }
+        signal?.throwIfAborted();
         for await (const dirent of await opendir(folder.target)) {
           if (++visited > entryLimit || overBudget()) {
             truncated = true;
@@ -234,6 +244,7 @@ export async function searchTree(
           if (directory) group.directories.add(candidate);
         }
       } catch (error) {
+        signal?.throwIfAborted();
         // A disappearing or unreadable folder should not erase other matches.
         if (!missingPath(error)) truncated = true;
       }
@@ -249,10 +260,11 @@ export async function searchTree(
           base,
           [...candidates.keys()],
           directories,
-          gitDeadline,
+          gitSignal,
         );
         for (const [name, include] of candidates) if (!ignored.has(name)) include();
       } catch (error) {
+        signal?.throwIfAborted();
         if (!gitDeadline?.aborted || error !== gitDeadline.reason) throw error;
         // Do not include candidates whose ignore check was interrupted.
         truncated = true;
@@ -260,6 +272,7 @@ export async function searchTree(
       }
     }
   }
+  signal?.throwIfAborted();
   entries.sort((a, b) => compareTreeNames(a.displayPath, b.displayPath));
   return { entries, truncated };
 }

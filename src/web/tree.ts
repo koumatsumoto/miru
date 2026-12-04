@@ -15,6 +15,7 @@ import {
   type TreeFilterState,
   type TreeGitFolder,
   type ViewContext,
+  type ViewerOutput,
 } from "../shared/viewer-api";
 import type { ViewerClient } from "./api";
 import { element, errorMessage, notify, notifyOnCompletion } from "./dom";
@@ -239,6 +240,8 @@ export function createTree(
   }
   let generation = 0;
   let metadataRequest: AbortController | undefined;
+  let searchRequest: AbortController | undefined;
+  const cancelSearch = () => searchRequest?.abort();
   let expansion = 0;
   let currentRows = () => false;
   const fileSelections = new WeakMap<HTMLButtonElement, (keepDiff?: boolean) => void>();
@@ -292,6 +295,7 @@ export function createTree(
     restoreExpanded = true,
   ) {
     const current = ++generation;
+    cancelSearch();
     metadataRequest?.abort();
     cancelExpansion();
     close();
@@ -816,7 +820,22 @@ export function createTree(
     bindHeading(rootEntry);
     if (rootEntry) {
       if (query.trim()) {
-        const result = await api("tree-search", { query, ...filters }, treeContext(true));
+        const request = new AbortController();
+        searchRequest = request;
+        let result: ViewerOutput<"tree-search">;
+        try {
+          result = await api(
+            "tree-search",
+            { query, ...filters },
+            treeContext(true),
+            request.signal,
+          );
+        } catch (error) {
+          if (request.signal.aborted) return;
+          throw error;
+        } finally {
+          if (searchRequest === request) searchRequest = undefined;
+        }
         if (!active()) return;
         rootFilters = result.filters;
         showStatus(result);
@@ -845,5 +864,5 @@ export function createTree(
       else startMetadata();
     }
   }
-  return { render, changedFiles };
+  return { render, changedFiles, cancelSearch };
 }

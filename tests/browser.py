@@ -923,22 +923,41 @@ def check_filesystem_first_tree(browser, url, folder):
         assert body(search.value)["context"]["selected"] is None
         expect(row).not_to_have_attribute("aria-current", "true")
 
-        # The new top's filter is independent of a slow search in the previous top.
-        held_query = []
-
-        def previous_query(request):
-            return scoped(request, "tree-search") and body(request).get("query") == "readme"
-
-        def hold_previous_query(route):
-            if previous_query(route.request):
-                held_query.append(route)
-            else:
-                route.fallback()
-
-        probe.route(endpoint, hold_previous_query)
+        # A new same-root query must cancel the old search. Composition is not committed input.
         query = probe.locator("#tree-query")
-        with probe.expect_request(previous_query):
-            query.fill("readme")
+        probe.evaluate("""() => {
+          const original = window.fetch;
+          window.fetch = (url, init) => {
+            if (url !== "/api" || JSON.parse(init.body).op !== "tree-search") return original(url, init);
+            window.fetch = original;
+            document.body.dataset.filterSearch = "pending";
+            return new Promise((_, reject) => init.signal.addEventListener("abort", () => {
+              document.body.dataset.filterSearch = "cancelled"; reject(init.signal.reason);
+            }, {once: true}));
+          };
+        }""")
+        query.fill("first pending")
+        expect(probe.locator("body")).to_have_attribute("data-filter-search", "pending")
+        query.evaluate('el => el.dispatchEvent(new InputEvent("input", {isComposing: true}))')
+        expect(probe.locator("body")).to_have_attribute("data-filter-search", "pending")
+        query.fill("child.txt")
+        expect(probe.locator("body")).to_have_attribute("data-filter-search", "cancelled")
+        expect(probe.locator("#tree")).to_contain_text("nested/child.txt")
+
+        # Hold an already completed reply independently of transport cancellation.
+        probe.evaluate("""() => {
+          const original = window.fetch;
+          window.fetch = async (url, init) => {
+            if (url !== "/api" || JSON.parse(init.body).op !== "tree-search") return original(url, init);
+            window.fetch = original;
+            const value = await (await original(url, init)).json();
+            document.body.dataset.previousFilter = "pending";
+            init.signal.addEventListener("abort", () => document.body.dataset.previousFilter = "cancelled", {once: true});
+            return new Promise(resolve => window.releasePreviousFilter = () => resolve(Response.json(value)));
+          };
+        }""")
+        query.fill("readme")
+        expect(probe.locator("body")).to_have_attribute("data-previous-filter", "pending")
         probe.locator("#parent").click()
         expect(probe.locator("#folder-name")).to_have_text(folder.parent.name)
         expect(probe.locator("body")).to_have_attribute("aria-busy", "false")
@@ -948,8 +967,8 @@ def check_filesystem_first_tree(browser, url, folder):
         # Don't release the previous top's response until the latest result is visible.
         child_path = f"{folder.name}/nested/child.txt"
         expect(probe.locator("#tree")).to_contain_text(child_path)
-        with probe.expect_response(lambda response: previous_query(response.request)):
-            held_query.pop().continue_()
+        expect(probe.locator("body")).to_have_attribute("data-previous-filter", "cancelled")
+        probe.evaluate("window.releasePreviousFilter()")
         probe.evaluate("async () => { await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); }")
         expect(probe.locator("#tree")).to_contain_text(child_path)
         expect(probe.locator("#tree")).not_to_contain_text("readme.md")

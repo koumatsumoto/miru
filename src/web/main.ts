@@ -117,7 +117,7 @@ const tree = createTree(
     updateFileControls();
   },
 );
-const filters = bindTreeFilterControls(() => busy, renderTree, changeFilter);
+const filters = bindTreeFilterControls(() => busy, renderTree, changeFilter, tree.cancelSearch);
 bindDiffNavigation(element("diff-options"), element("content"), element("tree"), tree.changedFiles);
 
 async function renderTree(query = filters.query(), current = filters.currentQuery()) {

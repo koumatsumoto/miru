@@ -120,7 +120,11 @@ export async function startServer(options: ServerOptions = {}) {
           if (!authenticated) return reject(403);
           options.onActivity?.();
           const control =
-            op === "search" || op === "content-search" || op === "tree-git" || op === "diff"
+            op === "search" ||
+            op === "content-search" ||
+            op === "tree-git" ||
+            op === "tree-search" ||
+            op === "diff"
               ? new AbortController()
               : undefined;
           if (control) {

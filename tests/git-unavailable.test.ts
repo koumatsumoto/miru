@@ -284,10 +284,12 @@ it.each([
   "ignored directory contents",
   "literal tracked name",
   "nested repository",
+  "client cancellation",
   "Git error",
 ] as const)("keeps the tree budget and real ignore errors distinct during %s", async (stage) => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-tree-budget-")));
   const deadline = new AbortController();
+  const client = new AbortController();
   const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
   const observed: string[] = [];
   gitProbe.inspectCommand = (args, signal, finish) => {
@@ -303,7 +305,7 @@ it.each([
       queueMicrotask(() =>
         finish(Object.assign(new Error("ordinary Git failure"), { code: 128 }), Buffer.alloc(0)),
       );
-    } else if (command !== stage) {
+    } else if (command !== (stage === "client cancellation" ? "check-ignore" : stage)) {
       const ignored =
         stage === "ignored directory contents"
           ? "./uncertain/\0"
@@ -312,7 +314,7 @@ it.each([
             : "";
       queueMicrotask(() => finish(null, Buffer.from(ignored)));
     } else {
-      expect(signal).toBe(deadline.signal);
+      expect(signal?.aborted).toBe(false);
       signal?.addEventListener(
         "abort",
         () => {
@@ -320,7 +322,7 @@ it.each([
         },
         { once: true },
       );
-      queueMicrotask(() => deadline.abort());
+      queueMicrotask(() => (stage === "client cancellation" ? client : deadline).abort());
     }
   };
   try {
@@ -333,12 +335,23 @@ it.each([
     await writeFile(path.join(pending, "hit-unconfirmed.txt"), "");
     const workspace = new Workspace(root);
     await workspace.open(root);
-    const search = searchTree(workspace, parseTreeQuery("hit"), {
-      repo: root,
-      changes: [{ path: confirmed, indexStatus: " ", worktreeStatus: "M" }],
-      excludeIgnored: true,
-      changedOnly: false,
-    });
+    const search = searchTree(
+      workspace,
+      parseTreeQuery("hit"),
+      {
+        repo: root,
+        changes: [{ path: confirmed, indexStatus: " ", worktreeStatus: "M" }],
+        excludeIgnored: true,
+        changedOnly: false,
+      },
+      client.signal,
+    );
+    if (stage === "client cancellation") {
+      await expect(search).rejects.toMatchObject({ name: "AbortError" });
+      expect(client.signal.aborted).toBe(true);
+      expect(deadline.signal.aborted).toBe(false);
+      return;
+    }
     if (stage === "Git error") {
       await expect(search).rejects.toThrow("Gitの除外設定を読み込めません");
       return;

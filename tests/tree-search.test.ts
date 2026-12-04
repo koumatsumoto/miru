@@ -1,5 +1,5 @@
 import { compareTreeEntries } from "../src/shared/tree-order.js";
-import { afterEach, expect, it } from "vite-plus/test";
+import { afterEach, expect, it, vi } from "vite-plus/test";
 import { execFileSync } from "node:child_process";
 import {
   chmod,
@@ -401,3 +401,37 @@ it("limits large results while keeping a complete short result untruncated", asy
   expect(small.truncated).toBe(false);
   expect(small.entries).toHaveLength(1);
 });
+
+it.each([false, true])(
+  "stops an abandoned filter walk rather than publishing finished results (changed only: %s)",
+  async (changedOnly) => {
+    const { root, workspace } = await setup();
+    const files = [path.join(root, "one.txt"), path.join(root, "two.txt")];
+    for (const file of files) await writeFile(file, "normal text");
+    const control = new AbortController();
+    const id = workspace.id.bind(workspace);
+    // Cancel immediately after the first validated candidate, without relying on filesystem ordering or wall time.
+    const issued = vi.spyOn(workspace, "id").mockImplementation((file) => {
+      const result = id(file);
+      control.abort();
+      return result;
+    });
+    const query = parseTreeQuery(".txt");
+    const opts = {
+      ...defaultOptions,
+      changedOnly,
+      changes: files.map((file) => ({ path: file, worktreeStatus: "M", indexStatus: " " })),
+    };
+    try {
+      await expect(
+        preparedSearchTree(workspace, query, opts, control.signal),
+      ).rejects.toMatchObject({ name: "AbortError" });
+      expect(issued).toHaveBeenCalledTimes(1);
+    } finally {
+      issued.mockRestore();
+    }
+    expect(
+      (await preparedSearchTree(workspace, query, opts)).entries.map((entry) => entry.name),
+    ).toEqual(["one.txt", "two.txt"]);
+  },
+);
