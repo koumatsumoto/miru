@@ -15,6 +15,7 @@ import { request } from "node:http";
 import path from "node:path";
 import { loadWebAssets, startServer } from "../src/server/server";
 import { randomBytes } from "node:crypto";
+import { isNavigationState } from "../src/shared/viewer-api";
 
 const fileOpen = vi.hoisted(() => ({
   afterOpen: undefined as ((target: string) => Promise<void>) | undefined,
@@ -46,6 +47,7 @@ afterEach(async () => {
 type Snapshot = {
   root: { displayPath: string };
   selected: { id: string } | null;
+  pendingSelection?: string;
   diffMode: boolean;
 };
 function tabClient(url: string, headers: Record<string, string>) {
@@ -63,7 +65,7 @@ function tabClient(url: string, headers: Record<string, string>) {
       const result = (await response.clone().json()) as Snapshot;
       context = {
         root: result.root.displayPath,
-        selected: result.selected?.id ?? null,
+        selected: result.selected?.id ?? result.pendingSelection ?? null,
         diffMode: result.diffMode,
       };
     }
@@ -449,6 +451,21 @@ it("preserves ordinary UTF-8 source and withholds bytes and line paths for unsup
         : { mime: "text/plain", binary: true, text: "", data: "" },
     );
   }
+});
+
+it("recovers the same selection across two refreshes when a file disappears and returns", async () => {
+  const { root, api } = await fixture();
+  const target = path.join(root, "files", "test.md");
+  const opened: unknown = await (await api("state", { target })).json();
+  if (!isNavigationState(opened) || !opened.selected)
+    throw new Error("Expected the selected test file");
+  await rm(target);
+  expect(await (await api("refresh")).json()).toMatchObject({
+    selected: null,
+    pendingSelection: opened.selected.id,
+  });
+  await writeFile(target, "Revised");
+  expect(await (await api("refresh")).json()).toMatchObject({ selected: opened.selected });
 });
 
 it("reports a stale selected file consistently if its former parent is now a file", async () => {
