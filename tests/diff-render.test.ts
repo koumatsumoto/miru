@@ -107,6 +107,11 @@ it("makes neighboring insertion and deletion one stop and separates changes at s
     parts: [{ value: "one\n" }],
   }))) as unknown as ElementFixture;
   expect(
+    identical.children.map((side) =>
+      side.children.slice(1).map((row) => row.children[1].textContent),
+    ),
+  ).toEqual([["one"], ["one"]]);
+  expect(
     identical.children.every((side) =>
       side.children.every((row) => !row.attributes.has("data-diff-hunk")),
     ),
