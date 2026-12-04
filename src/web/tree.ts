@@ -653,14 +653,14 @@ export function createTree(
         };
       }
       if (!entries.length) {
-        const { changedOnly, excludeIgnored } = rootFilters.applied;
+        const { changedOnly, excludeGit, excludeIgnored } = rootFilters.applied;
         if (changedOnly && container === tree)
           appendEmpty(container, depth, "変更ファイルはありません");
         else if (!changedOnly)
           appendEmpty(
             container,
             depth,
-            excludeIgnored ? "表示する項目はありません" : "空のフォルダ",
+            excludeGit || excludeIgnored ? "表示する項目はありません" : "空のフォルダ",
           );
       }
       return folders;

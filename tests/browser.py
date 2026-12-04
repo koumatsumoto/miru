@@ -484,6 +484,34 @@ def check_mermaid_previews(page, choose, settings_action, url, requested_paths):
     assert "/renderer/mermaid" not in requested_paths
 
 
+def check_filtered_empty_tree(browser, url, home):
+    with tempfile.TemporaryDirectory(dir=home) as metadata, tempfile.TemporaryDirectory(dir=home) as empty:
+        (Path(metadata) / ".git").mkdir()
+        page = browser.new_page()
+        try:
+            page.goto(url)
+
+            def open_root(path):
+                name = Path(path).name
+                page.get_by_role("button", name=name, exact=True).click(button="right")
+                page.get_by_role("menuitem", name="ここをトップにして表示").click()
+                expect(page.locator("#folder-name")).to_have_text(name)
+
+            open_root(metadata)
+            listing = page.locator("#tree")
+            expect(listing.locator(".tree-empty")).to_have_text("表示する項目はありません")
+            page.get_by_role("button", name="絞り込み", exact=True).click()
+            page.get_by_role("checkbox", name=".git を除外", exact=True).uncheck()
+            expect(listing.get_by_role("button", name=".git", exact=True)).to_be_visible()
+            expect(listing.locator(".tree-empty")).to_have_count(0)
+            page.locator("#tree-query").press("Escape")
+            page.locator("#parent").click()
+            open_root(empty)
+            expect(listing.locator(".tree-empty")).to_have_text("空のフォルダ")
+        finally:
+            page.close()
+
+
 def check_filesystem_first_tree(browser, url, folder):
     context = browser.new_context(viewport={"width": 1440, "height": 1000}, color_scheme="light")
     probe = context.new_page()
@@ -1230,6 +1258,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             expect(page.locator("aside #repo")).to_have_count(0)
             expect(page.locator("aside")).to_have_css("scrollbar-width", "thin")
             expect(page.locator("aside")).not_to_contain_text("件の変更（表示範囲内）")
+            check_filtered_empty_tree(browser, url, home)
             check_filesystem_first_tree(browser, url, folder)
             check_dependency_folders(browser, url, home)
             check_diff_navigation(browser, url, home, env)
