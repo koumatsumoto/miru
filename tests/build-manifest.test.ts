@@ -259,3 +259,36 @@ it("keeps the previous bundled notices when either source notice is blank", () =
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it("bundles the referenced viewer logo without copying an unused public design asset", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "miru-web-build-"));
+  try {
+    const logo = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><circle r="3"/></svg>';
+    writeFileSync(path.join(root, "index.html"), '<img src="./reading.svg" alt="Reading">');
+    writeFileSync(path.join(root, "reading.svg"), logo);
+    mkdirSync(path.join(root, "public", "assets"), { recursive: true });
+    writeFileSync(path.join(root, "public", "assets", "retired.svg"), logo);
+    const result = spawnSync(
+      process.execPath,
+      [
+        fileURLToPath(new URL("../node_modules/vite-plus/bin/vp", import.meta.url)),
+        "build",
+        root,
+        "--config",
+        fileURLToPath(new URL("../vite.config.ts", import.meta.url)),
+        "--outDir",
+        path.join(root, "dist"),
+      ],
+      { encoding: "utf8" },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    const dist = path.join(root, "dist");
+    const html = readFileSync(path.join(dist, "index.html"), "utf8");
+    const referenced = /src="(\/assets\/reading-[\w-]+\.svg)"/u.exec(html)?.[1];
+    if (!referenced) throw new Error("The viewer logo was not emitted as a bundled asset");
+    expect(readFileSync(path.join(dist, referenced), "utf8")).toBe(logo);
+    expect(existsSync(path.join(dist, "assets", "retired.svg"))).toBe(false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

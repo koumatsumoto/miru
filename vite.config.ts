@@ -31,6 +31,8 @@ export function buildRevision(root: string): string {
 const revision = buildRevision(fileURLToPath(new URL(".", import.meta.url)));
 export default defineConfig({
   root: "src/web",
+  // Ship viewer assets through explicit references, not an implicit public directory.
+  publicDir: false,
   // Unicode table keys are data, not identifiers in the target JavaScript engine.
   json: { namedExports: false },
   define: {
