@@ -85,6 +85,7 @@ it("rolls back a failed server publication; preserves backup and both builds if 
 
 it.each([
   [1, 2],
+  [1, 3],
   [2, 3],
 ] as const)("migrates a linked checkout from active format %i to format %i", async (from, to) => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-layout-test-")));
