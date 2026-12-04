@@ -842,7 +842,7 @@ def check_filesystem_first_tree(browser, url, folder):
         try:
             query.fill("このツリーに存在しない別の名前")
             expect(empty).to_have_text("検索は途中までです")
-            expect(probe.locator("#status")).to_contain_text("表示の上限に達しました")
+            expect(probe.locator("#status")).to_have_text("すべての検索結果を確認できませんでした。")
             expect(query).to_be_focused()
         finally:
             probe.unroute(endpoint, truncate_empty_search)
