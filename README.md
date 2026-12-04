@@ -325,7 +325,7 @@ npm run format:check
 npm test
 npm run build
 npm run check                 # all the above
-npm audit --audit-level=low
+npm audit --include=dev --audit-level=low
 node scripts/pack-smoke.mjs   # pack, install into temp dir, start packaged CLI
 npm pack                     # distributable tarball, builds via prepack
 ```
