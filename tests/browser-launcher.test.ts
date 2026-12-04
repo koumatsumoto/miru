@@ -67,11 +67,11 @@ it("passes a native Windows path as data to the default association", async () =
   expect(decode(args)).not.toContain(file);
   expect(Buffer.from(input!, "base64").toString("utf8")).toBe(file);
 });
-for (const win of [
-  "C:\\reports\\name .pdf ",
-  "\\\\wsl.localhost\\Ubuntu\\home\\user\\日本語 #%.html",
-]) {
-  it("passes a WSL file as one native path, preserving whitespace and punctuation", async () => {
+for (const [kind, win] of [
+  ["drive", "C:\\reports\\name .pdf "],
+  ["network share", "\\\\wsl.localhost\\Ubuntu\\home\\user\\日本語 #%.html"],
+] as const) {
+  it(`passes a WSL file as one native ${kind} path, preserving whitespace and punctuation`, async () => {
     const run = vi.fn(async (command: string, _args: string[], _input?: string) =>
       command === "wslpath" ? win + "\r\n" : "",
     );
@@ -81,8 +81,12 @@ for (const win of [
     expect(Buffer.from(run.mock.calls[1][2]!, "base64").toString("utf8")).toBe(win);
   });
 }
-for (const output of ["", "relative.html\n", "C:\\bad\0name.html\n"])
-  it("never launches a browser after invalid WSL path conversion", async () => {
+for (const [condition, output] of [
+  ["empty output", ""],
+  ["a relative path", "relative.html\n"],
+  ["a path containing NUL", "C:\\bad\0name.html\n"],
+] as const)
+  it(`never launches a browser when WSL path conversion returns ${condition}`, async () => {
     const run = vi.fn(async (_command: string, _args: string[]) => output);
     await expect(
       openDefaultFile("/tmp/page.html", { platform: "linux", release: "microsoft", run }),

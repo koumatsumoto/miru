@@ -138,7 +138,7 @@ it("keeps a declared browser adapter out of a pure workspace consumer", () => {
   );
 });
 
-it.each([
+for (const [manifest, reason] of [
   [
     JSON.stringify({ name: "root", optionalDependencies: { "some-package": "1.0.0" } }),
     "root cannot declare optionalDependencies",
@@ -161,12 +161,14 @@ it.each([
     }),
     "Circular workspace dependencies",
   ],
-])("checks the declared workspace graph", (manifest, reason) => {
-  const file = reason.startsWith("root") ? "package.json" : "packages/text/package.json";
-  const result = run({ [file]: manifest });
-  expect(result.status).toBe(1);
-  expect(result.stderr).toContain(reason);
-});
+] as const) {
+  it(`reports the workspace graph error: ${reason}`, () => {
+    const file = reason.startsWith("root") ? "package.json" : "packages/text/package.json";
+    const result = run({ [file]: manifest });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(reason);
+  });
+}
 
 it.each(["bundleDependencies", "bundledDependencies"])(
   "does not let a workspace bundle its declared dependencies via %s",
