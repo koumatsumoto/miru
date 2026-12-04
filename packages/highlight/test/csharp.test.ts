@@ -176,6 +176,29 @@ describe("C# names and expressions", () => {
     ]);
   });
 
+  it("keeps restricted property accessors highlighted and similarly named fields plain", () => {
+    const source = [
+      "class Account {",
+      "  public int Balance { get; private /* restricted */ set; }",
+      "  public int Limit { protected internal get => 1; set { } }",
+      "  public int Opening { get; private protected init; }",
+      "  private int set;",
+      "  int Read() => this.set;",
+      "}",
+    ].join("\n");
+    expectSpans(source, [
+      ["get", "keyword"],
+      ["/* restricted */", "comment"],
+      ["set", "keyword"],
+      ["get", "keyword"],
+      ["set", "keyword"],
+      ["get", "keyword"],
+      ["init", "keyword"],
+      ["set", "plain"],
+      ["set", "plain"],
+    ]);
+  });
+
   it.each(["\n", "\r\n", "\r", "\u0085", "\u2028", "\u2029"])(
     "colors accessor keywords across a line break %j and keeps lambda parameters plain",
     (newline) => {
@@ -239,9 +262,9 @@ describe("C# names and expressions", () => {
       highlighted(source)
         .filter((token) => token.kind === kind)
         .map(({ from, to }) => source.slice(from, to));
-    expect(
-      pieces("keyword").filter((word) => ["global", "yield", "await"].includes(word)),
-    ).toEqual(["global", "global", "yield", "yield", "await", "await"]);
+    expect(pieces("keyword").filter((word) => ["global", "yield", "await"].includes(word))).toEqual(
+      ["global", "global", "yield", "yield", "await", "await"],
+    );
     expect(pieces("comment")).toEqual(comment ? Array(6).fill(comment) : []);
   });
 

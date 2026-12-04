@@ -27,8 +27,8 @@ const isBlank = (c: string | undefined) => c === " " || c === "\t";
 const isBoundary = (c: string | undefined) =>
   c === undefined || isNewline(c) || isBlank(c) || "|&;()<>".includes(c);
 const name = /[A-Za-z_][A-Za-z_0-9]*/y;
-// An IO number is part of a redirection only when adjacent to < or >.
-const redirectFd = /[0-9](?:[0-9]|\\(?:\r\n?|\n))*(?=[<>])/y;
+// A descriptor number or Bash's unquoted {name} must touch the redirection.
+const redirectFd = /(?:[0-9](?:[0-9]|\\(?:\r\n?|\n))*|\{[A-Za-z_][A-Za-z_0-9]*\})(?=[<>])/y;
 const maxPendingHereDocs = 32;
 const maxGroupDepth = 64;
 const isDoubleEscape = (c: string | undefined) =>
@@ -375,8 +375,7 @@ export const shell: Language = {
           wordStart &&
           redirect === undefined &&
           position !== "argument" &&
-          c >= "0" &&
-          c <= "9"
+          (c === "{" || (c >= "0" && c <= "9"))
         ) {
           redirectFd.lastIndex = at;
           if (redirectFd.test(source)) {

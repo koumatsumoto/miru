@@ -243,6 +243,18 @@ it("does not start a second command prefix after a redirect in command arguments
   expect(marks.some(([kind]) => kind === "keyword")).toBe(false);
 });
 
+it("keeps assignments before the command after a Bash named file descriptor", () => {
+  const source = [
+    "{output}>out FIRST=ok {input}<in NEXT=ok command IGNORE=argument",
+    "{fd} >out IGNORE=argument; '{fd}'>out IGNORE=argument",
+    "command {output}>>out IGNORE=argument",
+  ].join("\n");
+  expect(ranges(source).filter(([kind]) => kind === "property")).toEqual([
+    ["property", "FIRST"],
+    ["property", "NEXT"],
+  ]);
+});
+
 it("joins continued heredoc operators without highlighting variables in their bodies", () => {
   const source = [
     "cat <\\",
