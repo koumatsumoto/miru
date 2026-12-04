@@ -189,6 +189,13 @@ export async function setThemePreference(home: string, theme: unknown): Promise<
           .then(() => rm(temp, { force: true }))
           .catch(() => {});
     }
+  }).catch((error: unknown) => {
+    const code = nodeErrorCode(error);
+    if (code === "EACCES" || code === "EPERM" || code === "EROFS")
+      throw new UserError(
+        "テーマを保存できませんでした。.miru に書き込める状態か確認して、もう一度選んでください。",
+      );
+    throw error;
   });
   return settings;
 }

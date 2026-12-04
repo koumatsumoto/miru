@@ -130,6 +130,33 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
+it.each(["EACCES", "EPERM", "EROFS"])(
+  "identifies a denied theme save (%s) without replacing the current setting; a new selection can retry",
+  async (code) => {
+    const { home, directory, file } = await fixture();
+    await setThemePreference(home, "dark");
+    const original = await readFile(file);
+    vi.mocked(rename).mockRejectedValueOnce(Object.assign(new Error("private detail"), { code }));
+    await expect(setThemePreference(home, "light")).rejects.toThrow(
+      "テーマを保存できませんでした。.miru に書き込める状態か確認して、もう一度選んでください。",
+    );
+    expect(await readFile(file)).toEqual(original);
+    expect(await readdir(directory)).toEqual(["settings.json"]);
+    expect(await setThemePreference(home, "light")).toEqual({ theme: "light" });
+    expect(await readPreferences(home)).toEqual({ theme: "light" });
+  },
+);
+
+it("keeps an unrelated save failure distinct from a permission or read-only failure", async () => {
+  const { home, file } = await fixture();
+  await setThemePreference(home, "dark");
+  const original = await readFile(file);
+  const failure = Object.assign(new Error("unrelated I/O failure"), { code: "EIO" });
+  vi.mocked(rename).mockRejectedValueOnce(failure);
+  await expect(setThemePreference(home, "light")).rejects.toBe(failure);
+  expect(await readFile(file)).toEqual(original);
+});
+
 it("uses complete atomic replacements for concurrent writes", async () => {
   const { home, directory } = await fixture();
   await setThemePreference(home, "light");
