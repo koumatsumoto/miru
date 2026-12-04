@@ -539,7 +539,7 @@ it("caps the result list and excerpt, and doesn't continue a cancelled request",
   });
 });
 
-it("waits for an in-flight file read after cancellation without opening more files", async () => {
+it("closes an in-flight file without reading its body or opening more files after cancellation", async () => {
   const { root, workspace } = await fixture();
   for (let i = 0; i < 9; i++) await put(root, `file-${i}.txt`, "line one\nDataMarker\n");
 
@@ -557,6 +557,7 @@ it("waits for an in-flight file read after cancellation without opening more fil
   fileOpen.mockImplementationOnce(async (...args) => {
     const handle = await fs.open(...args);
     held = handle;
+    vi.spyOn(handle, "read");
     onOpen();
     await paused;
     return handle;
@@ -580,6 +581,7 @@ it("waits for an in-flight file read after cancellation without opening more fil
     expect(await search).toEqual({ results: [], truncated: true });
     expect(fileOpen).toHaveBeenCalledTimes(inFlight);
     expect(held?.fd).toBe(-1);
+    expect(held?.read).not.toHaveBeenCalled();
   } finally {
     resume();
     fileOpen.mockReset();

@@ -164,7 +164,7 @@ export async function searchContents(
       if (signal.aborted || !file.isFile() || file.size > fileLimit) return null;
       const remaining = Math.min(fileLimit, totalLimit - bytes);
       if (file.size > remaining) return "budget";
-      const body = await readRegular(target, remaining, root, true);
+      const body = await readRegular(target, remaining, root, true, signal);
       return body;
     } catch (error) {
       // Git's inventory can contain a path whose file or parent no longer exists.
