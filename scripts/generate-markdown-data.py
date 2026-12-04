@@ -107,4 +107,6 @@ def main(directory):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        raise SystemExit("Usage: generate-markdown-data.py <source-directory>")
     main(Path(sys.argv[1]))

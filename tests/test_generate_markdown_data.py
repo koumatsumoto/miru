@@ -1,6 +1,8 @@
 """Offline checks for the maintainer's Markdown regeneration script."""
 import hashlib
 import re
+import subprocess
+import sys
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -34,6 +36,16 @@ class MarkdownSourceTests(unittest.TestCase):
                     separator = r"(?:\s*\|\s*|\s+SHA-256\s+)"
                     self.assertRegex(source, link + separator + generator.SOURCE_SHA256[name] + r"\b")
         self.assertEqual(len(generator.SOURCE_SHA256), 4)
+
+    def test_cli_requires_one_local_input_directory_before_reading_sources(self):
+        for args in ([], ["missing-input", "unexpected-output"]):
+            with self.subTest(args=args):
+                result = subprocess.run(
+                    [sys.executable, generator.__file__, *args], capture_output=True, text=True,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+                self.assertEqual(result.stderr.strip(), "Usage: generate-markdown-data.py <source-directory>")
 
     def test_valid_bytes_are_returned_and_any_mismatch_stops_before_generation(self):
         with TemporaryDirectory() as temporary:
