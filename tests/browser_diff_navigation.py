@@ -201,6 +201,28 @@ def check_diff_navigation(browser, url, home, git_env):
             expect(previous_change).to_be_disabled()
             expect(previous_file).to_be_disabled()
 
+            # Forced colors remove the normal red/green backgrounds. Unselected
+            # additions and removals must still differ without changing the text columns.
+            markers = [
+                (panes.locator(f".{kind} .line-number").first, style)
+                for kind, style in (("added", "solid"), ("removed", "dashed"), ("gap", "none"))
+            ]
+            columns = """gutter => {
+              const box = gutter.getBoundingClientRect();
+              const code = gutter.nextElementSibling.getBoundingClientRect();
+              const style = getComputedStyle(gutter);
+              return [code.left - box.left, Number.parseFloat(style.paddingRight) +
+                Number.parseFloat(style.borderRightWidth)];
+            }"""
+            normal = [gutter.evaluate(columns) for gutter, _ in markers]
+            for gutter, _ in markers:
+                expect(gutter).to_have_css("border-right-style", "none")
+            page.emulate_media(forced_colors="active")
+            for (gutter, style), original in zip(markers, normal):
+                expect(gutter).to_have_css("border-right-style", style)
+                assert gutter.evaluate(columns) == original
+            page.emulate_media(forced_colors="none")
+
             # Count a replacement on both panes as one stop. Do not move focus or horizontal scroll.
             requests.clear()
             panes.first.hover()
