@@ -179,7 +179,7 @@ it("keeps a real unresolved merge read-only and resumes comparisons after resolu
       before: "",
       after: "",
       binary: false,
-      message: "競合が未解決です。MIRUの外で解決してください。",
+      message: "競合が未解決です。Miruの外で解決してください。",
     });
   await expect(operation({ op: "read", context, id })).resolves.toMatchObject({
     text: conflictedSource,

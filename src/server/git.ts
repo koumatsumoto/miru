@@ -471,7 +471,7 @@ export async function readDiff(
       before: "",
       after: "",
       binary: false,
-      message: "競合が未解決です。MIRUの外で解決してください。",
+      message: "競合が未解決です。Miruの外で解決してください。",
     };
   // Git records a rename at the destination. Its source can still be
   // selectable, for example when the working copy was recreated.

@@ -14,7 +14,7 @@ const sameFile = (a: Stats, b: Stats) => a.ino === b.ino && a.dev === b.dev;
 const samePath = (a: string, b: string) => path.relative(a, b) === "";
 const unsafe = () =>
   new UserError(
-    "MIRUの設定にはシンボリックリンクではないユーザー専用のフォルダ・ファイルを使用してください。",
+    "Miruの設定にはシンボリックリンクではないユーザー専用のフォルダ・ファイルを使用してください。",
   );
 
 function requireOwner(info: Stats, mask: number) {
@@ -94,7 +94,7 @@ function validateSettingsFile(info: Stats) {
   if (!info.isFile() || info.nlink > 1) throw unsafe();
   requireOwner(info, 0o077);
   if (info.size > sizeLimit)
-    throw new UserError("MIRUの設定ファイルが大きすぎます（上限 8 KiB）。");
+    throw new UserError("Miruの設定ファイルが大きすぎます（上限 8 KiB）。");
 }
 
 async function currentSettings(file: string) {
@@ -134,7 +134,7 @@ export async function readPreferences(home: string): Promise<{ theme?: Theme }> 
             length += bytesRead;
           }
           if (length > sizeLimit)
-            throw new UserError("MIRUの設定ファイルが大きすぎます（上限 8 KiB）。");
+            throw new UserError("Miruの設定ファイルが大きすぎます（上限 8 KiB）。");
           try {
             const data: unknown = JSON.parse(
               new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, length)),

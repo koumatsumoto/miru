@@ -57,7 +57,7 @@ export async function request<K extends ViewerOperation>(
       ...(signal && { signal }),
     });
   } catch {
-    throw new Error("MIRUに接続できません。サーバーが起動しているか確認してください。");
+    throw new Error("Miruに接続できません。サーバーが起動しているか確認してください。");
   }
   const result: unknown = await response.json().catch(() => null);
   if (!response.ok)
@@ -70,6 +70,6 @@ export async function request<K extends ViewerOperation>(
       response.status,
     );
   if (!(Object.hasOwn(navigation, op) ? isNavigationState(result) : isRecord(result)))
-    throw new Error("MIRUから有効な応答がありませんでした。");
+    throw new Error("Miruから有効な応答がありませんでした。");
   return result as ViewerOutput<K>;
 }

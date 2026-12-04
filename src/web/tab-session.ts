@@ -37,7 +37,7 @@ export function createTabSession(
           typeof result.diff !== "boolean" ||
           (result.location !== undefined && (!result.target || !readLineLocation(result.location)))
         )
-          throw new Error("MIRUの接続情報を取得できませんでした。");
+          throw new Error("Miruの接続情報を取得できませんでした。");
         token = result.token;
         pendingGrant = undefined;
         launch = {

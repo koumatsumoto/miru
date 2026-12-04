@@ -18,7 +18,7 @@ def foreground(build, env, root, target):
         line = proc.stdout.readline()
         origin = re.search(r"http://localhost:\d+", line)
         if not origin:
-            raise AssertionError("MIRU did not open the requested file: " + proc.stderr.read())
+            raise AssertionError("Miru did not open the requested file: " + proc.stderr.read())
         yield origin.group()
     finally:
         proc.terminate()
