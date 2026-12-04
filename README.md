@@ -335,7 +335,8 @@ The test uses `/usr/bin/chromium` if present, otherwise Playwright's installed
 Chromium; `CHROMIUM_PATH` overrides it. It uses temporary input files and a local
 receiver to check that previews send no requests, and saves screenshots under
 `.cache/`.
-On pull requests and pushes to `main`, CI runs static checks, unit tests, builds,
+On pull requests and pushes to `main`, CI installs the locked tools without running
+dependency lifecycle scripts. It then runs static checks, unit tests, builds,
 the npm audit, offline package installation, resident-service and local-upstream
 checks, and Chromium acceptance on Linux with Node 24 and 26. A separate Node 24
 job checks native Windows Explorer selection bindings without opening a window.
