@@ -242,7 +242,7 @@ do not navigate there expecting Miru.
   and interpolated strings. Compiler directives are shown as text without evaluation.
   Unknown and over-budget text remains plain within the normal file read limit.
 - The isolated Markdown preview supports GFM, disabled links, and up to 40
-  eligible relative raster image lookups. Paths are resolved from the document
+  eligible relative raster image placements per render, including repeats. Paths are resolved from the document
   within the visible top; unavailable images display a label. Raw Markdown HTML supports
   `details[open]` in document flow, `summary` inside it, `br`, `kbd`, and
   `img[src,alt,title,width,height]`. Other tags display as text. Document
