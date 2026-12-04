@@ -124,6 +124,56 @@ it("labels an empty partial filename search without claiming the result limit wa
   }
 });
 
+it.each([
+  [
+    { results: [], truncated: false, skipped: "excluded-root" },
+    "検索対象外",
+    "このフォルダは全文検索の対象外です。ファイル名検索は使えます。",
+  ],
+  [{ results: [], truncated: false }, "0行", "全文検索 0件"],
+  [
+    { results: [], truncated: true },
+    "0行 · 途中まで",
+    "全文検索 0件（途中まで。語句またはトップフォルダを絞ってください。）",
+  ],
+] as const)("announces why a full-text result is empty: %s", async (data, label, message) => {
+  const doc = { createElement: node, addEventListener() {} };
+  const query = Object.assign(node(), { value: "report" });
+  const contents = node();
+  const summary = node();
+  const results = node();
+  const notify = vi.fn<(message: string) => () => void>(() => () => {});
+  vi.useFakeTimers();
+  vi.stubGlobal("document", doc);
+  try {
+    bindHeaderSearch({
+      form: Object.assign(node(), { ownerDocument: doc }) as unknown as HTMLFormElement,
+      query: query as unknown as HTMLInputElement,
+      panel: node() as unknown as HTMLElement,
+      paths: node() as unknown as HTMLButtonElement,
+      contents: contents as unknown as HTMLButtonElement,
+      summary: summary as unknown as HTMLElement,
+      results: results as unknown as HTMLElement,
+      loading: node() as unknown as HTMLElement,
+      search: async () => ({ results: [], truncated: false }),
+      searchContents: async () => ({ ...data, results: [] }),
+      isBusy: () => false,
+      open: async () => {},
+      notify,
+    });
+
+    contents.onclick?.();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(summary.textContent).toBe(label);
+    expect(notify).toHaveBeenCalledExactlyOnceWith(message);
+    expect(results.hidden).toBe(true);
+    expect(contents.getAttribute("aria-pressed")).toBe("true");
+  } finally {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
 it("retries a failed full-text search from the selected mode without duplicating an active retry", async () => {
   const doc = { createElement: node, addEventListener() {} };
   const form = Object.assign(node(), { ownerDocument: doc });
@@ -191,7 +241,15 @@ it("retries a failed full-text search from the selected mode without duplicating
   }
 });
 
-it("keeps only the latest filename query when an aborted full-text reply arrives late", async () => {
+const lateReplies = [
+  {
+    results: [{ id: "old", displayPath: "old.txt", line: 2, snippet: "old match" }],
+    truncated: false,
+  },
+  { results: [], truncated: false, skipped: "excluded-root" },
+] satisfies ContentSearch[];
+
+it.each(lateReplies)("ignores a late full-text reply after changing query: %s", async (reply) => {
   const doc = { createElement: node, addEventListener() {} };
   const form = Object.assign(node(), { ownerDocument: doc });
   const query = Object.assign(node(), { value: "original full text" });
@@ -250,10 +308,7 @@ it("keeps only the latest filename query when an aborted full-text reply arrives
     }
     expect(searchContents.mock.calls[0]?.[1].aborted).toBe(true);
 
-    complete({
-      results: [{ id: "old", displayPath: "old.txt", line: 2, snippet: "old match" }],
-      truncated: false,
-    });
+    complete(reply);
     await vi.advanceTimersByTimeAsync(0);
     expect(search).toHaveBeenCalledExactlyOnceWith("latest", expect.any(AbortSignal));
     expect(notify).toHaveBeenCalledExactlyOnceWith("1件");

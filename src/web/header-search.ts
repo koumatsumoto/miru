@@ -135,6 +135,11 @@ export function bindHeaderSearch({
       if (mode === "content") {
         const result = await searchContents(value, activeRequest.signal);
         if (current !== generation) return;
+        if (result.skipped === "excluded-root") {
+          summary.textContent = "検索対象外";
+          announce("このフォルダは全文検索の対象外です。ファイル名検索は使えます。");
+          return;
+        }
         for (const item of result.results)
           resultButton(`${item.displayPath}:${item.line}`, item.id, item.line, item.snippet);
         summary.textContent = `${result.results.length}行${result.truncated ? " · 途中まで" : ""}`;

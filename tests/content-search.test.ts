@@ -75,6 +75,32 @@ it("searches literal Unicode text, counts CRLF lines like the code pane, and pro
   await expect(searchContents(workspace, "two\nlines")).rejects.toThrow("1行");
 });
 
+it("distinguishes an excluded top folder from a completed search with no matches", async () => {
+  const { root, workspace } = await fixture();
+  for (const folder of [
+    "node_modules/pkg",
+    ".venv/lib",
+    ".nuget/packages/lib",
+    ".env.test/nested",
+  ]) {
+    const file = path.join(folder, "example.txt");
+    await put(root, file, "VisibleMarker");
+    await workspace.open(path.join(root, folder));
+    vi.mocked(open).mockClear();
+    expect(await searchContents(workspace, "VisibleMarker")).toEqual({
+      results: [],
+      truncated: false,
+      skipped: "excluded-root",
+    });
+    expect(open).not.toHaveBeenCalled();
+  }
+
+  await put(root, ".venv-example/example.txt", "VisibleMarker");
+  await workspace.open(path.join(root, ".venv-example"));
+  expect(await searchContents(workspace, "NotPresent")).toEqual({ results: [], truncated: false });
+  expect((await searchContents(workspace, "VisibleMarker")).results).toHaveLength(1);
+});
+
 it("stops a cancelled filename walk without checking the remaining matches", async () => {
   const { root, workspace } = await fixture();
   for (const folder of ["a", "b", "c"]) await put(root, folder + "/report.txt", "");

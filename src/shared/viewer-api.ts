@@ -132,6 +132,8 @@ export interface HeaderSearch {
 }
 
 export interface ContentSearch {
+  /** The selected root itself is outside the full-text search policy. No files were scanned. */
+  skipped?: "excluded-root";
   results: { id: string; displayPath: string; line: number; snippet: string }[];
   truncated: boolean;
 }

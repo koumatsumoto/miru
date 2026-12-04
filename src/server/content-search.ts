@@ -136,7 +136,8 @@ export async function searchContents(
 ): Promise<ContentSearch> {
   if (!workspace.root) throw new UserError("先にフォルダを開いてください。");
   const root = workspace.root;
-  if (excludes(path.parse(root).root, root)) return { results: [], truncated: false };
+  if (excludes(path.parse(root).root, root))
+    return { results: [], truncated: false, skipped: "excluded-root" };
   const value = typeof query === "string" ? query.trim() : "";
   if (!hasTwoSearchCharacters(value)) return { results: [], truncated: false };
   if (value.length > 256 || /[\r\n\0]/u.test(value))
