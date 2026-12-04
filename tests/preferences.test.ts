@@ -42,6 +42,30 @@ it("uses defaults without creating files and validates an explicit enum before w
   await expect(lstat(directory)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
+it("names the unavailable HOME rather than the viewed file and recovers at the same location", async () => {
+  const { home: parent } = await fixture();
+  const home = path.join(parent, "home");
+  const message =
+    "テーマ設定に使うホームフォルダーを開けません。ホームフォルダーの設定を確認し、設定を開き直してください。";
+  const unavailable = async (target: string) => {
+    await expect(readPreferences(target)).rejects.toThrow(message);
+    await expect(setThemePreference(target, "dark")).rejects.toThrow(message);
+  };
+
+  await unavailable(home);
+  await expect(lstat(home)).rejects.toMatchObject({ code: "ENOENT" });
+  await writeFile(home, "keep my file");
+  await unavailable(home);
+  await unavailable(path.join(home, "child"));
+  const original = path.join(parent, "original");
+  await rename(home, original);
+  await mkdir(home, { mode: 0o700 });
+  expect(await readPreferences(home)).toEqual({});
+  expect(await setThemePreference(home, "dark")).toEqual({ theme: "dark" });
+  expect(await readPreferences(home)).toEqual({ theme: "dark" });
+  expect(await readFile(original, "utf8")).toBe("keep my file");
+});
+
 it("persists explicit choices only in the supplied HOME, with private permissions", async () => {
   const { home, directory, file } = await fixture();
   const other = await fixture();

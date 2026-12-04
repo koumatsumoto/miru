@@ -19,6 +19,11 @@ const unsafe = () =>
     "Miruの設定にはシンボリックリンクではないユーザー専用のフォルダ・ファイルを使用してください。",
   );
 
+const unavailableHome = () =>
+  new UserError(
+    "テーマ設定に使うホームフォルダーを開けません。ホームフォルダーの設定を確認し、設定を開き直してください。",
+  );
+
 function requireOwner(info: Stats, mask: number) {
   const uid = process.getuid?.();
   // Direct Windows Node uses the profile folder's inherited ACL; POSIX
@@ -28,7 +33,8 @@ function requireOwner(info: Stats, mask: number) {
 
 async function pinDirectory(filename: string, visiblePath: string, privateDirectory: boolean) {
   const before = await lstat(filename);
-  if (!before.isDirectory()) throw unsafe();
+  if (!before.isDirectory())
+    throw !privateDirectory && before.isFile() ? unavailableHome() : unsafe();
   requireOwner(before, privateDirectory ? 0o077 : 0o022);
   // A directory descriptor keeps all subsequent writes in this directory
   // even if its original path is exchanged for a symlink (Linux/WSL).
@@ -62,7 +68,11 @@ async function inSettings<T>(
   create: boolean,
   task: (directory: string, recheck: () => Promise<void>) => Promise<T>,
 ): Promise<T | undefined> {
-  const canonicalHome = await realpath(home);
+  const canonicalHome = await realpath(home).catch((error: unknown) => {
+    const code = nodeErrorCode(error);
+    if (code === "ENOENT" || code === "ENOTDIR") throw unavailableHome();
+    throw error;
+  });
   const root = await pinDirectory(canonicalHome, canonicalHome, false);
   try {
     const directory = path.join(root.directory, ".miru");
