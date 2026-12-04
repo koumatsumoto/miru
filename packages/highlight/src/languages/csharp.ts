@@ -121,7 +121,7 @@ function contextual(
     const i = afterCodeTrivia(source, end);
     return source[i] === ";" || source[i] === "{" || (restricted && source.startsWith("=>", i));
   }
-  if (!["record", "var", "yield", "global", "await", "partial", "file"].includes(word))
+  if (!["record", "var", "yield", "global", "await", "partial", "file", "where"].includes(word))
     return false;
   const adjacent = afterPadding(source, end);
   const i = word === "var" ? adjacent : afterCodeTrivia(source, adjacent);
@@ -130,6 +130,18 @@ function contextual(
   const nextEnd = identifierEnd(source, name);
   if (nextEnd === name) return false;
   const next = source.slice(i, nextEnd);
+  if (word === "where") {
+    // Only after an explicit list end; a type named where in a switch case has the same tail.
+    if (
+      (previous !== ">" && previous !== ")") ||
+      keywords.has(next) ||
+      types.has(next) ||
+      ["true", "false", "null"].includes(next)
+    )
+      return false;
+    const colon = afterCodeTrivia(source, nextEnd);
+    return source[colon] === ":" && source[colon + 1] !== ":";
+  }
   if (word === "yield") return next === "return" || next === "break";
   if (word === "await") return next === "using" || next === "foreach";
   if (word === "global") return next === "using";

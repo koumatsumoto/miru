@@ -305,6 +305,41 @@ describe("C# names and expressions", () => {
     },
   );
 
+  it("colors an explicit generic constraint after a type or parameter list", () => {
+    expectSpans(
+      "interface Box<T> where T : class { T Copy<U>(U item) " +
+        "where /* parameter */ U /* bound */ : T; }",
+      [
+        ["where", "keyword"],
+        ["where", "keyword"],
+      ],
+    );
+    expectSpans("class Container<@class> where @class : class {}", [["where", "keyword"]]);
+    expectSpans("interface Missing<T> where true : class {}", [["where", "plain"]]);
+  });
+
+  it("keeps where plain as a pattern type, label, member or escaped name", () => {
+    expectSpans("int Pick(int where, int x) => x > where ? (int)where : 0;", [
+      ["where", "plain"],
+      ["where", "plain"],
+      ["where", "plain"],
+    ]);
+    expectSpans(
+      "class where {} class C { void M(object x) { " +
+        "switch (x) { case where T: break; } where: if (x is where) goto where; " +
+        "var item = (C)x; item.where(); } void @where() {} }",
+      [
+        ["where", "plain"],
+        ["where", "plain"],
+        ["where", "plain"],
+        ["where", "plain"],
+        ["where", "plain"],
+        ["where", "plain"],
+        ["@where", "plain"],
+      ],
+    );
+  });
+
   it("leaves contextual-looking identifiers plain outside supported token pairs", () => {
     expectSpans(
       "class Row { int global; int yield; int @await; " +
