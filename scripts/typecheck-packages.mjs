@@ -28,6 +28,9 @@ for (const workspace of workspaces) {
       },
     );
     if (result.error) throw result.error;
-    if (result.status !== 0) process.exit(result.status ?? 1);
+    if (result.status !== 0) {
+      console.error(`TypeScript project failed: packages/${workspace}/${project}`);
+      process.exit(result.status ?? 1);
+    }
   }
 }
