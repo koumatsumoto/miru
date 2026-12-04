@@ -130,6 +130,29 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
+it.each(["EACCES", "EPERM"])(
+  "offers reopening Settings after a denied preference read (%s) without touching the saved theme",
+  async (code) => {
+    const { home, file } = await fixture();
+    await setThemePreference(home, "dark");
+    const original = await readFile(file);
+    vi.mocked(open).mockRejectedValueOnce(Object.assign(new Error("private detail"), { code }));
+    await expect(readPreferences(home)).rejects.toThrow(
+      "テーマ設定を読み込めませんでした。.miru の設定を読み取れる状態か確認して、設定を開き直してください。",
+    );
+    expect(await readFile(file)).toEqual(original);
+    expect(await readPreferences(home)).toEqual({ theme: "dark" });
+  },
+);
+
+it("keeps an unrelated preference read failure distinct from denied access", async () => {
+  const { home } = await fixture();
+  await setThemePreference(home, "dark");
+  const failure = Object.assign(new Error("unrelated I/O failure"), { code: "EIO" });
+  vi.mocked(open).mockRejectedValueOnce(failure);
+  await expect(readPreferences(home)).rejects.toBe(failure);
+});
+
 it.each(["EACCES", "EPERM", "EROFS"])(
   "identifies a denied theme save (%s) without replacing the current setting; a new selection can retry",
   async (code) => {

@@ -150,6 +150,13 @@ export async function readPreferences(home: string): Promise<{ theme?: Theme }> 
         }
       }
       return {};
+    }).catch((error: unknown) => {
+      const code = nodeErrorCode(error);
+      if (code === "EACCES" || code === "EPERM")
+        throw new UserError(
+          "テーマ設定を読み込めませんでした。.miru の設定を読み取れる状態か確認して、設定を開き直してください。",
+        );
+      throw error;
     })) ?? {}
   );
 }
