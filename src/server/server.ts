@@ -118,7 +118,9 @@ export async function startServer(options: ServerOptions = {}) {
           if (!authenticated) return reject(403);
           options.onActivity?.();
           const control =
-            op === "content-search" || op === "diff" ? new AbortController() : undefined;
+            op === "search" || op === "content-search" || op === "diff"
+              ? new AbortController()
+              : undefined;
           if (control) {
             if (response.destroyed) return;
             response.once("close", () => control.abort());

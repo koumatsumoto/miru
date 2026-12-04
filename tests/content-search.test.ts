@@ -75,6 +75,29 @@ it("searches literal Unicode text, counts CRLF lines like the code pane, and pro
   await expect(searchContents(workspace, "two\nlines")).rejects.toThrow("1行");
 });
 
+it("stops a cancelled filename walk without checking the remaining matches", async () => {
+  const { root, workspace } = await fixture();
+  for (const folder of ["a", "b", "c"]) await put(root, folder + "/report.txt", "");
+  const cancel = new AbortController();
+  const identify = workspace.searchId.bind(workspace);
+  const issued = vi.spyOn(workspace, "searchId").mockImplementation((scope, target) => {
+    cancel.abort();
+    return identify(scope, target);
+  });
+  const partial = await searchInRoot(workspace, "report", cancel.signal);
+  expect(partial.truncated).toBe(true);
+  expect(partial.results).toHaveLength(1);
+  expect(issued).toHaveBeenCalledTimes(1);
+  expect(await searchInRoot(workspace, "report", cancel.signal)).toEqual({
+    results: [],
+    truncated: true,
+  });
+  issued.mockRestore();
+  const fresh = await searchInRoot(workspace, "report");
+  expect(fresh.truncated).toBe(false);
+  expect(fresh.results).toHaveLength(3);
+});
+
 it("matches all Greek sigma forms in names and text without rewriting the source", async () => {
   const { root, workspace } = await fixture();
   const first = "ΛΟΓΟΣ 2026.txt";

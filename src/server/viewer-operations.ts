@@ -169,8 +169,8 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
 
   let contentSearchActive = false;
   const scoped = {
-    search: ({ workspace, body }) =>
-      searchInRoot(workspace, typeof body.query === "string" ? body.query : ""),
+    search: ({ workspace, body, signal }) =>
+      searchInRoot(workspace, typeof body.query === "string" ? body.query : "", signal),
     "content-search": async ({ workspace, body, signal }) => {
       if (contentSearchActive)
         throw new UserError("別の全文検索が処理中です。少し待って再実行してください。");

@@ -420,7 +420,7 @@ const headerSearch = bindHeaderSearch({
   results: element("results"),
   loading: element("search-loading"),
   isBusy: () => busy,
-  search: (query) => api("search", { query }, tab.current()?.context),
+  search: (query, signal) => api("search", { query }, tab.current()?.context, signal),
   searchContents: (query, signal) =>
     api("content-search", { query }, tab.current()?.context, signal),
   open: (id, line) =>

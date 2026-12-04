@@ -16,7 +16,7 @@ interface HeaderSearchOptions {
   results: HTMLElement;
   loading: HTMLElement;
   isBusy: () => boolean;
-  search: (value: string) => Promise<HeaderSearch>;
+  search: (value: string, signal: AbortSignal) => Promise<HeaderSearch>;
   searchContents: (value: string, signal: AbortSignal) => Promise<ContentSearch>;
   open: (id: string, line?: number) => Promise<void>;
   notify: (message: string) => () => void;
@@ -45,7 +45,7 @@ export function bindHeaderSearch({
   let composing = false;
   let activeGeneration: number | undefined;
   let pending: Search | undefined;
-  let contentRequest: AbortController | undefined;
+  let activeRequest: AbortController | undefined;
   let contentFailed = false;
   let clearNotice: (() => void) | undefined;
   let modeOnScreen: Search["mode"] = "path";
@@ -70,7 +70,7 @@ export function bindHeaderSearch({
     clearNotice = undefined;
     clearTimeout(timer);
     pending = undefined;
-    contentRequest?.abort();
+    activeRequest?.abort();
     contentFailed = false;
     if (close) {
       panel.hidden = true;
@@ -130,10 +130,10 @@ export function bindHeaderSearch({
     const loadingTimer = setTimeout(() => {
       if (current === generation) loading.hidden = false;
     }, skeletonDelay);
+    activeRequest = new AbortController();
     try {
       if (mode === "content") {
-        contentRequest = new AbortController();
-        const result = await searchContents(value, contentRequest.signal);
+        const result = await searchContents(value, activeRequest.signal);
         if (current !== generation) return;
         for (const item of result.results)
           resultButton(`${item.displayPath}:${item.line}`, item.id, item.line, item.snippet);
@@ -144,7 +144,7 @@ export function bindHeaderSearch({
             : `全文検索 ${result.results.length}件`,
         );
       } else {
-        const result = await search(value);
+        const result = await search(value, activeRequest.signal);
         if (current !== generation) return;
         for (const item of result.results)
           resultButton(`${item.directory ? "▸" : "·"} ${item.displayPath}`, item.id);
@@ -164,7 +164,7 @@ export function bindHeaderSearch({
       }
     } finally {
       clearTimeout(loadingTimer);
-      contentRequest = undefined;
+      activeRequest = undefined;
       if (current === generation) hideLoading();
       activeGeneration = undefined;
       const waiting = pending;

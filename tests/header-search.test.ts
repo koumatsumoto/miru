@@ -79,7 +79,7 @@ it("keeps a committed single supplementary character closed until a second chara
     query.emit("input");
     await vi.advanceTimersByTimeAsync(220);
     expect(panel.hidden).toBe(false);
-    expect(search).toHaveBeenCalledExactlyOnceWith("𠮷野");
+    expect(search).toHaveBeenCalledExactlyOnceWith("𠮷野", expect.any(AbortSignal));
     expect(searchContents).not.toHaveBeenCalled();
   } finally {
     vi.unstubAllGlobals();
@@ -255,11 +255,74 @@ it("keeps only the latest filename query when an aborted full-text reply arrives
       truncated: false,
     });
     await vi.advanceTimersByTimeAsync(0);
-    expect(search).toHaveBeenCalledExactlyOnceWith("latest");
+    expect(search).toHaveBeenCalledExactlyOnceWith("latest", expect.any(AbortSignal));
     expect(notify).toHaveBeenCalledExactlyOnceWith("1件");
     expect(summary.textContent).toBe("1件");
     expect(results.childElementCount).toBe(1);
     expect(form.getAttribute("aria-busy")).toBeUndefined();
+  } finally {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
+it("cancels an obsolete filename lookup and releases its slot for the next query", async () => {
+  const doc = { createElement: node, addEventListener() {} };
+  const query = Object.assign(node(), { value: "older" });
+  const results = node();
+  const notify = vi.fn<(message: string) => () => void>(() => () => {});
+  function waitForAbort(_value: string, signal: AbortSignal): Promise<HeaderSearch> {
+    return new Promise((_resolve, reject) => {
+      signal.addEventListener("abort", () => reject(new Error("obsolete")), { once: true });
+    });
+  }
+  const search = vi
+    .fn(waitForAbort)
+    .mockImplementationOnce(waitForAbort)
+    .mockResolvedValueOnce({
+      results: [{ id: "latest", name: "latest.txt", displayPath: "latest.txt", directory: false }],
+      truncated: false,
+    });
+  vi.useFakeTimers();
+  vi.stubGlobal("document", doc);
+  try {
+    const controls = bindHeaderSearch({
+      form: Object.assign(node(), { ownerDocument: doc }) as unknown as HTMLFormElement,
+      query: query as unknown as HTMLInputElement,
+      panel: node() as unknown as HTMLElement,
+      paths: node() as unknown as HTMLButtonElement,
+      contents: node() as unknown as HTMLButtonElement,
+      summary: node() as unknown as HTMLElement,
+      results: results as unknown as HTMLElement,
+      loading: node() as unknown as HTMLElement,
+      isBusy: () => false,
+      search,
+      searchContents: async () => ({ results: [], truncated: false }),
+      open: async () => {},
+      notify,
+    });
+    query.emit("input");
+    await vi.advanceTimersByTimeAsync(220);
+    const first = search.mock.calls[0]?.[1];
+    expect(first?.aborted).toBe(false);
+    query.value = "latest";
+    query.emit("input");
+    expect(first?.aborted).toBe(true);
+    await vi.advanceTimersByTimeAsync(220);
+    expect(search.mock.calls.map(([value]) => value)).toEqual(["older", "latest"]);
+    expect(search.mock.calls[1]?.[1].aborted).toBe(false);
+    expect(results.childElementCount).toBe(1);
+    expect(notify).toHaveBeenCalledExactlyOnceWith("1件");
+    query.value = "closed";
+    query.emit("input");
+    await vi.advanceTimersByTimeAsync(220);
+    const closing = search.mock.calls[2]?.[1];
+    expect(closing?.aborted).toBe(false);
+    controls.clear();
+    expect(closing?.aborted).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(results.childElementCount).toBe(0);
+    expect(notify).toHaveBeenCalledTimes(1);
   } finally {
     vi.unstubAllGlobals();
     vi.useRealTimers();
@@ -403,14 +466,14 @@ it("finishes the current filename search before Enter can retry a completed empt
     expect(search).not.toHaveBeenCalled();
     submit();
     await vi.advanceTimersByTimeAsync(0);
-    expect(search).toHaveBeenCalledExactlyOnceWith("report");
+    expect(search).toHaveBeenCalledExactlyOnceWith("report", expect.any(AbortSignal));
 
     submit();
     submit();
     await vi.advanceTimersByTimeAsync(0);
     complete(none);
     await vi.advanceTimersByTimeAsync(0);
-    expect(search).toHaveBeenCalledExactlyOnceWith("report");
+    expect(search).toHaveBeenCalledExactlyOnceWith("report", expect.any(AbortSignal));
     expect(summary.textContent).toBe("0件");
     expect(results.hidden).toBe(true);
 

@@ -219,7 +219,11 @@ export async function listDirectory(
     return { ...entry, id: workspace.id(entryPath), path: entryPath };
   });
 }
-export async function searchInRoot(workspace: Workspace, query: string): Promise<HeaderSearch> {
+export async function searchInRoot(
+  workspace: Workspace,
+  query: string,
+  signal?: AbortSignal,
+): Promise<HeaderSearch> {
   const root = workspace.root;
   if (!root) throw new UserError("先にフォルダを開いてください。");
   const value = query.trim();
@@ -232,13 +236,19 @@ export async function searchInRoot(workspace: Workspace, query: string): Promise
   const deadline = Date.now() + 1800;
   let visited = 0;
   let interrupted = false;
-  const budgetReached = () => Date.now() >= deadline || visited >= 30000 || results.length >= 100;
-  while (pending.length && Date.now() < deadline && visited < 30000 && results.length < 100) {
+  const budgetReached = () =>
+    signal?.aborted || Date.now() >= deadline || visited >= 30000 || results.length >= 100;
+  while (pending.length && !budgetReached()) {
     const directory = pending.shift()!;
     try {
       // A directory discovered on an earlier iteration may have since become a symlink.
       if (path.relative(directory, await realpath(directory)) !== "") continue;
+      if (budgetReached()) {
+        interrupted = true;
+        break;
+      }
       for await (const entry of await opendir(directory)) {
+        if (signal?.aborted) break;
         visited++;
         const target = path.join(directory, entry.name);
         const isDirectory = entry.isDirectory();
@@ -277,7 +287,12 @@ export async function searchInRoot(workspace: Workspace, query: string): Promise
   }
   return {
     results,
-    truncated: interrupted || pending.length > 0 || results.length >= 100 || visited >= 30000,
+    truncated:
+      Boolean(signal?.aborted) ||
+      interrupted ||
+      pending.length > 0 ||
+      results.length >= 100 ||
+      visited >= 30000,
   };
 }
 export async function openSearchResult(workspace: Workspace, id: unknown, textLine = false) {
