@@ -436,7 +436,9 @@ export function createTree(
           break;
         }
         try {
-          if (batching && folder.needsListing() && !batch?.folders[folder.id]) {
+          const needsRequest = folder.needsListing() && !batch?.folders[folder.id];
+          if (needsRequest && !budget.rows) throw new ExpansionLimit();
+          if (needsRequest && batching) {
             const ids: string[] = [];
             let length = envelopeBytes;
             for (const item of queue.slice(index, index + treeBatchLimit)) {

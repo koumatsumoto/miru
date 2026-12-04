@@ -634,6 +634,43 @@ def check_filtered_empty_tree(browser, url, home, git_env):
             page.close()
 
 
+def check_expand_all_row_budget(browser, url, home):
+    with tempfile.TemporaryDirectory(prefix="expand-budget-", dir=home) as folder:
+        root = Path(folder)
+        later = root / "open-manually"
+        later.mkdir()
+        (later / "only-after-click.txt").touch()
+        # Exactly 4,000 rows in the first listing, including the unlisted child.
+        for i in range(3999):
+            (root / f"row-{i:04d}.txt").touch()
+        page = browser.new_page()
+        try:
+            page.goto(url)
+            tree = page.locator("#tree")
+            initial = tree.get_by_role("button", name=root.name, exact=True)
+            initial.press("Shift+F10")
+            lists = []
+
+            def record(request):
+                if request.url == url + "/api":
+                    body = request.post_data_json or {}
+                    if body.get("op") in ("list", "list-batch"):
+                        lists.extend(body["ids"] if "ids" in body else [body["id"]])
+
+            page.on("request", record)
+            page.get_by_role("menuitem", name="サブフォルダをすべて展開").press("Enter")
+            expect(page.locator("#status")).to_contain_text("表示の上限に達しました。")
+            child = tree.get_by_role("button", name=later.name, exact=True)
+            expect(child).to_have_attribute("aria-expanded", "false")
+            child_id = child.get_attribute("aria-controls").removeprefix("children-")
+            assert child_id not in lists
+            child.press("Enter")
+            expect(tree.get_by_role("button", name="only-after-click.txt", exact=True)).to_be_visible()
+            assert lists.count(child_id) == 1
+        finally:
+            page.close()
+
+
 def check_folder_retry_notice(browser, url, home):
     with tempfile.TemporaryDirectory(dir=home) as directory:
         root = Path(directory)
@@ -1554,6 +1591,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             expect(page.locator("aside")).not_to_contain_text("件の変更（表示範囲内）")
             check_long_file_heading(browser, build, home, env)
             check_filtered_empty_tree(browser, url, home, env)
+            check_expand_all_row_budget(browser, url, home)
             check_folder_retry_notice(browser, url, home)
             check_directory_display_order(browser, url, home, env)
             check_filesystem_first_tree(browser, url, folder)
