@@ -337,3 +337,44 @@ it.each(["block", "inline", "image description leaf", "image description contain
     }
   },
 );
+
+it("accepts a Markdown document root, not a nested block presented as a whole document", async () => {
+  let reply: "normal" | "nested" | "limit" | "stale" = "normal";
+  const source = "> quoted 🐈\r\n";
+  class ParseWorker {
+    onmessage: ((event: { data: unknown }) => void) | null = null;
+    terminate() {}
+    postMessage(request: { id: number; op: "parse"; source: string }) {
+      const doc = parseMarkdown(request.source, { dialect: "gfm" });
+      const body =
+        reply === "limit"
+          ? { error: "limit" }
+          : {
+              document: reply === "nested" ? doc.children[0] : doc,
+              fences: [],
+            };
+      this.onmessage?.({
+        data: structuredClone({
+          id: request.id - Number(reply === "stale"),
+          op: request.op,
+          ...body,
+        }),
+      });
+    }
+  }
+  vi.stubGlobal("Worker", ParseWorker);
+  try {
+    const actual = await reading.parseDocument(source);
+    expect(actual?.document).toEqual(parseMarkdown(source, { dialect: "gfm" }));
+    expect((await reading.parseDocument(""))?.document.children).toEqual([]);
+    reply = "nested";
+    expect(await reading.parseDocument(source)).toBeUndefined();
+    reply = "limit";
+    expect(await reading.parseDocument(source)).toBeUndefined();
+    reply = "stale";
+    expect(await reading.parseDocument(source)).toBeUndefined();
+  } finally {
+    reading.cancelReading();
+    vi.unstubAllGlobals();
+  }
+});
