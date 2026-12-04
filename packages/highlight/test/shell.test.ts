@@ -19,6 +19,28 @@ it("uses the same language for Bash files and Shell fences", () => {
   for (const language of ["bash", "sh", "shell"]) expect(registry.forFence(language)).toBe(shell);
 });
 
+it("marks only the reserved in between a for/case subject and its list or patterns", () => {
+  for (const annotated of [
+    "for in «in in; do printf %s in; done",
+    "case in «in in) printf %s in ;; esac",
+    'case "$value"in «in *) : ;; esac',
+    "for item # keep waiting for the list\n«in a b; do :; done",
+    "case 'in'\n\n «in in) : ;; esac",
+    "for item; do printf %s in; done",
+    "printf %s in >in",
+  ]) {
+    const expected = annotated.indexOf("«");
+    const source = annotated.replace("«", "");
+    const result = scan(source);
+    if (result.status !== "ok") throw new Error(result.reason);
+    expect(
+      result.tokens
+        .filter(({ kind, from, to }) => kind === "keyword" && source.slice(from, to) === "in")
+        .map(({ from }) => from),
+    ).toEqual(expected < 0 ? [] : [expected]);
+  }
+});
+
 it("marks shebang and word-start comments without turning hashes inside shell words into comments", () => {
   const source = [
     "\ufeff#!/usr/bin/env bash",

@@ -285,8 +285,11 @@ export const shell: Language = {
     // Assignments and redirections may precede the command name.
     let position: "command" | "prefix" | "argument" = "command";
     let redirect: "target" | "word" | undefined;
+    // Only the first word after a for/case subject can be the reserved delimiter "in".
+    let header: "subject" | "delimiter" | undefined;
     function takeWord() {
       if (wordStart) {
+        header = header === "subject" ? "delimiter" : undefined;
         if (redirect !== undefined) redirect = "word";
         else position = "argument";
       }
@@ -305,9 +308,21 @@ export const shell: Language = {
         at = nextLine(source, at);
         for (const doc of pending) at = hereBody(context, at, doc);
         pending.length = 0;
+        if (header !== "delimiter") header = undefined;
         redirect = undefined;
         wordStart = true;
         position = "command";
+      } else if (
+        wordStart &&
+        header === "delimiter" &&
+        source.startsWith("in", at) &&
+        isBoundary(source[at + 2])
+      ) {
+        at += 2;
+        emit(start, at, "keyword");
+        header = undefined;
+        wordStart = false;
+        position = "argument";
       } else if (wordStart && c === "#") {
         at = lineEnd(source, at);
         emit(start, at, "comment");
@@ -347,6 +362,7 @@ export const shell: Language = {
         position = "argument";
       } else if ("|&;()<>".includes(c)) {
         const [operator, end] = operatorAt(source, at);
+        header = undefined;
         at = end;
         emit(start, at, "operator");
         if (operator.includes("<") || operator.includes(">")) {
@@ -389,6 +405,7 @@ export const shell: Language = {
             ? name.exec(source)?.[0]
             : undefined;
         if (word) {
+          header = undefined;
           at = name.lastIndex;
           const assignment = source.startsWith("+=", at) ? 2 : source[at] === "=" ? 1 : 0;
           if (assignment) {
@@ -398,6 +415,7 @@ export const shell: Language = {
             position = "prefix";
           } else if (position === "command" && isBoundary(source[at]) && commandWords.has(word)) {
             emit(start, at, "keyword");
+            if (word === "for" || word === "case") header = "subject";
             if (!commandFollows.has(word)) position = "argument";
           } else position = "argument";
           wordStart = false;
