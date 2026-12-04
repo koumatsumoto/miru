@@ -18,22 +18,36 @@ it("uses the detached Linux desktop launcher for the exact local file", async ()
 });
 
 it("leaves long-running desktop handlers alive and reports immediate failures", async () => {
-  const { mkdtemp, readFile, rm } = await import("node:fs/promises");
+  const { mkdtemp, readFile, rm, writeFile } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   const dir = await mkdtemp(join(tmpdir(), "miru-opener-"));
+  const ready = join(dir, "handler-started");
+  const release = join(dir, "finish-handler");
   const marker = join(dir, "handler-finished");
   try {
     await expect(launchDetached(process.execPath, ["-e", "process.exit(4)"])).rejects.toThrow(
       "unsuccessfully",
     );
-    const handoff = await launchDetached(process.execPath, [
-      "-e",
-      "setTimeout(() => require('node:fs').writeFileSync(process.argv[1], 'done'), 1600)",
-      marker,
+    const handler = `
+      const fs = require("node:fs");
+      const [ready, release, marker] = process.argv.slice(1);
+      fs.writeFileSync(ready, "ready");
+      // Exit even if the test aborts before releasing the handler.
+      setTimeout(() => process.exit(1), 8_000).unref();
+      const timer = setInterval(() => {
+        if (!fs.existsSync(release)) return;
+        clearInterval(timer);
+        fs.writeFileSync(marker, "done");
+      }, 20);
+    `;
+    const [handoff] = await Promise.all([
+      launchDetached(process.execPath, ["-e", handler, ready, release, marker]),
+      expect.poll(() => readFile(ready, "utf8").catch(() => ""), { timeout: 3_000 }).toBe("ready"),
     ]);
     expect(handoff).toBe("pending");
     await expect(readFile(marker, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+    await writeFile(release, "finish");
     await expect
       .poll(() => readFile(marker, "utf8").catch(() => ""), { timeout: 3000 })
       .toBe("done");
