@@ -603,6 +603,64 @@ def check_filtered_empty_tree(browser, url, home):
             page.close()
 
 
+def check_folder_retry_notice(browser, url, home):
+    with tempfile.TemporaryDirectory(dir=home) as directory:
+        root = Path(directory)
+        for name in ("first", "other", "healthy"):
+            (root / name).mkdir()
+            (root / name / f"{name}.txt").write_text(name, encoding="utf-8")
+        page = browser.new_page()
+        try:
+            page.goto(url)
+            page.get_by_role("button", name=root.name, exact=True).click(button="right")
+            page.get_by_role("menuitem", name="ここをトップにして表示").click()
+            tree = page.locator("#tree")
+            status = page.locator("#status")
+            first = tree.get_by_role("button", name="first", exact=True)
+            other = tree.get_by_role("button", name="other", exact=True)
+            expect(first).to_be_visible()
+            error = "この項目を読み込めません。"
+            decisions = []
+            held = []
+
+            def control(route):
+                if (route.request.post_data_json or {}).get("op") != "list" or not decisions:
+                    return route.continue_()
+                if decisions.pop(0) == "hold":
+                    held.append(route)
+                else:
+                    route.fulfill(status=422, json={"error": error})
+
+            page.route(url + "/api", control)
+
+            def deny(row):
+                decisions.append("deny")
+                with page.expect_response(lambda r: r.url == url + "/api" and r.status == 422):
+                    row.press("Enter")
+                expect(row).to_have_attribute("aria-expanded", "false")
+                expect(status).to_have_text(error)
+
+            deny(first)
+            deny(first)
+            tree.get_by_role("button", name="healthy", exact=True).press("Enter")
+            expect(tree.get_by_role("button", name="healthy.txt", exact=True)).to_be_visible()
+            expect(status).to_have_text(error)
+            # A delayed successful retry must not clear a newer, even identical sibling error.
+            decisions.append("hold")
+            with page.expect_request(lambda q: q.url == url + "/api" and q.post_data_json.get("op") == "list"):
+                first.press("Enter")
+            deny(other)
+            assert len(held) == 1
+            held.pop().continue_()
+            expect(tree.get_by_role("button", name="first.txt", exact=True)).to_be_visible()
+            expect(status).to_have_text(error)
+            other.press("Enter")
+            expect(tree.get_by_role("button", name="other.txt", exact=True)).to_be_visible()
+            expect(status).to_be_empty()
+        finally:
+            page.close()
+
+
 def check_directory_display_order(browser, url, home, git_env):
     with tempfile.TemporaryDirectory(dir=home) as temporary:
         folder = Path(temporary).resolve()
@@ -1451,6 +1509,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             expect(page.locator("aside")).not_to_contain_text("件の変更（表示範囲内）")
             check_long_file_heading(browser, build, home, env)
             check_filtered_empty_tree(browser, url, home)
+            check_folder_retry_notice(browser, url, home)
             check_directory_display_order(browser, url, home, env)
             check_filesystem_first_tree(browser, url, folder)
             check_dependency_folders(browser, url, home)

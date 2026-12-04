@@ -556,6 +556,7 @@ export function createTree(
         group.append(button);
         container.insertBefore(group, before);
         listing?.rows.set(entry.id, { entry, group, decorate });
+        let clearFolderFailure: (() => void) | undefined;
         function createFolder(): Folder {
           const nested = document.createElement("div");
           nested.className = "tree-children";
@@ -603,6 +604,8 @@ export function createTree(
                 }
               }
               setExpanded(true);
+              clearFolderFailure?.();
+              clearFolderFailure = undefined;
               return listed;
             },
           };
@@ -658,7 +661,11 @@ export function createTree(
               }
             } else selectFile();
           } catch (error) {
-            if (active()) report(error);
+            if (active()) {
+              // Only a successful retry of this folder may clear its own diagnostic.
+              if (folder) clearFolderFailure = notify(errorMessage(error));
+              else report(error);
+            }
           } finally {
             loading = false;
           }
