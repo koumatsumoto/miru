@@ -166,31 +166,23 @@ try {
     await writeFile(fixture, expectedText, "utf8");
     child = spawn(launcher, [...launcherArgs, "--foreground", fixture + ":1-2"], {
       env: { ...process.env, EV_NO_OPEN: "1" },
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["ignore", "pipe", "ignore"],
     });
-    const url = await Promise.race([
-      new Promise((resolve, reject) => {
-        let output = "";
-        child.stdout.on("data", (data) => {
-          output += data.toString();
-          const match = output.match(/http:\/\/localhost:\d+/u);
-          if (match) resolve(match[0]);
-        });
-        child.once("exit", () => reject(new Error("Packaged CLI exited before startup.")));
-      }),
-      new Promise((_, reject) => {
-        const timer = setTimeout(() => reject(new Error("Packaged CLI startup timed out.")), 10000);
-        timer.unref();
-      }),
-    ]);
-    const response = await fetch(url);
+    const url = await foregroundOrigin(child);
+    const origin = new URL(url).origin;
+    const get = (target) => {
+      const endpoint = new URL(target, origin);
+      if (endpoint.origin !== origin) throw new Error("Packaged resource is not local.");
+      return fetch(endpoint, { signal: AbortSignal.timeout(3000), redirect: "error" });
+    };
+    const response = await get(url);
     if (!response.ok) throw new Error("Packaged HTML unavailable.");
     const html = await response.text();
     const favicon = /<link rel="icon" type="image\/svg\+xml" href="([^"]+)"/u.exec(html)?.[1];
     const brandIcon = /class="brand">\s*<img src="([^"]+)"/u.exec(html)?.[1];
     if (!(html.includes("<title>Miru</title>") && favicon && favicon === brandIcon))
       throw new Error("The Miru header and browser tab must share the brand icon.");
-    const iconResponse = await fetch(new URL(favicon, url));
+    const iconResponse = await get(new URL(favicon, url));
     const iconSource = await readFile(new URL("../src/web/miru.svg", import.meta.url), "utf8");
     if (
       iconResponse.headers.get("content-type") !== "image/svg+xml" ||
@@ -226,14 +218,14 @@ try {
     if (content.mime !== "text/plain" || content.binary !== false || content.text !== expectedText)
       throw new Error("Packaged CLI did not return the original UTF-8 text.");
 
-    const renderer = await fetch(url + "/renderer/mermaid");
+    const renderer = await get(url + "/renderer/mermaid");
     if (renderer.status !== 404)
       throw new Error("Obsolete Mermaid renderer route is still served.");
     for (const match of html.matchAll(/(?:src|href)="(\/assets\/[^" ]+)"/gu)) {
-      if (!(await fetch(url + match[1])).ok) throw new Error("Packaged asset missing.");
+      if (!(await get(url + match[1])).ok) throw new Error("Packaged asset missing.");
     }
     for (const asset of layout.webAssets) {
-      if (!(await fetch(url + "/" + asset.replace(/^web\//u, ""))).ok)
+      if (!(await get(url + "/" + asset.replace(/^web\//u, ""))).ok)
         throw new Error("Packaged asset missing: " + asset);
     }
     console.log(
@@ -243,10 +235,53 @@ try {
     await rm(tarball, { force: true });
   }
 } finally {
-  if (child && child.exitCode === null && child.signalCode === null) {
+  if (child?.pid && child.exitCode === null && child.signalCode === null) {
     const exited = once(child, "exit");
-    child.kill("SIGINT");
-    await exited;
+    const escalation = setTimeout(() => child.kill("SIGKILL"), 1500);
+    try {
+      child.kill(process.platform === "win32" ? "SIGTERM" : "SIGINT");
+      await exited;
+    } finally {
+      clearTimeout(escalation);
+      child.stdout.destroy();
+    }
   }
   await rm(directory, { recursive: true, force: true });
+}
+
+// The actual startup contract is one complete foreground announcement. Never
+// retain subsequent logs or print an unexpected line (it may include a grant).
+function foregroundOrigin(viewer) {
+  return new Promise((resolve, reject) => {
+    const limit = 512;
+    const prefix = Buffer.alloc(limit);
+    let size = 0;
+    const timeout = setTimeout(() => finish(new Error("Packaged CLI startup timed out.")), 10000);
+    const invalid = () => finish(new Error("Packaged CLI did not announce a valid local origin."));
+    const failed = () => finish(new Error("Packaged CLI failed to start."));
+    const exited = () => finish(new Error("Packaged CLI exited before startup."));
+    function finish(error, url) {
+      clearTimeout(timeout);
+      viewer.off("error", failed).off("exit", exited);
+      viewer.stdout.off("data", data).off("end", exited);
+      viewer.stdout.resume();
+      if (error) reject(error);
+      else resolve(url);
+    }
+    function data(chunk) {
+      const newline = chunk.indexOf(10);
+      const count = newline >= 0 ? newline : chunk.length;
+      if (size + count > limit) return invalid();
+      chunk.copy(prefix, size, 0, count);
+      size += count;
+      if (newline < 0) return;
+      const match = /^Miru: (http:\/\/localhost:([0-9]{1,5}))\/?\r?$/u.exec(
+        prefix.toString("utf8", 0, size),
+      );
+      if (!match || Number(match[2]) < 1 || Number(match[2]) > 65535) return invalid();
+      finish(undefined, match[1]);
+    }
+    viewer.once("error", failed).once("exit", exited);
+    viewer.stdout.on("data", data).once("end", exited);
+  });
 }
