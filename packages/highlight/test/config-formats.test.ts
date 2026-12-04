@@ -13,16 +13,7 @@ function ranges(language: Language, source: string) {
   const result = tokenize(registry, definition, source, options);
   if (result.status !== "ok") throw new Error(language.id + ": " + result.reason);
   expect(validTokens(source, result.tokens)).toBe(true);
-  let prior = 0;
-  const slices: string[] = [];
-  const colored = result.tokens.map(({ kind, from, to }) => {
-    const text = source.slice(from, to);
-    slices.push(source.slice(prior, from), text);
-    prior = to;
-    return [kind, text];
-  });
-  expect(slices.join("") + source.slice(prior)).toBe(source);
-  return colored;
+  return result.tokens.map(({ kind, from, to }) => [kind, source.slice(from, to)]);
 }
 
 it("reads Git ignore markers only in their pattern positions and preserves escaped whitespace", () => {

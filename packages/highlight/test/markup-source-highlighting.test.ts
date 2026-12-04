@@ -15,13 +15,6 @@ function annotated(source: string, language: Language) {
   const result = tokenize(registry, language, source, budget);
   if (result.status !== "ok") throw new Error(result.reason);
   expect(validTokens(source, result.tokens)).toBe(true);
-  let cursor = 0;
-  const pieces = result.tokens.flatMap(({ from, to }) => {
-    const pair = [source.slice(cursor, from), source.slice(from, to)];
-    cursor = to;
-    return pair;
-  });
-  expect(pieces.join("") + source.slice(cursor)).toBe(source);
   return (kind: TokenKind) =>
     result.tokens.filter((token) => token.kind === kind).map((t) => source.slice(t.from, t.to));
 }

@@ -36,16 +36,6 @@ function expectHighlights({ filename, fence, source, excerpts }: HighlightExampl
   expect(tokenize(registry, registry.forFence(fence), source, options)).toEqual(result);
   if (result.status !== "ok") throw Error(result.reason);
   expect(validTokens(source, result.tokens)).toBe(true);
-  let after = 0;
-  const rebuilt =
-    result.tokens
-      .map(({ from, to }) => {
-        const content = source.slice(after, from) + source.slice(from, to);
-        after = to;
-        return content;
-      })
-      .join("") + source.slice(after);
-  expect(rebuilt).toBe(source);
   for (const [text, kind, occurrence] of excerpts) {
     const from = offset(source, text, occurrence);
     const to = from + text.length;

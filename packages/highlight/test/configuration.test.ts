@@ -29,18 +29,13 @@ function expectTokens(
   const r = tokenize(registry, language, source, options);
   if (r.status !== "ok") throw new Error(r.reason);
   expect(validTokens(source, r.tokens)).toBe(true);
-  let from = 0;
-  const parts: string[] = [];
   const spans = new Map<TokenKind, string[]>();
   for (const token of r.tokens) {
     const text = source.slice(token.from, token.to);
-    parts.push(source.slice(from, token.from), text);
-    from = token.to;
     const values = spans.get(token.kind) ?? [];
     values.push(text);
     spans.set(token.kind, values);
   }
-  expect(parts.join("") + source.slice(from)).toBe(source);
   for (const [kind, values] of Object.entries(expected))
     expect(spans.get(kind as TokenKind) ?? [], kind).toEqual(values);
   return r.tokens;
