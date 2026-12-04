@@ -1,4 +1,4 @@
-import { mkdtemp, open, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { expect, it, vi } from "vite-plus/test";
@@ -49,10 +49,16 @@ it.skipIf(!process.getuid)(
     try {
       const name = "d-a123456789012345.sock";
       const file = path.join(root, "active");
+      expect(await readPublishedDaemon(root)).toBeUndefined();
       await writeFile(file, name + "\n", { mode: 0o600 });
       expect(await readPublishedDaemon(root)).toBe(path.join(root, name));
       await writeFile(file, name.slice(0, -3));
-      await expect(readPublishedDaemon(root)).rejects.toThrow("record is invalid");
+      await expect(readPublishedDaemon(root)).rejects.toThrow(
+        "The active-server record is invalid. Use miru --foreground <path> to open a viewer without the resident server.",
+      );
+      expect(await readFile(file, "utf8")).toBe(name.slice(0, -3));
+      await chmod(file, 0o644);
+      await expect(readPublishedDaemon(root)).rejects.toThrow("not a private regular file");
     } finally {
       await rm(root, { recursive: true, force: true });
     }

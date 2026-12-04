@@ -98,7 +98,9 @@ export async function readPublishedDaemon(directory: string): Promise<string | u
     const buffer = await readFilePrefix(handle, 33);
     const filename = buffer.toString("utf8").trimEnd();
     if (!socketNamePattern.test(filename) || buffer.length === 33) {
-      throw new Error("Miru's active-server record is invalid.");
+      throw new Error(
+        "The active-server record is invalid. Use miru --foreground <path> to open a viewer without the resident server.",
+      );
     }
     return path.join(directory, filename);
   } finally {
