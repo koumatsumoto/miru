@@ -411,8 +411,10 @@ show the accepted syntax and resource limits.
 Install the tarball printed by `npm pack` (use the actual filename):
 
 ```sh
-npm install --global ./koumatsumoto-miru-0.1.0.tgz
+npm install --global --offline --no-update-notifier ./koumatsumoto-miru-0.1.0.tgz
 ```
+
+Here `--offline` keeps package resolution local; `--no-update-notifier` also suppresses npm’s own version check.
 
 Before replacing or removing a packed installation, stop any foreground
 viewer with Ctrl+C. On WSL, Linux, and macOS, also run `miru stop` to stop
