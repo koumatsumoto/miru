@@ -1,4 +1,5 @@
 import {
+  isRecord,
   viewerRequestByteLimit,
   type LineLocation,
   type ViewerOutput,
@@ -218,9 +219,8 @@ async function readBody(request: IncomingMessage): Promise<Record<string, unknow
   } catch {
     throw new UserError("JSON形式が不正です。");
   }
-  if (!value || typeof value !== "object" || Array.isArray(value))
-    throw new UserError("リクエストが不正です。");
-  return value as Record<string, unknown>;
+  if (!isRecord(value)) throw new UserError("リクエストが不正です。");
+  return value;
 }
 function json(response: ServerResponse, status: number, data: unknown) {
   response.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
