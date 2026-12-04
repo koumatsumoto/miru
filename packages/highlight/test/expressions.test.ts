@@ -241,6 +241,45 @@ describe("TypeScript expressions and declarations", () => {
       ],
     },
     {
+      behavior: "reads conditional values as expressions and the same spellings as object keys",
+      filename: "choices.js",
+      fence: "javascript",
+      source:
+        "const keys = { null: 0, true: 1, this: 2, current: 3, 'false': 4 }; " +
+        "const pick = a ? /* choose */ null : b ? true : c ? this : d ? current : false; " +
+        "const other = a ? keys.current : keys?.null;",
+      excerpts: [
+        ["null", "property"],
+        ["true", "property"],
+        ["this", "property"],
+        ["current", "property"],
+        ["'false'", "string"],
+        ["null", "literal", 2],
+        ["true", "literal", 2],
+        ["this", "literal", 2],
+        ["current", "plain", 2],
+        ["false", "literal", 2],
+        ["current", "property", 3],
+        ["null", "property", 3],
+      ],
+    },
+    {
+      behavior:
+        "preserves optional annotations and literal branches of TypeScript conditional types",
+      filename: "choices.ts",
+      fence: "ts",
+      source:
+        "type Pick<T> = T extends { ready?: boolean } ? null : false; " +
+        "const answer = ready ? { false: true } : fallback;",
+      excerpts: [
+        ["boolean", "type"],
+        ["null", "literal"],
+        ["false", "literal"],
+        ["false", "property", 2],
+        ["true", "literal"],
+      ],
+    },
+    {
       behavior: "marks type names and keeps division after a postfix non-null assertion",
       filename: "model.cts",
       fence: "cts",

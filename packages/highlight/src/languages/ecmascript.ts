@@ -211,7 +211,9 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
           !afterDot &&
           !["const", "let", "var", "using"].includes(previous);
         let kind: TokenKind | undefined;
-        if (afterDot || (following === ":" && !keywords.has(word) && !typeHint)) kind = "property";
+        // A bare value immediately after a conditional ? is not the owner of its colon.
+        if (afterDot || (following === ":" && previous !== "?" && !keywords.has(word) && !typeHint))
+          kind = "property";
         else if (literals.has(word)) kind = "literal";
         else if (forOf || keywords.has(word) || (typed && types.has(word))) kind = "keyword";
         else if (
