@@ -15,7 +15,9 @@ const outputs = [
   "web/assets/chunks/reader.js",
 ];
 
+const sessionMarker = '<meta name="ev-session" content="__EV_SESSION__">';
 const builtHtml =
+  sessionMarker +
   '<script type="module" src="/assets/chunks/reader.js"></script><link rel="stylesheet" href="/assets/z-reader.css">';
 
 interface Mutation {
@@ -102,8 +104,25 @@ it.each(outputs)("does not certify an empty build artifact: %s", (empty) => {
   expect(result.manifest).toBe("last build");
 });
 
+it.each([
+  ["missing", builtHtml.replace(sessionMarker, "")],
+  ["duplicate", builtHtml + sessionMarker],
+] as const)(
+  "retains the last manifest when the built HTML has a %s session marker",
+  (_kind, html) => {
+    const previous = generate().manifest ?? "";
+    expect(previous).toContain("reading-worker-Test_9.js");
+    const result = generate({ html, previous });
+    expect(result.status).not.toBe(0);
+    expect(result.error).toContain("session marker");
+    expect(result.manifest).toBe(previous);
+  },
+);
+
 it("requires a JavaScript entry in the HTML, not just an unreferenced JavaScript asset", () => {
-  const result = generate({ html: '<link rel="stylesheet" href="/assets/z-reader.css">' });
+  const result = generate({
+    html: sessionMarker + '<link rel="stylesheet" href="/assets/z-reader.css">',
+  });
   expect(result.status).not.toBe(0);
   expect(result.error).toContain("JavaScript");
   expect(result.manifest).toBeUndefined();

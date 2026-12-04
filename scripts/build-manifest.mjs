@@ -24,6 +24,8 @@ for (const file of [...Object.values(entries), ...webAssets]) {
     throw new Error("Build artifact is not a nonempty regular file: " + file);
 }
 const html = await readFile(path.join(root, entries.index), "utf8");
+if (html.split("__EV_SESSION__").length !== 2)
+  throw new Error("Built HTML must contain exactly one session marker.");
 const listed = new Set(webAssets);
 let hasEntry = false;
 for (const [, reference] of html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/gu)) {
