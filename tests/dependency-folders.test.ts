@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { expect, it } from "vite-plus/test";
 import { dependencyFolderKind } from "../src/shared/dependency-folders";
+import { searchContents } from "../src/server/content-search";
 import { listDirectory, searchInRoot } from "../src/server/files";
 import { parseTreeQuery, searchTree } from "../src/server/tree-search";
 import { Workspace } from "../src/server/workspace";
@@ -13,7 +14,12 @@ it("recognizes conventional install locations without claiming source or build f
   expect(dependencyFolderKind("/home/user/.nuget/packages")).toBe("nuget");
   expect(dependencyFolderKind("C:\\Users\\user\\.NUGET\\PACKAGES")).toBe("nuget");
   expect(dependencyFolderKind("\\\\computer\\share\\NODE_MODULES")).toBe("node");
+  expect(dependencyFolderKind("C:\\repo\\.VENV")).toBe("python");
   for (const directory of [
+    "/repo/NODE_MODULES",
+    "/repo/.VENV",
+    "/repo/.NUGET/packages",
+    "/repo/.nuget/PACKAGES",
     "/repo/packages",
     "/repo/dist",
     "/repo/bin",
@@ -89,3 +95,27 @@ it("keeps install folders visible while parent search does not consume their fil
     await rm(temp, { force: true, recursive: true });
   }
 });
+
+it.skipIf(process.platform === "win32")(
+  "finds source inside a differently cased POSIX folder",
+  async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "miru-install-case-"));
+    try {
+      const folder = path.join(root, "NODE_MODULES");
+      await mkdir(folder);
+      await writeFile(path.join(folder, "manual.txt"), "handwritten source");
+      const workspace = new Workspace(root);
+      await workspace.open(root);
+      const names = await searchInRoot(workspace, "manual.txt");
+      const content = await searchContents(workspace, "handwritten");
+      expect(names.results.map(({ displayPath }) => displayPath)).toEqual([
+        "NODE_MODULES/manual.txt",
+      ]);
+      expect(content.results.map(({ displayPath, line }) => [displayPath, line])).toEqual([
+        ["NODE_MODULES/manual.txt", 1],
+      ]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
