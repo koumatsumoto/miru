@@ -124,7 +124,9 @@ export async function startServer(options: ServerOptions = {}) {
             op === "content-search" ||
             op === "tree-git" ||
             op === "tree-search" ||
-            op === "diff"
+            op === "diff" ||
+            op === "read" ||
+            op === "resource"
               ? new AbortController()
               : undefined;
           if (control) {

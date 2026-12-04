@@ -68,13 +68,16 @@ export async function readRegular(
   limit = MAX_BYTES,
   root?: string,
   exactPath = false,
+  signal?: AbortSignal,
 ): Promise<Buffer> {
+  signal?.throwIfAborted();
   const handle = await open(
     target,
     constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
   );
   try {
     const info = await handle.stat();
+    signal?.throwIfAborted();
     if (!info.isFile()) throw new UserError("通常のファイルではありません。");
     if (info.size > limit)
       throw new UserError(
@@ -98,10 +101,12 @@ export async function readRegular(
         throw error;
       }
     }
+    signal?.throwIfAborted();
     let bytes = Buffer.alloc(info.size + 1);
     let length = 0;
     while (length < bytes.length) {
       const result = await handle.read(bytes, length, bytes.length - length, null);
+      signal?.throwIfAborted();
       if (!result.bytesRead) break;
       length += result.bytesRead;
       // Reserve the full bound only when a file grew after the initial stat.
@@ -117,7 +122,12 @@ export async function readRegular(
     await handle.close();
   }
 }
-export async function readContent(target: string, root?: string): Promise<Content> {
+export async function readContent(
+  target: string,
+  root?: string,
+  signal?: AbortSignal,
+): Promise<Content> {
+  signal?.throwIfAborted();
   const mime = mediaType(target);
   if (mime === "application/pdf") {
     const [info, actual] = await Promise.all([lstat(target), realpath(target)]);
@@ -125,7 +135,8 @@ export async function readContent(target: string, root?: string): Promise<Conten
       throw new UserError("通常のファイルを選んでください。");
     return { mime, binary: true, text: "", data: "" };
   }
-  const bytes = await readRegular(target, MAX_BYTES, root);
+  const bytes = await readRegular(target, MAX_BYTES, root, false, signal);
+  signal?.throwIfAborted();
   const raster = isRasterMime(mime);
   const image = raster || mime === "image/svg+xml";
   const binary = !raster && (bytes.includes(0) || !isUtf8(bytes));

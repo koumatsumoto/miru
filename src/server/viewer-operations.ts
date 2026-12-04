@@ -208,9 +208,9 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
       await workspace.top(body.id);
       return state(workspace, diffMode);
     },
-    read: async ({ workspace, body }) => {
+    read: async ({ workspace, body, signal }) => {
       try {
-        const file = await readContent(await workspace.resolve(body.id), workspace.root!);
+        const file = await readContent(await workspace.resolve(body.id), workspace.root!, signal);
         if (file.binary || isRasterMime(file.mime)) return file;
         const relativePath = path.relative(workspace.root!, workspace.entryPath(body.id));
         return { ...file, relativePath: relativePath.split(path.sep).join("/") };
@@ -222,7 +222,8 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
         throw error;
       }
     },
-    resource: ({ workspace, body }) => localResource(workspace, body.id, body.reference),
+    resource: ({ workspace, body, signal }) =>
+      localResource(workspace, body.id, body.reference, signal),
     diff: async ({ workspace, body, signal }) => {
       if (body.stage !== "staged" && body.stage !== "unstaged")
         throw new UserError("比較対象を選んでください。");

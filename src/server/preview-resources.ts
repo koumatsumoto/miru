@@ -7,7 +7,9 @@ export async function localResource(
   workspace: Workspace,
   id: unknown,
   reference: unknown,
+  signal?: AbortSignal,
 ): Promise<Resource> {
+  signal?.throwIfAborted();
   if (
     typeof reference !== "string" ||
     reference.length > 4096 ||
@@ -38,6 +40,7 @@ export async function localResource(
   if (!inside(workspace.root, actual)) throw new UserError("資源のリンク先が表示範囲外です。");
   const mime = mediaType(actual);
   if (!isRasterMime(mime)) throw new UserError("この種類の資源はプレビューに読み込めません。");
-  const bytes = await readRegular(actual, MAX_BYTES, workspace.root);
+  const bytes = await readRegular(actual, MAX_BYTES, workspace.root, false, signal);
+  signal?.throwIfAborted();
   return { mime, data: bytes.toString("base64") };
 }

@@ -1,9 +1,13 @@
-import { chmod, mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, open, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { expect, it, vi } from "vite-plus/test";
 import { readFilePrefix } from "../src/server/bounded-read";
 import { readPublishedDaemon } from "../src/server/daemon-protocol";
+import { createViewerOperation } from "../src/server/viewer-operations";
+import { Workspace } from "../src/server/workspace";
+
+const readObserver = vi.hoisted(() => ({ afterRead: undefined as (() => void) | undefined }));
 
 // Apply a short-read condition to real, test-owned files. Node callers must
 // accept a positive read smaller than the request even before EOF.
@@ -14,10 +18,14 @@ vi.mock("node:fs/promises", async (load) => {
     open: async (...args: Parameters<typeof fs.open>) => {
       const file = await fs.open(...args);
       return {
+        fd: file.fd,
         stat: () => file.stat(),
         close: () => file.close(),
-        read: (buffer: Buffer, offset: number, length: number, position: number) =>
-          file.read(buffer, offset, Math.min(length, 3), position),
+        read: async (buffer: Buffer, offset: number, length: number, position: number | null) => {
+          const result = await file.read(buffer, offset, Math.min(length, 3), position);
+          readObserver.afterRead?.();
+          return result;
+        },
       };
     },
   };
@@ -60,6 +68,44 @@ it.skipIf(!process.getuid)(
       await chmod(file, 0o644);
       await expect(readPublishedDaemon(root)).rejects.toThrow("not a private regular file");
     } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+it.each(["read", "resource"] as const)(
+  "stops the abandoned %s between short reads without canceling a later request",
+  async (op) => {
+    const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-preview-read-")));
+    try {
+      const document = path.join(root, "notes.md");
+      const image = path.join(root, "cover.png");
+      const text = "one small document";
+      const bytes = Buffer.from("one small image");
+      await writeFile(document, text);
+      await writeFile(image, bytes);
+      const key = Buffer.alloc(32);
+      const workspace = new Workspace(root, key);
+      await workspace.open(root);
+      const operation = createViewerOperation({ home: root }, key);
+      const body = {
+        op,
+        id: workspace.id(document),
+        context: { root, selected: null, diffMode: false },
+        ...(op === "resource" && { reference: "cover.png" }),
+      };
+      const controller = new AbortController();
+      const reason = new Error("changed selection");
+      const afterRead = vi.fn(() => controller.abort(reason));
+      readObserver.afterRead = afterRead;
+      await expect(operation(body, controller.signal)).rejects.toBe(reason);
+      expect(afterRead).toHaveBeenCalledTimes(1);
+      readObserver.afterRead = undefined;
+      await expect(operation(body, new AbortController().signal)).resolves.toMatchObject(
+        op === "read" ? { text } : { data: bytes.toString("base64") },
+      );
+    } finally {
+      readObserver.afterRead = undefined;
       await rm(root, { recursive: true, force: true });
     }
   },
