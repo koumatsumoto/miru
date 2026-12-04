@@ -38,10 +38,12 @@ function amount(hundredths: number) {
 }
 
 function share(hundredths: number, total: number) {
-  const percent = (hundredths / total) * 100;
-  if (hundredths > 0 && percent < 0.01) return "<0.01%";
-  if (hundredths < total && percent > 99.99) return ">99.99%";
-  return String(Number(percent.toFixed(2))) + "%";
+  // Keep the threshold and rounding exact, even when the safe source total is large.
+  const scaled = BigInt(hundredths) * 10000n;
+  const denominator = BigInt(total);
+  if (scaled > 0n && scaled < denominator) return "<0.01%";
+  if (hundredths < total && scaled > 9999n * denominator) return ">99.99%";
+  return amount(Number((scaled + denominator / 2n) / denominator)) + "%";
 }
 
 export function layoutPie(diagram: Pie, measure: Measure): Layout & { pie: PieDrawing } {

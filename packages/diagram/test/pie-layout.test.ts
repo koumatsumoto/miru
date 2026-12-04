@@ -42,6 +42,19 @@ describe("pie chart layout", () => {
     expect(pie.legend[1].caption.label.lines).toEqual(["trace · <0.01%"]);
   });
 
+  it.each([
+    ["2.03", "197.97", "1.02%", "98.99%"],
+    ["0.01", "99.99", "0.01%", "99.99%"],
+    ["90062985348155.17", "9007199254.74", ">99.99%", "<0.01%"],
+    ["60064508230234.23", "30007484317166.58", "66.68%", "33.32%"],
+  ])("rounds the exact share of %s and %s without moving a threshold", (a, b, first, second) => {
+    const { pie } = place(`pie\n"A": ${a}\n"B": ${b}`);
+    expect(pie.legend.map(({ caption }) => caption.label.lines.join(""))).toEqual([
+      "A · " + first,
+      "B · " + second,
+    ]);
+  });
+
   it("includes exact source amounts only when showData is enabled", () => {
     const slices = '\n"stock": 90071992547409.91\n"empty": 0.00';
     expect(place("pie" + slices).pie.legend[0].caption.label.lines.join("")).toBe("stock · 100%");
