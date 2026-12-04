@@ -14,16 +14,19 @@ it("shows a readable status when a rejection has no usable error message", () =>
 });
 
 it("dismisses only the exact live notification even when two messages use the same text", () => {
-  const status = { textContent: "" };
+  const status = { textContent: "", tabIndex: -1 };
   vi.stubGlobal("document", { getElementById: (id: string) => (id === "status" ? status : null) });
   try {
     const older = notify("0件");
     const newer = notify("0件");
+    expect(status.tabIndex).toBe(0);
     older();
     expect(status.textContent).toBe("0件");
+    expect(status.tabIndex).toBe(0);
 
     newer();
     expect(status.textContent).toBe("");
+    expect(status.tabIndex).toBe(-1);
     notify("開きました。");
     newer();
     expect(status.textContent).toBe("開きました。");

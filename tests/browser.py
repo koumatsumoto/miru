@@ -53,13 +53,14 @@ def check_settings_recovery(browser, url, home):
     endpoint = url + "/api"
     initial_state = True
     original_read = []
+    diagnostic = "Folder unavailable: " + "nested/path/" * 60 + " Retry from the folder menu."
 
     def gate(route):
         nonlocal initial_state
         op = (route.request.post_data_json or {}).get("op")
         if op == "state" and initial_state:
             initial_state = False
-            route.fulfill(status=500, json={"error": "initial folder read failed"})
+            route.fulfill(status=500, json={"error": diagnostic})
         elif op == "preferences" and not original_read:
             # Capture a real saved value, but deliver it after the user saves again.
             original_read.append((route, route.fetch()))
@@ -69,7 +70,19 @@ def check_settings_recovery(browser, url, home):
     try:
         probe.route(endpoint, gate)
         probe.goto(url, wait_until="domcontentloaded")
-        expect(probe.locator("#status")).to_have_text("initial folder read failed")
+        status = probe.get_by_role("status").filter(has_text=diagnostic)
+        expect(status).to_have_text(diagnostic)
+        assert status.evaluate("el => el.scrollWidth > el.clientWidth"), "fixture must truncate"
+        probe.locator("#settings-toggle").focus()
+        probe.keyboard.press("Tab")
+        expect(status).to_be_focused()
+        expect(status).to_have_css("white-space", "normal")
+        assert status.evaluate("el => el.scrollWidth <= el.clientWidth")
+        probe.locator("#folder-name").focus()
+        expect(status).to_have_css("white-space", "nowrap")
+        status.hover()
+        expect(status).to_have_css("white-space", "normal")
+        probe.mouse.move(0, 0)
         sync_from_heading_in(probe, keyboard=True)
         expect(probe.locator("body")).to_have_attribute("aria-busy", "false")
         expect(probe.locator("#folder-name")).to_have_text(home.name)

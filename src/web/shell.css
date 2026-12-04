@@ -230,6 +230,13 @@ footer {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+/* Keep the normal one-line footer, but let both pointer and keyboard users read a long notice. */
+#status:not(:empty):is(:hover, :focus) {
+  max-block-size: min(8lh, 30vh);
+  overflow: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 #version-value {
   margin-inline-end: 8px;
   text-align: end;

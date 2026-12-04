@@ -6,10 +6,12 @@ export function notify(message: string): () => void {
   const status = element("status");
   const owner = ++noticeRevision;
   status.textContent = message;
+  status.tabIndex = message ? 0 : -1;
   return () => {
     if (noticeRevision !== owner) return;
     noticeRevision++;
     status.textContent = "";
+    status.tabIndex = -1;
   };
 }
 
