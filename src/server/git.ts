@@ -21,7 +21,8 @@ async function gitOutput(
   args: string[],
   input?: Buffer,
   bounds?: GitBounds,
-): Promise<{ stdout: Buffer; hasDiagnostics: boolean }> {
+  partial?: "nul-paths",
+): Promise<{ stdout: Buffer; incomplete: boolean }> {
   bounds?.signal?.throwIfAborted();
   const checkIgnore = args[0] === "check-ignore";
   return new Promise((resolve, reject) => {
@@ -71,10 +72,20 @@ async function gitOutput(
           GIT_ICASE_PATHSPECS: "0",
         },
       },
-      (error, stdout, stderr) =>
-        error && !(checkIgnore && error.code === 1)
-          ? reject(error)
-          : resolve({ stdout, hasDiagnostics: (stderr?.length ?? 0) > 0 }),
+      (error, stdout, stderr) => {
+        if (!error || (checkIgnore && error.code === 1)) {
+          resolve({ stdout, incomplete: (stderr?.length ?? 0) > 0 });
+        } else if (
+          partial === "nul-paths" &&
+          error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" &&
+          stdout.length === LIMIT &&
+          stderr?.length === 0 &&
+          !bounds?.signal?.aborted
+        ) {
+          // execFile retains the byte prefix. A partial UTF-8 character or path is never a record.
+          resolve({ stdout: stdout.subarray(0, stdout.lastIndexOf(0) + 1), incomplete: true });
+        } else reject(error);
+      },
     );
     if (input !== undefined) {
       child.stdin?.on("error", reject);
@@ -147,7 +158,7 @@ export async function searchWorktreePaths(
     }
     throw error;
   }
-  const { stdout, hasDiagnostics } = await gitOutput(
+  const { stdout, incomplete } = await gitOutput(
     top,
     [
       "ls-files",
@@ -168,10 +179,11 @@ export async function searchWorktreePaths(
     ],
     undefined,
     bounds,
+    "nul-paths",
   );
   if (!isUtf8(stdout)) throw new UserError("ファイル名を読み取れません。");
   // Git can return the readable paths and warn about skipped directories even on success.
-  return { paths: stdout.toString("utf8").split("\0").filter(Boolean), incomplete: hasDiagnostics };
+  return { paths: stdout.toString("utf8").split("\0").filter(Boolean), incomplete };
 }
 
 // Never pass directory contents as a shell command or one unbounded argument
@@ -322,7 +334,7 @@ async function readStatus(repo: string, top: string, signal?: AbortSignal) {
     if (nodeErrorCode(error) !== 1) throw error;
   }
   const relative = path.relative(repo, top).split(path.sep).join("/") || ".";
-  const { stdout, hasDiagnostics } = await gitOutput(
+  const { stdout, incomplete } = await gitOutput(
     repo,
     [
       "status",
@@ -357,7 +369,7 @@ async function readStatus(repo: string, top: string, signal?: AbortSignal) {
       result.push({ ...change, path: change.originalPath, indexStatus: "D" });
   }
   // Git may omit unreadable directories while still returning a usable status.
-  return { changes: result, incomplete: hasDiagnostics };
+  return { changes: result, incomplete };
 }
 
 export async function getStatus(

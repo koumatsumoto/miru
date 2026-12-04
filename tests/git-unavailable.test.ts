@@ -3,18 +3,23 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { searchWorktreePaths } from "../src/server/git";
 import { parseTreeQuery, searchTree } from "../src/server/tree-search";
 import { Workspace } from "../src/server/workspace";
 import { startServer } from "../src/server/server";
 import type { ViewerInput, ViewerOperation, ViewerOutput } from "../src/shared/viewer-api";
 
-type GitFinish = (error: (Error & { code: string | number }) | null, stdout: Buffer) => void;
+type GitFinish = (
+  error: (Error & { code: string | number }) | null,
+  stdout: Buffer,
+  stderr?: Buffer,
+) => void;
 
 const gitProbe = vi.hoisted(() => ({
   mode: "missing" as "missing" | "outside" | "statusError",
   root: "",
   ambientGitMarkers: new Set<string>(),
-  inspectTree: undefined as
+  inspectCommand: undefined as
     | ((args: readonly string[], signal: AbortSignal | undefined, finish: GitFinish) => void)
     | undefined,
   delayStatus: undefined as
@@ -33,8 +38,8 @@ vi.mock("node:child_process", async (importOriginal) => {
       callback: GitFinish,
     ) => {
       if (command !== "git") throw new Error("Unexpected subprocess in Git lifecycle test");
-      if (gitProbe.inspectTree) {
-        gitProbe.inspectTree(args, options.signal, callback);
+      if (gitProbe.inspectCommand) {
+        gitProbe.inspectCommand(args, options.signal, callback);
         return {};
       }
       if (args.includes("status") && gitProbe.delayStatus) {
@@ -266,7 +271,7 @@ it.each([
   const deadline = new AbortController();
   const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
   const observed: string[] = [];
-  gitProbe.inspectTree = (args, signal, finish) => {
+  gitProbe.inspectCommand = (args, signal, finish) => {
     const command = args.includes("check-ignore")
       ? "check-ignore"
       : args.includes("--others")
@@ -325,7 +330,67 @@ it.each([
     expect(result.entries.map(({ name }) => name)).toEqual(["hit-confirmed.txt"]);
   } finally {
     timeout.mockRestore();
-    gitProbe.inspectTree = undefined;
+    gitProbe.inspectCommand = undefined;
     await rm(root, { recursive: true, force: true });
   }
 });
+
+it.each([
+  "stdout byte limit",
+  "exact success",
+  "stderr byte limit",
+  "stdout limit with warning",
+  "non-buffer Git failure",
+  "interrupted inventory",
+  "invalid complete record",
+] as const)(
+  "recognizes only complete, usable records from the Git inventory: %s",
+  async (scenario) => {
+    const control = new AbortController();
+    const limit = 2 * 1024 * 1024;
+    const full = Buffer.alloc(limit, 0x61);
+    Buffer.from("readme.txt\0").copy(full);
+    // Last byte starts a multibyte character in a record that has no final NUL.
+    full[limit - 1] = 0xe3;
+    gitProbe.inspectCommand = (args, _signal, finish) => {
+      if (args.includes("rev-parse")) {
+        queueMicrotask(() => finish(null, Buffer.from("true\n"), Buffer.alloc(0)));
+        return;
+      }
+      expect(args).toContain("ls-files");
+      let stdout = full;
+      let stderr: Buffer = Buffer.alloc(0);
+      let code: number | string | null = "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
+      if (scenario === "exact success") {
+        // Whole short records fill the limit exactly without any error.
+        const record = Buffer.alloc(2048, "ab/");
+        record[record.length - 1] = 0;
+        stdout = Buffer.alloc(limit, record);
+        code = null;
+      }
+      if (scenario === "stderr byte limit") stderr = Buffer.alloc(limit, 0x64);
+      if (scenario === "stdout limit with warning") stderr = Buffer.from("warning\n");
+      if (scenario === "non-buffer Git failure") code = 128;
+      if (scenario === "invalid complete record") stdout[0] = 0xff;
+      if (scenario === "interrupted inventory") control.abort();
+      const error = code === null ? null : Object.assign(new Error("fixture"), { code });
+      queueMicrotask(() => finish(error, stdout, stderr));
+    };
+    try {
+      const result = searchWorktreePaths(os.tmpdir(), control.signal);
+      if (scenario === "stdout byte limit") {
+        await expect(result).resolves.toEqual({ paths: ["readme.txt"], incomplete: true });
+      } else if (scenario === "exact success") {
+        const complete = await result;
+        expect(complete?.incomplete).toBe(false);
+        expect(complete?.paths.length).toBe(1024);
+      } else if (scenario === "invalid complete record") {
+        await expect(result).rejects.toThrow("ファイル名を読み取れません");
+      } else {
+        await expect(result).rejects.toThrow("fixture");
+      }
+    } finally {
+      gitProbe.inspectCommand = undefined;
+    }
+  },
+);

@@ -451,6 +451,26 @@ it("counts excluded Git inventory entries toward the scan limit", async () => {
   expect(complete.results.map(({ displayPath }) => displayPath)).toEqual(["visible.txt"]);
 });
 
+it("keeps the available search prefix when a tracked path inventory exceeds Git's byte cap", async () => {
+  const { root, workspace } = await fixture();
+  await put(root, "000-readme.txt", "InventoryMarker");
+  git(root, "init", "-q");
+  git(root, "add", "000-readme.txt");
+  const blob = execFileSync("git", ["-C", root, "rev-parse", ":000-readme.txt"], {
+    encoding: "utf8",
+  }).trim();
+  // Long dependency names occur in real tracked indexes. No dependency bodies need to exist.
+  const entries = Array.from(
+    { length: 9300 },
+    (_, i) =>
+      `100644 ${blob}\tnode_modules/graph/${i.toString().padStart(5, "0")}-${"x".repeat(210)}.ts\n`,
+  );
+  execFileSync("git", ["-C", root, "update-index", "--index-info"], { input: entries.join("") });
+  const result = await searchContents(workspace, "InventoryMarker");
+  expect(result.truncated).toBe(true);
+  expect(result.results.map(({ displayPath }) => displayPath)).toEqual(["000-readme.txt"]);
+});
+
 it("caps the result list and excerpt, and doesn't continue a cancelled request", async () => {
   const { root, workspace } = await fixture();
   await put(
