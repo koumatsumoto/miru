@@ -87,7 +87,9 @@ export async function readRegular(
         );
         if (!inside(root, actual) || (exactPath && path.relative(target, actual) !== ""))
           throw new UserError("ファイルが表示範囲外です。");
-        const current = await lstat(actual);
+        // An editor may have kept the opened inode alive under a backup name.
+        // Compare with the selected pathname, not the descriptor's new name.
+        const current = await lstat(target);
         if (current.ino !== info.ino || current.dev !== info.dev) throw changed();
       } catch (error) {
         // The name can be replaced after open. This is not a missing file at open.

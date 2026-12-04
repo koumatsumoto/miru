@@ -441,9 +441,12 @@ it("reports a stale selected file consistently if its former parent is now a fil
   expect(await recovered.json()).toMatchObject({ text: "Notes", relativePath: "archive/guide.txt" });
 });
 
-it.skipIf(process.platform !== "linux")(
-  "reports a file replaced during an ordinary save rather than showing a deletion",
-  async () => {
+it.skipIf(process.platform !== "linux").each([
+  { style: "atomic replacement", keepBackup: false },
+  { style: "rename to backup", keepBackup: true },
+])(
+  "reports a file replaced during an ordinary save ($style) rather than showing a deletion",
+  async ({ keepBackup }) => {
     const { root, api } = await fixture();
     const directory = path.join(root, "files");
     const file = path.join(directory, "test.md");
@@ -475,6 +478,7 @@ it.skipIf(process.platform !== "linux")(
         fileOpen.afterOpen = async (target) => {
           if (target !== file) return;
           fileOpen.afterOpen = undefined;
+          if (keepBackup) await rename(file, file + ".backup");
           await rename(replacement, file);
         };
         const response = await read(op);
