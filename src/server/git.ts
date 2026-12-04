@@ -550,7 +550,7 @@ export async function readDiff(
         (status === "D" || change?.indexStatus === "D") &&
         (await lstat(file)).isDirectory() &&
         path.relative(file, await realpath(file)) === "";
-      if (!replacedByDirectory) after = await readRegular(file, LIMIT, root);
+      if (!replacedByDirectory) after = await readRegular(file, LIMIT, root, false, signal);
     } catch (error) {
       if (!missingPath(error)) throw error;
     }

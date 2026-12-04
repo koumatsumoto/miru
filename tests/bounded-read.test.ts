@@ -1,9 +1,11 @@
+import { execFileSync } from "node:child_process";
 import { chmod, mkdtemp, open, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { expect, it, vi } from "vite-plus/test";
 import { readFilePrefix } from "../src/server/bounded-read";
 import { readPublishedDaemon } from "../src/server/daemon-protocol";
+import { checkoutEnvironment } from "../src/server/git-environment";
 import { createViewerOperation } from "../src/server/viewer-operations";
 import { Workspace } from "../src/server/workspace";
 
@@ -73,11 +75,19 @@ it.skipIf(!process.getuid)(
   },
 );
 
-it.each(["read", "resource"] as const)(
+it.each(["read", "resource", "diff"] as const)(
   "stops the abandoned %s between short reads without canceling a later request",
   async (op) => {
     const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-preview-read-")));
     try {
+      if (op === "diff") {
+        // Git supplies an actual untracked working-tree entry; no commits or user config are needed.
+        vi.stubEnv("GIT_CONFIG_GLOBAL", os.devNull);
+        vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+        execFileSync("git", ["init", "-q", "--template=", root], {
+          env: { ...checkoutEnvironment(), GIT_CONFIG_COUNT: "0" },
+        });
+      }
       const document = path.join(root, "notes.md");
       const image = path.join(root, "cover.png");
       const text = "one small document";
@@ -93,6 +103,7 @@ it.each(["read", "resource"] as const)(
         id: workspace.id(document),
         context: { root, selected: null, diffMode: false },
         ...(op === "resource" && { reference: "cover.png" }),
+        ...(op === "diff" && { stage: "unstaged" }),
       };
       const controller = new AbortController();
       const reason = new Error("changed selection");
@@ -102,10 +113,15 @@ it.each(["read", "resource"] as const)(
       expect(afterRead).toHaveBeenCalledTimes(1);
       readObserver.afterRead = undefined;
       await expect(operation(body, new AbortController().signal)).resolves.toMatchObject(
-        op === "read" ? { text } : { data: bytes.toString("base64") },
+        op === "resource"
+          ? { data: bytes.toString("base64") }
+          : op === "diff"
+            ? { before: "", after: text }
+            : { text },
       );
     } finally {
       readObserver.afterRead = undefined;
+      if (op === "diff") vi.unstubAllEnvs();
       await rm(root, { recursive: true, force: true });
     }
   },
