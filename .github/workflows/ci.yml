@@ -38,6 +38,7 @@ jobs:
           name: browser-screenshots-node-${{ matrix.node }}
           path: |
             .cache/miru-browser.png
+            .cache/miru-browser-failure.png
             .cache/miru-mermaid-dark.png
             .cache/miru-mermaid-light.png
           include-hidden-files: true
@@ -52,5 +53,9 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - name: Start and read a fixture through the installed foreground CLI
+        run: npm run test:pack
       - name: Check native Explorer selection bindings without opening a window
         run: node scripts/windows-reveal-smoke.mjs

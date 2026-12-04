@@ -1,6 +1,7 @@
 """Real Chromium offline/sandbox smoke tests. Requires Python Playwright and Chromium.
 Run after npm run build. No browser install/download occurs in this script.
 """
+from contextlib import ExitStack
 import http.server
 import json
 import os
@@ -32,6 +33,27 @@ from browser_fixtures import (
 
 ROOT = Path(__file__).resolve().parents[1]
 (ROOT / ".cache").mkdir(exist_ok=True)
+FAILURE_IMAGE = ROOT / ".cache" / "miru-browser-failure.png"
+FAILURE_IMAGE.unlink(missing_ok=True)
+
+
+def save_smoke_failure(exc_type, page, origin, home, destination):
+    # Only the known foreground page showing this test's disposable HOME is eligible.
+    # No browser traces or DOM dumps: they can contain the local session credential.
+    if exc_type is None:
+        return
+    try:
+        if page.is_closed() or page.url != origin + "/":
+            return
+        root = page.locator("#location").get_attribute("title", timeout=500)
+        if not root or not Path(root).is_absolute():
+            return
+        if not Path(root).resolve().is_relative_to(home.resolve()):
+            return
+        page.screenshot(path=str(destination), timeout=2000, animations="disabled")
+    except Exception:
+        # Diagnostics must not replace the exception/traceback explaining the failure.
+        pass
 
 
 def sync_from_heading_in(page, keyboard=False):
@@ -943,9 +965,11 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
     try:
         first = process.stdout.readline()
         url = re.search(r"http://localhost:\d+", first).group(0)
-        with sync_playwright() as playwright:
+        with sync_playwright() as playwright, ExitStack() as diagnostics:
             browser = playwright.chromium.launch(**({"executable_path": os.environ["CHROMIUM_PATH"]} if "CHROMIUM_PATH" in os.environ else {"executable_path": "/usr/bin/chromium"} if Path("/usr/bin/chromium").exists() else {}), headless=True, args=["--no-sandbox"])
             page = browser.new_page(viewport={"width": 1440, "height": 1000}, color_scheme="light")
+            diagnostics.push(lambda kind, _error, _trace:
+                             save_smoke_failure(kind, page, url, home, FAILURE_IMAGE))
             page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=url)
             def check_copied_path(row, expected):
                 row.click(button="right")

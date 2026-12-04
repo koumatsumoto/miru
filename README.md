@@ -342,7 +342,8 @@ On pull requests and pushes to `main`, CI installs the locked tools without runn
 dependency lifecycle scripts. It then runs static checks, unit tests, builds,
 the npm audit, offline package installation, resident-service and local-upstream
 checks, and Chromium acceptance on Linux with Node 24 and 26. A separate Node 24
-job checks native Windows Explorer selection bindings without opening a window.
+job starts the packaged foreground viewer on native Windows, reads a fixture,
+and checks Explorer selection bindings without opening a window.
 Branch pushes do not duplicate pull request checks. Local browser tests do not
 download Chromium automatically.
 
