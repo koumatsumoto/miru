@@ -100,6 +100,7 @@ export function bindDiffNavigation(
     presentHunks();
   }
   function updateFiles() {
+    if (options.hidden) return;
     const { previous, next } = changedFiles.availability();
     enable(previousFile, previous);
     enable(nextFile, next);
@@ -112,7 +113,9 @@ export function bindDiffNavigation(
     attributes: true,
     attributeFilter: ["aria-busy"],
   });
-  new MutationObserver(updateFiles).observe(tree, {
+  const filesObserver = new MutationObserver(updateFiles);
+  filesObserver.observe(options, { attributes: true, attributeFilter: ["hidden"] });
+  filesObserver.observe(tree, {
     childList: true,
     attributes: true,
     attributeFilter: ["class", "hidden", "aria-current"],

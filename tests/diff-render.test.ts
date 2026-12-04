@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { diffLines } from "@koumatsumoto/miru-diff";
+import { bindDiffNavigation } from "../src/web/diff-navigation";
 import { renderDiff } from "../src/web/diff";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -9,6 +10,10 @@ class ElementFixture {
   readonly attributes = new Map<string, string>();
   className = "";
   textContent = "";
+  onclick?: () => void;
+  getAttribute(key: string) {
+    return this.attributes.get(key) ?? null;
+  }
   append(...nodes: ElementFixture[]) {
     this.children.push(...nodes);
   }
@@ -103,4 +108,76 @@ it("makes neighboring insertion and deletion one stop and separates changes at s
       side.children.every((row) => !row.attributes.has("data-diff-hunk")),
     ),
   ).toBe(true);
+});
+
+it("updates changed-file controls when shown, without scanning Explorer mutations while hidden", () => {
+  const options = Object.assign(new ElementFixture(), { hidden: true });
+  const content = Object.assign(new ElementFixture(), {
+    hasAttribute: () => false,
+    querySelector: () => null,
+  });
+  const tree = new ElementFixture();
+  const watched = new Map<ElementFixture, Set<() => void>>();
+  vi.stubGlobal(
+    "MutationObserver",
+    class {
+      private readonly update: () => void;
+      constructor(update: () => void) {
+        this.update = update;
+      }
+      observe(target: ElementFixture, config: MutationObserverInit) {
+        if (
+          target === options &&
+          (!config.attributes ||
+            (config.attributeFilter && !config.attributeFilter.includes("hidden")))
+        )
+          return;
+        if (target === tree && !config.childList) return;
+        const callbacks = watched.get(target) ?? new Set();
+        callbacks.add(this.update);
+        watched.set(target, callbacks);
+      }
+    },
+  );
+  vi.stubGlobal("document", { createElement: () => new ElementFixture() });
+  // Browsers deliver all mutations observed by the same observer in one callback.
+  const deliver = (...targets: ElementFixture[]) => {
+    for (const callback of new Set(targets.flatMap((target) => [...(watched.get(target) ?? [])])))
+      callback();
+  };
+  let neighbours = { previous: false, next: true };
+  const availability = vi.fn(() => neighbours);
+  const move = vi.fn();
+  bindDiffNavigation(
+    options as unknown as HTMLElement,
+    content as unknown as HTMLElement,
+    tree as unknown as HTMLElement,
+    { availability, move },
+  );
+  const [previous, next] = options.children[1].children;
+  deliver(tree);
+  deliver(tree);
+  expect(availability).not.toHaveBeenCalled();
+  options.hidden = false;
+  deliver(options, tree);
+  expect(availability).toHaveBeenCalledOnce();
+  expect(next.getAttribute("aria-disabled")).toBe("false");
+  previous.onclick?.();
+  next.onclick?.();
+  expect(move.mock.calls).toEqual([["next"]]);
+  // A queued Explorer mutation reaches the observer after this toolbar was hidden.
+  options.hidden = true;
+  neighbours = { previous: true, next: false };
+  deliver(tree, options);
+  expect(availability).toHaveBeenCalledOnce();
+  options.hidden = false;
+  deliver(options);
+  expect(previous.getAttribute("aria-disabled")).toBe("false");
+  expect(next.getAttribute("aria-disabled")).toBe("true");
+  previous.onclick?.();
+  next.onclick?.();
+  expect(move.mock.calls).toEqual([["next"], ["previous"]]);
+  neighbours = { previous: false, next: false };
+  deliver(tree);
+  expect(previous.getAttribute("aria-disabled")).toBe("true");
 });
