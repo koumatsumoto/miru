@@ -15,7 +15,14 @@ import {
 } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { detectRepository, getStatus, ignoredNames, readDiff } from "../src/server/git";
+import {
+  detectRepository,
+  getStatus,
+  ignoredNames,
+  readDiff,
+  repositoryState,
+} from "../src/server/git";
+import { searchContents } from "../src/server/content-search";
 import { changedChildren, listDirectory, readContent } from "../src/server/files";
 import { Workspace } from "../src/server/workspace";
 import { createViewerOperation } from "../src/server/viewer-operations";
@@ -44,6 +51,42 @@ async function repo() {
 afterEach(async () => {
   await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
+it("keeps a disconnected linked worktree distinct from an ordinary folder, then resumes its Git view", async () => {
+  const root = await repo();
+  const home = await realpath(await mkdtemp(path.join(os.tmpdir(), "ev-linked-view-")));
+  dirs.push(home);
+  const linked = path.join(home, "work");
+  const moved = path.join(home, "relocated");
+  const name = "daily.md";
+  await writeFile(path.join(root, name), "original report\n");
+  git(root, "add", name);
+  git(root, "commit", "-qm", "report");
+  git(root, "worktree", "add", "-q", "--detach", linked);
+  const file = path.join(linked, name);
+  await writeFile(file, "updated report\n");
+  const workspace = new Workspace(home, Buffer.alloc(32, 1));
+  await workspace.open(linked);
+  const diagnostic =
+    "Gitの管理情報が見つかりません。リポジトリや作業ツリーの移動先を確認してください。通常のファイル閲覧は利用できます。";
+  expect(await detectRepository(home)).toBeNull();
+  await rename(root, moved);
+  try {
+    expect(await repositoryState(linked)).toMatchObject({ repo: null, gitMessage: diagnostic });
+    await expect(searchContents(workspace, "report")).rejects.toThrow(diagnostic);
+    expect((await readContent(file, linked)).text).toBe("updated report\n");
+    await expect(detectRepository(linked, AbortSignal.abort())).rejects.toMatchObject({
+      name: "AbortError",
+    });
+  } finally {
+    await rename(moved, root);
+  }
+  expect((await repositoryState(linked)).gitMessage).toBeNull();
+  expect(await searchContents(workspace, "report")).toMatchObject({
+    truncated: false,
+    results: [{ displayPath: name, line: 1, snippet: "updated report" }],
+  });
+});
+
 it("reads staged/unstaged/rename/deletion/untracked/Japanese paths without changing index", async () => {
   const root = await repo();
   await mkdir(path.join(root, "sub"));

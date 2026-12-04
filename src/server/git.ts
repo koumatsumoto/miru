@@ -25,6 +25,9 @@ async function gitOutput(
 ): Promise<{ stdout: Buffer; incomplete: boolean }> {
   bounds?.signal?.throwIfAborted();
   const checkIgnore = args[0] === "check-ignore";
+  const discovering =
+    args[0] === "rev-parse" &&
+    (args[1] === "--show-toplevel" || args[1] === "--is-inside-work-tree");
   return new Promise((resolve, reject) => {
     const child = execFile(
       "git",
@@ -57,7 +60,7 @@ async function gitOutput(
         windowsHide: true,
         env: {
           ...checkoutEnvironment(),
-          ...(bounds?.timeout !== undefined ? { LC_ALL: "C", LANG: "C" } : {}),
+          ...(discovering || bounds?.timeout !== undefined ? { LC_ALL: "C", LANG: "C" } : {}),
           GIT_OPTIONAL_LOCKS: "0",
           GIT_NO_LAZY_FETCH: "1",
           // Defense in depth for Git versions/configuration that still attempt a fetch.
@@ -75,6 +78,15 @@ async function gitOutput(
       (error, stdout, stderr) => {
         if (!error || (checkIgnore && error.code === 1)) {
           resolve({ stdout, incomplete: (stderr?.length ?? 0) > 0 });
+        } else if (
+          discovering &&
+          error.code === 128 &&
+          /^fatal: (?:not a git repository|gitfile does not point to a valid repository): /mu.test(
+            stderr?.toString("utf8") ?? "",
+          )
+        ) {
+          // A reported gitdir path is not Git's ordinary "no repository in parent directories".
+          reject(new GitDiscoveryUnavailable("metadata"));
         } else if (
           partial === "nul-paths" &&
           error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" &&
@@ -101,10 +113,12 @@ async function git(
 ): Promise<Buffer> {
   return (await gitOutput(repo, args, input, bounds)).stdout;
 }
-export class GitExecutableUnavailable extends UserError {
-  constructor() {
+export class GitDiscoveryUnavailable extends UserError {
+  constructor(reason: "executable" | "metadata") {
     super(
-      "Gitコマンドが見つかりません。Gitをインストールし、PATHを確認してください。通常のファイル閲覧は利用できます。",
+      reason === "metadata"
+        ? "Gitの管理情報が見つかりません。リポジトリや作業ツリーの移動先を確認してください。通常のファイル閲覧は利用できます。"
+        : "Gitコマンドが見つかりません。Gitをインストールし、PATHを確認してください。通常のファイル閲覧は利用できます。",
     );
   }
 }
@@ -118,7 +132,8 @@ export async function detectRepository(top: string, signal?: AbortSignal): Promi
       .replace(/\r?\n$/u, "");
   } catch (error) {
     signal?.throwIfAborted();
-    if (nodeErrorCode(error) === "ENOENT") throw new GitExecutableUnavailable();
+    if (error instanceof GitDiscoveryUnavailable) throw error;
+    if (nodeErrorCode(error) === "ENOENT") throw new GitDiscoveryUnavailable("executable");
     return null;
   }
 }
@@ -157,7 +172,7 @@ export async function searchWorktreePaths(
           if (!missingPath(problem)) throw problem;
           return null;
         });
-        if (metadata) throw new GitExecutableUnavailable();
+        if (metadata) throw new GitDiscoveryUnavailable("executable");
         if (parent === path.dirname(parent)) return null;
       }
     }
