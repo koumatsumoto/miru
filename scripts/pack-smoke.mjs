@@ -57,6 +57,7 @@ try {
     const projectLicense = await readFile(new URL("../LICENSE", import.meta.url), "utf8");
     if (
       manifest.license !== "0BSD" ||
+      !projectLicense.trim() ||
       (await readFile(path.join(root, "LICENSE"), "utf8")) !== projectLicense
     )
       throw new Error("Packed 0BSD license is missing or does not match the project license.");
@@ -110,7 +111,8 @@ try {
         new URL("../packages/markdown/src/data/" + filename, import.meta.url),
         "utf8",
       );
-      if (!licenses.includes(license)) throw new Error("Bundled data notice missing: " + filename);
+      if (!license.trim() || !licenses.includes(license))
+        throw new Error("Bundled data notice missing: " + filename);
     }
     const removed = new Set([
       "@mermaid-js/tiny",

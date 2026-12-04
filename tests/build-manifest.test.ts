@@ -222,3 +222,40 @@ it.each(["web/assets/画面 icon-CNTElF79.svg", "web/assets/font family/regular.
     expect(result.manifest).toBe("previous manifest");
   },
 );
+
+it("keeps the previous bundled notices when either source notice is blank", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "miru-license-notices-"));
+  const source = path.join(root, "packages/markdown/src/data");
+  const output = path.join(root, "dist");
+  const bundled = path.join(output, "THIRD_PARTY_LICENSES.txt");
+  const producer = fileURLToPath(new URL("../scripts/licenses.mjs", import.meta.url));
+  const names = ["SOURCES.md", "UNICODE-LICENSE.txt"];
+  const attribution = "Attribution\n";
+  const terms = "Terms\n";
+  const generate = () =>
+    spawnSync(process.execPath, [producer], {
+      cwd: root,
+      env: { ...process.env, MIRU_BUILD_DIR: output },
+      encoding: "utf8",
+    });
+  try {
+    mkdirSync(source, { recursive: true });
+    for (const filename of names) {
+      writeFileSync(path.join(source, "SOURCES.md"), attribution);
+      writeFileSync(path.join(source, "UNICODE-LICENSE.txt"), terms);
+      const valid = generate();
+      expect(valid.status, valid.stderr).toBe(0);
+      const previous = readFileSync(bundled, "utf8");
+      expect(previous).toBe("# Bundled third-party data notices\n\n" + attribution + "\n" + terms);
+      for (const blank of ["", " \n\t"]) {
+        writeFileSync(path.join(source, filename), blank);
+        const invalid = generate();
+        expect(invalid.status).not.toBe(0);
+        expect(invalid.stderr).toContain(filename);
+        expect(readFileSync(bundled, "utf8")).toBe(previous);
+      }
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
