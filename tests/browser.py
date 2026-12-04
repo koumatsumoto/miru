@@ -512,6 +512,45 @@ def check_filtered_empty_tree(browser, url, home):
             page.close()
 
 
+def check_directory_display_order(browser, url, home, git_env):
+    with tempfile.TemporaryDirectory(dir=home) as temporary:
+        folder = Path(temporary).resolve()
+        files = ["a.txt", "ä.txt", "z.txt"]
+        (folder / "zzz-folder").mkdir()
+        server_order = ["zzz-folder", *files]
+        browser_order = ["zzz-folder", "a.txt", "z.txt", "ä.txt"]
+        for name in files:
+            (folder / name).write_text(name, encoding="utf-8")
+        for args in (["init", "--quiet"], ["add", "--", *files]):
+            subprocess.run(["git", "-C", str(folder), *args], env=git_env, check=True)
+        page = browser.new_page(locale="sv-SE")
+        supplied_orders = []
+        try:
+            # Keep real file IDs and Git changes; make server order independent of the CI host.
+            def serve_listing(route):
+                body = route.request.post_data_json or {}
+                if body.get("op") != "list" or (body.get("context") or {}).get("root") != str(folder):
+                    route.continue_()
+                    return
+                response = route.fetch()
+                result = response.json()
+                result["entries"].sort(key=lambda entry: server_order.index(entry["name"]))
+                supplied_orders.append([entry["name"] for entry in result["entries"]])
+                route.fulfill(response=response, json=result)
+            page.route(url + "/api", serve_listing)
+            page.goto(url)
+            page.get_by_role("button", name=folder.name, exact=True).dblclick(delay=15)
+            labels = page.locator("#tree .tree-label")
+            expect(labels).to_have_text(browser_order)
+            assert supplied_orders and all(order == server_order for order in supplied_orders), supplied_orders
+            (folder / "ä.txt").unlink()
+            sync_from_heading_in(page, keyboard=True)
+            expect(page.locator("#tree .tree-entry.deleted .tree-label")).to_have_text("ä.txt")
+            expect(labels).to_have_text(browser_order)
+        finally:
+            page.close()
+
+
 def check_filesystem_first_tree(browser, url, folder):
     context = browser.new_context(viewport={"width": 1440, "height": 1000}, color_scheme="light")
     probe = context.new_page()
@@ -1259,6 +1298,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             expect(page.locator("aside")).to_have_css("scrollbar-width", "thin")
             expect(page.locator("aside")).not_to_contain_text("件の変更（表示範囲内）")
             check_filtered_empty_tree(browser, url, home)
+            check_directory_display_order(browser, url, home, env)
             check_filesystem_first_tree(browser, url, folder)
             check_dependency_folders(browser, url, home)
             check_diff_navigation(browser, url, home, env)

@@ -667,7 +667,8 @@ export function createTree(
     function drawListing(parent: Entry, entries: Entry[], container: HTMLElement, depth: number) {
       const listing: Listing | undefined =
         plain && !parent.deleted ? { parent, container, depth, rows: new Map() } : undefined;
-      const folders = draw(entries, container, depth, listing);
+      // A browser and its local server may collate filenames differently.
+      const folders = draw(entries.toSorted(compareTreeEntries), container, depth, listing);
       if (listing) {
         listings.set(parent.id, listing);
         queued.add(parent.id);
