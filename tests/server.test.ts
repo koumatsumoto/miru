@@ -420,9 +420,11 @@ it("reports a stale selected file consistently if its former parent is now a fil
   await writeFile(path.join(former, "guide.txt"), "Notes");
   const { root: top } = await (await api("state")).json();
   async function entries(id: string) {
-    return ((await (await api("list", { id, phase: "plain", excludeGit: true })).json()) as {
-      entries: { name: string; id: string }[];
-    }).entries;
+    return (
+      (await (await api("list", { id, phase: "plain", excludeGit: true })).json()) as {
+        entries: { name: string; id: string }[];
+      }
+    ).entries;
   }
   const folder = (await entries(top.id)).find(({ name }) => name === "drafts")!;
   const file = (await entries(folder.id))[0];
@@ -438,7 +440,10 @@ it("reports a stale selected file consistently if its former parent is now a fil
   const moved = (await entries(top.id)).find(({ name }) => name === "archive")!;
   const recovered = await api("read", { id: (await entries(moved.id))[0].id });
   expect(recovered.status).toBe(200);
-  expect(await recovered.json()).toMatchObject({ text: "Notes", relativePath: "archive/guide.txt" });
+  expect(await recovered.json()).toMatchObject({
+    text: "Notes",
+    relativePath: "archive/guide.txt",
+  });
 });
 
 it.skipIf(process.platform !== "linux").each([
@@ -511,8 +516,7 @@ it.skipIf(process.platform === "win32")(
     const { root, api } = await fixture();
     const top = path.join(root, "files");
     const link = path.join(top, "latest.txt");
-    const git = (...args: string[]) =>
-      execFileSync("git", args, { cwd: top, encoding: "utf8" });
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: top, encoding: "utf8" });
     await writeFile(path.join(top, "before.txt"), "First draft\n");
     await writeFile(path.join(top, "after.txt"), "Next draft\n");
     await symlink("before.txt", link);
