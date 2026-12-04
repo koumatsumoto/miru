@@ -1,10 +1,25 @@
 import {
+  isNavigationState,
   isRecord,
+  type State,
   type ViewerInput,
   type ViewerOperation,
   type ViewerOutput,
   type ViewContext,
 } from "../shared/viewer-api";
+
+type NavigationOperation = {
+  [K in ViewerOperation]: ViewerOutput<K> extends State ? K : never;
+}[ViewerOperation];
+const navigation = {
+  state: true,
+  refresh: true,
+  home: true,
+  parent: true,
+  top: true,
+  openEntry: true,
+  openSearch: true,
+} satisfies Record<NavigationOperation, true>;
 
 export const reconnect =
   "ターミナルから miru <path> をもう一度実行し、表示されたURLを開いてください。";
@@ -54,6 +69,7 @@ export async function request<K extends ViewerOperation>(
           : "読み込みに失敗しました。フォルダを更新してください。",
       response.status,
     );
-  if (!isRecord(result)) throw new Error("MIRUから有効な応答がありませんでした。");
+  if (!(Object.hasOwn(navigation, op) ? isNavigationState(result) : isRecord(result)))
+    throw new Error("MIRUから有効な応答がありませんでした。");
   return result as ViewerOutput<K>;
 }

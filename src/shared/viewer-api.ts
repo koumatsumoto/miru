@@ -60,6 +60,31 @@ export interface State {
   location?: LineLocation;
 }
 
+/** Check one navigation reply, not a (potentially large) tree listing. */
+export function isNavigationState(value: unknown): value is State {
+  if (!isRecord(value)) return false;
+  const { root, selected, diffMode, pendingSelection, location } = value;
+  return (
+    (root === null ||
+      (isRecord(root) &&
+        typeof root["id"] === "string" &&
+        typeof root["name"] === "string" &&
+        typeof root["displayPath"] === "string" &&
+        typeof root["canParent"] === "boolean")) &&
+    (selected === null ||
+      (isRecord(selected) &&
+        typeof selected["id"] === "string" &&
+        typeof selected["name"] === "string" &&
+        (selected["deleted"] === undefined || typeof selected["deleted"] === "boolean") &&
+        (selected["externalKind"] == null ||
+          selected["externalKind"] === "html" ||
+          selected["externalKind"] === "pdf"))) &&
+    typeof diffMode === "boolean" &&
+    (pendingSelection === undefined || typeof pendingSelection === "string") &&
+    (location === undefined || readLineLocation(location) !== undefined)
+  );
+}
+
 export interface Entry extends SelectedFile {
   path: string;
   directory: boolean;
