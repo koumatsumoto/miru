@@ -122,6 +122,10 @@ export async function readRegular(
     await handle.close();
   }
 }
+export function isTextContent(bytes: Buffer): boolean {
+  return !bytes.includes(0) && isUtf8(bytes);
+}
+
 export async function readContent(
   target: string,
   root?: string,
@@ -139,7 +143,7 @@ export async function readContent(
   signal?.throwIfAborted();
   const raster = isRasterMime(mime);
   const image = raster || mime === "image/svg+xml";
-  const binary = !raster && (bytes.includes(0) || !isUtf8(bytes));
+  const binary = !raster && !isTextContent(bytes);
   return {
     mime,
     binary,

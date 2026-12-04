@@ -1,10 +1,9 @@
-import { isUtf8 } from "node:buffer";
 import { lstat, opendir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { dependencyFolderKind } from "../shared/dependency-folders.js";
 import { sourceLineBreaks } from "../shared/source-line-breaks.js";
 import { hasTwoSearchCharacters, isRasterMime, type ContentSearch } from "../shared/viewer-api.js";
-import { mediaType, readRegular } from "./files.js";
+import { isTextContent, mediaType, readRegular } from "./files.js";
 import { GitExecutableUnavailable, searchWorktreePaths } from "./git.js";
 import { nodeErrorCode } from "./node-errors.js";
 import { foldSearchText } from "./search-case.js";
@@ -189,7 +188,7 @@ export async function searchContents(
           return;
         }
         bytes += body.length;
-        if (body.includes(0) || !isUtf8(body)) continue;
+        if (!isTextContent(body)) continue;
         const displayPath = path.relative(root, target).split(path.sep).join("/");
         for (const match of matchingLines(body.toString("utf8"), needle)) {
           if (signal.aborted || results.length === resultLimit) {

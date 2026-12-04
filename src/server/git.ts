@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import path from "node:path";
 import { lstat, realpath } from "node:fs/promises";
 import { isUtf8 } from "node:buffer";
-import { externalKind, readRegular } from "./files.js";
+import { externalKind, isTextContent, readRegular } from "./files.js";
 import { inside, UserError } from "./workspace.js";
 export interface GitChange {
   path: string;
@@ -587,7 +587,7 @@ export async function readDiff(
     notice = "Gitの変更あり（本文の変更なし）";
   before ??= Buffer.alloc(0);
   after ??= Buffer.alloc(0);
-  if (before.includes(0) || after.includes(0) || !isUtf8(before) || !isUtf8(after)) {
+  if (!isTextContent(before) || !isTextContent(after)) {
     if (!changed && before.equals(after)) return { before: "", after: "", binary: false };
     return {
       before: "",
