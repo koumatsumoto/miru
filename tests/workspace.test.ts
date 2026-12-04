@@ -267,7 +267,7 @@ it("does not open a directory if resolving it consumes the filename-search budge
   if (!ws.root) throw new Error("Expected an open fixture root.");
   const canonicalRoot = await realpath(ws.root);
   let now = 0;
-  const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
   vi.mocked(opendir).mockClear();
   vi.mocked(realpath)
     .mockClear()
@@ -292,8 +292,11 @@ it("reports a time-truncated search even when interrupted in the last directory"
   const ws = new Workspace(home);
   await ws.openHome();
   const firstMatch = vi.spyOn(ws, "searchId");
-  const clock = vi
+  const wall = vi
     .spyOn(Date, "now")
+    .mockImplementation(() => (firstMatch.mock.calls.length ? 0 : 60_000));
+  const clock = vi
+    .spyOn(performance, "now")
     .mockImplementation(() => (firstMatch.mock.calls.length ? 1800 : 0));
   try {
     const result = await searchInRoot(ws, "entry");
@@ -301,6 +304,7 @@ it("reports a time-truncated search even when interrupted in the last directory"
     expect(result.truncated).toBe(true);
   } finally {
     clock.mockRestore();
+    wall.mockRestore();
     firstMatch.mockRestore();
   }
 });
@@ -314,7 +318,7 @@ it("enforces the search time budget even for directories containing only exclude
   await ws.openHome();
   const inspected = vi.spyOn(Dirent.prototype, "isSymbolicLink");
   const clock = vi
-    .spyOn(Date, "now")
+    .spyOn(performance, "now")
     .mockImplementation(() => (inspected.mock.calls.length ? 1800 : 0));
   try {
     const result = await searchInRoot(ws, "link");

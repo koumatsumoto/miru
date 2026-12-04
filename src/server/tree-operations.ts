@@ -206,10 +206,10 @@ export async function listBatch(
         git: plain ? ("pending" as const) : ("error" as const),
       };
   let remaining = expansionRowLimit;
-  const deadline = Date.now() + 5000;
+  const deadline = performance.now() + 5000;
   for (const id of walkIds) {
     signal?.throwIfAborted();
-    if (!remaining || Date.now() >= deadline) {
+    if (!remaining || performance.now() >= deadline) {
       folders[id] = { limited: true };
       continue;
     }
@@ -247,7 +247,7 @@ async function projectFolderGit(
 ): Promise<TreeGitFolder> {
   const candidates = new Map<string, { name: string; directory: boolean; removed: boolean }>();
   for (const child of changedChildren(folder, changes)) {
-    if (Date.now() >= deadline) return { limited: true };
+    if (performance.now() >= deadline) return { limited: true };
     if (excludeGit && child.name === ".git") continue;
     const key = process.platform === "win32" ? child.name.toLowerCase() : child.name;
     const candidate = candidates.get(key);
@@ -263,7 +263,7 @@ async function projectFolderGit(
   const deleted: DeletedTreeEntry[] = [];
   for (const { name, directory, removed } of candidates.values()) {
     signal?.throwIfAborted();
-    if (Date.now() >= deadline) return { limited: true };
+    if (performance.now() >= deadline) return { limited: true };
     let target = path.join(folder, name);
     const windows = process.platform === "win32";
     const info = removed || windows ? await statIfPresent(target) : null;
@@ -318,11 +318,11 @@ export async function treeGit(
   const snapshot = await repositoryState(workspace.root!, signal);
   const meta = gitMetadata(requested, snapshot);
   let remaining = expansionRowLimit;
-  const deadline = Date.now() + 5000;
+  const deadline = performance.now() + 5000;
   for (const id of live) {
     signal?.throwIfAborted();
     if (meta.git !== "ready") break;
-    if (Date.now() >= deadline) {
+    if (performance.now() >= deadline) {
       folders[id] = { limited: true };
       continue;
     }

@@ -256,11 +256,11 @@ export async function searchInRoot(
   const portableNeedle = needle.replaceAll("\\", "/");
   const pending = [root];
   const results: HeaderSearch["results"] = [];
-  const deadline = Date.now() + 1800;
+  const deadline = performance.now() + 1800;
   let visited = 0;
   let interrupted = false;
   const budgetReached = () =>
-    signal?.aborted || Date.now() >= deadline || visited >= 30000 || results.length >= 100;
+    signal?.aborted || performance.now() >= deadline || visited >= 30000 || results.length >= 100;
   while (pending.length && !budgetReached()) {
     const directory = pending.shift()!;
     try {

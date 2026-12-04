@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import * as files from "../src/server/files";
 import { repositoryState } from "../src/server/git";
+import { Workspace } from "../src/server/workspace";
 import { startServer } from "../src/server/server";
 import { createViewerOperation } from "../src/server/viewer-operations";
 import {
@@ -85,6 +86,48 @@ it("makes the ordinary path operable while the one delayed Git snapshot is unres
     folders: { [id]: { changedIds: [] }, [folder]: { changedIds: [] } },
   });
 });
+
+it.each(["list-batch", "tree-git"] as const)(
+  "uses elapsed rather than calendar time to limit %s",
+  async (operation) => {
+    const { root, state, context, api } = await setup();
+    const top = state.root!.id;
+    const listing = await api("list", { id: top, ...filters, phase: "plain" }, context);
+    const folder = listing.entries.find((entry) => entry.directory)!.id;
+    const changedPath = path.join(root, "folder", "moved.txt");
+    git.mockResolvedValue({
+      repo: root,
+      gitMessage: null,
+      changes: [{ path: changedPath, indexStatus: "M", worktreeStatus: " " }],
+    });
+    for (const elapsed of [0, 5_000]) {
+      const signed = vi.spyOn(Workspace.prototype, "id");
+      const firstFolderVisited = () => signed.mock.calls.some(([file]) => file === changedPath);
+      const clock = vi
+        .spyOn(performance, "now")
+        .mockImplementation(() => (firstFolderVisited() ? elapsed : 0));
+      const wall = vi
+        .spyOn(Date, "now")
+        .mockImplementation(() => (firstFolderVisited() ? (elapsed ? 0 : 120_000) : 60_000));
+      try {
+        const ids = [folder, top];
+        const result =
+          operation === "list-batch"
+            ? await api(operation, { ids, ...filters, phase: "plain" }, context)
+            : await api(operation, { ids, excludeGit: true }, context);
+        expect(firstFolderVisited()).toBe(true);
+        const key = operation === "list-batch" ? "entries" : "changedIds";
+        expect(result.folders[folder]).toHaveProperty(key);
+        if (elapsed) expect(result.folders[top]).toEqual({ limited: true });
+        else expect(result.folders[top]).toHaveProperty(key);
+      } finally {
+        wall.mockRestore();
+        clock.mockRestore();
+        signed.mockRestore();
+      }
+    }
+  },
+);
 
 it("stops an obsolete plain expansion after its already-started folder, without blocking a new listing", async () => {
   const { root, state, context, api } = await setup();
