@@ -69,7 +69,6 @@ export default defineConfig({
     categories: { correctness: "error" },
     rules: {
       "no-eval": "error",
-      "no-implied-eval": "error",
       "no-new-func": "error",
       "no-unsafe-finally": "error",
       "typescript/ban-ts-comment": [
