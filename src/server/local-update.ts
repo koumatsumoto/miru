@@ -1,3 +1,4 @@
+import { readFilePrefix } from "./bounded-read.js";
 import { nodeErrorCode } from "./node-errors.js";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -55,10 +56,9 @@ async function readSmallFile(
     if (privateFile && uid !== undefined && (info.uid !== uid || (info.mode & 0o077) !== 0))
       throw new Error("The active Miru build marker is not private.");
     // A bounded read, including if another build replaces/grows the file after lstat.
-    const data = Buffer.alloc(limit + 1);
-    const { bytesRead } = await file.read(data, 0, data.length, 0);
-    if (bytesRead > limit) throw new Error("A Miru build file exceeds its size limit.");
-    return data.toString("utf8", 0, bytesRead);
+    const data = await readFilePrefix(file, limit + 1);
+    if (data.length > limit) throw new Error("A Miru build file exceeds its size limit.");
+    return data.toString("utf8");
   } finally {
     await file.close();
   }

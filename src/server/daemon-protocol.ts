@@ -1,3 +1,4 @@
+import { readFilePrefix } from "./bounded-read.js";
 import { missingPath } from "./node-errors.js";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
@@ -94,10 +95,9 @@ export async function readPublishedDaemon(directory: string): Promise<string | u
     ) {
       throw new Error("Miru's active-server record is not a private regular file.");
     }
-    const buffer = Buffer.alloc(33);
-    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-    const filename = buffer.subarray(0, bytesRead).toString("utf8").trimEnd();
-    if (!socketNamePattern.test(filename) || bytesRead === buffer.length) {
+    const buffer = await readFilePrefix(handle, 33);
+    const filename = buffer.toString("utf8").trimEnd();
+    if (!socketNamePattern.test(filename) || buffer.length === 33) {
       throw new Error("Miru's active-server record is invalid.");
     }
     return path.join(directory, filename);

@@ -1,3 +1,4 @@
+import { readFilePrefix } from "./bounded-read.js";
 import { exceptionErrno } from "./node-errors.js";
 import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
@@ -104,10 +105,9 @@ async function readBrowserKey(file: string): Promise<string | undefined> {
     ) {
       throw new Error("Miru のブラウザー認証ファイルは現在のユーザー専用（0600）にしてください。");
     }
-    const buffer = Buffer.alloc(66);
-    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+    const buffer = await readFilePrefix(handle, 66);
     const value = buffer.toString("utf8", 0, 64);
-    if (bytesRead !== 65 || buffer[64] !== 10 || !hexKey.test(value))
+    if (buffer.length !== 65 || buffer[64] !== 10 || !hexKey.test(value))
       throw new Error("Miru のブラウザー認証ファイルが壊れています。");
     return value;
   } finally {
