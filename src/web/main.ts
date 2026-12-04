@@ -397,13 +397,14 @@ externalButton.onclick = async () => {
   if (!selection || selecting || openingExternals.has(selection.key)) return;
   const { entry, context, expectedKind, key } = selection;
   const isCurrent = () => !selecting && selected === entry && externalSelection()?.key === key;
+  const finish = notifyOnCompletion();
   openingExternals.add(key);
   setExternalBusy();
   try {
     await api("external", { id: entry.id, expectedKind }, context);
-    if (isCurrent()) notify("既定のアプリに開くよう依頼しました。");
+    if (isCurrent()) finish("既定のアプリに開くよう依頼しました。");
   } catch (error) {
-    if (isCurrent()) notify(errorMessage(error));
+    if (isCurrent()) finish(errorMessage(error));
   } finally {
     openingExternals.delete(key);
     setExternalBusy();

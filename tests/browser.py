@@ -1783,6 +1783,25 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             expect(opener).to_be_enabled()
             expect(page.locator("#status")).to_have_text("既定のアプリに開くよう依頼しました。")
             assert set(pending_opens) == {"html", "pdf"}
+            # A newer search result belongs to the user even when the selected PDF did not change.
+            query = page.locator("#query")
+            for status_code, search_after_open in [(422, False), (200, True), (422, True)]:
+                pending_opens.clear()
+                with page.expect_request(lambda request: (request.post_data_json or {}).get("expectedKind") == "pdf"):
+                    opener.press("Enter")
+                expect(opener).to_be_disabled()
+                if search_after_open:
+                    query.fill(f"missing-external-notice-{status_code}")
+                    expect(page.locator("#search-summary")).to_have_text("0件")
+                    expect(page.locator("#status")).to_have_text("0件")
+                pending_opens["pdf"].fulfill(
+                    status=status_code, json={"ok": True} if status_code == 200 else {"error": old_error},
+                )
+                expect(opener).to_be_enabled()
+                expect(page.locator("#status")).to_have_text("0件" if search_after_open else old_error)
+                if search_after_open:
+                    expect(query).to_be_focused()
+                    query.press("Escape")
             page.unroute(url + "/api", delay_external)
             choose("test.txt")
             selected_row = page.locator("#tree .tree-entry.selected")
