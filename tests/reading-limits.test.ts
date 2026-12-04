@@ -12,6 +12,15 @@ describe("the source highlighting limit", () => {
     },
   );
 
+  it("counts mixed physical endings the same way after repeated scans", () => {
+    const endings = ["\r", "\n", "\r\n"] as const;
+    const allowed =
+      Array.from({ length: syntaxLimits.lines - 1 }, (_, i) => "a" + endings[i % 3]).join("") + "a";
+    expect(isHighlightable(allowed)).toBe(true);
+    expect(isHighlightable(allowed + "\r\n")).toBe(false);
+    expect(isHighlightable(allowed)).toBe(true);
+  });
+
   it("does not accept a source with a long line below the total line and source-size limits", () => {
     const line = "a".repeat(syntaxLimits.line);
     expect(isHighlightable(line)).toBe(true);
