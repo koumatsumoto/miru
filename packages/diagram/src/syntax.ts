@@ -167,7 +167,7 @@ export type Row = ReturnType<typeof row>;
 
 export function remember<T extends { id: string }>(
   items: Map<string, T>,
-  item: T,
+  item: NoInfer<T>,
   explicit: boolean,
 ) {
   if (items.has(item.id)) {
