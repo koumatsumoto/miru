@@ -16,7 +16,7 @@ import time
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright, expect
 
-from browser_foreground import foreground
+from browser_foreground import chromium_executable, foreground
 from browser_code_location import check_code_location
 from browser_code_range import check_code_ranges
 from browser_content_search import check_content_search
@@ -1179,7 +1179,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
     shutil.copytree(ROOT / "dist", build)
     with foreground(build, env) as url:
         with sync_playwright() as playwright, ExitStack() as diagnostics:
-            browser = playwright.chromium.launch(**({"executable_path": os.environ["CHROMIUM_PATH"]} if "CHROMIUM_PATH" in os.environ else {"executable_path": "/usr/bin/chromium"} if Path("/usr/bin/chromium").exists() else {}), headless=True, args=["--no-sandbox"])
+            browser = playwright.chromium.launch(executable_path=chromium_executable(os.environ), headless=True, args=["--no-sandbox"])
             page = browser.new_page(viewport={"width": 1440, "height": 1000}, color_scheme="light")
             diagnostics.push(lambda kind, _error, _trace:
                              save_smoke_failure(kind, page, url, home, FAILURE_IMAGE))

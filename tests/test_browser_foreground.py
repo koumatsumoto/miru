@@ -7,7 +7,24 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from browser_foreground import foreground
+from browser_foreground import chromium_executable, foreground
+
+
+class ChromiumSelectionTests(TestCase):
+    def test_github_actions_uses_playwright_even_with_a_system_browser_or_local_override(self):
+        with TemporaryDirectory() as folder:
+            system = Path(folder) / "chromium"
+            system.touch()
+            self.assertIsNone(chromium_executable({"GITHUB_ACTIONS": "true"}, system))
+            self.assertIsNone(chromium_executable({"GITHUB_ACTIONS": "true", "CHROMIUM_PATH": "other"}, system))
+
+    def test_local_override_wins_over_system_then_playwright_is_the_fallback(self):
+        with TemporaryDirectory() as folder:
+            system = Path(folder) / "chromium"
+            self.assertIsNone(chromium_executable({}, system))
+            system.touch()
+            self.assertEqual(chromium_executable({}, system), str(system))
+            self.assertEqual(chromium_executable({"CHROMIUM_PATH": "other"}, system), "other")
 
 
 class ForegroundTests(TestCase):

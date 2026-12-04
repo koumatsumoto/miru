@@ -1,10 +1,20 @@
-"""Own one packaged foreground viewer for the duration of a browser check."""
+"""Launch the browser acceptance fixture and select its Chromium executable."""
 from contextlib import contextmanager
 import os
+from pathlib import Path
 from queue import Empty, Queue
 import re
 from subprocess import PIPE, Popen, TimeoutExpired
 from threading import Event, Thread
+
+
+def chromium_executable(env, system=Path("/usr/bin/chromium")):
+    # CI installs the matching browser with Playwright; a runner image may also have its own.
+    if env.get("GITHUB_ACTIONS") == "true":
+        return None
+    if "CHROMIUM_PATH" in env:
+        return env["CHROMIUM_PATH"]
+    return str(system) if system.exists() else None
 
 
 @contextmanager

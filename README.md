@@ -335,8 +335,9 @@ through npm's JavaScript entry point instead of launching `npm.cmd` directly.
 
 Browser acceptance uses Python 3.12+, Playwright **1.62.0**, and Chromium. Install
 those separately in a test environment, then run `npm run build && npm run test:browser`.
-The test uses `/usr/bin/chromium` if present, otherwise Playwright's installed
-Chromium; `CHROMIUM_PATH` overrides it. It uses temporary input files and a local
+GitHub Actions uses Playwright's installed Chromium. Locally, `CHROMIUM_PATH`
+overrides `/usr/bin/chromium` if present, with Playwright's Chromium as the fallback.
+The test uses temporary input files and a local
 receiver to check that previews send no requests, and saves screenshots under
 `.cache/`.
 On pull requests and pushes to `main`, CI installs the locked tools without running
