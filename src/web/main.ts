@@ -9,7 +9,7 @@ import {
 } from "../shared/viewer-api";
 import { isTheme, type Theme } from "../shared/theme";
 import { openBrowserTab } from "./tab-session";
-import { element, errorMessage, notify } from "./dom";
+import { element, errorMessage, notify, notifyOnCompletion } from "./dom";
 import { createTree, type NavigateArgs } from "./tree";
 import { availableModes, displayMode, externalKind } from "./file-modes";
 import { createFilePane } from "./file-pane";
@@ -230,11 +230,12 @@ let openingFileAction = false;
 async function openFileAction(op: FileAction, id: string) {
   if (busy || openingFileAction || !currentState) return;
   const state = currentState;
+  const finish = notifyOnCompletion();
   openingFileAction = true;
   try {
     await api(op, { id }, tab.current()?.context);
     if (state === currentState)
-      notify(
+      finish(
         {
           edit: "テキストエディターで開きました。",
           reveal: "ファイルの場所を表示しました。",
@@ -242,7 +243,7 @@ async function openFileAction(op: FileAction, id: string) {
         }[op],
       );
   } catch (error) {
-    if (state === currentState) notify(errorMessage(error));
+    if (state === currentState) finish(errorMessage(error));
   } finally {
     openingFileAction = false;
   }

@@ -1825,12 +1825,17 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             assert root_file.locator(".tree-label").bounding_box()["x"] == folder_button.locator(".tree-label").bounding_box()["x"]
             before_reveal = page.locator("#file-name").text_content()
             file_actions = []
+            delayed_reveals = []
+            hold_reveal = False
             def capture_file_action(route):
                 body = route.request.post_data_json
                 if body.get("op") not in ("reveal", "edit", "open-folder"):
                     route.continue_()
                     return
                 file_actions.append(body)
+                if hold_reveal and body["op"] == "reveal":
+                    delayed_reveals.append(route)
+                    return
                 route.fulfill(status=200, content_type="application/json", body='{"ok":true}')
             page.route(url + "/api", capture_file_action)
             root_file.focus()
@@ -1908,6 +1913,23 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
                 expect(root_file).to_be_focused()
             finally:
                 page.evaluate("window.restorePathWriter()")
+            # Conversely a file action started first must not replace a newer copy, even on error.
+            hold_reveal = True
+            for http_status, payload in ((200, '{"ok":true}'), (422, '{"error":"previous reveal failed"}')):
+                root_file.press("Shift+F10")
+                with page.expect_request(
+                    lambda r: r.url == url + "/api" and r.post_data_json.get("op") == "reveal"
+                ):
+                    reveal.press("Enter")
+                check_copied_path(root_file, folder / "test.txt")
+                assert len(delayed_reveals) == 1
+                with page.expect_response(
+                    lambda r: r.url == url + "/api" and r.request.post_data_json.get("op") == "reveal"
+                ) as completed:
+                    delayed_reveals.pop().fulfill(status=http_status, content_type="application/json", body=payload)
+                completed.value.finished()
+                page.evaluate("() => new Promise(requestAnimationFrame)")
+                expect(page.locator("#status")).to_have_text("パスをコピーしました。")
             page.unroute(url + "/api", capture_file_action)
             check_copied_path(root_file, folder / "test.txt")
             check_copied_path(folder_button, folder / "nested")
