@@ -1772,7 +1772,27 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             expect(page.locator("iframe.document-preview")).to_have_attribute("sandbox", "")
             expect(frame.locator("details > summary")).to_have_text("Summary")
             expect(frame.locator("details[open] strong")).to_have_text("Inside the details")
-            frame.locator("summary").press("Enter")
+            summary = frame.locator("summary")
+            # Focus crosses into an opaque, scriptless document. Both searches
+            # must dismiss without moving focus back or discarding the query.
+            for field, panel, trigger in (
+                (folder_query, filter_panel, filter_toggle),
+                (page.locator("#query"), page.locator("#search-panel"), None),
+            ):
+                if trigger:
+                    trigger.click()
+                field.fill("allowed")
+                expect(panel).to_be_visible()
+                summary.click()
+                expect(panel).to_be_hidden()
+                expect(summary).to_be_focused()
+                expect(field).to_have_value("allowed")
+                if trigger:
+                    expect(trigger).to_have_attribute("aria-expanded", "false")
+                    trigger.click()
+                field.fill("")
+                field.press("Escape")
+            summary.press("Enter")
             expect(frame.locator("details[open]")).to_have_count(0)
             frame.locator("summary").press("Space")
             expect(frame.locator("details[open] kbd")).to_have_text("Esc")

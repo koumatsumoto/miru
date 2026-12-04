@@ -218,7 +218,9 @@ export function bindHeaderSearch({
       dismissResults();
   });
   document.defaultView?.addEventListener("blur", () => {
-    if (form.contains(document.activeElement)) dismissResults();
+    const focused = document.activeElement;
+    if (form.contains(focused) || (!panel.hidden && focused?.matches("iframe.document-preview")))
+      dismissResults();
   });
   form.addEventListener("keydown", (event) => {
     if (composing || event.isComposing) return;

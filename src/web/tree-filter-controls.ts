@@ -29,6 +29,10 @@ export function bindTreeFilterControls(
     )
       setFilterPanel(false);
   });
+  window.addEventListener("blur", () => {
+    if (!filterPanel.hidden && document.activeElement?.matches("iframe.document-preview"))
+      setFilterPanel(false);
+  });
   function closeWhenFocusLeaves(event: FocusEvent) {
     const target = event.relatedTarget;
     if (
