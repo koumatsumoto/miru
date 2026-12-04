@@ -45,6 +45,15 @@ it("sends the session only in a header to the local API, without cookies, redire
   expect(await outgoing?.json()).toEqual({ op: "state" });
 });
 
+it("offers a retry for a temporary connection loss and a relaunch for a stopped viewer", async () => {
+  vi.stubGlobal("fetch", () => Promise.reject(new TypeError("Failed to fetch")));
+  await expect(request("session", "refresh", {})).rejects.toThrow(
+    "Miruに接続できません。起動中なら再試行し、終了していたら同じコマンドで開き直してください。",
+  );
+  reply(state);
+  await expect(request("session", "refresh", {})).resolves.toEqual(state);
+});
+
 it("every navigation rejects an object from another operation before restoring the view", async () => {
   reply({ results: [], truncated: false });
   for (const read of navigation) await expect(read()).rejects.toThrow("有効な応答");

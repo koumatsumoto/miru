@@ -66,7 +66,9 @@ export async function request<K extends ViewerOperation>(
       ...(signal && { signal }),
     });
   } catch {
-    throw new Error("Miruに接続できません。サーバーが起動しているか確認してください。");
+    throw new Error(
+      "Miruに接続できません。起動中なら再試行し、終了していたら同じコマンドで開き直してください。",
+    );
   }
   const result: unknown = await response.json().catch(() => null);
   if (!response.ok)
