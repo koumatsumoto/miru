@@ -97,6 +97,23 @@ function previewBody(source: string) {
   return body;
 }
 
+it.each([
+  ["flowchart LR", "  A --> B", "  B --> C"],
+  ["pie", '  "invalid": nope', '  "next": 1'],
+])(
+  "keeps exact %s source and adds a visual break only after standalone CR",
+  (header, line, last) => {
+    const raw = `${header}\r${line}\r\n${last}\n`;
+    const code = previewBody(`~~~mermaid\n${raw}~~~\n`).children[0]?.children[0];
+    expect(code?.textContent).toBe(raw);
+    expect(code?.childNodes.map((node) => [node.localName, node.textContent])).toEqual([
+      ["", header + "\r"],
+      ["br", ""],
+      ["", `${line}\r\n${last}\n`],
+    ]);
+  },
+);
+
 const orphanSummary = "<summary>Release notes</summary>";
 it.each([
   ["a raw document block", orphanSummary + "\n"],

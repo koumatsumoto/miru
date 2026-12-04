@@ -221,7 +221,15 @@ export function markdownDom(
           const code = element(pre, "code");
           const value = originalCodeText(node, source);
           if (node.form === "fenced" && isDiagramFence(node.info)) {
-            text(code, value);
+            // Keep the exact diagram input while giving each standalone CR a visible break.
+            let from = 0;
+            for (const { index } of value.matchAll(/\r(?!\n)/gu)) {
+              const end = index + 1;
+              text(code, value.slice(from, end));
+              element(code, "br");
+              from = end;
+            }
+            text(code, value.slice(from));
             diagrams.push(pre);
           } else {
             text(code, codeDisplayText(value));
