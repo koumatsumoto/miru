@@ -3,6 +3,7 @@ import {
   type Definition,
   type Inline,
   type ListItem,
+  type TableCell,
   type Mark,
   type Node,
   type ParseOptions,
@@ -734,19 +735,16 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
     marks: [],
     children,
   };
-  if (options.limits) {
-    let nodes = 0;
-    const stack: Array<{ node: Node; depth: number }> = [{ node: doc, depth: 0 }];
-    while (stack.length) {
-      const { node, depth } = stack.pop()!;
-      if (++nodes > options.limits.maxNodes)
-        throw new MarkdownLimitError("Markdown node limit exceeded");
-      if (depth > options.limits.maxDepth) throw new MarkdownLimitError("Markdown depth exceeded");
-      if ("children" in node)
-        for (const n of node.children as Node[]) stack.push({ node: n, depth: depth + 1 });
-      if ("header" in node && "rows" in node)
-        for (const n of [...(node.header as Node[]), ...(node.rows as Node[][]).flat()])
-          stack.push({ node: n, depth: depth + 1 });
+  if (!limits) return doc;
+  const stack: [DocumentNode | Block | Inline | ListItem | TableCell, number][] = [[doc, 0]];
+  for (let item = stack.pop(), nodes = 0; item; item = stack.pop()) {
+    const [node, depth] = item;
+    if (++nodes > limits.maxNodes) throw new MarkdownLimitError("Markdown node limit exceeded");
+    if (depth > limits.maxDepth) throw new MarkdownLimitError("Markdown depth exceeded");
+    if ("children" in node) for (const child of node.children) stack.push([child, depth + 1]);
+    if ("rows" in node) {
+      for (const cell of node.header) stack.push([cell, depth + 1]);
+      for (const row of node.rows) for (const cell of row) stack.push([cell, depth + 1]);
     }
   }
   return doc;

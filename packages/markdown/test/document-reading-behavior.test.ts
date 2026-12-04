@@ -994,6 +994,21 @@ describe("parser limits", () => {
     ).toThrow(MarkdownLimitError);
   });
 
+  it("counts table header and body cells with their inline content in the document budget", () => {
+    const source = "| A |\n| - |\n| *B* |";
+    const parse = (maxNodes: number, maxDepth: number) =>
+      parseMarkdown(source, { dialect: "gfm", limits: { maxNodes, maxDepth } });
+    expect(parse(7, 4).children).toMatchObject([
+      {
+        kind: "table",
+        header: [{ children: [{ kind: "text", value: "A" }] }],
+        rows: [[{ children: [{ kind: "emphasis", children: [{ kind: "text", value: "B" }] }] }]],
+      },
+    ]);
+    expect(() => parse(6, 4)).toThrow(MarkdownLimitError);
+    expect(() => parse(7, 3)).toThrow(MarkdownLimitError);
+  });
+
   it("applies depth independently from node count and accepts the same input below the cap", () => {
     const source = "> > > Three nested quotes";
     expect(() =>
