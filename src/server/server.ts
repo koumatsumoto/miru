@@ -8,6 +8,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isWebAssetPath } from "./web-asset-path.js";
 import { UserError } from "./workspace.js";
 import { createViewerOperation, type ViewerOptions } from "./viewer-operations.js";
 export interface WebAssets {
@@ -35,7 +36,7 @@ export async function loadWebAssets(
   if (!index.includes("__EV_SESSION__")) throw new Error("The Miru web bundle is incomplete.");
   async function walk(directory: string, prefix: string): Promise<void> {
     for (const entry of await readdir(directory, { withFileTypes: true })) {
-      if (!/^[\w.-]+$/u.test(entry.name)) continue;
+      if (!isWebAssetPath(entry.name)) continue;
       const filename = path.join(directory, entry.name);
       const url = `${prefix}/${entry.name}`;
       if (entry.isDirectory()) await walk(filename, url);

@@ -1,3 +1,4 @@
+import { isWebAssetPath } from "../src/server/web-asset-path.ts";
 import { lstat, readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -14,6 +15,12 @@ const webAssets = (await readdir(path.join(root, assets), { recursive: true, wit
     path.relative(root, path.join(entry.parentPath, entry.name)).split(path.sep).join("/"),
   )
   .sort();
+for (const file of webAssets) {
+  if (!isWebAssetPath(file.slice(assets.length)))
+    throw new Error(
+      "Bundled asset cannot be served; use ASCII letters, digits, dot, dash or underscore: " + file,
+    );
+}
 if (webAssets.includes(assets + "mermaid.tiny.js"))
   throw new Error("The build contains the obsolete Mermaid Tiny bundle.");
 const workers = webAssets.filter((file) => /^web\/assets\/reading-worker-[\w-]+\.js$/u.test(file));

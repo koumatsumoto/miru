@@ -1,3 +1,4 @@
+import { isWebAssetPath } from "./web-asset-path.js";
 import { isRecord } from "../shared/viewer-api.js";
 import { readFilePrefix } from "./bounded-read.js";
 import { nodeErrorCode } from "./node-errors.js";
@@ -231,8 +232,8 @@ function sortedAssets(value: unknown): value is string[] {
 function validAsset(value: unknown): value is string {
   return (
     typeof value === "string" &&
-    /^web\/assets\/(?:[\w.-]+\/)*[\w.-]+$/u.test(value) &&
-    !value.split("/").some((part) => part === "." || part === "..")
+    value.startsWith("web/assets/") &&
+    isWebAssetPath(value.slice("web/assets/".length))
   );
 }
 

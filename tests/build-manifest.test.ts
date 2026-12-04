@@ -21,6 +21,7 @@ const builtHtml =
   '<script type="module" src="/assets/chunks/reader.js"></script><link rel="stylesheet" href="/assets/z-reader.css">';
 
 interface Mutation {
+  extraAsset?: string;
   missing?: string;
   directory?: string;
   empty?: string;
@@ -28,10 +29,17 @@ interface Mutation {
   previous?: string;
 }
 
-function generate({ missing, directory, empty, html = builtHtml, previous }: Mutation = {}) {
+function generate({
+  extraAsset,
+  missing,
+  directory,
+  empty,
+  html = builtHtml,
+  previous,
+}: Mutation = {}) {
   const root = mkdtempSync(path.join(os.tmpdir(), "miru-build-manifest-"));
   try {
-    for (const output of outputs) {
+    for (const output of extraAsset === undefined ? outputs : [...outputs, extraAsset]) {
       if (output === missing) continue;
       const target = path.join(root, output);
       mkdirSync(path.dirname(target), { recursive: true });
@@ -157,11 +165,13 @@ it("builds dist for a tarball even when a local update has a different staging d
   }
 
   try {
-    for (const script of ["build.mjs", "build-manifest.mjs", "licenses.mjs"]) {
-      write(
-        "scripts/" + script,
-        readFileSync(new URL("../scripts/" + script, import.meta.url), "utf8"),
-      );
+    for (const file of [
+      "scripts/build.mjs",
+      "scripts/build-manifest.mjs",
+      "scripts/licenses.mjs",
+      "src/server/web-asset-path.ts",
+    ]) {
+      write(file, readFileSync(new URL("../" + file, import.meta.url), "utf8"));
     }
     for (const notice of ["SOURCES.md", "UNICODE-LICENSE.txt"]) {
       write("packages/markdown/src/data/" + notice, "fixture notice\n");
@@ -202,3 +212,13 @@ for (const file of files) {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it.each(["web/assets/画面 icon-CNTElF79.svg", "web/assets/font family/regular.woff2"])(
+  "rejects a bundled filename the viewer cannot serve: %s",
+  (extraAsset) => {
+    const result = generate({ extraAsset, previous: "previous manifest" });
+    expect(result.status).not.toBe(0);
+    expect(result.error).toContain(extraAsset);
+    expect(result.manifest).toBe("previous manifest");
+  },
+);
