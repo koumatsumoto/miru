@@ -16,6 +16,7 @@ it.skipIf(process.platform === "win32")(
       vi.stubEnv("GIT_CONFIG_GLOBAL", os.devNull);
       vi.stubEnv("NPM_CONFIG_CACHE", path.join(base, "cache"));
       vi.stubEnv("NPM_CONFIG_OFFLINE", "true");
+      vi.stubEnv("NPM_CONFIG_OMIT", "optional");
       const root = path.join(base, "linked");
       const author = path.join(base, "author");
       const remote = path.join(base, "remote.git");
@@ -62,10 +63,20 @@ it.skipIf(process.platform === "win32")(
         "origin must point directly",
       );
       git(root, "remote", "set-url", "origin", "git@github.com:koumatsumoto/miru.git");
+      // Build tools often load a platform-specific optional dependency.
+      await mkdir(path.join(author, "platform-binding"));
+      await writeFile(
+        path.join(author, "platform-binding/package.json"),
+        '{"name":"platform-binding","version":"1.0.0"}',
+      );
       await mkdir(path.join(author, "feature"));
       await writeFile(
         path.join(author, "feature/package.json"),
-        '{"name":"feature","version":"1.0.0"}',
+        JSON.stringify({
+          name: "feature",
+          version: "1.0.0",
+          optionalDependencies: { "platform-binding": "file:../platform-binding" },
+        }),
       );
       await writeFile(path.join(author, "feature/revision"), "new dependency");
       await writeFile(
@@ -102,6 +113,12 @@ it.skipIf(process.platform === "win32")(
             expect(await readFile(path.join(source, "node_modules/feature/revision"), "utf8")).toBe(
               "new dependency",
             );
+            expect(
+              await readFile(
+                path.join(source, "node_modules/platform-binding/package.json"),
+                "utf8",
+              ),
+            ).toContain('"name":"platform-binding"');
             expect(git(root, "rev-parse", "HEAD")).toBe(previous);
             await writeFile(edit, "new local edit");
           });

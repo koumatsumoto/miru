@@ -154,6 +154,7 @@ export async function withUpstreamUpdate<T>(
                 "--prefix",
                 source,
                 "--include=dev",
+                "--include=optional",
                 "--ignore-scripts",
                 "--no-audit",
                 "--no-fund",

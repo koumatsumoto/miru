@@ -82,8 +82,8 @@ for example `miru -- update` or `miru --foreground -- diff`. The `ev` alias is u
 
 **Updating on WSL/Linux/macOS:** run **`miru update`** from any directory. It
 fetches only the official `koumatsumoto/miru` main branch, installs that commit's
-locked build dependencies (`npm ci` with dev dependencies and no lifecycle
-scripts) in a temporary worktree, and builds there. Once the new server starts
+locked build dependencies (`npm ci` with dev and optional platform dependencies,
+without lifecycle scripts) in a temporary worktree, and builds there. Once the new server starts
 successfully, Miru fast-forwards the **linked checkout** and switches servers.
 A fetch, install, build, or startup failure leaves the old server and its tabs
 running; your existing `dist` and `node_modules` are not replaced. After a
