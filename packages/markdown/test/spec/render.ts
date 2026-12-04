@@ -17,15 +17,11 @@ function href(text: string) {
 export function renderSpecHtml(doc: DocumentNode): string {
   function plain(nodes: Inline[]): string {
     return nodes
-      .map((n) =>
-        n.kind === "text" || n.kind === "codeSpan"
-          ? n.value
-          : "children" in n
-            ? plain(n.children)
-            : n.kind === "softBreak" || n.kind === "hardBreak"
-              ? "\n"
-              : "",
-      )
+      .map((n) => {
+        if (n.kind === "text" || n.kind === "codeSpan" || n.kind === "rawHtml") return n.value;
+        if (n.kind === "softBreak" || n.kind === "hardBreak") return " ";
+        return "children" in n ? plain(n.children) : "";
+      })
       .join("");
   }
   function inline(nodes: Inline[]): string {
