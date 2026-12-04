@@ -36,7 +36,13 @@ export default defineConfig({
     format: "es",
     rolldownOptions: { output: { entryFileNames: "assets/reading-worker-[hash].js" } },
   },
-  build: { outDir: path.join(outDir, "web"), emptyOutDir: true, assetsInlineLimit: 0 },
+  build: {
+    outDir: path.join(outDir, "web"),
+    emptyOutDir: true,
+    assetsInlineLimit: 0,
+    // The viewer directly loads its page and module worker; no legacy preload fetcher is needed.
+    modulePreload: { polyfill: false },
+  },
   pack: {
     entry: ["src/cli.ts"],
     outDir,
