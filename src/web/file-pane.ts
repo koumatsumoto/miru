@@ -25,7 +25,7 @@ export function createFilePane(api: ViewerClient) {
   let unreadLocation: LineLocation | undefined;
   let themedPreview = false;
   let rangeGutter: ReturnType<typeof createCodeRangeGutter> | undefined;
-  let clearFailure: (() => void) | undefined;
+  let clearPaneNotice: (() => void) | undefined;
   function message(text: string) {
     const p = document.createElement("p");
     p.className = "message";
@@ -69,8 +69,8 @@ export function createFilePane(api: ViewerClient) {
       keepContent && !location ? (rangeGutter?.element ?? pendingRead?.retainedSource) : undefined;
     pendingRead?.controller.abort();
     pendingRead = undefined;
-    clearFailure?.();
-    clearFailure = undefined;
+    clearPaneNotice?.();
+    clearPaneNotice = undefined;
     rangeGutter?.dispose();
     rangeGutter = undefined;
     themedPreview = false;
@@ -87,7 +87,7 @@ export function createFilePane(api: ViewerClient) {
       return;
     }
     if (!mode) {
-      if (location) notify("行番号はUTF-8のコード表示でのみ指定できます。");
+      if (location) clearPaneNotice = notify("行番号はUTF-8のコード表示でのみ指定できます。");
       content.replaceChildren();
       content.removeAttribute("aria-busy");
       return;
@@ -151,18 +151,19 @@ export function createFilePane(api: ViewerClient) {
           ...(selection ? { selection } : {}),
           clipboard: (text) => navigator.clipboard.writeText(text),
         });
-        if (rangeGutter.locationOutOfRange) notify("指定された行はファイルの範囲外です。");
+        if (rangeGutter.locationOutOfRange)
+          clearPaneNotice = notify("指定された行はファイルの範囲外です。");
         content.replaceChildren(rangeGutter.element);
         rangeGutter.reveal();
       } else {
         content.replaceChildren(view);
-        if (location) notify("行番号はUTF-8のコード表示でのみ指定できます。");
+        if (location) clearPaneNotice = notify("行番号はUTF-8のコード表示でのみ指定できます。");
       }
     } catch (error) {
       if (!signal.aborted) {
         const text = errorMessage(error);
         message(text);
-        clearFailure = notify(text);
+        clearPaneNotice = notify(text);
       }
     } finally {
       clearTimeout(loadingTimer);

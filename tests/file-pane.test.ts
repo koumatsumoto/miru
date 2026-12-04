@@ -3,6 +3,7 @@ import type { Content, Resource, ViewContext, ViewerOperation } from "../src/sha
 import type { ViewerClient } from "../src/web/api";
 import { createCodeRangeGutter } from "../src/web/reading/code-range-gutter";
 import { createFilePane } from "../src/web/file-pane";
+import { notify } from "../src/web/dom";
 import type { TabView } from "../src/web/tab-view";
 
 vi.mock("../src/web/diff", () => ({
@@ -11,7 +12,8 @@ vi.mock("../src/web/diff", () => ({
 
 vi.mock("../src/web/preview/document", () => ({
   disposePreview: () => {},
-  renderSource: async (file: Content) => ({ ...rendered(file.text), source: file.text }),
+  renderSource: async (file: Content) =>
+    file.binary ? rendered("Non-text content") : { ...rendered(file.text), source: file.text },
   renderPreview: async (
     file: Content,
     _theme: string,
@@ -254,13 +256,13 @@ it("disables removed file modes without switching the pane", async () => {
   expect(diffOptions.hidden).toBe(false);
 });
 
-function mockGutter() {
+function mockGutter(outOfRange = false) {
   return vi
     .mocked(createCodeRangeGutter)
     .mockClear()
     .mockImplementation(() => ({
       element: document.createElement("div"),
-      locationOutOfRange: false,
+      locationOutOfRange: outOfRange,
       selection: () => undefined,
       reveal() {},
       dispose() {},
@@ -339,3 +341,33 @@ it.each([
     expect(makeGutter.mock.lastCall?.[1].location).toBeUndefined();
   },
 );
+
+it.each([
+  { name: "short.txt", text: "指定された行はファイルの範囲外です。", newer: false },
+  { name: "data.bin", text: "行番号はUTF-8のコード表示でのみ指定できます。", newer: false },
+  { name: "manual.pdf", text: "行番号はUTF-8のコード表示でのみ指定できます。", newer: false },
+  { name: "short.txt", text: "指定された行はファイルの範囲外です。", newer: true },
+])("clears only the old location notice for $name, newer notice: $newer", async (scenario) => {
+  const { pane, next, content, status } = fixture();
+  const file = entry(scenario.name);
+  mockGutter(scenario.name === "short.txt");
+  const opened = pane.show(file, view("code"), false, { from: 88, to: 88 });
+  if (scenario.name !== "manual.pdf") {
+    (await next()).respond({
+      ...text("short"),
+      binary: scenario.name === "data.bin",
+      relativePath: scenario.name,
+    });
+  }
+  await opened;
+  expect(status.textContent).toBe(scenario.text);
+  // A control update for the file on screen is not a new pane.
+  pane.updateControls(file, false);
+  expect(status.textContent).toBe(scenario.text);
+  if (scenario.newer) notify(scenario.text); // Even identical text may belong to a different action.
+  const latest = pane.show(entry("other.txt"), view("code"));
+  (await next()).respond(text("valid other file"));
+  await latest;
+  expect(content.textContent).toBe("valid other file");
+  expect(status.textContent).toBe(scenario.newer ? scenario.text : "");
+});
