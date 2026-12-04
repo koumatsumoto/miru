@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import type { Content, Resource, ViewContext, ViewerOperation } from "../src/shared/viewer-api";
 import type { ViewerClient } from "../src/web/api";
+import { createCodeRangeGutter } from "../src/web/reading/code-range-gutter";
 import { createFilePane } from "../src/web/file-pane";
 import type { TabView } from "../src/web/tab-view";
 
@@ -10,7 +11,7 @@ vi.mock("../src/web/diff", () => ({
 
 vi.mock("../src/web/preview/document", () => ({
   disposePreview: () => {},
-  renderSource: async (file: Content) => rendered(file.text),
+  renderSource: async (file: Content) => ({ ...rendered(file.text), source: file.text }),
   renderPreview: async (
     file: Content,
     _theme: string,
@@ -23,9 +24,7 @@ vi.mock("../src/web/preview/document", () => ({
 }));
 
 vi.mock("../src/web/reading/code-range-gutter", () => ({
-  createCodeRangeGutter: () => {
-    throw new Error("These fixtures do not add a line gutter.");
-  },
+  createCodeRangeGutter: vi.fn(),
 }));
 vi.mock("../src/web/theme", () => ({ currentTheme: () => "light" }));
 
@@ -254,3 +253,48 @@ it("disables removed file modes without switching the pane", async () => {
   expect(buttons.diff.getAttribute("aria-pressed")).toBe("true");
   expect(diffOptions.hidden).toBe(false);
 });
+
+it.each([
+  { name: "same-file sync", nextFile: "read.ts", newer: undefined, expected: { from: 2, to: 3 } },
+  { name: "another file", nextFile: "other.ts", newer: undefined, expected: undefined },
+  {
+    name: "a new explicit location",
+    nextFile: "read.ts",
+    newer: { from: 1, to: 1 },
+    expected: { from: 1, to: 1 },
+  },
+])(
+  "keeps only the applicable pending source range across $name",
+  async ({ nextFile, newer, expected }) => {
+    const { pane, next } = fixture();
+    const makeGutter = vi.mocked(createCodeRangeGutter);
+    makeGutter.mockClear().mockImplementation(() => ({
+      element: document.createElement("div"),
+      selection: () => undefined,
+      reveal() {},
+      dispose() {},
+    }));
+    const opened = pane.show(entry("read.ts"), view("code"), false, { from: 2, to: 3 });
+    const original = await next();
+    const first = pane.show(entry(nextFile), view("code"), nextFile === "read.ts", newer);
+    const firstRead = await next();
+    const last = pane.show(entry(nextFile), view("code"), true);
+    const lastRead = await next();
+    const fileContent = { ...text("one\r\ntwo\r\nthree"), relativePath: nextFile };
+    lastRead.respond(fileContent);
+    await last;
+    firstRead.respond(fileContent);
+    original.respond(fileContent);
+    await Promise.all([opened, first]);
+    expect(makeGutter).toHaveBeenCalledTimes(1);
+    expect(makeGutter.mock.calls[0]?.[1].location).toEqual(expected);
+
+    // A new page owns a new pane. Re-reading the same file must not replay the old hint.
+    const reload = fixture();
+    const reread = reload.pane.show(entry(nextFile), view("code"), true);
+    (await reload.next()).respond(fileContent);
+    await reread;
+    expect(makeGutter).toHaveBeenCalledTimes(2);
+    expect(makeGutter.mock.calls[1]?.[1].location).toBeUndefined();
+  },
+);

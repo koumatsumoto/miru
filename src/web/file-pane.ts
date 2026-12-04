@@ -14,7 +14,11 @@ export function createFilePane(api: ViewerClient) {
   const content = element("content");
   const modeButtons = document.querySelectorAll<HTMLButtonElement>("[data-mode]");
   let pendingRead:
-    | { controller: AbortController; selection: SourceSelection | undefined }
+    | {
+        controller: AbortController;
+        selection: SourceSelection | undefined;
+        location: LineLocation | undefined;
+      }
     | undefined;
   let themedPreview = false;
   let rangeGutter: ReturnType<typeof createCodeRangeGutter> | undefined;
@@ -52,6 +56,8 @@ export function createFilePane(api: ViewerClient) {
   ) {
     // An in-app sync keeps this file and mode. Keep its range even if another
     // sync supersedes the replacement read before a new gutter can render.
+    // Keep the one-shot reference until the first replacement gutter can actually paint it.
+    if (keepContent) location ??= pendingRead?.location;
     const selection =
       keepContent && !location ? (rangeGutter?.selection() ?? pendingRead?.selection) : undefined;
     pendingRead?.controller.abort();
@@ -80,7 +86,7 @@ export function createFilePane(api: ViewerClient) {
     }
     const controller = new AbortController();
     const { signal } = controller;
-    pendingRead = { controller, selection };
+    pendingRead = { controller, selection, location };
     if (!keepContent) content.replaceChildren();
     content.setAttribute("aria-busy", "true");
     const loadingTimer = setTimeout(() => {
