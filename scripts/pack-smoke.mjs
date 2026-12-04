@@ -60,12 +60,22 @@ try {
       (await readFile(path.join(root, "LICENSE"), "utf8")) !== projectLicense
     )
       throw new Error("Packed 0BSD license is missing or does not match the project license.");
-    const launcher = windows
-      ? process.execPath
-      : path.join(install, "node_modules", ".bin", "miru");
+    const bin = path.join(install, "node_modules", ".bin");
+    for (const name of ["miru", "ev"]) {
+      // Exercise npm's actual shims. The Windows command receives only fixed alias names and flags.
+      const help = windows
+        ? spawnSync("cmd.exe", ["/d", "/c", `.\\${name}.cmd`, "--help"], {
+            cwd: bin,
+            encoding: "utf8",
+            timeout: 5000,
+          })
+        : spawnSync(path.join(bin, name), ["--help"], { encoding: "utf8", timeout: 5000 });
+      if (help.status !== 0 || !help.stdout.startsWith("Miru (read-only browser viewer)"))
+        throw new Error(`Installed ${name} command did not show the Miru help banner.`);
+    }
+    // Keep direct ownership of the long-running foreground Node process on Windows.
+    const launcher = windows ? process.execPath : path.join(bin, "miru");
     const launcherArgs = windows ? [path.join(root, "dist", "cli.mjs")] : [];
-    if (!execFileSync(launcher, [...launcherArgs, "--help"], { encoding: "utf8" }).includes("Miru"))
-      throw new Error("Packaged CLI help unavailable.");
     if (windows) {
       const resident = spawnSync(launcher, [...launcherArgs, "server"], {
         encoding: "utf8",
