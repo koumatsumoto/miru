@@ -210,7 +210,10 @@ export function createCodeRangeGutter(pre: HTMLPreElement, options: Options) {
         await options.clipboard(locationReference(options.relativePath, range));
         if (!signal.aborted) finish("閲覧トップからの相対パスと行番号をコピーしました。");
       } catch {
-        if (!signal.aborted) finish("行の参照をコピーできませんでした。");
+        if (!signal.aborted)
+          finish(
+            "行の参照をコピーできませんでした。ブラウザーのクリップボード設定を確認してください。",
+          );
       }
     },
     { signal },

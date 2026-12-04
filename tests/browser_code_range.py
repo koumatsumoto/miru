@@ -182,7 +182,7 @@ def check_code_ranges(browser, url, home):
             )
             gutter.press("Shift+F10")
             copy.click()
-            expect(page.locator("#status")).to_have_text("行の参照をコピーできませんでした。")
+            expect(page.locator("#status")).to_have_text("行の参照をコピーできませんでした。ブラウザーのクリップボード設定を確認してください。")
             assert page.evaluate("navigator.clipboard.readText()") == "unchanged"
             expect(selection).to_have_text(f"{lines}〜{lines + 1}行を選択")
 
