@@ -24,6 +24,27 @@ function reply(value: unknown, status = 200) {
   vi.stubGlobal("fetch", () => Promise.resolve(Response.json(value, { status })));
 }
 
+it("sends the session only in a header to the local API, without cookies, redirects, referrers or caching", async () => {
+  const sent: Request[] = [];
+  vi.stubGlobal("fetch", (target: string, init: RequestInit) => {
+    sent.push(new Request(new URL(target, "http://127.0.0.1:43210"), init));
+    return Promise.resolve(Response.json(state));
+  });
+  await expect(request("example-session", "state", {})).resolves.toEqual(state);
+  expect(sent).toHaveLength(1);
+  const [outgoing] = sent;
+  expect(outgoing).toMatchObject({
+    url: "http://127.0.0.1:43210/api",
+    method: "POST",
+    credentials: "omit",
+    redirect: "error",
+    referrerPolicy: "no-referrer",
+    cache: "no-store",
+  });
+  expect(outgoing?.headers.get("X-EV-Session")).toBe("example-session");
+  expect(await outgoing?.json()).toEqual({ op: "state" });
+});
+
 it("every navigation rejects an object from another operation before restoring the view", async () => {
   reply({ results: [], truncated: false });
   for (const read of navigation) await expect(read()).rejects.toThrow("有効な応答");
