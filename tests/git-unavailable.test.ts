@@ -112,16 +112,23 @@ it("explains a missing Git executable without blocking files or treating the wor
     const html = await (await fetch(origin)).text();
     const token = /content="([a-f0-9]{64})"/u.exec(html)?.[1] ?? "";
     if (!token) throw new Error("Foreground session missing");
+    function request<K extends ViewerOperation>(
+      op: K,
+      body: ViewerInput<NoInfer<K>>,
+      root = checkout,
+    ) {
+      return fetch(origin + "/api", {
+        method: "POST",
+        headers: { Origin: origin, "Content-Type": "application/json", "X-EV-Session": token },
+        body: JSON.stringify({ context: { root, selected: null, diffMode: false }, op, ...body }),
+      });
+    }
     async function api<K extends ViewerOperation>(
       op: K,
       body: ViewerInput<NoInfer<K>>,
       root = checkout,
     ): Promise<ViewerOutput<K>> {
-      const response = await fetch(origin + "/api", {
-        method: "POST",
-        headers: { Origin: origin, "Content-Type": "application/json", "X-EV-Session": token },
-        body: JSON.stringify({ context: { root, selected: null, diffMode: false }, op, ...body }),
-      });
+      const response = await request(op, body, root);
       expect(response.status).toBe(200);
       return (await response.json()) as ViewerOutput<K>;
     }
@@ -161,12 +168,19 @@ it("explains a missing Git executable without blocking files or treating the wor
     expect((await api("tree-search", { ...filters, query: "guide" })).entries).toMatchObject([
       { displayPath: "guide.txt" },
     ]);
-    const partial = { results: [], truncated: true };
-    expect(await api("content-search", { query: "meeting note" })).toEqual(partial);
-    expect(await api("content-search", { query: "meeting note" }, nested)).toEqual(partial);
+    for (const root of [checkout, nested]) {
+      const blocked = await request("content-search", { query: "meeting note" }, root);
+      expect(blocked.status).toBe(400);
+      expect(await blocked.json()).toEqual({ error: message });
+    }
     const outside = await api("content-search", { query: "meeting note" }, ordinary);
     expect(outside.truncated).toBe(false);
     expect(outside.results).toMatchObject([{ displayPath: "daily.txt", line: 1 }]);
+
+    // An unreadable nested Git inventory must not discard ordinary sibling hits.
+    const mixed = await api("content-search", { query: "meeting note" }, home);
+    expect(mixed.truncated).toBe(true);
+    expect(mixed.results).toMatchObject([{ displayPath: "notes/daily.txt", line: 1 }]);
 
     gitProbe.mode = "outside";
     const ordinaryId = await folderId(ordinary);
@@ -175,6 +189,11 @@ it("explains a missing Git executable without blocking files or treating the wor
     expect(notRepository.gitMessage).toBeUndefined();
 
     gitProbe.mode = "statusError";
+    // Other Git inventory faults remain ordinary partial results, not a missing executable.
+    expect(await api("content-search", { query: "meeting note" })).toEqual({
+      results: [],
+      truncated: true,
+    });
     const brokenStatus = await api("tree-git", { ids: [id], excludeGit: true });
     expect(brokenStatus.git).toBe("error");
     expect(brokenStatus.gitMessage).toBe("Git状態を取得できません。ファイル閲覧は利用できます。");

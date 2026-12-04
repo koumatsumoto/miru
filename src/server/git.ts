@@ -101,6 +101,14 @@ async function git(
 ): Promise<Buffer> {
   return (await gitOutput(repo, args, input, bounds)).stdout;
 }
+export class GitExecutableUnavailable extends UserError {
+  constructor() {
+    super(
+      "Gitコマンドが見つかりません。Gitをインストールし、PATHを確認してください。通常のファイル閲覧は利用できます。",
+    );
+  }
+}
+
 export async function detectRepository(top: string, signal?: AbortSignal): Promise<string | null> {
   try {
     return (
@@ -110,10 +118,7 @@ export async function detectRepository(top: string, signal?: AbortSignal): Promi
       .replace(/\r?\n$/u, "");
   } catch (error) {
     signal?.throwIfAborted();
-    if (nodeErrorCode(error) === "ENOENT")
-      throw new UserError(
-        "Gitコマンドが見つかりません。Gitをインストールし、PATHを確認してください。通常のファイル閲覧は利用できます。",
-      );
+    if (nodeErrorCode(error) === "ENOENT") throw new GitExecutableUnavailable();
     return null;
   }
 }
@@ -152,7 +157,7 @@ export async function searchWorktreePaths(
           if (!missingPath(problem)) throw problem;
           return null;
         });
-        if (metadata) throw error;
+        if (metadata) throw new GitExecutableUnavailable();
         if (parent === path.dirname(parent)) return null;
       }
     }

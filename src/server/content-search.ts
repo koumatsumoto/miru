@@ -5,7 +5,7 @@ import { dependencyFolderKind } from "../shared/dependency-folders.js";
 import { sourceLineBreaks } from "../shared/source-line-breaks.js";
 import { hasTwoSearchCharacters, isRasterMime, type ContentSearch } from "../shared/viewer-api.js";
 import { mediaType, readRegular } from "./files.js";
-import { searchWorktreePaths } from "./git.js";
+import { GitExecutableUnavailable, searchWorktreePaths } from "./git.js";
 import { nodeErrorCode } from "./node-errors.js";
 import { foldSearchText } from "./search-case.js";
 import { inside, UserError, type Workspace } from "./workspace.js";
@@ -36,7 +36,7 @@ async function* regularCandidates(
   root: string,
   signal: AbortSignal,
   visit: () => boolean,
-  incomplete: () => void,
+  incomplete: (rootInventoryError?: unknown) => void,
 ) {
   const pending = [root];
   for (const [i, dir] of pending.entries()) {
@@ -53,8 +53,8 @@ async function* regularCandidates(
             return null;
           }));
         if (metadata) repository = await searchWorktreePaths(dir, signal);
-      } catch {
-        incomplete();
+      } catch (error) {
+        incomplete(i === 0 ? error : undefined);
         continue;
       }
       if (repository) {
@@ -147,6 +147,7 @@ export async function searchContents(
   const signal = clientSignal ? AbortSignal.any([clock, clientSignal]) : clock;
   const results: ContentSearch["results"] = [];
   let truncated = false;
+  let missingGitAtRoot: GitExecutableUnavailable | undefined;
   let visited = 0;
   let bytes = 0;
   const seen = new Set<string>();
@@ -206,8 +207,10 @@ export async function searchContents(
       }
       return true;
     };
-    const incomplete = () => {
+    const incomplete = (rootInventoryError?: unknown) => {
       truncated = true;
+      if (rootInventoryError instanceof GitExecutableUnavailable)
+        missingGitAtRoot = rootInventoryError;
     };
     for await (const target of regularCandidates(root, signal, visit, incomplete)) {
       if (seen.has(target)) continue;
@@ -223,5 +226,6 @@ export async function searchContents(
   } catch {
     truncated = true; // A failed inventory is not silently reported as no matches.
   }
+  if (missingGitAtRoot && !signal.aborted && !results.length) throw missingGitAtRoot;
   return { results, truncated: truncated || signal.aborted };
 }
