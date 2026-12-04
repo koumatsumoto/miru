@@ -16,7 +16,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { detectRepository, getStatus, ignoredNames, readDiff } from "../src/server/git";
-import { listDirectory, readContent } from "../src/server/files";
+import { changedChildren, listDirectory, readContent } from "../src/server/files";
 import { Workspace } from "../src/server/workspace";
 import { createViewerOperation } from "../src/server/viewer-operations";
 const dirs: string[] = [];
@@ -95,6 +95,34 @@ it("reads staged/unstaged/rename/deletion/untracked/Japanese paths without chang
   });
   expect(await readFile(path.join(root, ".git", "index"))).toEqual(indexBefore);
   expect((await stat(path.join(root, ".git", "index"))).mtimeMs).toBe(mtime);
+});
+it("projects a shared Git snapshot into the root and each complete folder name", async () => {
+  const root = await repo();
+  const draft = path.join(root, "下書き");
+  const published = path.join(root, "下書き済み");
+  await mkdir(draft);
+  await mkdir(published);
+  await writeFile(path.join(draft, "旧稿.md"), "old draft");
+  git(root, "add", ".");
+  git(root, "commit", "-qm", "draft");
+  await rm(path.join(draft, "旧稿.md"));
+  await writeFile(path.join(published, "清書.md"), "finished draft");
+  const changes = await getStatus(root, root);
+
+  expect([...changedChildren(draft, changes)]).toEqual([
+    { name: "旧稿.md", directory: false, removed: true },
+  ]);
+  expect([...changedChildren(published, changes)]).toEqual([
+    { name: "清書.md", directory: false, removed: false },
+  ]);
+  expect([...changedChildren(root, changes)].map(({ name }) => name).sort()).toEqual([
+    "下書き",
+    "下書き済み",
+  ]);
+  // The native volume root already ends with a separator. Project only the fixture snapshot.
+  const volume = path.parse(root).root;
+  const first = path.relative(volume, root).split(path.sep)[0];
+  expect([...changedChildren(volume, changes)].map(({ name }) => name)).toEqual([first, first]);
 });
 it("names path-only moves and copies without inventing text changes in another stage", async () => {
   const root = await realpath(await repo());

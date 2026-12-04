@@ -151,8 +151,12 @@ export const isGitDeletion = (change: GitChange) =>
   change.indexStatus === "D" || change.worktreeStatus === "D";
 
 export function* changedChildren(folder: string, changes: readonly GitChange[]) {
+  // Both inputs are canonical absolute paths (realpath folder, path.resolve Git change).
+  // A cheap negative avoids native relative-path work for every unrelated expanded sibling.
+  const folded = (value: string) => (process.platform === "win32" ? value.toLowerCase() : value);
+  const prefix = folded(folder.endsWith(path.sep) ? folder : folder + path.sep);
   for (const change of changes) {
-    if (!inside(folder, change.path)) continue;
+    if (!folded(change.path).startsWith(prefix) || !inside(folder, change.path)) continue;
     const relative = path.relative(folder, change.path);
     if (!relative) continue;
     const separator = relative.indexOf(path.sep);
