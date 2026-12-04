@@ -301,6 +301,31 @@ describe("TypeScript expressions and declarations", () => {
 
 describe("JSX and TSX", () => {
   it.each(["jsx", "tsx"])(
+    "preserves comments and spacing inside qualified element names (%s)",
+    (extension) => {
+      expectHighlights({
+        behavior: "qualified names keep tag color, not attribute color",
+        filename: "view." + extension,
+        fence: extension,
+        source:
+          'const view = <UI /* opening */ . Report title="初期"><svg\n : text>額</svg :\n text></UI. /* closing */ Report>; const after = 234;',
+        excerpts: [
+          ["Report", "tag"],
+          ["Report", "tag", 2],
+          ["text", "tag"],
+          ["text", "tag", 2],
+          ["/* opening */", "comment"],
+          ["/* closing */", "comment"],
+          ["title", "attribute"],
+          ['"初期"', "string"],
+          ["額", "plain"],
+          ["234", "number"],
+        ],
+      });
+    },
+  );
+
+  it.each(["jsx", "tsx"])(
     "keeps direct JSX attributes separate from the surrounding tag (%s)",
     (extension) => {
       const source =

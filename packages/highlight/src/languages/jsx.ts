@@ -121,7 +121,9 @@ export function scanJsx(
   attributeDepth = 0,
 ): number {
   const { source, emit } = context;
-  const tagName = /[$_\p{ID_Start}][$\p{ID_Continue}.:-]*/uy;
+  const tagPart = /[$_\p{ID_Start}][$\p{ID_Continue}-]*/uy;
+  const attributeName = /[$_\p{ID_Start}][$\p{ID_Continue}.:-]*/uy;
+  const emitComment = (from: number, to: number) => emit(from, to, "comment");
   let i = start;
   let elements = 0;
   while (i < source.length) {
@@ -129,17 +131,24 @@ export function scanJsx(
       const closing = source[i + 1] === "/" && source[i + 2] !== "*" && source[i + 2] !== "/";
       const openerEnd = i + (closing ? 2 : 1);
       let next = skipTrivia(source, openerEnd);
-      tagName.lastIndex = next;
-      const name = tagName.exec(source);
+      tagPart.lastIndex = next;
+      const name = tagPart.test(source);
       if (!name && source[next] !== ">") {
         i++;
         continue;
       }
       emit(i, openerEnd, "punctuation");
-      if (next > openerEnd) skipTrivia(source, openerEnd, (from, to) => emit(from, to, "comment"));
+      if (next > openerEnd) skipTrivia(source, openerEnd, emitComment);
       if (name) {
-        emit(next, tagName.lastIndex, "tag");
-        next = tagName.lastIndex;
+        // A JSX member or namespace separator may have trivia on either side.
+        do {
+          emit(next, tagPart.lastIndex, "tag");
+          next = skipTrivia(source, tagPart.lastIndex, emitComment);
+          if (source[next] !== "." && source[next] !== ":") break;
+          emit(next, next + 1, "tag");
+          next = skipTrivia(source, next + 1, emitComment);
+          tagPart.lastIndex = next;
+        } while (tagPart.test(source));
       }
       let pendingTypeArguments = name && !closing ? typeArguments : undefined;
       let selfClosed = false;
@@ -194,9 +203,9 @@ export function scanJsx(
           emit(at, next, "string");
         } else if (char === "=") emit(at, next, "operator");
         else {
-          tagName.lastIndex = at;
-          if (tagName.exec(source)) {
-            next = tagName.lastIndex;
+          attributeName.lastIndex = at;
+          if (attributeName.exec(source)) {
+            next = attributeName.lastIndex;
             emit(at, next, "attribute");
           }
         }
