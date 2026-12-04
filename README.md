@@ -203,7 +203,10 @@ do not navigate there expecting Miru.
   require UTF-8. The text and individual resource read limit is **2 MiB**.
 - Open a source location with `miru src/example.ts:42` or select a range with
   `miru src/example.ts:42-48`. Run from the viewing root for copied relative
-  references; quote arguments with spaces. A filename consisting of one ASCII
+  references; quote arguments with spaces. For example, after opening `miru src`
+  or `miru src/example.ts`, copying line 42 of that file yields `example.ts:42`.
+  Run that reference from `src`, or use `miru src/example.ts:42` from its parent.
+  A filename consisting of one ASCII
   letter at the viewing root is copied as `./a:42` so Windows does not read it
   as a drive path. On Linux (including WSL) and macOS, use
   `miru -- 'name:42'` for a filename that ends in a literal colon and number.

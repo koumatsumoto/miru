@@ -23,8 +23,7 @@ export function createCodeRangeGutter(pre: HTMLPreElement, options: Options) {
 
   const lineCount = countSourceLines(options.source);
   const { location, selection } = options;
-  const validLine = (line: number) =>
-    Number.isSafeInteger(line) && line > 0 && line <= lineCount;
+  const validLine = (line: number) => Number.isSafeInteger(line) && line > 0 && line <= lineCount;
   const initial =
     location && validLine(location.from) && validLine(location.to) && location.from <= location.to
       ? location
@@ -183,7 +182,7 @@ export function createCodeRangeGutter(pre: HTMLPreElement, options: Options) {
       const finish = notifyOnCompletion();
       try {
         await options.clipboard(locationReference(options.relativePath, range));
-        if (!signal.aborted) finish("行の参照をコピーしました。");
+        if (!signal.aborted) finish("閲覧トップからの相対パスと行番号をコピーしました。");
       } catch {
         if (!signal.aborted) finish("行の参照をコピーできませんでした。");
       }

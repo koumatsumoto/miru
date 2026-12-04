@@ -154,12 +154,12 @@ def check_code_ranges(browser, url, home):
               await window.writeWithoutOverride(latest.value);
               latest.resolve();
             }""")
-            expect(page.locator("#status")).to_have_text("行の参照をコピーしました。")
+            expect(page.locator("#status")).to_have_text("閲覧トップからの相対パスと行番号をコピーしました。")
             page.evaluate("""async () => {
               window.lineCopies[0].reject(new Error('earlier copy was rejected'));
               await new Promise(requestAnimationFrame);
             }""")
-            expect(page.locator("#status")).to_have_text("行の参照をコピーしました。")
+            expect(page.locator("#status")).to_have_text("閲覧トップからの相対パスと行番号をコピーしました。")
             assert page.evaluate("navigator.clipboard.readText()") == f"wide.txt:{lines - 1}-{lines + 1}"
             expect(gutter).to_be_focused()
 

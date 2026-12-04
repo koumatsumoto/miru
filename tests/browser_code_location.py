@@ -77,17 +77,41 @@ def check_code_location(browser, build, home, env):
                 page.get_by_role("menuitem", name="行をコピー", exact=True).click()
                 assert page.evaluate("navigator.clipboard.readText()") == f"src/{filename}:45"
 
+            # A same-named sibling makes a wrong reference observable, not just missing.
+            (root / filename).write_text("other file\n" * 500)
             with foreground(build, env, root, reference) as origin:
+                context.grant_permissions(["clipboard-read", "clipboard-write"], origin=origin)
                 page.goto(origin)
                 expect(page.locator("#file-name")).to_have_text(filename)
                 expect(page.locator("[data-mode=code]")).to_have_attribute("aria-pressed", "true")
                 expect(page.locator(".code-range-status")).to_have_text("39〜43行を選択")
                 assert page.locator("#content").evaluate("el => el.scrollTop > 0")
                 assert page.locator("#content .code").text_content() == source
+                # Direct-file launch makes its parent the top, not the caller's cwd.
+                gutter = page.locator(".code-range-gutter")
+                gutter.press("Shift+F10")
+                page.get_by_role("menuitem", name="行の範囲をコピー", exact=True).click()
+                direct_reference = page.evaluate("navigator.clipboard.readText()")
+                assert direct_reference == f"{filename}:39-43"
                 page.reload()
                 expect(page.locator(".code-range-gutter")).to_be_visible()
                 expect(page.locator(".code-range-status")).to_have_text("")
 
+            with foreground(build, env, source_dir, direct_reference) as origin:
+                page.goto(origin)
+                expect(page.locator(".code-range-status")).to_have_text("39〜43行を選択")
+                assert page.locator("#content .code").text_content() == source
+
+            with foreground(build, env, root, "src") as origin:
+                context.grant_permissions(["clipboard-read", "clipboard-write"], origin=origin)
+                page.goto(origin)
+                page.locator("#tree").get_by_text(filename, exact=True).click()
+                gutter = page.locator(".code-range-gutter")
+                gutter.press("Home")
+                gutter.press("Shift+ArrowDown")
+                gutter.press("Shift+F10")
+                page.get_by_role("menuitem", name="行の範囲をコピー", exact=True).click()
+                assert page.evaluate("navigator.clipboard.readText()") == f"{filename}:1-2"
 
             # A launch can finish reading while Settings is covering the code.
             # Apply its deep location when the code has a viewport, not while hidden.
