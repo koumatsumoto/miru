@@ -241,7 +241,7 @@ export function createTree(
   let generation = 0;
   let metadataRequest: AbortController | undefined;
   let searchRequest: AbortController | undefined;
-  let listingBatches: AbortController | undefined;
+  let listingRequest: AbortController | undefined;
   const cancelSearch = () => searchRequest?.abort();
   let expansion = 0;
   let currentRows = () => false;
@@ -299,8 +299,9 @@ export function createTree(
     cancelSearch();
     metadataRequest?.abort();
     // Restored and manually expanded folders may share a render, but never its replacement.
-    listingBatches?.abort();
-    listingBatches = undefined;
+    listingRequest?.abort();
+    listingRequest = undefined;
+    const listingSignal = () => (listingRequest ??= new AbortController()).signal;
     cancelExpansion();
     close();
     tree.replaceChildren();
@@ -357,6 +358,7 @@ export function createTree(
               "list",
               { id, ...filters, ...(!deleted ? phase : {}) },
               treeContext(!opening),
+              listingSignal(),
             );
       if (!active()) return [];
       if (!opening) {
@@ -447,7 +449,7 @@ export function createTree(
                 "list-batch",
                 { ids, ...filters, ...phase },
                 treeContext(false),
-                (listingBatches ??= new AbortController()).signal,
+                listingSignal(),
               );
           }
           const descendants = await folder.open(
@@ -865,7 +867,10 @@ export function createTree(
         if (result.truncated) report(new Error("すべての検索結果を確認できませんでした。"));
         return;
       }
-      const entries = await list(rootEntry.id);
+      const entries = await list(rootEntry.id).catch((error: unknown) => {
+        if (active()) throw error;
+        return [];
+      });
       if (!active()) return;
       const folders = drawListing(rootEntry, entries, tree, 0);
       bindHeading(rootEntry, () =>

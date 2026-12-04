@@ -126,6 +126,7 @@ export async function startServer(options: ServerOptions = {}) {
           const control =
             op === "search" ||
             op === "content-search" ||
+            op === "list" ||
             op === "list-batch" ||
             op === "tree-git" ||
             op === "tree-search" ||

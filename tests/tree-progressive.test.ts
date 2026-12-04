@@ -116,7 +116,7 @@ it("stops an obsolete plain expansion after its already-started folder, without 
   }
 });
 
-const interruptible = ["tree-git", "tree-search", "list-batch"] as const;
+const interruptible = ["tree-git", "tree-search", "list-batch", "list"] as const;
 it.each(interruptible)("isolates tab disconnects for %s", async (op) => {
   const { home, root } = await setup();
   const server = await startServer({
@@ -150,9 +150,12 @@ it.each(interruptible)("isolates tab disconnects for %s", async (op) => {
     ).json()) as ViewerOutput<"state">;
     const body = {
       op,
-      ...(op !== "tree-search"
-        ? { ids: [state.root!.id], excludeGit: true }
-        : { ...filters, query: "note" }),
+      ...filters,
+      ...(op === "list"
+        ? { id: state.root!.id }
+        : op === "tree-search"
+          ? { query: "note" }
+          : { ids: [state.root!.id] }),
       context: { root, selected: null, diffMode: false },
     };
     git.mockClear();
@@ -194,7 +197,9 @@ it.each(interruptible)("isolates tab disconnects for %s", async (op) => {
                 [state.root!.id]: { entries: [{ name: "folder" }, { name: "note.txt" }] },
               },
             }
-          : { entries: [{ displayPath: "note.txt" }], truncated: false }),
+          : op === "list"
+            ? { entries: [{ name: "folder" }, { name: "note.txt" }] }
+            : { entries: [{ displayPath: "note.txt" }], truncated: false }),
     });
   } finally {
     first.abort();

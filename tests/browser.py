@@ -606,7 +606,7 @@ def check_filtered_empty_tree(browser, url, home):
 def check_folder_retry_notice(browser, url, home):
     with tempfile.TemporaryDirectory(dir=home) as directory:
         root = Path(directory)
-        for name in ("first", "other", "healthy"):
+        for name in ("first", "other", "healthy", "pending"):
             (root / name).mkdir()
             (root / name / f"{name}.txt").write_text(name, encoding="utf-8")
         page = browser.new_page()
@@ -657,7 +657,21 @@ def check_folder_retry_notice(browser, url, home):
             other.press("Enter")
             expect(tree.get_by_role("button", name="other.txt", exact=True)).to_be_visible()
             expect(status).to_be_empty()
+
+            # Sibling operations above leave a live list alone; replacing the tree cancels it.
+            decisions.append("hold")
+            with page.expect_request(lambda q: q.url == url + "/api" and q.post_data_json.get("op") == "list"):
+                tree.get_by_role("button", name="pending", exact=True).press("Enter")
+            request = held[0].request
+            tree.get_by_role("button", name="healthy", exact=True).press("Shift+F10")
+            with page.expect_event("requestfailed", predicate=lambda q: q == request):
+                page.get_by_role("menuitem", name="ここをトップにして表示").press("Enter")
+            assert re.search(r"abort|cancel", request.failure or "", re.IGNORECASE)
+            expect(tree.get_by_role("button", name="healthy.txt", exact=True)).to_be_visible()
+            expect(tree.get_by_role("button", name="pending.txt", exact=True)).to_have_count(0)
         finally:
+            for route in held:
+                route.fallback()
             page.close()
 
 

@@ -147,18 +147,20 @@ export async function listTree(
   workspace: Workspace,
   body: ReceivedInput<"list">,
   selected?: string | null,
+  signal?: AbortSignal,
 ): Promise<TreeListing> {
   const requested = requestedFilters(body);
   const plain = plainPhase(body.phase, requested);
+  signal?.throwIfAborted();
   const target = await resolveFolder(workspace, body.id, !plain);
   if (plain)
     return {
-      entries: await filteredEntries(workspace, target, null, [], requested, false),
+      entries: await filteredEntries(workspace, target, null, [], requested, false, signal),
       filters: { applied: requested, unavailable: {} },
       git: "pending",
     };
 
-  const snapshot = await repositoryState(workspace.root!);
+  const snapshot = await repositoryState(workspace.root!, signal);
   const meta = gitMetadata(requested, snapshot);
   const entries = await filteredEntries(
     workspace,
@@ -166,7 +168,10 @@ export async function listTree(
     snapshot.repo,
     snapshot.changes,
     meta.filters.applied,
+    true,
+    signal,
   );
+  signal?.throwIfAborted();
   return { entries, ...meta, ...(await settleSelection(workspace, selected, snapshot)) };
 }
 
