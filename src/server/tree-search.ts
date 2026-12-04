@@ -71,8 +71,9 @@ async function checkChange(
 
 export function parseTreeQuery(value: unknown) {
   if (typeof value !== "string") throw new UserError("絞り込みの指定が不正です。");
-  const needle = foldSearchText(value.trim());
-  if (needle.length > 256) throw new UserError("検索文字列が長すぎます。");
+  const trimmed = value.trim();
+  if (trimmed.length > 256) throw new UserError("検索文字列が長すぎます。");
+  const needle = foldSearchText(trimmed);
   return { needle, portableNeedle: needle.replaceAll("\\", "/") };
 }
 

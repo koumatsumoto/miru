@@ -223,8 +223,8 @@ export async function searchInRoot(workspace: Workspace, query: string): Promise
   if (!root) throw new UserError("先にフォルダを開いてください。");
   const value = query.trim();
   if (!hasTwoSearchCharacters(value)) return { results: [], truncated: false };
+  if (value.length > 256) throw new UserError("検索文字列が長すぎます。");
   const needle = foldSearchText(value);
-  if (needle.length > 256) throw new UserError("検索文字列が長すぎます。");
   const portableNeedle = needle.replaceAll("\\", "/");
   const pending = [root];
   const results: HeaderSearch["results"] = [];

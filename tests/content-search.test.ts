@@ -155,6 +155,34 @@ it("requires two original Unicode code points for both name and full-text search
   }
 });
 
+it("limits the original search text, not its expanded case-folded spelling", async () => {
+  const { root, workspace } = await fixture();
+  // Both filesystem components stay short; each dotted capital I folds to two UTF-16 units.
+  const name = "İ".repeat(64) + "/" + "İ".repeat(65) + ".txt";
+  const boundary = "İ" + "x".repeat(255);
+  await put(root, name, name.toLowerCase() + "\n" + boundary.toLowerCase());
+  const options = { repo: null, changes: [], excludeIgnored: false, changedOnly: false };
+  for (const [query, paths, lines] of [
+    [name, [name], [1]],
+    ["  " + boundary + "  ", [], [2]],
+  ] as const) {
+    expect((await searchInRoot(workspace, query)).results.map((hit) => hit.displayPath)).toEqual(
+      paths,
+    );
+    expect(
+      (await searchTree(workspace, parseTreeQuery(query), options)).entries.map(
+        (hit) => hit.displayPath,
+      ),
+    ).toEqual(paths);
+    expect((await searchContents(workspace, query)).results.map((hit) => hit.line)).toEqual(lines);
+  }
+  // The same 257-unit spelling is rejected when it is the actual input.
+  const over = boundary.toLowerCase();
+  await expect(searchInRoot(workspace, over)).rejects.toThrow("長すぎ");
+  expect(() => parseTreeQuery(over)).toThrow("長すぎ");
+  await expect(searchContents(workspace, over)).rejects.toThrow("256");
+});
+
 it("keeps each matching body paired with its file and line after another file is skipped", async () => {
   const { root, workspace } = await fixture();
   await put(root, "a.txt", "Marker on first");

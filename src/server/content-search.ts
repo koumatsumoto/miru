@@ -139,9 +139,9 @@ export async function searchContents(
   if (excludes(path.parse(root).root, root)) return { results: [], truncated: false };
   const value = typeof query === "string" ? query.trim() : "";
   if (!hasTwoSearchCharacters(value)) return { results: [], truncated: false };
-  const needle = foldSearchText(value);
-  if (needle.length > 256 || /[\r\n\0]/u.test(needle))
+  if (value.length > 256 || /[\r\n\0]/u.test(value))
     throw new UserError("本文の検索語は256文字以内の1行にしてください。");
+  const needle = foldSearchText(value);
   const clock = AbortSignal.timeout(2_000);
   const signal = clientSignal ? AbortSignal.any([clock, clientSignal]) : clock;
   const results: ContentSearch["results"] = [];
