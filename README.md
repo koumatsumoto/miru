@@ -247,7 +247,10 @@ do not navigate there expecting Miru.
   `details[open]` in document flow, `summary` inside it, `br`, `kbd`, and
   `img[src,alt,title,width,height]`. Other tags display as text. Document
   scripts, user CSS, and network requests are disabled.
-  Large or deeply nested Markdown can fall back to its source even below the text read limit.
+  You can keep reading the source if a preview fails. For a single large or deeply nested document,
+  this can happen even below the text read limit. If several small Markdown files also show only
+  source after reopening, check the installation: rebuild a source checkout, or follow the
+  [tarball replacement steps](#distribution) with a known-good local archive.
 - Click **既定のアプリで開く** from an HTML or PDF selection to hand the
   original file to the OS. PDF selections show the file name and open action
   without reading the document. The open action also works above the text
