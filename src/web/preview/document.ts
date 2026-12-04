@@ -188,7 +188,9 @@ export async function renderSource(content: Content, filename: string): Promise<
   if (content.binary) return contentNotice(unsupportedContent);
   if (content.mime === "image/svg+xml") {
     // SVG is still delivered as image bytes; only the selected file's source is displayed.
-    const bytes = Uint8Array.from(atob(content.data), (char) => char.charCodeAt(0));
+    const binary = atob(content.data);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
     return renderCode(new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes), filename);
   }
   if (content.data || isRasterMime(content.mime))
