@@ -60,19 +60,17 @@ async function* regularCandidates(
       if (repository) {
         if (repository.incomplete) incomplete();
         for (const name of repository.paths) {
-          if (signal.aborted) return;
+          if (!visit()) return;
           const target = path.resolve(dir, name);
           if (target === dir || !inside(dir, target) || excludes(root, target)) continue;
-          if (!visit()) return;
           yield target;
         }
         continue;
       }
       for await (const entry of await opendir(dir)) {
-        if (signal.aborted) return;
+        if (!visit()) return;
         const target = path.join(dir, entry.name);
         if (excludes(root, target) || entry.isSymbolicLink()) continue;
-        if (!visit()) return;
         if (entry.isDirectory()) pending.push(target);
         else if (entry.isFile()) yield target;
       }

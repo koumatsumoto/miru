@@ -93,7 +93,14 @@ it("matches all Greek sigma forms in names and text without rewriting the source
     expect(header.results.map(({ displayPath }) => displayPath).sort()).toEqual(paths);
     expect(tree.entries.map(({ displayPath }) => displayPath).sort()).toEqual(paths);
     const hits = body.results.map(({ displayPath, line, snippet }) => [displayPath, line, snippet]);
-    expect(hits.sort()).toEqual(misses ? [] : [[first, 2, "ΛΟΓΟΣ 2026"], [second, 2, "λογοσ."]]);
+    expect(hits.sort()).toEqual(
+      misses
+        ? []
+        : [
+            [first, 2, "ΛΟΓΟΣ 2026"],
+            [second, 2, "λογοσ."],
+          ],
+    );
   }
 });
 
@@ -392,6 +399,29 @@ it.skipIf(process.platform === "win32")(
     expect(result.truncated).toBe(false);
   },
 );
+
+it("counts excluded Git inventory entries toward the scan limit", async () => {
+  const { root, workspace } = await fixture();
+  await put(root, "visible.txt", "BudgetMarker");
+  git(root, "init", "-q");
+  git(root, "add", "visible.txt");
+  const blob = execFileSync("git", ["-C", root, "rev-parse", ":visible.txt"], {
+    encoding: "utf8",
+  }).trim();
+  // Add only index entries, not ten thousand files: tracked dependencies still
+  // occur in Git's candidate list even though their bodies must never be opened.
+  const entries = Array.from(
+    { length: 10_000 },
+    (_, index) => `100644 ${blob}\tnode_modules/pkg/${index}.js\n`,
+  );
+  execFileSync("git", ["-C", root, "update-index", "--index-info"], { input: entries.join("") });
+  expect(await searchContents(workspace, "BudgetMarker")).toEqual({ results: [], truncated: true });
+
+  git(root, "update-index", "--force-remove", "--", "node_modules/pkg/0.js");
+  const complete = await searchContents(workspace, "BudgetMarker");
+  expect(complete.truncated).toBe(false);
+  expect(complete.results.map(({ displayPath }) => displayPath)).toEqual(["visible.txt"]);
+});
 
 it("caps the result list and excerpt, and doesn't continue a cancelled request", async () => {
   const { root, workspace } = await fixture();
