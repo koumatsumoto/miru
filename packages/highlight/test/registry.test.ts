@@ -127,3 +127,24 @@ it("uses ordinary JSON tokens for .webmanifest without adding a language or JSON
     true,
   );
 });
+
+it("falls back before scanning with a NaN budget, without rejecting zero or infinity", () => {
+  let scans = 0;
+  const definition = language("numeric", {
+    scan({ source, emit }) {
+      scans++;
+      if (source) emit(0, source.length, "number");
+    },
+  });
+  const registry = createRegistry([definition]);
+  const scan = (source: string, maxTokens: number, maxEmbeddedDepth: number) =>
+    tokenize(registry, definition, source, { maxTokens, maxEmbeddedDepth });
+  expect(scan("42", NaN, 0)).toEqual({ status: "plain", reason: "limit" });
+  expect(scan("42", 1, NaN)).toEqual({ status: "plain", reason: "limit" });
+  expect(scans).toBe(0);
+  expect(scan("", 0, 0)).toEqual({ status: "ok", tokens: [] });
+  expect(scan("42", 0, 0)).toEqual({ status: "plain", reason: "limit" });
+  const expected = { status: "ok", tokens: [{ from: 0, to: 2, kind: "number" }] };
+  expect(scan("42", 1, 0)).toEqual(expected);
+  expect(scan("42", Infinity, Infinity)).toEqual(expected);
+});

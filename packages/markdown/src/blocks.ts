@@ -129,6 +129,9 @@ function endsAtFencedCode(block: Block | undefined, end: number) {
 }
 
 export function parseMarkdown(source: string, options: ParseOptions): DocumentNode {
+  const { limits } = options;
+  if (limits && (Number.isNaN(limits.maxNodes) || Number.isNaN(limits.maxDepth)))
+    throw new MarkdownLimitError("Markdown limits must not be NaN");
   const gfm = options.dialect === "gfm";
   const tagFilter = gfm && options.tagFilter !== false;
   const definitions = new Map<string, Definition>();
@@ -157,8 +160,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
   };
   // Without its container prefix, a list marker starts a new block rather than
   // interrupting a paragraph in the old container (including non-1 and empty items).
-  const canBeLazy = (line: Line) =>
-    !blank(line) && !interrupts(line, false) && !infoForList(line);
+  const canBeLazy = (line: Line) => !blank(line) && !interrupts(line, false) && !infoForList(line);
   function tableEndsAtDefinition(line: Line, next?: Line) {
     // Structural pipes belong to the open table, even in a definition-shaped line.
     if (definitionAt(line.text, 0, gfm)) return tableRow(line).pipes.length === 0;

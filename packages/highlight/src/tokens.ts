@@ -54,6 +54,8 @@ export function tokenize(
   options: { maxTokens: number; maxEmbeddedDepth: number },
 ): TokenResult {
   if (!language) return { status: "plain", reason: "unknown-language" };
+  if (Number.isNaN(options.maxTokens) || Number.isNaN(options.maxEmbeddedDepth))
+    return { status: "plain", reason: "limit" };
   function scan(def: Language, input: string, stack: readonly string[], budget: number): Token[] {
     const tokens: Token[] = [];
     let count = 0;

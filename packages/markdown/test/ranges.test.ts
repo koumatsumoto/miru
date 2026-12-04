@@ -795,3 +795,23 @@ it("keeps ASCII and Japanese punctuation and spaced symbols valid before undersc
   for (const dialect of ["commonmark", "gfm"] as const)
     expect(renderSpecHtml(parseMarkdown(source, { dialect }))).toBe(expected);
 });
+
+it("rejects NaN limits instead of silently parsing with that bound disabled", () => {
+  for (const dialect of ["commonmark", "gfm"] as const) {
+    const empty = parseMarkdown("", { dialect });
+    for (const limits of [
+      { maxNodes: NaN, maxDepth: 0 },
+      { maxNodes: 1, maxDepth: NaN },
+    ]) {
+      expect(() => parseMarkdown("", { dialect, limits })).toThrow(MarkdownLimitError);
+    }
+    expect(parseMarkdown("", { dialect, limits: { maxNodes: 1, maxDepth: 0 } })).toEqual(empty);
+    expect(() => parseMarkdown("", { dialect, limits: { maxNodes: 0, maxDepth: 0 } })).toThrow(
+      MarkdownLimitError,
+    );
+    const source = "> test";
+    expect(
+      parseMarkdown(source, { dialect, limits: { maxNodes: Infinity, maxDepth: Infinity } }),
+    ).toEqual(parseMarkdown(source, { dialect }));
+  }
+});
