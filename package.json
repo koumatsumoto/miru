@@ -33,7 +33,7 @@
     "format:check": "vp fmt --check",
     "test": "vp test run",
     "test:pack": "node scripts/pack-smoke.mjs",
-    "test:browser": "python tests/browser.py",
+    "test:browser": "python -m unittest discover -s tests -p test_browser_foreground.py && python tests/browser.py",
     "check": "npm run typecheck && npm run lint && npm run format:check && npm test && npm run build",
     "prepack": "node scripts/build.mjs --package"
   },

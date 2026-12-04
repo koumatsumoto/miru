@@ -1,28 +1,10 @@
 """Round-trip a copied source range through the actual packaged CLI."""
-from contextlib import contextmanager
 from pathlib import Path
-import re
-from subprocess import PIPE, Popen
 from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect
 
-
-@contextmanager
-def foreground(build, env, root, target):
-    proc = Popen(
-        ["node", str(build / "cli.mjs"), "--foreground", target],
-        cwd=root, env=env, stdout=PIPE, stderr=PIPE, text=True,
-    )
-    try:
-        line = proc.stdout.readline()
-        origin = re.search(r"http://localhost:\d+", line)
-        if not origin:
-            raise AssertionError("Miru did not open the requested file: " + proc.stderr.read())
-        yield origin.group()
-    finally:
-        proc.terminate()
-        proc.communicate(timeout=10)
+from browser_foreground import foreground
 
 
 def check_code_location(browser, build, home, env):

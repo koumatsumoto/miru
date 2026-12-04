@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect
 
-from browser_code_location import foreground
+from browser_foreground import foreground
 
 
 def check_content_search(browser, build, home, env):

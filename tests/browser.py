@@ -7,7 +7,6 @@ import json
 import os
 from pathlib import Path
 import re
-import signal
 import shutil
 import socket
 import subprocess
@@ -17,6 +16,7 @@ import time
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright, expect
 
+from browser_foreground import foreground
 from browser_code_location import check_code_location
 from browser_code_range import check_code_ranges
 from browser_content_search import check_content_search
@@ -940,11 +940,11 @@ class Receiver(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_args):
         pass
 
-receiver = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver)
-threading.Thread(target=receiver.serve_forever, daemon=True).start()
-external = f"http://127.0.0.1:{receiver.server_port}"
-
-with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
+with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
+        ExitStack() as resources, tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
+    threading.Thread(target=receiver.serve_forever, daemon=True).start()
+    resources.callback(receiver.shutdown)
+    external = f"http://127.0.0.1:{receiver.server_port}"
     home = Path(temp) / "home"
     home.mkdir(mode=0o700)
     # Fixture setup and viewer share a disposable Git context, even when the
@@ -961,10 +961,7 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
     # Use the build under test even if this checkout has an activated local generation.
     build = Path(temp) / "viewer-build"
     shutil.copytree(ROOT / "dist", build)
-    process = subprocess.Popen(["node", str(build / "cli.mjs"), "--foreground"], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    try:
-        first = process.stdout.readline()
-        url = re.search(r"http://localhost:\d+", first).group(0)
+    with foreground(build, env) as url:
         with sync_playwright() as playwright, ExitStack() as diagnostics:
             browser = playwright.chromium.launch(**({"executable_path": os.environ["CHROMIUM_PATH"]} if "CHROMIUM_PATH" in os.environ else {"executable_path": "/usr/bin/chromium"} if Path("/usr/bin/chromium").exists() else {}), headless=True, args=["--no-sandbox"])
             page = browser.new_page(viewport={"width": 1440, "height": 1000}, color_scheme="light")
@@ -2064,12 +2061,7 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             check_code_location(browser, build, home, env)
             check_content_search(browser, build, home, env)
 
-            diff_process = subprocess.Popen(
-                ["node", str(build / "cli.mjs"), "--foreground", "diff"],
-                cwd=folder, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-            )
-            try:
-                diff_url = re.search(r"http://localhost:\d+", diff_process.stdout.readline()).group(0)
+            with foreground(build, env, folder, "diff") as diff_url:
                 diff_page = browser.new_page()
                 diff_page.goto(diff_url)
                 expect(diff_page.locator("#tree")).to_contain_text("test.txt")
@@ -2087,9 +2079,6 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
                 expect(readme_row).to_have_attribute("aria-current", "true")
                 expect(diff_page.locator("#changed-only")).not_to_be_checked()
                 diff_page.close()
-            finally:
-                diff_process.send_signal(signal.SIGINT)
-                diff_process.wait(timeout=10)
             expect(page.locator(".launcher")).to_have_count(0)
             time.sleep(0.25)
             assert not requests, f"Preview leaked external traffic: {requests}"
@@ -2155,7 +2144,3 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
                     resident_command("stop")
             browser.close()
         print("PASS: real Chromium previews, no external traffic, explicit PDF opening, diffs, tree, refresh, search, context menus, unchanged index")
-    finally:
-        process.send_signal(signal.SIGINT)
-        process.wait(timeout=10)
-        receiver.shutdown()
