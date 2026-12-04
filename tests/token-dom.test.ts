@@ -85,7 +85,8 @@ it("renders supplied UTF-16 tokens as literal text without interpreting source m
 it("keeps the original plain text node for missing, plain, empty, or invalid tokens", () => {
   const source = "🐈\r\n<draft>";
   const valid = { from: 0, to: 2, kind: "string" };
-  const sparse = Object.assign(new Array<unknown>(2), [valid]);
+  const sparse: unknown[] = [valid];
+  sparse.length = 2;
   const malformed = [[valid, null], [valid, undefined], [valid, 0], sparse];
   const results: Array<TokenResult | undefined> = [
     undefined,

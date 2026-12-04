@@ -13,7 +13,9 @@ import { sourceLines } from "./reading/source-locations";
 export function createFilePane(api: ViewerClient) {
   const content = element("content");
   const modeButtons = document.querySelectorAll<HTMLButtonElement>("[data-mode]");
-  let pendingRead: { controller: AbortController; selection: SourceSelection | undefined } | undefined;
+  let pendingRead:
+    | { controller: AbortController; selection: SourceSelection | undefined }
+    | undefined;
   let themedPreview = false;
   let rangeGutter: ReturnType<typeof createCodeRangeGutter> | undefined;
   let clearFailure: (() => void) | undefined;
@@ -117,7 +119,7 @@ export function createFilePane(api: ViewerClient) {
             );
         if (!rendered || signal.aborted) return;
         view = rendered.element;
-        if ("source" in rendered && file.relativePath)
+        if (rendered.source !== undefined && file.relativePath)
           lineSource = { ...rendered, relativePath: file.relativePath };
       }
       if (signal.aborted) return;

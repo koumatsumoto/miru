@@ -12,7 +12,9 @@ const gitProbe = vi.hoisted(() => ({
   mode: "missing" as "missing" | "outside" | "statusError",
   root: "",
   ambientGitMarkers: new Set<string>(),
-  delayStatus: undefined as ((signal: AbortSignal | undefined, finish: GitFinish) => void) | undefined,
+  delayStatus: undefined as
+    | ((signal: AbortSignal | undefined, finish: GitFinish) => void)
+    | undefined,
 }));
 
 vi.mock("node:child_process", async (importOriginal) => {
@@ -35,7 +37,8 @@ vi.mock("node:child_process", async (importOriginal) => {
           callback(Object.assign(new Error(message), { code }), Buffer.alloc(0));
         if (gitProbe.mode === "missing") fail("spawn git ENOENT", "ENOENT");
         else if (gitProbe.mode === "outside") fail("fatal: not a git repository", 128);
-        else if (args.includes("--show-toplevel")) callback(null, Buffer.from(gitProbe.root + "\n"));
+        else if (args.includes("--show-toplevel"))
+          callback(null, Buffer.from(gitProbe.root + "\n"));
         else if (args.includes("--get-regexp")) fail("no filter configuration", 1);
         else fail("failed to read repository status", 128);
       });
@@ -124,7 +127,9 @@ it("explains a missing Git executable without blocking files or treating the wor
     const file = plain.entries.find((entry) => entry.name === "guide.txt");
     if (!file) throw new Error("Plain folder listing omitted the file");
     expect(await api("read", { id: file.id })).toMatchObject({ text: "meeting note" });
-    expect((await api("search", { query: "guide" })).results).toMatchObject([{ name: "guide.txt" }]);
+    expect((await api("search", { query: "guide" })).results).toMatchObject([
+      { name: "guide.txt" },
+    ]);
 
     const metadata = await api("tree-git", { ids: [id], excludeGit: true });
     const message = metadata.gitMessage;
@@ -189,7 +194,10 @@ it("stops the old Git diff when its view is replaced by an ordinary file read", 
       "abort",
       () => {
         canceled = true;
-        complete(Object.assign(new Error("View was replaced"), { code: "ABORT_ERR" }), Buffer.alloc(0));
+        complete(
+          Object.assign(new Error("View was replaced"), { code: "ABORT_ERR" }),
+          Buffer.alloc(0),
+        );
       },
       { once: true },
     );
@@ -205,7 +213,12 @@ it("stops the old Git diff when its view is replaced by an ordinary file read", 
     const token = await (await fetch(origin)).text();
     const headers = { Origin: origin, "Content-Type": "application/json", "X-EV-Session": token };
     const api = (op: string, body: Record<string, unknown>, signal?: AbortSignal) =>
-      fetch(origin + "/api", { method: "POST", headers, body: JSON.stringify({ op, ...body }), signal });
+      fetch(origin + "/api", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ op, ...body }),
+        ...(signal ? { signal } : {}),
+      });
     const context = { root, selected: null, diffMode: true };
     async function selectedId(name: string) {
       const state = await api("state", { target: path.join(root, name) });

@@ -403,7 +403,7 @@ it("shows deletion in the right stage when a selected file becomes a directory",
 
   const operation = createViewerOperation({ home: root, target: file, diff: true }, Buffer.alloc(32));
   const opened = await operation({ op: "state" });
-  if (!("root" in opened) || !opened.selected) throw new Error("Expected an open file");
+  if (!("root" in opened) || !opened.root || !opened.selected) throw new Error("Expected an open file");
   const { id } = opened.selected;
   const context = { root: opened.root.displayPath, selected: id, diffMode: true };
   const diff = (stage: "staged" | "unstaged") => operation({ op: "diff", context, id, stage });

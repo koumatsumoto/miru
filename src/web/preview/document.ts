@@ -163,7 +163,7 @@ export interface SourceView {
   source: string;
 }
 
-type FileView = { element: HTMLElement } | SourceView;
+type FileView = { element: HTMLElement; source?: never } | SourceView;
 
 async function renderCode(source: string, filename: string): Promise<SourceView> {
   const display = codeDisplayText(source);
