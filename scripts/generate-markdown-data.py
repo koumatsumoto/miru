@@ -8,6 +8,26 @@ import re
 import sys
 
 
+# The exact upstream snapshots cited in the runtime and conformance SOURCES.md files.
+SOURCE_SHA256 = {
+    "commonmark.json": "d431b29d97b6f73e69d547109cf5081578fac931e72afe95639ebe766c1b2a20",
+    "gfm.html": "b153d814fdfc8624bb6da7449162c1cd707a637f7d1c1b636eb44b9cf63fa220",
+    "entities.json": "d741d877ac77c4194c4ad526b5b4a19aef8dfe411ab840a466891cdbb9f362e6",
+    "CaseFolding.txt": "ff8d8fefbf123574205085d6714c36149eb946d717a0c585c27f0f4ef58c4183",
+}
+
+
+def read_sources(directory):
+    contents = {}
+    for name, expected in SOURCE_SHA256.items():
+        data = (directory / name).read_bytes()
+        actual = hashlib.sha256(data).hexdigest()
+        if actual != expected:
+            raise ValueError(f"{name}: expected SHA-256 {expected}, got {actual}")
+        contents[name] = data
+    return contents
+
+
 class GfmExamples(HTMLParser):
     def __init__(self):
         super().__init__()
@@ -52,8 +72,7 @@ class GfmExamples(HTMLParser):
 
 def main(directory):
     root = Path(__file__).resolve().parents[1] / "packages" / "markdown"
-    files = ["commonmark.json", "gfm.html", "entities.json", "CaseFolding.txt"]
-    contents = {file: (directory / file).read_bytes() for file in files}
+    contents = read_sources(directory)
     commonmark = json.loads(contents["commonmark.json"])
     gfm = GfmExamples()
     gfm.feed(contents["gfm.html"].decode())
@@ -85,8 +104,6 @@ def main(directory):
     ]
     for file, payload in outputs:
         file.write_bytes(payload)
-    for name, value in contents.items():
-        print(hashlib.sha256(value).hexdigest(), name)
 
 
 if __name__ == "__main__":
