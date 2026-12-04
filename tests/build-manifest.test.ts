@@ -15,13 +15,18 @@ const outputs = [
   "web/assets/chunks/reader.js",
 ];
 
+const builtHtml =
+  '<script type="module" src="/assets/chunks/reader.js"></script><link rel="stylesheet" href="/assets/z-reader.css">';
+
 interface Mutation {
   missing?: string;
   directory?: string;
+  empty?: string;
+  html?: string;
   previous?: string;
 }
 
-function generate({ missing, directory, previous }: Mutation = {}) {
+function generate({ missing, directory, empty, html = builtHtml, previous }: Mutation = {}) {
   const root = mkdtempSync(path.join(os.tmpdir(), "miru-build-manifest-"));
   try {
     for (const output of outputs) {
@@ -29,7 +34,11 @@ function generate({ missing, directory, previous }: Mutation = {}) {
       const target = path.join(root, output);
       mkdirSync(path.dirname(target), { recursive: true });
       if (output === directory) mkdirSync(target);
-      else writeFileSync(target, "fixture\n");
+      else
+        writeFileSync(
+          target,
+          output === empty ? "" : output === "web/index.html" ? html : "fixture\n",
+        );
     }
     const manifestPath = path.join(root, "build-manifest.json");
     if (previous !== undefined) writeFileSync(manifestPath, previous);
@@ -75,6 +84,30 @@ it.each(["cli.mjs", "web/index.html", "THIRD_PARTY_LICENSES.txt"])(
     expect(result.manifest).toBeUndefined();
   },
 );
+
+it.each(["web/assets/chunks/reader.js", "web/assets/z-reader.css"])(
+  "retains the last manifest if the built HTML refers to missing %s",
+  (missing) => {
+    const result = generate({ missing, previous: "last build" });
+    expect(result.status).not.toBe(0);
+    expect(result.error).toContain(missing);
+    expect(result.manifest).toBe("last build");
+  },
+);
+
+it.each(outputs)("does not certify an empty build artifact: %s", (empty) => {
+  const result = generate({ empty, previous: "last build" });
+  expect(result.status).not.toBe(0);
+  expect(result.error).toContain(empty);
+  expect(result.manifest).toBe("last build");
+});
+
+it("requires a JavaScript entry in the HTML, not just an unreferenced JavaScript asset", () => {
+  const result = generate({ html: '<link rel="stylesheet" href="/assets/z-reader.css">' });
+  expect(result.status).not.toBe(0);
+  expect(result.error).toContain("JavaScript");
+  expect(result.manifest).toBeUndefined();
+});
 
 it("does not record a directory in place of the built HTML file", () => {
   const result = generate({ directory: "web/index.html" });
@@ -125,7 +158,7 @@ const files = process.argv[2] === "pack" ? ["cli.mjs"] : ${JSON.stringify(webFil
 for (const file of files) {
   const target = path.join(output, file);
   mkdirSync(path.dirname(target), { recursive: true });
-  writeFileSync(target, process.env.MIRU_TEST_BUILD_GENERATION);
+  writeFileSync(target, file === "web/index.html" ? ${JSON.stringify(builtHtml)} : process.env.MIRU_TEST_BUILD_GENERATION);
 }`,
     );
     function build(args: string[], generation: string) {

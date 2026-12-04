@@ -1,4 +1,4 @@
-import { lstat, readdir, writeFile } from "node:fs/promises";
+import { lstat, readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const root = path.resolve(process.env.MIRU_BUILD_DIR ?? "dist");
@@ -18,10 +18,20 @@ if (webAssets.includes(assets + "mermaid.tiny.js"))
   throw new Error("The build contains the obsolete Mermaid Tiny bundle.");
 const workers = webAssets.filter((file) => /^web\/assets\/reading-worker-[\w-]+\.js$/u.test(file));
 if (workers.length !== 1) throw new Error("Expected one bundled reading worker.");
-for (const file of Object.values(entries)) {
-  if (!(await lstat(path.join(root, file))).isFile())
-    throw new Error("Build artifact is not a regular file: " + file);
+for (const file of [...Object.values(entries), ...webAssets]) {
+  const info = await lstat(path.join(root, file));
+  if (!info.isFile() || info.size === 0)
+    throw new Error("Build artifact is not a nonempty regular file: " + file);
 }
+const html = await readFile(path.join(root, entries.index), "utf8");
+const listed = new Set(webAssets);
+let hasEntry = false;
+for (const [, reference] of html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/gu)) {
+  const file = "web" + reference;
+  if (!listed.has(file)) throw new Error("Built HTML refers to a missing artifact: " + file);
+  if (file.endsWith(".js")) hasEntry = true;
+}
+if (!hasEntry) throw new Error("Built HTML does not reference a JavaScript entry.");
 await writeFile(
   path.join(root, "build-manifest.json"),
   JSON.stringify({ format: 3, entries: { ...entries, worker: workers[0] }, webAssets }) + "\n",
