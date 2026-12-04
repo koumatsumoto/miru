@@ -469,6 +469,48 @@ it("keeps GFM autolinks inside literal brackets and avoids nesting within links"
 });
 
 it.each([
+  ["https://docs.example.org/v1", "(local.png)", "https://docs.example.org/v1"],
+  ["www.example.org/dir\\[x\\]", "[図]", "www.example.org/dir[x]"],
+  ["https://docs.example.org/**old** label", "(local.png)", "https://docs.example.org/old label"],
+  [
+    "参考 [https://docs.example.org/**旧章**] を使う",
+    "(local.png)",
+    "参考 [https://docs.example.org/旧章] を使う",
+  ],
+])("keeps the local image when its label contains %s", (label, target, alt) => {
+  const authored = "![" + label + "]" + target;
+  const source = "図🐈 " + authored + " / 終\r\n\r\n[図]: local.png";
+  const doc = parseMarkdown(source, { dialect: "gfm" });
+  const paragraph = doc.children[0];
+  if (paragraph.kind !== "paragraph") throw new Error("paragraph missing");
+  const image = paragraph.children[1];
+  if (image.kind !== "image") throw new Error("local image missing");
+  expect(image.destination).toBe("local.png");
+  expect(source.slice(image.range.from, image.range.to)).toBe(authored);
+  expect(image.marks.map(({ role, range }) => [role, source.slice(range.from, range.to)])).toEqual([
+    ["linkDelimiter", "!["],
+    ["linkLabel", label],
+    ["linkDelimiter", "]"],
+    ["linkDestination", target],
+  ]);
+  expect(renderSpecHtml(doc)).toBe('<p>図🐈 <img src="local.png" alt="' + alt + '" /> / 終</p>\n');
+});
+
+it("keeps an unresolved image literal without consuming the following text or link", () => {
+  const source = "![see https://docs.example.org/v1] absent; https://reader.example.org/a[1]";
+  const [paragraph] = parseMarkdown(source, { dialect: "gfm" }).children;
+  if (paragraph.kind !== "paragraph") throw new Error("paragraph missing");
+  expect(
+    paragraph.children.map((node) => [node.kind, source.slice(node.range.from, node.range.to)]),
+  ).toEqual([
+    ["text", "![see "],
+    ["link", "https://docs.example.org/v1"],
+    ["text", "] absent; "],
+    ["link", "https://reader.example.org/a[1]"],
+  ]);
+});
+
+it.each([
   ["\\[日🐈\\]", "[日🐈]"],
   ["\\]", "]"],
   ["\\\\[day]", "\\[day]"],

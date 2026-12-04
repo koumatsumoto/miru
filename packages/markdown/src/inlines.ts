@@ -34,6 +34,7 @@ interface Bracket {
   piece: Piece;
   delimiterIndex: number;
   active: boolean;
+  provisionalAutolink: boolean;
 }
 
 export function parseInlines(
@@ -48,8 +49,6 @@ export function parseInlines(
   let last: Piece | undefined;
   const delimiters: Piece[] = [];
   const brackets: Bracket[] = [];
-  let activeLink = -1;
-  let lastProvisionalAutolink = -1;
   const span = (from: number, to: number): Range => {
     const parts = originalRanges(map, from, to);
     return {
@@ -264,15 +263,13 @@ export function parseInlines(
         piece,
         delimiterIndex: delimiters.length,
         active: true,
+        provisionalAutolink: false,
       });
-      if (!image) activeLink = brackets.length - 1;
       i = content;
       continue;
     }
     if (c === "]" && brackets.length) {
       const b = brackets.pop()!;
-      if (activeLink >= brackets.length)
-        activeLink = brackets.findLastIndex((it) => !it.image && it.active);
       if (b.active) {
         let target = inlineDestination(source, i + 1, gfm);
         if (!target) {
@@ -284,19 +281,18 @@ export function parseInlines(
         }
         if (target) {
           emphasis(b.delimiterIndex);
-          // Keep autolinks after literal brackets. A resolved link's label
-          // uses the original inline syntax with extended autolinks disabled.
-          const children =
-            !b.image && lastProvisionalAutolink >= b.content
-              ? parseInlines(
-                  source.slice(b.content, i),
-                  subsections(map, b.content, i),
-                  definitions,
-                  gfm,
-                  false,
-                  tagFilter,
-                )
-              : nodesBetween(b.piece.next);
+          // A resolved label is inline Markdown, not an extended URL containing its closing
+          // bracket. Reparse only the bracket that owns provisional autolinks.
+          const children = b.provisionalAutolink
+            ? parseInlines(
+                source.slice(b.content, i),
+                subsections(map, b.content, i),
+                definitions,
+                gfm,
+                false,
+                tagFilter,
+              )
+            : nodesBetween(b.piece.next);
           const marks = [
             ...marker("linkDelimiter", b.at, b.content),
             ...marker("linkLabel", b.content, i),
@@ -315,12 +311,14 @@ export function parseInlines(
           last = b.piece;
           if (!b.image) {
             for (const earlier of brackets) if (!earlier.image) earlier.active = false;
-            activeLink = -1;
           }
           i = target.end;
           continue;
         }
       }
+      // An unresolved bracket stays literal; its contents now belong to the parent.
+      const parent = brackets.at(-1);
+      if (parent && b.provisionalAutolink) parent.provisionalAutolink = true;
     }
     if (c === "*" || c === "_" || (gfm && c === "~")) {
       let end = i + 1;
@@ -368,10 +366,11 @@ export function parseInlines(
       }
     }
     if (gfm && extendedAutolinks) {
-      const ext = extendedLink(source, i, activeLink >= 0);
+      const bracket = brackets.at(-1);
+      const ext = extendedLink(source, i, bracket !== undefined);
       if (ext) {
         const end = i + ext.text.length;
-        if (activeLink >= 0) lastProvisionalAutolink = i;
+        if (bracket) bracket.provisionalAutolink = true;
         append({
           kind: "link",
           children: [literal(i, end)],
