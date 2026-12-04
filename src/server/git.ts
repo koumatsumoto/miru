@@ -163,29 +163,42 @@ export async function searchWorktreePaths(
     }
     throw error;
   }
-  const { stdout, incomplete } = await gitOutput(
-    top,
-    [
-      "ls-files",
-      "-z",
-      "--cached",
-      "--others",
-      "--exclude-standard",
-      // Prune ordinary untracked dependencies before Git lists their contents.
-      "--exclude=node_modules/",
-      "--exclude=.venv/",
-      "--exclude=**/.nuget/packages/",
-      "--exclude=.env",
-      "--exclude=.env.*",
-      "--exclude=.env-*",
-      "--exclude=.env_*",
-      "--",
-      ".",
-    ],
-    undefined,
-    bounds,
-    "nul-paths",
-  );
+  const inventory = (sparse: boolean) =>
+    gitOutput(
+      top,
+      [
+        "ls-files",
+        ...(sparse ? ["--sparse"] : []),
+        "-z",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+        // Prune ordinary untracked dependencies before Git lists their contents.
+        "--exclude=node_modules/",
+        "--exclude=.venv/",
+        "--exclude=**/.nuget/packages/",
+        "--exclude=.env",
+        "--exclude=.env.*",
+        "--exclude=.env-*",
+        "--exclude=.env_*",
+        "--",
+        ".",
+      ],
+      undefined,
+      bounds,
+      "nul-paths",
+    );
+  // Keep absent sparse directories as single entries instead of spending the search budget
+  // expanding their tracked files. Older Git does not know this ls-files option.
+  const { stdout, incomplete } = await inventory(true).catch((error: unknown) => {
+    if (
+      signal.aborted ||
+      nodeErrorCode(error) !== 129 ||
+      !(error instanceof Error && /^error: unknown option [`']sparse'$/mu.test(error.message))
+    )
+      throw error;
+    return inventory(false);
+  });
   if (!isUtf8(stdout)) throw new UserError("ファイル名を読み取れません。");
   // Git can return the readable paths and warn about skipped directories even on success.
   return { paths: stdout.toString("utf8").split("\0").filter(Boolean), incomplete };

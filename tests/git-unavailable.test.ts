@@ -205,6 +205,37 @@ it("explains a missing Git executable without blocking files or treating the wor
   }
 });
 
+it.each(["unsupported", "different option", "cancelled"] as const)(
+  "retries only when this Git lacks sparse inventory support: %s",
+  async (scenario) => {
+    const controller = new AbortController();
+    const sparseAttempts: boolean[] = [];
+    gitProbe.inspectCommand = (args, signal, finish) => {
+      if (args.includes("rev-parse")) return finish(null, Buffer.from("true\n"));
+      expect(args).toContain("ls-files");
+      expect(signal).toBe(controller.signal);
+      sparseAttempts.push(args.includes("--sparse"));
+      if (!args.includes("--sparse")) return finish(null, Buffer.from("dir/report.txt\0"));
+      if (scenario === "cancelled") controller.abort();
+      const flag = scenario === "different option" ? "different" : "sparse";
+      const message = "error: unknown option `" + flag + "'";
+      finish(Object.assign(new Error(message), { code: 129 }), Buffer.from("partial"));
+    };
+    try {
+      const result = searchWorktreePaths(os.tmpdir(), controller.signal);
+      if (scenario === "unsupported") {
+        await expect(result).resolves.toEqual({ paths: ["dir/report.txt"], incomplete: false });
+        expect(sparseAttempts).toEqual([true, false]);
+      } else {
+        await expect(result).rejects.toMatchObject({ code: 129 });
+        expect(sparseAttempts).toEqual([true]);
+      }
+    } finally {
+      gitProbe.inspectCommand = undefined;
+    }
+  },
+);
+
 it("stops the old Git diff when its view is replaced by an ordinary file read", async () => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-git-cancel-")));
   const cancel = new AbortController();

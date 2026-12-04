@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmod,
   lstat,
@@ -476,6 +476,43 @@ it.skipIf(process.platform === "win32")(
     expect(result.truncated).toBe(false);
   },
 );
+
+it("does not spend the worktree search budget on an omitted sparse directory", async ({ skip }) => {
+  const { root, workspace } = await fixture();
+  await put(root, "work/report.tsv", "SparseMarker");
+  git(root, "init", "-q");
+  const support = spawnSync("git", ["-C", root, "ls-files", "--sparse"], {
+    encoding: "utf8",
+    env: { ...process.env, LC_ALL: "C", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: os.devNull },
+  });
+  skip(
+    support.status === 129 && /^error: unknown option [`']sparse'$/mu.test(support.stderr),
+    "This Git does not support sparse directory inventories.",
+  );
+  expect(support.status).toBe(0);
+  git(root, "add", "work/report.tsv");
+  const blob = execFileSync("git", ["-C", root, "rev-parse", ":work/report.tsv"], {
+    encoding: "utf8",
+  }).trim();
+  const entries = Array.from({ length: 10_000 }, (_, i) => `100644 ${blob}\tarchive/${i}.ts\n`);
+  execFileSync("git", ["-C", root, "update-index", "--index-info"], { input: entries.join("") });
+  git(
+    root,
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.invalid",
+    "commit",
+    "-qm",
+    "source",
+  );
+  git(root, "sparse-checkout", "init", "--cone", "--sparse-index");
+  git(root, "sparse-checkout", "set", "work");
+  await expect(lstat(path.join(root, "archive"))).rejects.toHaveProperty("code", "ENOENT");
+  const found = await searchContents(workspace, "SparseMarker");
+  expect(found.truncated).toBe(false);
+  expect(found.results.map(({ displayPath }) => displayPath)).toEqual(["work/report.tsv"]);
+});
 
 it("counts excluded Git inventory entries toward the scan limit", async () => {
   const { root, workspace } = await fixture();
