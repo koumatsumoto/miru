@@ -1,7 +1,17 @@
 import { afterEach, expect, it } from "vite-plus/test";
-import { mkdtemp, mkdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  appendFile,
+  mkdtemp,
+  mkdir,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { readContent } from "../src/server/files";
 import { localResource } from "../src/server/preview-resources";
 import { UserError, Workspace } from "../src/server/workspace";
 
@@ -74,6 +84,27 @@ it("returns only raster MIME and bytes for literal names, local parent reference
 
   await symlink(path.join(visible, name), path.join(visible, "linked.png"));
   expect(await localResource(workspace, id, "linked.png")).toEqual(raster);
+});
+
+it("accepts the full 2 MiB for a direct file and a Markdown image, but not one more byte", async () => {
+  const { visible, workspace, id } = await fixture();
+  const text = path.join(visible, "chapter.txt");
+  const picture = path.join(visible, "cover.png");
+  const bytes = Buffer.alloc(2 * 1024 * 1024, "x");
+  await writeFile(text, bytes);
+  await writeFile(picture, bytes);
+  expect((await readContent(text, visible)).text).toHaveLength(bytes.length);
+  const direct = await readContent(picture, visible);
+  const embedded = await localResource(workspace, id, "cover.png");
+  expect(direct.mime).toBe("image/png");
+  expect(Buffer.byteLength(direct.data, "base64")).toBe(bytes.length);
+  expect(embedded).toEqual({ mime: direct.mime, data: direct.data });
+
+  await appendFile(text, "x");
+  await appendFile(picture, "x");
+  await expect(readContent(text, visible)).rejects.toThrow("上限 2 MiB");
+  await expect(readContent(picture, visible)).rejects.toThrow("上限 2 MiB");
+  await expect(localResource(workspace, id, "cover.png")).rejects.toThrow("上限 2 MiB");
 });
 
 it("does not open a raster relative to an HTML file or a directory named like Markdown", async () => {

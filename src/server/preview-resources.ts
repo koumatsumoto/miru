@@ -1,7 +1,7 @@
 import { isRasterMime, type Resource } from "../shared/viewer-api.js";
 import path from "node:path";
 import { lstat, realpath } from "node:fs/promises";
-import { mediaType, readRegular } from "./files.js";
+import { MAX_BYTES, mediaType, readRegular } from "./files.js";
 import { inside, UserError, Workspace } from "./workspace.js";
 export async function localResource(
   workspace: Workspace,
@@ -38,6 +38,6 @@ export async function localResource(
   if (!inside(workspace.root, actual)) throw new UserError("資源のリンク先が表示範囲外です。");
   const mime = mediaType(actual);
   if (!isRasterMime(mime)) throw new UserError("この種類の資源はプレビューに読み込めません。");
-  const bytes = await readRegular(actual, 2 * 1024 * 1024, workspace.root);
+  const bytes = await readRegular(actual, MAX_BYTES, workspace.root);
   return { mime, data: bytes.toString("base64") };
 }
