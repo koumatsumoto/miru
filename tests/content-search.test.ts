@@ -167,7 +167,7 @@ it("limits the original search text, not its expanded case-folded spelling", asy
     ["  " + boundary + "  ", [], [2]],
   ] as const) {
     expect((await searchInRoot(workspace, query)).results.map((hit) => hit.displayPath)).toEqual(
-      paths,
+      paths.map((file) => path.normalize(file)),
     );
     expect(
       (await searchTree(workspace, parseTreeQuery(query), options)).entries.map(
