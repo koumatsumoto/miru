@@ -75,17 +75,23 @@ def check_settings_recovery(browser, url, home):
     endpoint = url + "/api"
     initial_state = True
     original_read = []
+    preference_reads = 0
     diagnostic = "Folder unavailable: " + "nested/path/" * 60 + " Retry from the folder menu."
 
     def gate(route):
-        nonlocal initial_state
+        nonlocal initial_state, preference_reads
         op = (route.request.post_data_json or {}).get("op")
         if op == "state" and initial_state:
             initial_state = False
             route.fulfill(status=500, json={"error": diagnostic})
-        elif op == "preferences" and not original_read:
-            # Capture a real saved value, but deliver it after the user saves again.
-            original_read.append((route, route.fetch()))
+        elif op == "preferences":
+            preference_reads += 1
+            if preference_reads == 1:
+                # Snapshot the old, real response before the test saves the new theme.
+                original_read.append((route, route.fetch()))
+                probe.locator("body").evaluate("el => el.dataset.initialPreferenceCaptured = 'true'")
+            else:
+                route.continue_()
         else:
             route.continue_()
 
@@ -105,6 +111,7 @@ def check_settings_recovery(browser, url, home):
         status.hover()
         expect(status).to_have_css("white-space", "normal")
         probe.mouse.move(0, 0)
+        expect(probe.locator("body")).to_have_attribute("data-initial-preference-captured", "true")
         sync_from_heading_in(probe, keyboard=True)
         expect(probe.locator("body")).to_have_attribute("aria-busy", "false")
         expect(probe.locator("#folder-name")).to_have_text(home.name)
@@ -116,11 +123,12 @@ def check_settings_recovery(browser, url, home):
         expect(probe.locator("html")).to_have_attribute("data-theme", "dark")
         assert json.loads((home / ".miru" / "settings.json").read_text())["theme"] == "dark"
 
+        assert preference_reads == 2 and len(original_read) == 1
         old_route, old_response = original_read[0]
         assert old_response.json()["theme"] == "light"
         with probe.expect_response(lambda response: (response.request.post_data_json or {}).get("op") == "preferences") as restored:
             old_route.fulfill(response=old_response)
-        restored.value.finished()
+        assert restored.value.json()["theme"] == "light"
         probe.evaluate("async () => { await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); }")
         expect(probe.locator("html")).to_have_attribute("data-theme", "dark")
         expect(dark).to_be_checked()
