@@ -17,6 +17,8 @@
 | Mermaidの構文・配置・画像化                  | [図](../packages/diagram/test/)                                                                                                                                                                 |
 | 改行を残す差分とGitの表示                    | [行差分](../packages/diff/test/line-comparison.test.ts)・[Gitからの取得](../tests/git.test.ts)・[差分の画面](../tests/diff-view.test.ts)                                                        |
 
+CommonMark/GFM の公開仕様例と拡張による違いは[適合テスト](../packages/markdown/test/conformance.test.ts)で確認できます。
+
 設計意図と責務は [アーキテクチャ](architecture.md)、操作は [README](../README.md)、
 外部実装との比較と採否は [#60](https://github.com/koumatsumoto/miru/pull/60) を参照します。
 
