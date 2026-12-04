@@ -12,6 +12,10 @@ import type { ImageJob } from "./images";
 const maxDomNodes = 100_000;
 const maxDomDepth = 128;
 
+function unsupportedMarkdownNode(_node: never): never {
+  throw new Error("Unsupported Markdown node");
+}
+
 export function checkDocumentLimits(root: HTMLElement) {
   const stack = [{ parent: root as Element, depth: 0 }];
   let count = 0;
@@ -120,6 +124,8 @@ export function markdownDom(
           image(next, attrs);
           break;
         }
+        default:
+          unsupportedMarkdownNode(node);
       }
     }
   }
@@ -208,6 +214,8 @@ export function markdownDom(
           break;
         case "definition":
           break;
+        default:
+          unsupportedMarkdownNode(node);
       }
     }
   }

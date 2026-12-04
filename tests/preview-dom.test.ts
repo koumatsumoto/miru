@@ -2,6 +2,7 @@ import { MarkdownLimitError, parseMarkdown } from "@koumatsumoto/miru-markdown";
 import { expect, it, vi } from "vite-plus/test";
 import { disposePreview, renderPreview, renderSource } from "../src/web/preview/document";
 import { resolveImages } from "../src/web/preview/images";
+import * as reading from "../src/web/reading/worker-client";
 import { markdownDom } from "../src/web/preview/markdown-dom";
 
 interface FixtureElement {
@@ -261,3 +262,52 @@ it("does not replace an image in a superseded preview when its request is cancel
   expect(createTextNode).not.toHaveBeenCalled();
   expect(replaceWith).not.toHaveBeenCalled();
 });
+
+it.each(["block", "inline"])(
+  "keeps the complete source when the worker returns an unknown %s kind",
+  async (kind) => {
+    const source = "before\r\n\r\n東京 🐈";
+    const ast = parseMarkdown(source, { dialect: "gfm" });
+    const last = ast.children.at(-1);
+    if (last?.kind !== "paragraph") throw new Error("Missing fixture paragraph");
+    const node = kind === "block" ? last : last.children[0];
+    if (!node) throw new Error("Missing fixture text");
+    Object.assign(node, { kind: "future-node" });
+    const inner = {
+      body: elementFixture("body"),
+      createElement: (name: string) => elementFixture(name),
+      createTextNode: (value: string) => elementFixture("", value),
+    } as unknown as Document;
+    expect(() => markdownDom(inner, ast, source, new Map())).toThrow("Unsupported Markdown node");
+    const parse = vi.spyOn(reading, "parseDocument").mockResolvedValue({
+      id: 1,
+      op: "parse",
+      document: ast,
+      fences: [],
+    });
+    const panel = { append: vi.fn() };
+    vi.stubGlobal("document", {
+      implementation: { createHTMLDocument: () => inner },
+      createElement: (localName: string) => (localName === "div" ? panel : { localName }),
+    });
+    try {
+      const view = await renderPreview(
+        { mime: "text/markdown", binary: false, text: source, data: "" },
+        "light",
+        "notes.md",
+        vi.fn(),
+      );
+      expect(view?.element).toBe(panel);
+      expect(panel.append).toHaveBeenCalledWith(
+        expect.objectContaining({
+          localName: "p",
+          textContent: "Markdown のプレビューを表示できません。原文を表示します。",
+        }),
+        expect.objectContaining({ localName: "pre", textContent: source }),
+      );
+    } finally {
+      parse.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  },
+);
