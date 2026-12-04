@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { Dirent } from "node:fs";
 import {
   chmod,
+  opendir,
   mkdtemp,
   mkdir,
   writeFile,
@@ -17,6 +19,11 @@ import path from "node:path";
 import { Workspace } from "../src/server/workspace";
 import { listDirectory, openSearchResult, readRegular, searchInRoot } from "../src/server/files";
 import { localResource } from "../src/server/preview-resources";
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...fs, realpath: vi.fn(fs.realpath), opendir: vi.fn(fs.opendir) };
+});
+
 const dirs: string[] = [];
 async function fixture() {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "ev-scope-")));
@@ -220,6 +227,28 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   },
 );
 
+it("does not open a directory if resolving it consumes the filename-search budget", async () => {
+  const { ws } = await fixture();
+  if (!ws.root) throw new Error("Expected an open fixture root.");
+  const canonicalRoot = await realpath(ws.root);
+  let now = 0;
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+  vi.mocked(opendir).mockClear();
+  vi.mocked(realpath)
+    .mockClear()
+    .mockImplementationOnce(async () => {
+      now = 1800;
+      return canonicalRoot;
+    });
+  try {
+    await expect(searchInRoot(ws, "file")).resolves.toEqual({ results: [], truncated: true });
+    expect(realpath).toHaveBeenCalledWith(canonicalRoot);
+    expect(opendir).not.toHaveBeenCalled();
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 it("reports a time-truncated search even when interrupted in the last directory", async () => {
   const home = await mkdtemp(path.join(os.tmpdir(), "ev-search-limit-"));
   dirs.push(home);
@@ -227,14 +256,17 @@ it("reports a time-truncated search even when interrupted in the last directory"
   await writeFile(path.join(home, "entry-two.txt"), "two");
   const ws = new Workspace(home);
   await ws.openHome();
-  let now = 0;
-  const clock = vi.spyOn(Date, "now").mockImplementation(() => (now += 1000));
+  const firstMatch = vi.spyOn(ws, "searchId");
+  const clock = vi
+    .spyOn(Date, "now")
+    .mockImplementation(() => (firstMatch.mock.calls.length ? 1800 : 0));
   try {
     const result = await searchInRoot(ws, "entry");
     expect(result.results).toHaveLength(1);
     expect(result.truncated).toBe(true);
   } finally {
     clock.mockRestore();
+    firstMatch.mockRestore();
   }
 });
 
@@ -245,14 +277,17 @@ it("enforces the search time budget even for directories containing only exclude
   await symlink(home, path.join(home, "link-two"));
   const ws = new Workspace(home);
   await ws.openHome();
-  let now = 0;
-  const clock = vi.spyOn(Date, "now").mockImplementation(() => (now += 1000));
+  const inspected = vi.spyOn(Dirent.prototype, "isSymbolicLink");
+  const clock = vi
+    .spyOn(Date, "now")
+    .mockImplementation(() => (inspected.mock.calls.length ? 1800 : 0));
   try {
     const result = await searchInRoot(ws, "link");
     expect(result.results).toEqual([]);
     expect(result.truncated).toBe(true);
   } finally {
     clock.mockRestore();
+    inspected.mockRestore();
   }
 });
 
