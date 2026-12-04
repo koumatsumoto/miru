@@ -12,6 +12,12 @@ import type { ImageJob } from "./images";
 const maxDomNodes = 100_000;
 const maxDomDepth = 128;
 
+function imageDimension(value: string | undefined): number | undefined {
+  if (!value || !/^\d+$/u.test(value)) return;
+  const size = Number(value);
+  return Number.isSafeInteger(size) ? size : undefined;
+}
+
 function unsupportedMarkdownNode(_node: never): never {
   throw new Error("Unsupported Markdown node");
 }
@@ -61,10 +67,14 @@ export function markdownDom(
     node.alt = alt;
     const title = attrs.get("title");
     if (title !== undefined) node.title = title;
-    for (const dimension of ["width", "height"] as const) {
-      const value = attrs.get(dimension);
-      if (value && /^\d+$/u.test(value) && Number.isSafeInteger(Number(value)))
-        node.setAttribute(dimension, String(Number(value)));
+    const width = imageDimension(attrs.get("width"));
+    const height = imageDimension(attrs.get("height"));
+    if (width !== undefined) node.setAttribute("width", String(width));
+    if (height !== undefined) node.setAttribute("height", String(height));
+    if (width && height) {
+      // max-width can shrink the preview. Scale the author's box, not the image's natural ratio.
+      node.style.aspectRatio = `${width} / ${height}`;
+      node.style.height = "auto";
     }
     images.push({ node, reference: attrs.get("src") ?? "", alt });
   }

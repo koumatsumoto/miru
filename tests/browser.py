@@ -1648,6 +1648,26 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             choose("large.html")
             expect(page.locator("#content .message")).to_have_text("大きすぎるため表示できません（上限 2 MiB）。")
             expect(page.locator("#external")).to_be_visible()
+            choose("sized-images.md")
+            sized = page.frame_locator("iframe.document-preview")
+            expect(page.locator("iframe.document-preview")).to_have_attribute("sandbox", "")
+            expect(sized.get_by_alt_text("wide")).to_have_count(1)
+            saved_viewport = page.viewport_size
+            try:
+                for viewport_width in (900, 1200):
+                    page.set_viewport_size({"width": viewport_width, "height": 650})
+                    dimensions = sized.locator("img").evaluate_all("""async images => {
+                      await Promise.all(images.map(img => img.decode()));
+                      return images.map(img => {
+                        const {width, height} = img.getBoundingClientRect();
+                        return [width, height];
+                      });
+                    }""")
+                    (width, height), square, flat, zero = dimensions
+                    assert 0 < width < 1600 and abs(width - 2 * height) < 1
+                    assert square == [80, 80] and flat == [80, 20] and zero == [80, 0]
+            finally:
+                page.set_viewport_size(saved_viewport)
             choose("allowed.MDOWN")
             frame = page.frame_locator("iframe.document-preview")
             expect(page.locator("iframe.document-preview")).to_have_attribute("sandbox", "")

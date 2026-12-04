@@ -236,6 +236,12 @@ def build_workspace(home: Path, external: str, git_env: dict[str, str]) -> Brows
         + "```json\n" + ("a" * 1024) + "\n```\n"
     )
     (folder / "page.html").write_text(f'''<link rel="stylesheet" href="local.css"><h1>Isolated HTML</h1><img src="pixel.png"><img src="{external}/image"><iframe src="{external}/frame"></iframe><script>fetch('{external}/script');parent.pwned=true</script><form action="{external}/form"><input><button>Submit</button></form><style>.y{{background:u\\72l({external}/escaped)}} @font-face{{font-family:x;src:url({external}/font)}}</style><a href="{external}/navigate">Disabled link</a>''')
+    (folder / "sized-images.md").write_text(
+        '<img src="pixel.png" alt="wide" width="1600" height="800">\n\n'
+        '<img src="pixel.png" alt="square" width="80" height="80">\n\n'
+        '<img src="pixel.png" alt="flat" width="80" height="20" style="height: 5px">\n\n'
+        '<img src="pixel.png" alt="zero" width="80" height="0">\n'
+    )
     (folder / "allowed.MDOWN").write_text(f"""
 <details open><summary>Summary</summary>
 
