@@ -66,6 +66,9 @@ it("labels different final line endings without changing body text or numbering"
   for (const [before, after, oldHeading, newHeading] of [
     ["line  ", "line  \n", "変更前（末尾改行: なし）", "変更後（末尾改行: LF）"],
     ["line\r\n", "line\n", "変更前（末尾改行: CRLF）", "変更後（末尾改行: LF）"],
+    ["line\r", "line\n", "変更前（末尾改行: CR）", "変更後（末尾改行: LF）"],
+    ["line\r", "line", "変更前（末尾改行: CR）", "変更後（末尾改行: なし）"],
+    ["line", "line\r", "変更前（末尾改行: なし）", "変更後（末尾改行: CR）"],
     ["old", "new", "変更前", "変更後"],
     ["", "new\n", "変更前", "変更後"],
   ]) {

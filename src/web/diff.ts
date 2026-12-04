@@ -12,7 +12,13 @@ export async function renderDiff(
     right = document.createElement("div");
   left.className = right.className = "diff-side";
   const ending = (source: string) =>
-    source.endsWith("\r\n") ? "CRLF" : source.endsWith("\n") ? "LF" : "なし";
+    source.endsWith("\r\n")
+      ? "CRLF"
+      : source.endsWith("\n")
+        ? "LF"
+        : source.endsWith("\r")
+          ? "CR"
+          : "なし";
   const oldEnding = ending(before);
   const newEnding = ending(after);
   const bothHaveText = before !== "" && after !== "";
