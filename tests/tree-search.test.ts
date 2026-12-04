@@ -1,3 +1,4 @@
+import { compareTreeEntries } from "../src/shared/tree-order.js";
 import { afterEach, expect, it } from "vite-plus/test";
 import { execFileSync } from "node:child_process";
 import {
@@ -5,6 +6,7 @@ import {
   lstat,
   mkdtemp,
   mkdir,
+  readdir,
   realpath,
   rm,
   symlink,
@@ -336,6 +338,58 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     expect(complete).not.toHaveProperty("gitMessage");
   },
 );
+
+it("sorts equally collated but distinct names by their original spelling after folders", () => {
+  const rows = ["café.txt", "cafe\u0301.txt", "z.txt", "a.txt"].map((name) => ({
+    name,
+    directory: false,
+  }));
+  const folder = { name: "z-dir", directory: true };
+  const expected = ["z-dir", "a.txt", "cafe\u0301.txt", "café.txt", "z.txt"];
+  expect([folder, ...rows].sort(compareTreeEntries).map(({ name }) => name)).toEqual(expected);
+  expect([...rows.toReversed(), folder].sort(compareTreeEntries).map(({ name }) => name)).toEqual(
+    expected,
+  );
+});
+
+it("keeps the same two Git names in the same order before and after either file is deleted", async ({
+  skip,
+}) => {
+  const { home, root } = await setup();
+  const names = ["ab.txt", "a\u00adb.txt"];
+  for (const name of names) await put(root, name);
+  skip((await readdir(root)).length !== 2, "This filesystem does not preserve both names.");
+  git(root, "init", "-q");
+  git(root, "add", "--", ".");
+  git(root, "commit", "-qm", "two distinct names");
+  const handle = createViewerOperation({ home }, Buffer.alloc(32, 7));
+  const state = (await handle({ op: "state", target: root })) as ViewerOutput<"state">;
+  if (!state.root) throw new Error("Missing fixture root");
+  const id = state.root.id;
+  const context: ViewContext = { root, selected: null, diffMode: false };
+  const filters = { context, excludeGit: true, excludeIgnored: false, changedOnly: false };
+  const listing = async () =>
+    (await handle({ op: "list", id, ...filters })) as ViewerOutput<"list">;
+  const expected = (await listing()).entries;
+  expect(new Set(expected.map(({ name }) => name))).toEqual(new Set(names));
+  for (const deleted of names) {
+    git(root, "restore", "--", ".");
+    await unlink(path.join(root, deleted));
+    const current = await listing();
+    const filtered = (await handle({
+      op: "tree-search",
+      query: ".txt",
+      ...filters,
+    })) as ViewerOutput<"tree-search">;
+    const expectedIds = expected.map(({ id }) => id);
+    expect(current.entries.map(({ id }) => id)).toEqual(expectedIds);
+    expect(filtered.entries.map(({ id }) => id)).toEqual(expectedIds);
+    expect(filtered.entries.filter((entry) => entry.deleted).map(({ name }) => name)).toEqual([
+      deleted,
+    ]);
+    expect(filtered.truncated).toBe(false);
+  }
+});
 
 it("limits large results while keeping a complete short result untruncated", async () => {
   const { root, workspace } = await setup();

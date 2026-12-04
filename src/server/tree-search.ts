@@ -1,3 +1,4 @@
+import { compareTreeNames } from "../shared/tree-order.js";
 import { missingPath, nodeErrorCode } from "./node-errors.js";
 import { lstat, opendir, realpath } from "node:fs/promises";
 import path from "node:path";
@@ -239,6 +240,6 @@ export async function searchTree(
       for (const [name, include] of candidates) if (!ignored.has(name)) include();
     }
   }
-  entries.sort((a, b) => a.displayPath.localeCompare(b.displayPath));
+  entries.sort((a, b) => compareTreeNames(a.displayPath, b.displayPath));
   return { entries, truncated };
 }

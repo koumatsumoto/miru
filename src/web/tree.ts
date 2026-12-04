@@ -1,3 +1,4 @@
+import { compareTreeEntries } from "../shared/tree-order.js";
 import type { LineLocation } from "../shared/viewer-api";
 import { dependencyFolderKind } from "../shared/dependency-folders.js";
 import {
@@ -50,9 +51,6 @@ function childPath(parent: string, name: string) {
   return parent.endsWith(separator) ? parent + name : parent + separator + name;
 }
 
-function compareEntries(a: Entry, b: Entry) {
-  return Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name);
-}
 const expansionLimits = { folders: 150, depth: 12, rows: expansionRowLimit, ms: 5000 } as const;
 class ExpansionLimit extends Error {}
 type ExpandAction = () => (() => Promise<void>) | undefined;
@@ -710,13 +708,14 @@ export function createTree(
           changed: true,
           externalKind: null,
         }))
-        .sort(compareEntries);
+        .sort(compareTreeEntries);
       if (!additional.length) return;
       listing.container.querySelector(":scope > .tree-empty")?.remove();
       const siblings = existing.values();
       let sibling = siblings.next().value;
       for (const added of additional) {
-        while (sibling && compareEntries(sibling.entry, added) < 0) sibling = siblings.next().value;
+        while (sibling && compareTreeEntries(sibling.entry, added) < 0)
+          sibling = siblings.next().value;
         draw([added], listing.container, listing.depth, listing, sibling?.group ?? null);
       }
     }

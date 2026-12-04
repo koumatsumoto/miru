@@ -1,3 +1,4 @@
+import { compareTreeEntries } from "../shared/tree-order.js";
 import { missingPath, nodeErrorCode } from "./node-errors.js";
 import {
   hasTwoSearchCharacters,
@@ -213,12 +214,10 @@ export async function listDirectory(
   }
   if (missingDirectory && !entries.size)
     throw new UserError("このフォルダは見つかりません。フォルダを更新してください。");
-  return [...entries.values()]
-    .sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name))
-    .map((entry) => {
-      const entryPath = path.join(target, entry.name);
-      return { ...entry, id: workspace.id(entryPath), path: entryPath };
-    });
+  return [...entries.values()].sort(compareTreeEntries).map((entry) => {
+    const entryPath = path.join(target, entry.name);
+    return { ...entry, id: workspace.id(entryPath), path: entryPath };
+  });
 }
 export async function searchInRoot(workspace: Workspace, query: string): Promise<HeaderSearch> {
   const root = workspace.root;
