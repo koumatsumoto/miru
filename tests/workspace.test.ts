@@ -17,6 +17,7 @@ import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { Workspace } from "../src/server/workspace";
+import { listBatch } from "../src/server/tree-operations";
 import { listDirectory, openSearchResult, readRegular, searchInRoot } from "../src/server/files";
 import { localResource } from "../src/server/preview-resources";
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -100,6 +101,40 @@ describe("explicit scope and bounded files", () => {
     const data = await readRegular(target, undefined, ws.root!);
     expect(data.toString("utf8")).toBe("hello");
     expect(data.buffer.byteLength).toBeLessThan(16 * 1024);
+  });
+  it("closes an abandoned batch directory before inspecting further entries", async () => {
+    const { ws } = await fixture();
+    const top = ws.root!;
+    await writeFile(path.join(top, "next.md"), "second");
+    const id = ws.id(top);
+    const body = {
+      ids: [id],
+      excludeGit: true,
+      excludeIgnored: false,
+      changedOnly: false,
+      phase: "plain",
+    } as const;
+    const directory = await opendir(top);
+    vi.mocked(opendir).mockResolvedValueOnce(directory);
+    const controller = new AbortController();
+    const reason = new Error("superseded batch");
+    const isDirectory = Dirent.prototype.isDirectory;
+    const inspected = vi.spyOn(Dirent.prototype, "isDirectory").mockImplementation(function (
+      this: Dirent,
+    ) {
+      controller.abort(reason);
+      return isDirectory.call(this);
+    });
+    try {
+      await expect(listBatch(ws, body, controller.signal)).rejects.toBe(reason);
+      expect(inspected).toHaveBeenCalledTimes(1);
+      await expect(directory.read()).rejects.toMatchObject({ code: "ERR_DIR_CLOSED" });
+    } finally {
+      inspected.mockRestore();
+    }
+    await expect(listBatch(ws, body)).resolves.toMatchObject({
+      folders: { [id]: { entries: [{ name: "file.md" }, { name: "next.md" }] } },
+    });
   });
   it("lists exactly ten thousand entries but refuses a larger directory", async () => {
     const { ws } = await fixture();

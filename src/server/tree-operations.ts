@@ -351,7 +351,7 @@ async function filteredEntries(
   signal?: AbortSignal,
 ) {
   signal?.throwIfAborted();
-  let entries = (await listDirectory(workspace, target, changes, allowMissing)).filter(
+  let entries = (await listDirectory(workspace, target, changes, allowMissing, signal)).filter(
     (entry) => (!excludeGit || entry.name !== ".git") && (!changedOnly || entry.changed),
   );
   signal?.throwIfAborted();

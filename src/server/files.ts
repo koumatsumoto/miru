@@ -177,6 +177,7 @@ export async function listDirectory(
   target: string,
   changes: readonly GitChange[],
   allowMissing = false,
+  signal?: AbortSignal,
 ): Promise<Entry[]> {
   type DirectoryEntry = Omit<Entry, "id" | "path">;
   const entries = new Map<string, DirectoryEntry>();
@@ -190,7 +191,9 @@ export async function listDirectory(
   }
   let missingDirectory = false;
   try {
+    signal?.throwIfAborted();
     for await (const entry of await opendir(target)) {
+      signal?.throwIfAborted();
       const item = {
         name: entry.name,
         directory: entry.isDirectory(),
@@ -217,6 +220,7 @@ export async function listDirectory(
     if (!allowMissing || !missingPath(error)) throw error;
     missingDirectory = true;
   }
+  signal?.throwIfAborted();
   for (const { name, directory, removed } of changedChildren(target, changes)) {
     const child = key(name);
     const item = entries.get(child);
