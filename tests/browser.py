@@ -1921,6 +1921,11 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             page.emulate_media(forced_colors="active")
             expect(selected_row).to_have_css("outline-style", "dashed")
             expect(unchanged_row).to_have_css("outline-style", "none")
+            # Forced colors preserve a visible shape, not just an accessible Git label.
+            dot = selected_row.locator(".change-dot")
+            expect(dot).to_have_css("background-color", selected_row.evaluate("row => getComputedStyle(row).color"))
+            assert dot.evaluate("el => getComputedStyle(el).backgroundColor !== getComputedStyle(el.parentElement).backgroundColor")
+            expect(unchanged_row.locator(".change-dot")).to_have_count(0)
             page.keyboard.press("Shift+Tab")
             selected_row.focus()
             expect(selected_row).to_have_css("outline-style", "solid")

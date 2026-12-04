@@ -222,6 +222,11 @@ aside {
   border-radius: 50%;
   background: var(--changed);
 }
+@media (forced-colors: active) {
+  .change-dot {
+    background: ButtonText;
+  }
+}
 .tree-entry.deleted .tree-label {
   text-decoration: line-through;
 }
