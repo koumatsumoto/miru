@@ -142,3 +142,31 @@ export function cardOrder(count: number, relationships: { start: number; end: nu
   }
   return order;
 }
+
+// Card routers work along the reading axis. Project their completed geometry together
+// so captions stay attached to the same endpoint when a diagram reverses or rotates.
+export function orientCardLayout(
+  boxes: Box[],
+  paths: Path[],
+  starts: number[],
+  axis: { horizontal: boolean; reverse: boolean; length: number; near: number; far: number },
+): Layout {
+  const { horizontal, reverse, length, near, far } = axis;
+  const orient = ({ x, y }: Point) => {
+    const main = (reverse ? length - x : x) + padding;
+    const cross = y - near + padding;
+    return horizontal ? point(main, cross) : point(cross, main);
+  };
+  for (const [i, box] of boxes.entries()) {
+    const size = horizontal ? box.width : box.height;
+    Object.assign(box, orient(point(starts[i] + size / 2, 0)));
+  }
+  for (const path of paths) {
+    path.points = path.points.map(orient);
+    if (path.caption) Object.assign(path.caption, orient(path.caption));
+    for (const label of path.endpointCaptions ?? []) if (label) Object.assign(label, orient(label));
+  }
+  const main = length + 2 * padding;
+  const cross = far - near + 2 * padding;
+  return { width: horizontal ? main : cross, height: horizontal ? cross : main, boxes, paths };
+}
