@@ -35,8 +35,12 @@ export function createRegistry(languages: readonly Language[]): Registry {
     }
   }
   return {
-    forFilename(name) {
-      const base = lower(name.slice(Math.max(name.lastIndexOf("/"), name.lastIndexOf("\\")) + 1));
+    forFilename(name, input = "path") {
+      const base = lower(
+        input === "basename"
+          ? name
+          : name.slice(Math.max(name.lastIndexOf("/"), name.lastIndexOf("\\")) + 1),
+      );
       const exact = basenames.get(base);
       if (exact) return exact;
       for (const [prefix, language] of prefixes) {

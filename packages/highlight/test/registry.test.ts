@@ -63,6 +63,16 @@ it("does not guess malformed family members, unsupported basenames or other lock
   expect(registry.forFilename("some.env.json")).toBe(json);
 });
 
+it("keeps a literal backslash in a known basename instead of treating it as a directory", () => {
+  const registry = createRegistry([json, dotenv, ignore]);
+  expect(registry.forFilename("prefix\\.env.test.json", "basename")).toBe(json);
+  expect(registry.forFilename(".env.test\\suffix.json", "basename")).toBe(dotenv);
+  expect(registry.forFilename("prefix\\.gitignore", "basename")).toBeUndefined();
+  // An input supplied as a path still selects the final component.
+  expect(registry.forFilename("prefix\\.env.test.json")).toBe(dotenv);
+  expect(registry.forFilename("prefix\\.gitignore")).toBe(ignore);
+});
+
 it.each([
   [{ aliases: ["Env"] }, { aliases: ["env"] }, "Duplicate language registration"],
   [{ extensions: [".Case"] }, { extensions: [".case"] }, "Duplicate language registration"],

@@ -204,6 +204,9 @@ def check_extended_highlighting(page, choose, fixture):
         if filename == "script.csx":
             expect(code.locator(".token-keyword").filter(has_text=re.compile("^return$"))).to_have_count(1)
             expect(code.locator(".token-comment")).to_have_text("// 覚え書き 🐈")
+        if filename == r"notes\.env.sample.json":
+            expect(code.locator(".token-property")).to_have_text('"example"')
+            expect(code.locator(".token-literal")).to_have_text("true")
         if filename == ".env.sample":
             assert page.evaluate("""() => !JSON.stringify([
                 {...localStorage}, {...sessionStorage}, location.href

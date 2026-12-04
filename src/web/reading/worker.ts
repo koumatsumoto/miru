@@ -79,7 +79,7 @@ function respond(request: Request): Reply {
   const results: TokenResult[] = request.blocks.map(({ source, hint }) => {
     const language =
       "filename" in hint
-        ? languages.forFilename(hint.filename)
+        ? languages.forFilename(hint.filename, "basename")
         : languages.forFence(hint.languageId);
     if (!language) return { status: "plain", reason: "unknown-language" };
     if (blocks >= syntaxLimits.blocks || source.length > remainingInput || !isHighlightable(source))

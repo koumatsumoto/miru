@@ -1,5 +1,6 @@
 """Synthetic local files and Git history for browser acceptance checks."""
 import base64
+import os
 from dataclasses import dataclass
 from pathlib import Path
 import subprocess
@@ -125,6 +126,9 @@ EXTENDED_SOURCES = {
     "table.csv": CSV_SOURCE,
     "table.tsv": TSV_SOURCE,
 }
+if os.name == "posix":
+    EXTENDED_SOURCES[r"notes\.env.sample.json"] = '{"example": true}\n'
+
 EXTENDED_FENCES = (
     "# 追加のソース形式\r\n\r\n"
     "~~~csv\r\n" + CSV_SOURCE + "~~~\r\n\r\n"
