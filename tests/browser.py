@@ -1420,7 +1420,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             page.mouse.move(x + 100, y, steps=4)
             page.mouse.up()
             expect(sidebar).to_have_css("width", "300px")
-            page.locator(".skip-link").focus()
+            page.get_by_role("link", name="ファイルの内容へ移動", exact=True).focus()
             page.keyboard.press("Enter")
             expect(page.locator("#content")).to_be_focused()
             workspace_row = page.get_by_role("button", name="workspace", exact=True)
