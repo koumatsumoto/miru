@@ -373,7 +373,8 @@ export async function filterTree(
   });
   return {
     ...result,
-    truncated: result.truncated || (meta.filters.applied.changedOnly && snapshot.incomplete === true),
+    truncated:
+      result.truncated || (meta.filters.applied.changedOnly && snapshot.incomplete === true),
     ...meta,
     ...(await settleSelection(workspace, selected, snapshot)),
   };

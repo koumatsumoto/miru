@@ -179,19 +179,22 @@ it.each([
   ["ſ", "ſ"],
   ["src/a", "src/a"],
   ["folder/資料.ts", "folder/資料.ts"],
-] as const)("reopens the copied line or range for %s on all supported platforms", (filename, target) => {
-  for (const platform of ["win32", "linux", "darwin"] as const) {
-    for (const to of [2, 3]) {
-      const location = { from: 2, to };
-      const reference = locationReference(filename, location);
-      expect(reference).toBe(target + (to === 2 ? ":2" : ":2-3"));
-      expect(parsePublicCommand([reference], platform)).toEqual({
-        kind: "view",
-        diff: false,
-        foreground: false,
-        target,
-        location,
-      });
+] as const)(
+  "reopens the copied line or range for %s on all supported platforms",
+  (filename, target) => {
+    for (const platform of ["win32", "linux", "darwin"] as const) {
+      for (const to of [2, 3]) {
+        const location = { from: 2, to };
+        const reference = locationReference(filename, location);
+        expect(reference).toBe(target + (to === 2 ? ":2" : ":2-3"));
+        expect(parsePublicCommand([reference], platform)).toEqual({
+          kind: "view",
+          diff: false,
+          foreground: false,
+          target,
+          location,
+        });
+      }
     }
-  }
-});
+  },
+);

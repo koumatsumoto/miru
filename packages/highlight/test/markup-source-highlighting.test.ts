@@ -194,9 +194,17 @@ describe("CSS source", () => {
     "marks declarations and keeps selectors in nested @%s groups",
     (rule, prelude, inside) => {
       const source =
-        ".panel { @" + rule + " " + prelude + " { color: #abc; --tone: #08f; " +
+        ".panel { @" +
+        rule +
+        " " +
+        prelude +
+        " { color: #abc; --tone: #08f; " +
         "p:hover { margin: 1rem; } & > strong { padding: 2px; } " +
-        "@" + rule + " " + inside + " { background: var(--tone); } } }";
+        "@" +
+        rule +
+        " " +
+        inside +
+        " { background: var(--tone); } } }";
       const of = annotated(source, css);
       expect(of("keyword")).toEqual(["@" + rule, "@" + rule]);
       expect(of("property")).toEqual(["color", "--tone", "margin", "padding", "background"]);
@@ -220,7 +228,9 @@ describe("CSS source", () => {
     (url) => {
       const source =
         '@font-face { font-family: "Stars"; src: local("Stars"); font-display: swap; }\r\n' +
-        ".panel { @media (width > 2px) { background-image: " + url + "(/icons/*star.svg); " +
+        ".panel { @media (width > 2px) { background-image: " +
+        url +
+        "(/icons/*star.svg); " +
         "p:nth-child(2 /* note */) { margin: 1rem; } } }";
       const of = annotated(source, css);
       expect(of("property")).toEqual([

@@ -624,23 +624,26 @@ describe("fenced code and exact source recovery", () => {
       ]);
   });
 
-  it.each(dialects)("%s does not count an unclosed code fence's trailing blank as a list gap", (dialect) => {
-    const code = "猫🐈";
-    const first = "- ~~~text\r\n  " + code + "\r\n";
-    for (const [beforeNext, tight, raw] of [
-      ["\r\n", true, code + "\r\n\r\n"],
-      ["  ~~~\r\n\r\n", false, code + "\r\n"],
-    ] as const) {
-      const source = first + beforeNext + "- 次";
-      const [list] = parseMarkdown(source, { dialect }).children;
-      if (list.kind !== "list") throw new Error("list missing");
-      expect(list.tight).toBe(tight);
-      expect(list.children).toHaveLength(2);
-      const [fence] = list.children[0].children;
-      if (fence.kind !== "codeBlock") throw new Error("fence missing");
-      expect(originalCodeText(fence, source)).toBe(raw);
-    }
-  });
+  it.each(dialects)(
+    "%s does not count an unclosed code fence's trailing blank as a list gap",
+    (dialect) => {
+      const code = "猫🐈";
+      const first = "- ~~~text\r\n  " + code + "\r\n";
+      for (const [beforeNext, tight, raw] of [
+        ["\r\n", true, code + "\r\n\r\n"],
+        ["  ~~~\r\n\r\n", false, code + "\r\n"],
+      ] as const) {
+        const source = first + beforeNext + "- 次";
+        const [list] = parseMarkdown(source, { dialect }).children;
+        if (list.kind !== "list") throw new Error("list missing");
+        expect(list.tight).toBe(tight);
+        expect(list.children).toHaveLength(2);
+        const [fence] = list.children[0].children;
+        if (fence.kind !== "codeBlock") throw new Error("fence missing");
+        expect(originalCodeText(fence, source)).toBe(raw);
+      }
+    },
+  );
 
   it.each(dialects)(
     "%s keeps a parent item's prose tight after a nested code fence owns the blank",
@@ -884,9 +887,7 @@ describe("GFM additions", () => {
         children: [
           {
             task: null,
-            children: [
-              { children: [{ value: "[x]" }, { kind: "softBreak" }, { value: "続き" }] },
-            ],
+            children: [{ children: [{ value: "[x]" }, { kind: "softBreak" }, { value: "続き" }] }],
           },
           { task: null, children: [{ children: [{ value: "[ ]" }] }] },
           { task: null, children: [{ children: [{ value: "[X]" }] }] },

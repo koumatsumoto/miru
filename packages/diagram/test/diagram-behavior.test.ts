@@ -366,7 +366,9 @@ describe("renderDiagramPng", () => {
     it("gives equally sized visible wedges distinct colors even with empty categories", () => {
       const { fills, rectangleFills, labels } = canvasSurface();
       const values = [1, 0, 0, 0, 0, 0, 0, 1, 1, 1];
-      const rows = values.map((value, index) => '"Inventory category ' + (index + 1) + '": ' + value);
+      const rows = values.map(
+        (value, index) => '"Inventory category ' + (index + 1) + '": ' + value,
+      );
       expect(renderDiagramPng(["pie", ...rows].join("\n"), palette).kind).toBe("pie");
       expect(new Set(fills).size).toBe(4);
       expect(fills).toEqual(rectangleFills.slice(1).filter((_, index) => values[index] > 0));
