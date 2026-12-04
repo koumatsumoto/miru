@@ -5,6 +5,38 @@ from tempfile import TemporaryDirectory
 from playwright.sync_api import expect
 
 
+def check_edge_drag(page, pane, gutter, pitch):
+    box = pane.bounding_box()
+    gb = gutter.bounding_box()
+    x = gb["x"] + gb["width"] / 2
+    top, bottom = box["y"], box["y"] + box["height"]
+    scroll = lambda: pane.evaluate("el => el.scrollTop")
+    page.mouse.move(x, top + pitch * 2.5)
+    page.mouse.down()
+    try:
+        # The actual button remains down without wheel input or further pointer movement.
+        page.mouse.move(x, bottom + 4)
+        page.wait_for_function("el => el.scrollTop >= 96", arg=pane.element_handle(), timeout=3000)
+        anchor, last = gutter.locator(".code-range-status").text_content().removesuffix("行を選択").split("〜")
+        page.mouse.move(x, top - 4)
+        page.wait_for_function("el => el.scrollTop === 0", arg=pane.element_handle(), timeout=3000)
+        expect(gutter.locator(".code-range-status")).to_have_text(f"1〜{anchor}行を選択")
+        assert int(last) > box["height"] / pitch
+        # Leaving the browser is not an invitation to keep scrolling the file.
+        page.mouse.move(x, page.viewport_size["height"] + 10)
+        page.wait_for_timeout(150)
+        assert scroll() == 0
+        page.mouse.move(x, bottom + 4)
+        page.wait_for_function("el => el.scrollTop >= 48", arg=pane.element_handle(), timeout=3000)
+    finally:
+        page.mouse.up()
+    after = scroll()
+    page.wait_for_timeout(150)
+    assert scroll() == after
+    gutter.press("Home")
+    assert scroll() == 0
+
+
 def check_code_ranges(browser, url, home):
     with TemporaryDirectory(prefix="code-gutter-", dir=home) as directory:
         root = Path(directory)
@@ -189,6 +221,7 @@ def check_code_ranges(browser, url, home):
             pane.evaluate("el => {el.scrollLeft=0}")
             gutter.press("Home")
             assert pane.evaluate("el => el.scrollTop") == 0
+            check_edge_drag(page, pane, gutter, pitch)
             page.evaluate(
                 """() => {
                    navigator.clipboard.writeText = window.writeWithoutOverride;

@@ -87,7 +87,9 @@ export function createCodeRangeGutter(pre: HTMLPreElement, options: Options) {
   let active = initial?.from ?? restored?.active ?? 0;
   // Only an explicit location asks to scroll. A restored selection may be well offscreen.
   let revealLine = initial?.from;
-  let drag: { pointer: number; anchor: number; y: number } | undefined;
+  let drag:
+    | { pointer: number; anchor: number; mouse: boolean; x: number; y: number; nextStep: number }
+    | undefined;
   const clampLine = (value: number) => Math.max(1, Math.min(value, lineCount));
   const selected = (): LineLocation | undefined =>
     active ? { from: Math.min(anchor, active), to: Math.max(anchor, active) } : undefined;
@@ -116,21 +118,24 @@ export function createCodeRangeGutter(pre: HTMLPreElement, options: Options) {
   }
   function viewport() {
     if (!scroller) return;
-    const top = scroller.getBoundingClientRect().top + scroller.clientTop;
-    return { top, bottom: top + scroller.clientHeight };
+    const rect = scroller.getBoundingClientRect();
+    const top = rect.top + scroller.clientTop;
+    return { top, bottom: top + scroller.clientHeight, left: rect.left, right: rect.right };
   }
   function lineAt(y: number) {
     return Math.floor((y - element.getBoundingClientRect().top - padding) / step) + 1;
   }
-  function pointerLine(y: number, duringDrag = false) {
-    const view = viewport();
+  function pointerLine(y: number, duringDrag = false, view = viewport()) {
     if (!step || !view) return;
     if (duringDrag) return clampLine(lineAt(Math.max(view.top, Math.min(y, view.bottom - 1))));
     if (y < view.top || y >= view.bottom) return;
     const line = lineAt(y);
     return line >= 1 && line <= lineCount ? line : undefined;
   }
-  function draw() {
+  function schedule() {
+    if (!frame) frame = window.requestAnimationFrame(draw);
+  }
+  function draw(now = performance.now()) {
     frame = 0;
     const view = viewport();
     if (!step || !view || view.bottom <= view.top) return;
@@ -141,7 +146,27 @@ export function createCodeRangeGutter(pre: HTMLPreElement, options: Options) {
       scrollToLine(line, true);
     }
     if (drag) {
-      const line = pointerLine(drag.y, true);
+      // Keep extending a mouse drag beyond the pane, but not outside the browser window.
+      if (
+        scroller &&
+        drag.mouse &&
+        gutter.hasPointerCapture(drag.pointer) &&
+        drag.x >= view.left &&
+        drag.x < view.right &&
+        drag.y >= 0 &&
+        drag.y < window.innerHeight
+      ) {
+        const direction = drag.y < view.top ? -1 : drag.y >= view.bottom ? 1 : 0;
+        const edge = direction < 0 ? 0 : scroller.scrollHeight - scroller.clientHeight;
+        if (direction && Math.abs(scroller.scrollTop - edge) >= 1) {
+          if (now >= drag.nextStep) {
+            scroller.scrollTop += direction * step;
+            drag.nextStep = now + 50; // One physical line per interval, independent of refresh rate.
+          }
+          schedule();
+        }
+      }
+      const line = pointerLine(drag.y, true, view);
       if (line !== undefined) select(drag.anchor, line);
     }
     // Reuse one white-space-preserving text block and materialize only the viewport.
@@ -217,7 +242,14 @@ export function createCodeRangeGutter(pre: HTMLPreElement, options: Options) {
       gutter.focus({ preventScroll: true });
       const start = event.shiftKey && anchor ? anchor : line;
       select(start, line);
-      drag = { pointer: event.pointerId, anchor: start, y: event.clientY };
+      drag = {
+        pointer: event.pointerId,
+        anchor: start,
+        mouse: event.pointerType === "mouse" && event.isPrimary,
+        x: event.clientX,
+        y: event.clientY,
+        nextStep: 0,
+      };
       gutter.setPointerCapture(event.pointerId);
     },
     { signal },
@@ -226,7 +258,9 @@ export function createCodeRangeGutter(pre: HTMLPreElement, options: Options) {
     "pointermove",
     (event) => {
       if (drag?.pointer !== event.pointerId) return;
+      drag.x = event.clientX;
       drag.y = event.clientY;
+      schedule();
       const line = pointerLine(event.clientY, true);
       if (line !== undefined) select(drag.anchor, line);
     },
@@ -294,7 +328,14 @@ export function createCodeRangeGutter(pre: HTMLPreElement, options: Options) {
     },
     { signal },
   );
-  window.addEventListener("blur", () => closeMenu(), { signal });
+  window.addEventListener(
+    "blur",
+    () => {
+      drag = undefined;
+      closeMenu();
+    },
+    { signal },
+  );
 
   return {
     element,
@@ -307,9 +348,6 @@ export function createCodeRangeGutter(pre: HTMLPreElement, options: Options) {
       padding = Number.parseFloat(style.paddingTop);
       paintSelection();
       draw();
-      const schedule = () => {
-        if (!frame) frame = window.requestAnimationFrame(draw);
-      };
       scroller.addEventListener(
         "scroll",
         () => {
