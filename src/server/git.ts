@@ -120,8 +120,7 @@ export async function searchWorktreePaths(
       undefined,
       bounds,
     );
-    if (insideWorktree.toString("utf8").trim() !== "true")
-      return { paths: [], incomplete: false };
+    if (insideWorktree.toString("utf8").trim() !== "true") return { paths: [], incomplete: false };
   } catch (error) {
     // A non-repository or unavailable Git permits a normal filesystem browse,
     // but don't treat timing out or cancelling Git as permission to scan its ignored files.
@@ -557,13 +556,15 @@ export async function readDiff(
     notice = "Gitの変更あり（本文の変更なし）";
   before ??= Buffer.alloc(0);
   after ??= Buffer.alloc(0);
-  if (before.includes(0) || after.includes(0) || !isUtf8(before) || !isUtf8(after))
+  if (before.includes(0) || after.includes(0) || !isUtf8(before) || !isUtf8(after)) {
+    if (!changed && before.equals(after)) return { before: "", after: "", binary: false };
     return {
       before: "",
       after: "",
       binary: true,
       message: "バイナリの差分はテキスト表示できません。",
     };
+  }
   return {
     before: before.toString("utf8"),
     after: after.toString("utf8"),

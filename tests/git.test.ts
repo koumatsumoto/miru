@@ -349,7 +349,9 @@ it.skipIf(process.platform === "win32")(
     async function stages() {
       const changes = await getStatus(root, root);
       return Promise.all(
-        (["staged", "unstaged"] as const).map((stage) => readDiff(root, file, stage, changes, root)),
+        (["staged", "unstaged"] as const).map((stage) =>
+          readDiff(root, file, stage, changes, root),
+        ),
       );
     }
 
@@ -401,9 +403,13 @@ it("shows deletion in the right stage when a selected file becomes a directory",
   git(root, "commit", "-qm", "Track the chapter");
   await writeFile(file, modified);
 
-  const operation = createViewerOperation({ home: root, target: file, diff: true }, Buffer.alloc(32));
+  const operation = createViewerOperation(
+    { home: root, target: file, diff: true },
+    Buffer.alloc(32),
+  );
   const opened = await operation({ op: "state" });
-  if (!("root" in opened) || !opened.root || !opened.selected) throw new Error("Expected an open file");
+  if (!("root" in opened) || !opened.root || !opened.selected)
+    throw new Error("Expected an open file");
   const { id } = opened.selected;
   const context = { root: opened.root.displayPath, selected: id, diffMode: true };
   const diff = (stage: "staged" | "unstaged") => operation({ op: "diff", context, id, stage });
@@ -449,6 +455,39 @@ it.each(["変更前", "変更後"] as const)(
     expect(await readFile(index)).toEqual(unchanged);
   },
 );
+it.each([
+  ["NUL bytes", Buffer.from([0, 1]), Buffer.from([0, 2])],
+  ["non-UTF-8 bytes", Buffer.from([255]), Buffer.from([254])],
+] as const)(
+  "shows a binary notice only in the changed stage for %s",
+  async (_, original, edited) => {
+    const root = await repo();
+    const file = path.join(root, "asset.bin");
+    const quiet = { before: "", after: "", binary: false };
+    const changed = {
+      before: "",
+      after: "",
+      binary: true,
+      message: "バイナリの差分はテキスト表示できません。",
+    };
+    async function stages() {
+      const changes = await getStatus(root, root);
+      return Promise.all(
+        (["staged", "unstaged"] as const).map((stage) =>
+          readDiff(root, file, stage, changes, root),
+        ),
+      );
+    }
+    await writeFile(file, original);
+    git(root, "add", "asset.bin");
+    git(root, "commit", "-qm", "Track a binary asset");
+    await writeFile(file, edited);
+    expect(await stages()).toEqual([quiet, changed]);
+    git(root, "add", "asset.bin");
+    expect(await stages()).toEqual([changed, quiet]);
+  },
+);
+
 it("uses metadata for PDF renames and only reports changes in the selected stage", async () => {
   const root = await repo();
   const pdf = "%PDF-1.4\n% ASCII-only PDF fixture\n%%EOF\n";
@@ -687,7 +726,9 @@ it("preserves nested directory candidates with unignored or tracked contents", a
   await writeFile(path.join(root, mixed, "keep.txt"), "unignored");
   await writeFile(path.join(root, tracked, "versioned.txt"), "tracked");
   git(root, "add", "-f", `${tracked}/versioned.txt`);
-  expect(await ignoredNames(root, root, candidates, new Set(candidates))).toEqual(new Set([hidden]));
+  expect(await ignoredNames(root, root, candidates, new Set(candidates))).toEqual(
+    new Set([hidden]),
+  );
 });
 
 it("checks a large NUL-delimited batch without an argv or Git output overflow", async () => {
