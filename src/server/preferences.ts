@@ -1,3 +1,4 @@
+import { readFilePrefix } from "./bounded-read.js";
 import { nodeErrorCode } from "./node-errors.js";
 import { isTheme, type Theme } from "../shared/theme.js";
 import { randomBytes } from "node:crypto";
@@ -125,18 +126,12 @@ export async function readPreferences(home: string): Promise<{ theme?: Theme }> 
             // Reopen once rather than restoring the browser default immediately.
             if (!sameFile(current, info)) continue;
           }
-          const buffer = Buffer.alloc(sizeLimit + 1);
-          let length = 0;
-          while (length < buffer.length) {
-            const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length);
-            if (!bytesRead) break;
-            length += bytesRead;
-          }
-          if (length > sizeLimit)
+          const buffer = await readFilePrefix(handle, sizeLimit + 1);
+          if (buffer.length > sizeLimit)
             throw new UserError("Miruの設定ファイルが大きすぎます（上限 8 KiB）。");
           try {
             const data: unknown = JSON.parse(
-              new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, length)),
+              new TextDecoder("utf-8", { fatal: true }).decode(buffer),
             );
             if (
               data &&

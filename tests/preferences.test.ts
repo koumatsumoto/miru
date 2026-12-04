@@ -70,10 +70,13 @@ it("leaves malformed existing JSON untouched until a valid explicit selection", 
   expect(await readPreferences(home)).toEqual({ theme: "light" });
 });
 
-it("never reads or overwrites an oversized or nonregular existing preference", async () => {
+it("accepts the last legal byte but never reads or overwrites oversized or nonregular preferences", async () => {
   const { home, directory, file } = await fixture();
   await mkdir(directory, { mode: 0o700 });
-  const oversized = "a".repeat(8193);
+  const valid = '{"theme":"dark"}'.padStart(8192);
+  await writeFile(file, valid, { mode: 0o600 });
+  expect(await readPreferences(home)).toEqual({ theme: "dark" });
+  const oversized = " " + valid;
   await writeFile(file, oversized, { mode: 0o600 });
   await expect(readPreferences(home)).rejects.toThrow("8 KiB");
   await expect(setThemePreference(home, "dark")).rejects.toThrow("8 KiB");
