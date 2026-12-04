@@ -570,6 +570,10 @@ it("caps the result list and excerpt, and doesn't continue a cancelled request",
   expect(result.results[149]).toMatchObject({ line: 150 });
   expect(result.results[149].snippet).toContain("ContentMarker");
   expect(result.results[149].snippet.length).toBeLessThan(164);
+  await put(root, "large.txt", "ContentMarker\n".repeat(150));
+  const complete = await searchContents(workspace, "ContentMarker");
+  expect(complete.results).toHaveLength(150);
+  expect(complete.truncated).toBe(false);
   expect(await searchContents(workspace, "ContentMarker", AbortSignal.abort())).toEqual({
     results: [],
     truncated: true,
