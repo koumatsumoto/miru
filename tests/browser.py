@@ -786,7 +786,7 @@ def check_filesystem_first_tree(browser, url, folder):
             readme.press("Shift+F10")
             expect(file_menu.get_by_role("menuitem", name="パスをコピー")).to_be_focused()
             expect(file_menu.get_by_role("menuitem", name="編集する")).to_have_count(0)
-            expect(file_menu.get_by_role("menuitem", name="エクスプローラーで開く")).to_have_count(0)
+            expect(file_menu.get_by_role("menuitem", name="ファイルマネージャーで表示")).to_have_count(0)
             probe.keyboard.press("Escape")
             expect(readme).to_be_focused()
         finally:
@@ -811,7 +811,7 @@ def check_filesystem_first_tree(browser, url, folder):
             heading.press("Shift+F10")
             menu = probe.get_by_role("menu", name="フォルダの操作")
             expect(menu.get_by_role("menuitem", name="親を一段表示")).to_have_count(0)
-            expect(menu.get_by_role("menuitem", name="エクスプローラーで開く")).to_be_focused()
+            expect(menu.get_by_role("menuitem", name="ファイルマネージャーで表示")).to_be_focused()
             probe.keyboard.press("Escape")
             expect(heading).to_be_focused()
             expect(row).to_have_attribute("aria-current", "true")
@@ -2078,7 +2078,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             root_file.focus()
             expect(root_file).to_be_focused()
             page.keyboard.press("Shift+F10")
-            reveal = page.get_by_role("menuitem", name="エクスプローラーで開く")
+            reveal = page.get_by_role("menuitem", name="ファイルマネージャーで表示")
             expect(reveal).to_be_focused()
             expect(page.locator("#context-menu")).to_have_attribute("data-keyboard", "")
             expect(reveal).to_have_css("font-size", "13px")
@@ -2110,7 +2110,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             assert [action["op"] for action in file_actions] == ["reveal", "edit"]
             assert isinstance(file_actions[0]["id"], str) and file_actions[0]["id"] == file_actions[1]["id"]
             expect(page.locator(".file-bar")).not_to_contain_text("編集する")
-            expect(page.locator(".file-bar")).not_to_contain_text("エクスプローラーで開く")
+            expect(page.locator(".file-bar")).not_to_contain_text("ファイルマネージャーで表示")
             folder_button.click(button="right")
             expect(page.get_by_role("menuitem", name="サブフォルダをすべて展開")).to_be_visible()
             expect(edit).to_have_count(0)

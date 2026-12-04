@@ -190,9 +190,9 @@ do not navigate there expecting Miru.
   uncheck **.git を除外** to show it. `node_modules` is not hidden by default. The funnel beside the folder heading filters the current tree by filename or
   relative path (not file contents), hides Git-ignored entries, or keeps only
   changes, including folders with changed descendants. Right-click a folder
-  to open it in Explorer, use it as the top, or expand the visible nested folders.
+  to show it in your file manager, use it as the top, or expand the visible nested folders.
   Double-clicking the same folder also makes it the top.
-  Right-click the top name to open it in Explorer or show one parent level (↑). Keyboard users can focus a folder
+  Right-click the top name to show it in your file manager or show one parent level (↑). Keyboard users can focus a folder
   and press Shift+F10 (or the Menu key), then Enter. Escape closes the menu and
   returns focus. Tab reaches files and the scrollable preview/diff panes; the skip
   link focuses the file content without switching modes. Selecting a file in the tree leaves the top unchanged.
@@ -272,8 +272,9 @@ do not navigate there expecting Miru.
 - The lower-left gear opens Settings in the viewer. Light/dark is stored in
   `~/.miru/settings.json`, outside the viewed files. The lower right shows the app version and
   build revision when available. **最新に同期** in the Explorer context menu
-  rereads the local Git status, file tree, and selected file without contacting a remote. In Windows/WSL, right-click a file
-  and choose **エクスプローラーで開く** to select it in Explorer without running it.
+  rereads the local Git status, file tree, and selected file without contacting a remote.
+  **ファイルマネージャーで表示** reveals a file in File Explorer (Windows/WSL), Finder
+  (macOS), or a compatible Linux file manager without running the file.
   **編集する** opens a supported text file in Notepad on Windows/WSL or TextEdit
   on macOS. Miru does not edit or save the file itself.
   There is no filesystem watcher or automatic reload. Use **最新に同期** for changed

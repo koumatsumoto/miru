@@ -187,11 +187,11 @@ export function createTree(
           root ? navigate("parent") : navigate("top", entry.id),
         );
       if (!entry.deleted)
-        addItem("エクスプローラーで開く", () => fileAction("open-folder", entry.id));
+        addItem("ファイルマネージャーで表示", () => fileAction("open-folder", entry.id));
       const action = expand?.();
       if (action) addItem("サブフォルダをすべて展開", action);
     } else if (entry && !entry.deleted) {
-      addItem("エクスプローラーで開く", () => fileAction("reveal", entry.id));
+      addItem("ファイルマネージャーで表示", () => fileAction("reveal", entry.id));
       addItem("編集する", () => fileAction("edit", entry.id));
     }
     if (entry) {
