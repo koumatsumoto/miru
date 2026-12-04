@@ -1,17 +1,13 @@
-import { validTokens, type TokenResult } from "@koumatsumoto/miru-highlight";
+import { validTokens, type Token, type TokenResult } from "@koumatsumoto/miru-highlight";
 
 export function applyTokens(node: HTMLElement, source: string, result: TokenResult | undefined) {
-  if (
-    result?.status !== "ok" ||
-    !Array.isArray(result.tokens) ||
-    !result.tokens.length ||
-    !validTokens(source, result.tokens)
-  )
-    return;
+  const tokens: readonly Token[] | undefined =
+    result?.status === "ok" && Array.isArray(result.tokens) ? result.tokens : undefined;
+  if (!tokens?.length || !validTokens(source, tokens)) return;
   const doc = node.ownerDocument;
   const fragment = doc.createDocumentFragment();
   let from = 0;
-  for (const token of result.tokens) {
+  for (const token of tokens) {
     if (token.from > from) fragment.append(doc.createTextNode(source.slice(from, token.from)));
     const span = doc.createElement("span");
     span.className = "token-" + token.kind;
