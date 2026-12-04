@@ -114,30 +114,39 @@ describe("configuration source intervals", () => {
 describe("JSON and JSONC", () => {
   const blockComment = '/* "fake": null */';
   const lineComment = "// exported";
+  const scalarComment = "/* before a value */";
+  const arrayComment = "/* comment */";
   const comments = crlf(
     '{"report": "a // b", ' + blockComment,
     '  "ready": true, ' + lineComment,
-    '  "last": 4,}',
+    `  "last": ${scalarComment}4, "amounts": [${arrayComment}-3.1e+2],}`,
   );
 
   it("classifies repeated object keys, raw Unicode escapes, and numbers without conversion", () => {
-    expectTokens(json, String.raw`{"date":"\uD83D\uDC2C","date":[-0,7.4e+309,false,null]}`, {
+    const source = String.raw`{"date":["date"],"date":["\uD83D\uDC2C",-0,7.4e+309,false,null]}`;
+    const tokens = expectTokens(json, source, {
       property: ['"date"', '"date"'],
-      string: [String.raw`"\uD83D\uDC2C"`],
+      string: ['"date"', String.raw`"\uD83D\uDC2C"`],
       number: ["-0", "7.4e+309"],
       literal: ["false", "null"],
-      punctuation: ["{", ":", ",", ":[", ",", ",", ",", "]}"],
+      punctuation: ["{", ":[", "],", ":[", ",", ",", ",", ",", "]}"],
     });
+    expect(tokens.filter(({ from, to }) => source.slice(from, to) === '"date"')).toEqual([
+      { from: 1, to: 7, kind: "property" },
+      { from: 9, to: 15, kind: "string" },
+      { from: 17, to: 23, kind: "property" },
+    ]);
   });
 
   it("leaves comments and their apparent keys and values uncolored in JSON", () => {
     const tokens = expectTokens(json, comments, {
-      property: ['"report"', '"ready"', '"last"'],
+      property: ['"report"', '"ready"', '"last"', '"amounts"'],
+      number: ["4", "-3.1e+2"],
       string: ['"a // b"'],
       literal: ["true"],
       comment: [],
     });
-    for (const comment of [blockComment, lineComment]) {
+    for (const comment of [blockComment, lineComment, scalarComment, arrayComment]) {
       const from = comments.indexOf(comment);
       const to = from + comment.length;
       expect(from, comment).toBeGreaterThanOrEqual(0);
@@ -150,10 +159,11 @@ describe("JSON and JSONC", () => {
 
   it("keeps JSONC comments separate from strings and object keys", () => {
     expectTokens(jsonc, comments, {
-      property: ['"report"', '"ready"', '"last"'],
+      property: ['"report"', '"ready"', '"last"', '"amounts"'],
+      number: ["4", "-3.1e+2"],
       string: ['"a // b"'],
       literal: ["true"],
-      comment: [blockComment, lineComment],
+      comment: [blockComment, lineComment, scalarComment, arrayComment],
     });
   });
 });

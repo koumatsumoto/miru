@@ -119,17 +119,6 @@ it("distinguishes JSX after default export and division after keyword-named prop
     expect(Object.values(tokens)).not.toContain("regexp");
   }
 });
-it("distinguishes JSON keys, values and JSONC comments", () => {
-  expect(colored('{"key":"value","arr":[true,/* comment */-3.1e+2]}', "jsonc")).toMatchObject({
-    '"key"': "property",
-    '"value"': "string",
-    true: "literal",
-    "/* comment */": "comment",
-    "-3.1e+2": "number",
-  });
-  expect(colored('{"key":/* comment */2}', "json")).not.toHaveProperty("/* comment */");
-});
-
 it("recovers JSON keys after an invalid backslash at a physical line break", () => {
   for (const language of ["json", "jsonc"]) {
     for (const newline of ["\n", "\r", "\r\n"]) {
