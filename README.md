@@ -179,7 +179,8 @@ do not navigate there expecting Miru.
   and opens the file in regular mode.
 - Select **全文** in the switch above the path suggestions to search text in the same top
   folder. Typing never reads file contents. Select a result to open its line in
-  Code. The local search skips Git-ignored untracked files, dependency folders,
+  Code. Full-text search requires Git in a worktree, but not in an ordinary folder.
+  The local search skips Git-ignored untracked files, dependency folders,
   `.env` variants, symbolic links, and binary files. It reads at most 512 KiB per
   file and 64 MiB total, with a limit of 150 matching lines or 10,000 entries.
   It stops starting file reads at about two seconds and waits for reads already
@@ -243,7 +244,7 @@ do not navigate there expecting Miru.
   Unknown and over-budget text remains plain within the normal file read limit.
 - The isolated Markdown preview supports GFM, disabled links, and up to 40
   eligible relative raster image placements per render, including repeats. Paths are resolved from the document
-  within the visible top; unavailable images display a label. Raw Markdown HTML supports
+  within the visible top; missing or unreadable image files display a label. Raw Markdown HTML supports
   `details[open]` in document flow, `summary` inside it, `br`, `kbd`, and
   `img[src,alt,title,width,height]`. Other tags display as text. Document
   scripts, user CSS, and network requests are disabled.
