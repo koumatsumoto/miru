@@ -46,6 +46,8 @@ def check_code_ranges(browser, url, home):
         )
         (root / "wide.txt").write_bytes(source.encode())
         (root / "blank.txt").touch()
+        highlighted = 'const n = 1;\r\n\tconst 名 = "青🪐";  \r\n// e\u0301'
+        (root / "highlighted.ts").write_bytes(highlighted.encode())
         context = browser.new_context(viewport={"width": 1050, "height": 720})
         context.grant_permissions(["clipboard-read", "clipboard-write"], origin=url)
         page = context.new_page()
@@ -265,5 +267,21 @@ def check_code_ranges(browser, url, home):
             expect(menu).to_be_hidden()
             expect(numbers).to_have_text("1")
             expect(selection).to_have_text("")
+
+            # Real text spans must not inject gutters or drop cross-line whitespace on copy.
+            tree.get_by_text("highlighted.ts", exact=True).click()
+            expect(code.locator("span").first).to_be_visible()
+            code.evaluate("""pre => {
+              const range = document.createRange();
+              range.selectNodeContents(pre);
+              window.getSelection().removeAllRanges();
+              window.getSelection().addRange(range);
+            }""")
+            page.keyboard.press("ControlOrMeta+c")
+            # The OS clipboard may normalize newlines, not tabs, trailing spaces or Unicode.
+            page.wait_for_function(
+                r"""text => navigator.clipboard.readText().then(value => value.replace(/\r\n/g, "\n") === text)""",
+                arg=highlighted.replace("\r\n", "\n"),
+            )
         finally:
             context.close()
