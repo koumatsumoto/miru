@@ -504,6 +504,25 @@ describe("renderDiagramPng", () => {
       expect(measureText.mock.calls.filter(([value]) => value === "repeat")).toHaveLength(2);
     });
 
+    it("keeps drawing labels after the per-diagram text width cache fills", () => {
+      const { labels, measureText } = canvasSurface();
+      const caption = Array.from({ length: 100 }, (_, i) => "item-" + i).join(" ");
+      const source = [
+        "sequenceDiagram",
+        "A->>B: early",
+        "A->>B: " + caption,
+        "A->>B: late",
+        "A->>B: late",
+        "A->>B: early",
+      ].join("\n");
+      renderDiagramPng(source, palette);
+      const measured = measureText.mock.calls.map(([text]) => text);
+      expect(new Set(measured).size).toBeGreaterThan(256);
+      expect(measured.filter((text) => text === "early")).toHaveLength(1);
+      expect(measured.filter((text) => text === "late")).toHaveLength(2);
+      expect(labels.filter((text) => text === "late")).toHaveLength(2);
+    });
+
     it("draws actors and participants as the same box in declaration order", () => {
       const { boxes, labels } = canvasSurface();
       expect(renderDiagramPng(participantsSource, palette).kind).toBe("sequence");
