@@ -180,10 +180,21 @@ def check_python_tokens(code):
     expect(code.locator(".token-string").filter(has_text="🐈").first).to_contain_text("🐈")
 
 
-def check_yaml_tokens(code):
+def check_yaml_tokens(code, *, tokyo_line_prefixes=("name: ",)):
     expect(code.locator(".token-property").filter(has_text=re.compile("^(name|enabled|retries)$"))).to_have_text(["name", "enabled", "retries"])
     expect(code.locator(".token-number").filter(has_text=re.compile("^3$"))).to_have_text("3")
-    expect(code.locator(".token-string").filter(has_text="東京")).to_have_text('"東京 🐈"')
+    strings = code.locator(".token-string").filter(has_text="東京")
+    expect(strings).to_have_text(['"東京 🐈"'] * len(tokyo_line_prefixes))
+    # Only the first mixed sample is a registered Python fence. Equal text in
+    # later plain fences must not stand in for that sample or the YAML value.
+    assert strings.evaluate_all("""(spans, prefixes) => spans.every((span, i) => {
+        const pre = span.closest("pre");
+        const before = document.createRange();
+        before.selectNodeContents(pre);
+        before.setEndBefore(span);
+        const start = pre.textContent.indexOf(prefixes[i] + span.textContent);
+        return start >= 0 && before.toString().length === start + prefixes[i].length;
+    })""", list(tokyo_line_prefixes))
     expect(code.locator(".token-comment").filter(has_text="設定")).to_have_text("# 設定")
 
 
@@ -1794,7 +1805,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             expect(raw_fences).to_be_visible()
             assert raw_fences.text_content() == re.sub(r"\r(?!\n)", "\n", LANGUAGE_FENCES)
             check_python_tokens(raw_fences)
-            check_yaml_tokens(raw_fences)
+            check_yaml_tokens(raw_fences, tokyo_line_prefixes=("name: ", "text = "))
             check_extended_highlighting(page, choose, fixture)
             check_pending_highlight(page, choose)
             for filename in ("sample.unknown", "go", "md", "svg"):
