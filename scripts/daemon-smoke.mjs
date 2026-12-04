@@ -153,6 +153,15 @@ if (process.env.MIRU_SMOKE_BUILD === "bad") {
     assert(!originalIndex.includes(updatedMarker), "fixture begins on the old generation");
     canStop = true;
 
+    // An interrupted local state file can stop the child before it advertises readiness.
+    const incomplete = path.join(runtime, "browser.key");
+    await writeFile(incomplete, "incomplete fixture", { flag: "wx", mode: 0o600 });
+    await assert.rejects(command(["server"]), (error) =>
+      /常駐サーバーが起動時に終了しました（1）。.*miru --foreground \./u.test(error.stderr),
+    );
+    assert.equal(await readFile(incomplete, "utf8"), "incomplete fixture");
+    await rm(incomplete);
+
     // A known busy fixed port fails explicitly. It cannot silently allocate
     // another one or disturb the unrelated listener.
     await assert.rejects(command(["server"]), (error) => /固定ポート.*使用中/u.test(error.stderr));

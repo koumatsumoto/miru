@@ -232,7 +232,7 @@ async function boot(
     daemon.once("exit", (code, signal) => {
       exited = true;
       failure = new Error(
-        `Miru の常駐サーバーが起動時に終了しました（${signal ?? code ?? "不明"}）。`,
+        `Miru の常駐サーバーが起動時に終了しました（${signal ?? code ?? "不明"}）。現在のフォルダを開くには miru --foreground . を試してください。`,
       );
       resolve();
     });
