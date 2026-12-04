@@ -71,15 +71,26 @@ export function markdownDom(
   const render = { text, element, image };
   function plain(nodes: Inline[]): string {
     return nodes
-      .map((n) =>
-        n.kind === "text" || n.kind === "codeSpan"
-          ? n.value
-          : "children" in n
-            ? plain(n.children)
-            : n.kind === "softBreak" || n.kind === "hardBreak"
-              ? " "
-              : "",
-      )
+      .map((node) => {
+        switch (node.kind) {
+          case "text":
+          case "codeSpan":
+            return node.value;
+          case "softBreak":
+          case "hardBreak":
+            return " ";
+          case "emphasis":
+          case "strong":
+          case "delete":
+          case "link":
+          case "image":
+            return plain(node.children);
+          case "rawHtml":
+            return "";
+          default:
+            return unsupportedMarkdownNode(node);
+        }
+      })
       .join("");
   }
   function inline(parent: HTMLElement, nodes: Inline[]) {

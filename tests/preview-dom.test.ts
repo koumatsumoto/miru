@@ -263,15 +263,41 @@ it("does not replace an image in a superseded preview when its request is cancel
   expect(replaceWith).not.toHaveBeenCalled();
 });
 
-it.each(["block", "inline"])(
+it("projects supported inline content to the visible words of an image description", () => {
+  const source =
+    "![plain *em* **bold** ~~gone~~ [go](page) `code` <i>label</i> ![nested](nested.png)\nnext  \nend](chart.png)";
+  const doc = {
+    body: elementFixture("body"),
+    createElement: elementFixture,
+    createTextNode: (value: string) => elementFixture("", value),
+  } as unknown as Document;
+  const { images } = markdownDom(doc, parseMarkdown(source, { dialect: "gfm" }), source, new Map());
+  expect(images).toHaveLength(1);
+  expect(images[0]).toMatchObject({
+    reference: "chart.png",
+    alt: "plain em bold gone go code label nested next end",
+  });
+});
+
+it.each(["block", "inline", "image description leaf", "image description container"] as const)(
   "keeps the complete source when the worker returns an unknown %s kind",
   async (kind) => {
-    const source = "before\r\n\r\n東京 🐈";
+    const source = "before\r\n\r\n![before *東京 🐈* after](notes.png)";
     const ast = parseMarkdown(source, { dialect: "gfm" });
     const last = ast.children.at(-1);
     if (last?.kind !== "paragraph") throw new Error("Missing fixture paragraph");
-    const node = kind === "block" ? last : last.children[0];
-    if (!node) throw new Error("Missing fixture text");
+    const image = last.children[0];
+    if (image?.kind !== "image") throw new Error("Missing fixture image");
+    const emphasis = image.children.find((child) => child.kind === "emphasis");
+    if (emphasis?.kind !== "emphasis") throw new Error("Missing fixture description");
+    const target = {
+      block: last,
+      inline: image,
+      "image description leaf": emphasis.children[0],
+      "image description container": emphasis,
+    };
+    const node = target[kind];
+    if (!node) throw new Error("Missing fixture node");
     Object.assign(node, { kind: "future-node" });
     const inner = {
       body: elementFixture("body"),
