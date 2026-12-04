@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vite-plus/test";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vite-plus/test";
 import { execFileSync } from "node:child_process";
 import {
   mkdtemp,
@@ -39,6 +39,13 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     },
   };
 });
+
+// The fixture setup and Miru's Git subprocesses must see the same plain configuration.
+beforeAll(() => {
+  vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+  vi.stubEnv("GIT_CONFIG_GLOBAL", os.devNull);
+});
+afterAll(() => vi.unstubAllEnvs());
 
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
@@ -244,106 +251,95 @@ it("excludes only Git-ignored entries on request, retaining changed or deleted r
   const { root, api } = await fixture();
   const directory = path.join(root, "files");
   const git = (...args: string[]) => execFileSync("git", ["-C", directory, ...args]);
-  // Ignore CI's unrelated global clean filters when constructing this fixture.
-  vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
-  vi.stubEnv("GIT_CONFIG_GLOBAL", os.devNull);
-  try {
-    await writeFile(
-      path.join(directory, ".gitignore"),
-      "*.log\ngone/\nignored-contents/*\nignored-deep/**\nmixed/*\n!mixed/keep.txt\n",
-    );
-    for (const name of ["ignored-contents", "ignored-deep", "mixed"]) {
-      await mkdir(path.join(directory, name));
-      await writeFile(path.join(directory, name, "untracked.txt"), "ignored");
-    }
-    await writeFile(path.join(directory, "mixed", "keep.txt"), "explicitly unignored");
-    await writeFile(path.join(directory, "ignored.log"), "ignored");
-    let state = await (await api("state")).json();
-    const list = async (id: string, excludeIgnored?: boolean) => {
-      const response = await api("list", { id, excludeIgnored });
-      expect(response.status).toBe(200);
-      return (await response.json()) as {
-        entries: { id: string; name: string; changed: boolean; deleted: boolean }[];
-        gitMessage?: string;
-      };
-    };
-    expect((await list(state.root.id, true)).entries.map((e) => e.name)).toContain("ignored.log");
-
-    git("init", "-q");
-    await mkdir(path.join(directory, "gone"));
-    await writeFile(path.join(directory, "gone", "tracked.log"), "before");
-    git("add", "-f", "gone/tracked.log", "test.md");
-    git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "base");
-    git("rm", "-q", "gone/tracked.log");
-    state = await (await api("refresh")).json();
-    const all = await list(state.root.id);
-    const visible = await list(state.root.id, true);
-    expect(visible.gitMessage).toBeUndefined();
-    expect(visible.entries).toEqual(
-      all.entries.filter(
-        (e) => !["ignored.log", "ignored-contents", "ignored-deep"].includes(e.name),
-      ),
-    );
-    expect(visible.entries.map((e) => e.name)).toContain(".git");
-    const gone = visible.entries.find((e) => e.name === "gone")!;
-    expect(gone).toMatchObject({ changed: true, deleted: true });
-    expect((await list(gone.id, true)).entries).toMatchObject([
-      { name: "tracked.log", changed: true, deleted: true },
-    ]);
-    expect(await list(state.root.id, false)).toEqual(all);
-    expect((await api("list", { id: state.root.id, excludeIgnored: "true" })).status).toBe(400);
-
-    const filters = { excludeGit: true, excludeIgnored: true, changedOnly: true };
-    const filtered = await (await api("list", { id: state.root.id, ...filters })).json();
-    expect(filtered.filters).toEqual({ applied: filters, unavailable: {} });
-    expect(filtered.entries).toEqual(visible.entries.filter((entry) => entry.changed));
-    const ids = [state.root.id, gone.id, "invalid"];
-    const batch = async () => (await api("list-batch", { ids, ...filters })).json();
-    const firstBatch = await batch();
-    expect(firstBatch.filters).toEqual(filtered.filters);
-    expect(firstBatch.folders[state.root.id].entries).toEqual(filtered.entries);
-    expect(firstBatch.folders[gone.id].entries).toEqual((await list(gone.id, true)).entries);
-    expect(firstBatch.folders.invalid.error).toContain("表示範囲");
-    await writeFile(path.join(directory, "test.md"), "external edit");
-    await api("refresh");
-    expect((await batch()).folders[state.root.id].entries).toContainEqual(
-      expect.objectContaining({ name: "test.md", changed: true }),
-    );
-    git("restore", "test.md");
-    expect((await api("list-batch", { ids: Array(33).fill(gone.id), ...filters })).status).toBe(
-      400,
-    );
-    const deleted = await (await api("tree-search", { query: "tracked.log", ...filters })).json();
-    expect(deleted.filters).toEqual(filtered.filters);
-    expect(deleted.entries).toMatchObject([{ name: "tracked.log", changed: true, deleted: true }]);
-    const metadata = await (
-      await api("tree-search", { query: ".git/config", ...filters, changedOnly: false })
-    ).json();
-    expect(metadata.entries).toEqual([]);
-    expect((await api("list", { id: state.root.id, changedOnly: "true" })).status).toBe(400);
-
-    // A list made after a config change reports the live status failure; the
-    // independent check-ignore operation still works without invoking a filter.
-    git("config", "filter.unused.clean", "must-not-run");
-    const blocked = await list(state.root.id, true);
-    expect(blocked.gitMessage).toContain("外部Gitフィルター");
-    expect(blocked.entries.map((e) => e.name)).not.toContain("ignored.log");
-    expect(blocked.entries.map((e) => e.name)).not.toContain("ignored-contents");
-    expect(blocked.entries.map((e) => e.name)).toContain("mixed");
-    const fallback = await (await api("list", { id: state.root.id, ...filters })).json();
-    expect(fallback.filters).toEqual({
-      applied: { ...filters, changedOnly: false },
-      unavailable: { changedOnly: blocked.gitMessage },
-    });
-    expect(fallback.entries).toEqual(blocked.entries.filter((entry) => entry.name !== ".git"));
-    const fallbackSearch = await (
-      await api("tree-search", { query: "test.md", ...filters })
-    ).json();
-    expect(fallbackSearch.filters).toEqual(fallback.filters);
-    expect(fallbackSearch.entries).toMatchObject([{ name: "test.md", changed: false }]);
-  } finally {
-    vi.unstubAllEnvs();
+  await writeFile(
+    path.join(directory, ".gitignore"),
+    "*.log\ngone/\nignored-contents/*\nignored-deep/**\nmixed/*\n!mixed/keep.txt\n",
+  );
+  for (const name of ["ignored-contents", "ignored-deep", "mixed"]) {
+    await mkdir(path.join(directory, name));
+    await writeFile(path.join(directory, name, "untracked.txt"), "ignored");
   }
+  await writeFile(path.join(directory, "mixed", "keep.txt"), "explicitly unignored");
+  await writeFile(path.join(directory, "ignored.log"), "ignored");
+  let state = await (await api("state")).json();
+  const list = async (id: string, excludeIgnored?: boolean) => {
+    const response = await api("list", { id, excludeIgnored });
+    expect(response.status).toBe(200);
+    return (await response.json()) as {
+      entries: { id: string; name: string; changed: boolean; deleted: boolean }[];
+      gitMessage?: string;
+    };
+  };
+  expect((await list(state.root.id, true)).entries.map((e) => e.name)).toContain("ignored.log");
+
+  git("init", "-q");
+  await mkdir(path.join(directory, "gone"));
+  await writeFile(path.join(directory, "gone", "tracked.log"), "before");
+  git("add", "-f", "gone/tracked.log", "test.md");
+  git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "base");
+  git("rm", "-q", "gone/tracked.log");
+  state = await (await api("refresh")).json();
+  const all = await list(state.root.id);
+  const visible = await list(state.root.id, true);
+  expect(visible.gitMessage).toBeUndefined();
+  expect(visible.entries).toEqual(
+    all.entries.filter(
+      (e) => !["ignored.log", "ignored-contents", "ignored-deep"].includes(e.name),
+    ),
+  );
+  expect(visible.entries.map((e) => e.name)).toContain(".git");
+  const gone = visible.entries.find((e) => e.name === "gone")!;
+  expect(gone).toMatchObject({ changed: true, deleted: true });
+  expect((await list(gone.id, true)).entries).toMatchObject([
+    { name: "tracked.log", changed: true, deleted: true },
+  ]);
+  expect(await list(state.root.id, false)).toEqual(all);
+  expect((await api("list", { id: state.root.id, excludeIgnored: "true" })).status).toBe(400);
+
+  const filters = { excludeGit: true, excludeIgnored: true, changedOnly: true };
+  const filtered = await (await api("list", { id: state.root.id, ...filters })).json();
+  expect(filtered.filters).toEqual({ applied: filters, unavailable: {} });
+  expect(filtered.entries).toEqual(visible.entries.filter((entry) => entry.changed));
+  const ids = [state.root.id, gone.id, "invalid"];
+  const batch = async () => (await api("list-batch", { ids, ...filters })).json();
+  const firstBatch = await batch();
+  expect(firstBatch.filters).toEqual(filtered.filters);
+  expect(firstBatch.folders[state.root.id].entries).toEqual(filtered.entries);
+  expect(firstBatch.folders[gone.id].entries).toEqual((await list(gone.id, true)).entries);
+  expect(firstBatch.folders.invalid.error).toContain("表示範囲");
+  await writeFile(path.join(directory, "test.md"), "external edit");
+  await api("refresh");
+  expect((await batch()).folders[state.root.id].entries).toContainEqual(
+    expect.objectContaining({ name: "test.md", changed: true }),
+  );
+  git("restore", "test.md");
+  expect((await api("list-batch", { ids: Array(33).fill(gone.id), ...filters })).status).toBe(400);
+  const deleted = await (await api("tree-search", { query: "tracked.log", ...filters })).json();
+  expect(deleted.filters).toEqual(filtered.filters);
+  expect(deleted.entries).toMatchObject([{ name: "tracked.log", changed: true, deleted: true }]);
+  const metadata = await (
+    await api("tree-search", { query: ".git/config", ...filters, changedOnly: false })
+  ).json();
+  expect(metadata.entries).toEqual([]);
+  expect((await api("list", { id: state.root.id, changedOnly: "true" })).status).toBe(400);
+
+  // A list made after a config change reports the live status failure; the
+  // independent check-ignore operation still works without invoking a filter.
+  git("config", "filter.unused.clean", "must-not-run");
+  const blocked = await list(state.root.id, true);
+  expect(blocked.gitMessage).toContain("外部Gitフィルター");
+  expect(blocked.entries.map((e) => e.name)).not.toContain("ignored.log");
+  expect(blocked.entries.map((e) => e.name)).not.toContain("ignored-contents");
+  expect(blocked.entries.map((e) => e.name)).toContain("mixed");
+  const fallback = await (await api("list", { id: state.root.id, ...filters })).json();
+  expect(fallback.filters).toEqual({
+    applied: { ...filters, changedOnly: false },
+    unavailable: { changedOnly: blocked.gitMessage },
+  });
+  expect(fallback.entries).toEqual(blocked.entries.filter((entry) => entry.name !== ".git"));
+  const fallbackSearch = await (await api("tree-search", { query: "test.md", ...filters })).json();
+  expect(fallbackSearch.filters).toEqual(fallback.filters);
+  expect(fallbackSearch.entries).toMatchObject([{ name: "test.md", changed: false }]);
 });
 it("searches under the current top, revalidates results and refuses symlink escapes", async () => {
   const { root, api } = await fixture();

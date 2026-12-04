@@ -1,5 +1,5 @@
 import { compareTreeEntries } from "../src/shared/tree-order.js";
-import { afterEach, expect, it, vi } from "vite-plus/test";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vite-plus/test";
 import { execFileSync } from "node:child_process";
 import {
   chmod,
@@ -24,6 +24,13 @@ import type {
   ViewerOperation,
   ViewerOutput,
 } from "../src/shared/viewer-api.js";
+
+// The fixture setup and Miru's Git subprocesses must see the same plain configuration.
+beforeAll(() => {
+  vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+  vi.stubEnv("GIT_CONFIG_GLOBAL", os.devNull);
+});
+afterAll(() => vi.unstubAllEnvs());
 
 const tempRoots: string[] = [];
 afterEach(async () => {
@@ -58,12 +65,7 @@ function git(root: string, ...args: string[]) {
     "git",
     ["-C", root, "-c", "user.name=MIRU test", "-c", "user.email=test@example.test", ...args],
     {
-      env: {
-        ...process.env,
-        GIT_CONFIG_NOSYSTEM: "1",
-        GIT_CONFIG_GLOBAL: os.devNull,
-        GIT_CONFIG_COUNT: "0",
-      },
+      env: { ...process.env, GIT_CONFIG_COUNT: "0" },
       encoding: "utf8",
     },
   );
