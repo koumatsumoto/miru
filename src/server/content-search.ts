@@ -22,7 +22,11 @@ const excludes = (root: string, target: string) => {
   return relative.split(path.sep).some((part) => {
     next = path.join(next, part);
     const name = part.toLowerCase();
-    return name === ".git" || /^\.env(?:[._-]|$)/u.test(name) || !!dependencyFolderKind(next);
+    return (
+      name === ".git" ||
+      /^\.(?:env|dev\.vars)(?:[._-]|$)/u.test(name) ||
+      !!dependencyFolderKind(next)
+    );
   });
 };
 

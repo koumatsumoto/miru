@@ -181,8 +181,9 @@ do not navigate there expecting Miru.
   folder. Typing never reads file contents. Select a result to open its line in
   Code. Full-text search requires Git in a worktree, but not in an ordinary folder.
   The local search skips Git-ignored untracked files, dependency folders,
-  `.env` variants, symbolic links, and binary files. It reads at most 512 KiB per
-  file and 64 MiB total, with a limit of 150 matching lines or 10,000 entries.
+  `.env` and `.dev.vars` variants (including examples), symbolic links, and binary
+  files. You can still find variable files by name and open them. Full-text search reads at
+  most 512 KiB per file and 64 MiB total, with a limit of 150 matching lines or 10,000 entries.
   It stops starting file reads at about two seconds and waits for reads already
   in progress before responding. Partial results are labeled; no index is created.
   Header search, tree filtering, and full-text search match lowercased text and

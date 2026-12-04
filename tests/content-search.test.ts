@@ -16,7 +16,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { searchContents } from "../src/server/content-search";
-import { searchInRoot } from "../src/server/files";
+import { readContent, searchInRoot } from "../src/server/files";
 import { searchWorktreePaths } from "../src/server/git";
 import { parseTreeQuery, searchTree } from "../src/server/tree-search";
 import { createViewerOperation } from "../src/server/viewer-operations";
@@ -74,6 +74,39 @@ it("searches literal Unicode text, counts CRLF lines like the code pane, and pro
   await expect(searchContents(workspace, "x".repeat(257))).rejects.toThrow("256");
   await expect(searchContents(workspace, "two\nlines")).rejects.toThrow("1行");
 });
+
+it.each(["ordinary folder", "Git worktree"] as const)(
+  "keeps local variable files out of full text but available by name in a %s",
+  async (scope) => {
+    const { root, workspace } = await fixture();
+    const excluded = [
+      ".dev.vars",
+      ".DEV.VARS.local",
+      ".dev.vars.example",
+      ".dev.vars-backup",
+      ".dev.vars_old",
+      ".env.example",
+    ];
+    for (const name of [...excluded, ".dev.varsity"]) await put(root, name, "FixtureMarker");
+    if (scope === "Git worktree") {
+      git(root, "init", "-q");
+      git(root, "add", "--", ".dev.vars", ".dev.vars.example", ".env.example");
+    }
+    vi.mocked(open).mockClear();
+    const body = await searchContents(workspace, "FixtureMarker");
+    expect(body.truncated).toBe(false);
+    expect(body.results.map(({ displayPath }) => displayPath)).toEqual([".dev.varsity"]);
+    const opened = vi.mocked(open).mock.calls.map(([target]) => String(target));
+    expect(opened).toContain(path.join(root, ".dev.varsity"));
+    for (const name of excluded) expect(opened).not.toContain(path.join(root, name));
+
+    const names = await searchInRoot(workspace, ".dev.vars");
+    const chosen = names.results.find(({ displayPath }) => displayPath === ".dev.vars");
+    if (!chosen) throw new Error("Expected the explicitly searched filename");
+    const selected = workspace.searchPath(root, chosen.id);
+    expect((await readContent(selected, root)).text).toBe("FixtureMarker");
+  },
+);
 
 it("distinguishes an excluded top folder from a completed search with no matches", async () => {
   const { root, workspace } = await fixture();
