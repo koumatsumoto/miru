@@ -1918,10 +1918,11 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
                 summary.click()
                 expect(panel).to_be_hidden()
                 expect(summary).to_be_focused()
-                expect(field).to_have_value("allowed")
                 if trigger:
+                    expect(panel.get_by_role("searchbox", include_hidden=True)).to_have_value("allowed")
                     expect(trigger).to_have_attribute("aria-expanded", "false")
                     trigger.click()
+                expect(field).to_have_value("allowed")
                 field.fill("")
                 field.press("Escape")
             summary.press("Enter")
