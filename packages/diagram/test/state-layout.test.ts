@@ -88,6 +88,8 @@ it("preserves each nested state envelope and stops external transitions at the e
   expect(enter.points.at(-1)?.y).toBeCloseTo(bounds(review).top);
   expect(leave.points[0].y).toBeCloseTo(bounds(review).bottom);
   expect(middle.points.at(-1)?.y).toBeCloseTo(bounds(decision).top);
+  expect(firstInside.points[0]).toEqual({ x: innerStart.x, y: bounds(innerStart).bottom });
+  expect(firstInside.points.at(-1)).toEqual({ x: approve.x, y: bounds(approve).top });
   expect(firstInside.points.every(({ y }) => y > decision.title.y)).toBe(true);
   expect(finish.points.at(-1)?.y).toBeLessThan(bounds(decision).bottom);
   expect(layout.paths.map((path) => path.caption?.label.lines.join(""))).toEqual(
