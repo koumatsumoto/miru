@@ -194,8 +194,8 @@ do not navigate there expecting Miru.
   Double-clicking the same folder also makes it the top.
   Right-click the top name to open it in Explorer or show one parent level (↑). Keyboard users can focus a folder
   and press Shift+F10 (or the Menu key), then Enter. Escape closes the menu and
-  returns focus. Tab reaches files and the scrollable preview/diff panes; a skip
-  link goes directly to the preview. Selecting a file in the tree leaves the top unchanged.
+  returns focus. Tab reaches files and the scrollable preview/diff panes; the skip
+  link focuses the file content without switching modes. Selecting a file in the tree leaves the top unchanged.
 - Drag the Explorer divider to resize the sidebar (desktop, 200px minimum). Focus the divider
   and use the arrow keys to resize or Home to go to the minimum. The preview stays blank until
   you select a file. Choose Preview, Code, or Diff when available. Markdown
