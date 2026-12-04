@@ -381,6 +381,8 @@ async function readStatus(repo: string, top: string, signal?: AbortSignal) {
     undefined,
     bounds,
   );
+  if (!isUtf8(stdout))
+    throw new UserError("UTF-8でないファイル名があるため、Gitの変更一覧を取得できません。");
   const records = stdout.toString("utf8").split("\0").values();
   const result: GitChange[] = [];
   for (const record of records) {

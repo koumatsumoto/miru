@@ -24,6 +24,7 @@ import {
 } from "../src/server/git";
 import { searchContents } from "../src/server/content-search";
 import { changedChildren, listDirectory, readContent } from "../src/server/files";
+import { listTree } from "../src/server/tree-operations";
 import { Workspace } from "../src/server/workspace";
 import { createViewerOperation } from "../src/server/viewer-operations";
 const dirs: string[] = [];
@@ -87,6 +88,42 @@ it("keeps a disconnected linked worktree distinct from an ordinary folder, then 
   });
 });
 
+it.skipIf(process.platform !== "linux")(
+  "reports that Git changes are unavailable instead of inventing a name for non-UTF-8 paths",
+  async () => {
+    const root = await repo();
+    const supported = "日本�.txt";
+    await writeFile(path.join(root, supported), "UTF-8 name with a real replacement character");
+    // A Japanese file imported with a CP932-encoded basename ("日本.txt").
+    const legacy = Buffer.concat([
+      Buffer.from(root + "/"),
+      Buffer.from([0x93, 0xfa, 0x96, 0x7b]),
+      Buffer.from(".txt"),
+    ]);
+    await writeFile(legacy, "legacy file");
+    const workspace = new Workspace(root);
+    await workspace.open(root);
+    const list = () =>
+      listTree(workspace, { id: workspace.id(root), excludeGit: true, changedOnly: true });
+    const blocked = await list();
+    expect(blocked).toMatchObject({
+      git: "error",
+      gitMessage: "UTF-8でないファイル名があるため、Gitの変更一覧を取得できません。",
+      filters: {
+        applied: { changedOnly: false },
+        unavailable: { changedOnly: blocked.gitMessage },
+      },
+    });
+    expect(blocked.entries.find((entry) => entry.name === supported)).toBeDefined();
+    expect(blocked.entries.some((entry) => entry.changed)).toBe(false);
+    await rm(legacy);
+    expect(await list()).toMatchObject({
+      git: "ready",
+      filters: { applied: { changedOnly: true }, unavailable: {} },
+      entries: [{ name: supported, changed: true }],
+    });
+  },
+);
 it("reads staged/unstaged/rename/deletion/untracked/Japanese paths without changing index", async () => {
   const root = await repo();
   await mkdir(path.join(root, "sub"));
