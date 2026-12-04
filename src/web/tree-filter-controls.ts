@@ -115,6 +115,7 @@ export function bindTreeFilterControls(
   treeQuery.oninput = (event) => {
     if (!(event as InputEvent).isComposing) refreshTreeQuery();
   };
+  treeQuery.addEventListener("compositionstart", invalidate);
   treeQuery.addEventListener("compositionend", refreshTreeQuery);
 
   function invalidate() {

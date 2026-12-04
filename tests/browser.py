@@ -975,8 +975,35 @@ def check_filesystem_first_tree(browser, url, folder):
         assert body(search.value)["context"]["selected"] is None
         expect(row).not_to_have_attribute("aria-current", "true")
 
-        # A new same-root query must cancel the old search. Composition is not committed input.
+        # A pending debounce must not read the intermediate Japanese conversion text.
         query = probe.locator("#tree-query")
+        filter_queries = []
+
+        def record_filter(request):
+            if scoped(request, "tree-search"):
+                filter_queries.append(body(request)["query"])
+
+        probe.on("request", record_filter)
+        try:
+            query.evaluate("""async el => {
+              el.value = "prefix";
+              el.dispatchEvent(new InputEvent("input"));
+              el.dispatchEvent(new CompositionEvent("compositionstart"));
+              el.value = "prefixにほん";
+              el.dispatchEvent(new InputEvent("input", {isComposing: true}));
+              await new Promise(resolve => setTimeout(resolve, 300));
+            }""")
+            assert filter_queries == []
+            query.evaluate("""el => {
+              el.value = "child.txt";
+              el.dispatchEvent(new CompositionEvent("compositionend"));
+            }""")
+            expect(probe.locator("#tree")).to_contain_text("nested/child.txt")
+            assert filter_queries == ["child.txt"]
+        finally:
+            probe.remove_listener("request", record_filter)
+
+        # Conversion also cancels a search that has already reached the transport.
         probe.evaluate("""() => {
           const original = window.fetch;
           window.fetch = (url, init) => {
@@ -990,11 +1017,15 @@ def check_filesystem_first_tree(browser, url, folder):
         }""")
         query.fill("first pending")
         expect(probe.locator("body")).to_have_attribute("data-filter-search", "pending")
-        query.evaluate('el => el.dispatchEvent(new InputEvent("input", {isComposing: true}))')
-        expect(probe.locator("body")).to_have_attribute("data-filter-search", "pending")
-        query.fill("child.txt")
+        query.dispatch_event("compositionstart")
         expect(probe.locator("body")).to_have_attribute("data-filter-search", "cancelled")
-        expect(probe.locator("#tree")).to_contain_text("nested/child.txt")
+        query.evaluate("""el => {
+          el.value = "test.txt";
+          el.dispatchEvent(new CompositionEvent("compositionend"));
+        }""")
+        expect(probe.locator("#tree")).to_contain_text("test.txt")
+        query.fill("")
+        expect(probe.locator("#tree")).to_contain_text("readme.md")
 
         # Hold an already completed reply independently of transport cancellation.
         probe.evaluate("""() => {
