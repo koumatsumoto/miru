@@ -240,6 +240,57 @@ it.each([
   expect(replaceWith).toHaveBeenCalledWith({ textContent: label + "（読み込めません）" });
 });
 
+it("reuses a successful image only for the same reference in the same document render", async () => {
+  const read = vi.fn(async (reference: string) => ({
+    mime: "image/png",
+    data: reference === "chart.png" ? "AQ==" : "Ag==",
+  }));
+  const jobs = ["chart.png", "./chart.png", "chart.png"].map((reference) => ({
+    node: {} as HTMLImageElement,
+    reference,
+    alt: "",
+  }));
+  await resolveImages(jobs, read, () => true);
+  expect(read.mock.calls.map(([reference]) => reference)).toEqual(["chart.png", "./chart.png"]);
+  expect(jobs.map(({ node }) => node.src)).toEqual([
+    "data:image/png;base64,AQ==",
+    "data:image/png;base64,Ag==",
+    "data:image/png;base64,AQ==",
+  ]);
+  // A refresh, theme change or another document starts with its own resources.
+  read.mockResolvedValue({ mime: "image/png", data: "Aw==" });
+  await resolveImages(jobs, read, () => true);
+  expect(read.mock.calls.slice(2).map(([reference]) => reference)).toEqual([
+    "chart.png",
+    "./chart.png",
+  ]);
+  expect(jobs.map(({ node }) => node.src)).toEqual(Array(3).fill("data:image/png;base64,Aw=="));
+});
+
+it("retries an unavailable image without expanding the forty-placement limit", async () => {
+  const nodes = Array.from({ length: 41 }, () => ({
+    src: "",
+    ownerDocument: { createTextNode: (text: string) => text },
+    replaceWith: vi.fn(),
+  }));
+  const read = vi.fn(async () => ({ mime: "image/png", data: "AQ==" }));
+  read.mockRejectedValueOnce(new Error("Image missing"));
+  await resolveImages(
+    nodes.map((node) => ({
+      node: node as unknown as HTMLImageElement,
+      reference: "chart.png",
+      alt: "Chart",
+    })),
+    read,
+    () => true,
+  );
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(nodes[0].replaceWith).toHaveBeenCalledWith("Chart（読み込めません）");
+  expect(nodes.slice(1, 40).every((node) => node.src === "data:image/png;base64,AQ==")).toBe(true);
+  expect(nodes[40].src).toBe("");
+  expect(nodes[40].replaceWith).toHaveBeenCalledWith("Chart（読み込めません）");
+});
+
 it("does not replace an image in a superseded preview when its request is canceled", async () => {
   const createTextNode = vi.fn();
   const replaceWith = vi.fn();
