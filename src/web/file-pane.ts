@@ -21,6 +21,8 @@ export function createFilePane(api: ViewerClient) {
         location: LineLocation | undefined;
       }
     | undefined;
+  // Only an unread explicit reference can survive a failed same-file sync.
+  let unreadLocation: LineLocation | undefined;
   let themedPreview = false;
   let rangeGutter: ReturnType<typeof createCodeRangeGutter> | undefined;
   let clearFailure: (() => void) | undefined;
@@ -58,7 +60,8 @@ export function createFilePane(api: ViewerClient) {
     // An in-app sync keeps this file and mode. Keep its range even if another
     // sync supersedes the replacement read before a new gutter can render.
     // Keep the one-shot reference until the first replacement gutter can actually paint it.
-    if (keepContent) location ??= pendingRead?.location;
+    if (keepContent) location ??= pendingRead?.location ?? unreadLocation;
+    unreadLocation = undefined;
     const selection =
       keepContent && !location ? (rangeGutter?.selection() ?? pendingRead?.selection) : undefined;
     // A sync of the same source keeps the reader geometry, even across a second pending sync.
@@ -119,7 +122,12 @@ export function createFilePane(api: ViewerClient) {
           view = wrapper;
         }
       } else {
-        const file = await api("read", { id: entry.id }, context, signal);
+        const file = await api("read", { id: entry.id }, context, signal).catch(
+          (error: unknown) => {
+            if (mode === "code" && !signal.aborted) unreadLocation = location;
+            throw error;
+          },
+        );
         if (signal.aborted) return;
         // Only the isolated Markdown document bakes its theme into the rendered result.
         const rawMode = mode === "code" || file.mime === "text/html";

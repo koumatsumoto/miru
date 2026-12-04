@@ -254,6 +254,19 @@ it("disables removed file modes without switching the pane", async () => {
   expect(diffOptions.hidden).toBe(false);
 });
 
+function mockGutter() {
+  return vi
+    .mocked(createCodeRangeGutter)
+    .mockClear()
+    .mockImplementation(() => ({
+      element: document.createElement("div"),
+      locationOutOfRange: false,
+      selection: () => undefined,
+      reveal() {},
+      dispose() {},
+    }));
+}
+
 it.each([
   { name: "same-file sync", nextFile: "read.ts", newer: undefined, expected: { from: 2, to: 3 } },
   { name: "another file", nextFile: "other.ts", newer: undefined, expected: undefined },
@@ -267,14 +280,7 @@ it.each([
   "keeps only the applicable pending source range across $name",
   async ({ nextFile, newer, expected }) => {
     const { pane, next } = fixture();
-    const makeGutter = vi.mocked(createCodeRangeGutter);
-    makeGutter.mockClear().mockImplementation(() => ({
-      element: document.createElement("div"),
-      locationOutOfRange: false,
-      selection: () => undefined,
-      reveal() {},
-      dispose() {},
-    }));
+    const makeGutter = mockGutter();
     const opened = pane.show(entry("read.ts"), view("code"), false, { from: 2, to: 3 });
     const original = await next();
     const first = pane.show(entry(nextFile), view("code"), nextFile === "read.ts", newer);
@@ -297,5 +303,39 @@ it.each([
     await reread;
     expect(makeGutter).toHaveBeenCalledTimes(2);
     expect(makeGutter.mock.calls[1]?.[1].location).toBeUndefined();
+  },
+);
+
+it.each([
+  { nextFile: "read.ts", nextMode: "code" as const, sameView: true, expected: { from: 2, to: 3 } },
+  { nextFile: "other.ts", nextMode: "code" as const, sameView: false, expected: undefined },
+  { nextFile: "read.ts", nextMode: "preview" as const, sameView: false, expected: undefined },
+])(
+  "recovers only an unread explicit range on a manual sync: $nextFile $nextMode",
+  async ({ nextFile, nextMode, sameView, expected }) => {
+    const { pane, next, content, status } = fixture();
+    const makeGutter = mockGutter();
+    const location = { from: 2, to: 3 };
+    const opened = pane.show(entry("read.ts"), view("code"), false, location);
+    (await next()).fail(new Error("Unreadable"));
+    await opened;
+    expect(content.textContent).toBe("Unreadable");
+    expect(makeGutter).not.toHaveBeenCalled();
+    const reopened = pane.show(entry(nextFile), view(nextMode), sameView);
+    const file = { ...text("one\ntwo\nthree"), relativePath: nextFile };
+    (await next()).respond(file);
+    await reopened;
+    expect(status.textContent).toBe("");
+    if (nextMode === "code") {
+      expect(makeGutter).toHaveBeenCalledTimes(1);
+      expect(makeGutter.mock.calls[0]?.[1].location).toEqual(expected);
+    } else {
+      expect(makeGutter).not.toHaveBeenCalled();
+    }
+    // A successful display consumes the old hint. Future syncs follow the reader, not the CLI.
+    const synced = pane.show(entry(nextFile), view("code"), nextMode === "code");
+    (await next()).respond(file);
+    await synced;
+    expect(makeGutter.mock.lastCall?.[1].location).toBeUndefined();
   },
 );
