@@ -45,8 +45,8 @@
     "@koumatsumoto/miru-markdown": "0.0.0",
     "@types/node": "24.12.0",
     "typescript": "7.0.2",
-    "vite": "npm:@voidzero-dev/vite-plus-core@1.5.0",
-    "vite-plus": "1.5.0"
+    "vite": "npm:@voidzero-dev/vite-plus-core@1.5.1",
+    "vite-plus": "1.5.1"
   },
   "overrides": {
     "vite": "$vite"
