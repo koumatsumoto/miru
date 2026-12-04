@@ -1,5 +1,6 @@
 """Offline checks for the maintainer's Markdown regeneration script."""
 import hashlib
+import re
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -15,13 +16,23 @@ spec.loader.exec_module(generator)
 
 class MarkdownSourceTests(unittest.TestCase):
     def test_all_four_source_hashes_match_the_documented_snapshots(self):
-        for directory, names in [
-            ("src/data", {"entities.json", "CaseFolding.txt"}),
-            ("test/spec", {"commonmark.json", "gfm.html"}),
+        for directory, snapshots in [
+            ("src/data", {
+                "entities.json": "https://html.spec.whatwg.org/entities.json",
+                "CaseFolding.txt": "https://www.unicode.org/Public/17.0.0/ucd/CaseFolding.txt",
+            }),
+            ("test/spec", {
+                "commonmark.json": "https://spec.commonmark.org/0.31.2/spec.json",
+                "gfm.html": "https://github.github.com/gfm/",
+            }),
         ]:
-            source = (root / "packages/markdown" / directory / "SOURCES.md").read_text()
-            for name in names:
-                self.assertIn(generator.SOURCE_SHA256[name], source, name)
+            source = (root / "packages/markdown" / directory / "SOURCES.md").read_text(encoding="utf-8")
+            for name, url in snapshots.items():
+                with self.subTest(name=name):
+                    # A digest belongs to its own linked entry, not just the same document.
+                    link = re.escape("](" + url + ")")
+                    separator = r"(?:\s*\|\s*|\s+SHA-256\s+)"
+                    self.assertRegex(source, link + separator + generator.SOURCE_SHA256[name] + r"\b")
         self.assertEqual(len(generator.SOURCE_SHA256), 4)
 
     def test_valid_bytes_are_returned_and_any_mismatch_stops_before_generation(self):
