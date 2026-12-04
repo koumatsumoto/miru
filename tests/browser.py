@@ -450,7 +450,7 @@ def check_mermaid_previews(page, choose, settings_action, url, requested_paths):
     assert limit.locator("pre").last.text_content() == LIMIT_DIAGRAM
 
     # Keep the real local raster request pending until the selection changes.
-    # Observe the browser's cancellation before releasing the test interception.
+    # Observe the browser cancelling the intercepted request before our handler yields it.
     held_images = []
 
     def is_local_image(request):
@@ -474,6 +474,7 @@ def check_mermaid_previews(page, choose, settings_action, url, requested_paths):
         assert len(held_images) == 1
         with page.expect_event("requestfailed", predicate=is_local_image) as cancelled:
             choose("test.txt")
+        assert cancelled.value == held_images[0].request
         assert re.search(r"abort|cancel", cancelled.value.failure or "", re.IGNORECASE)
         expect(page.locator("#file-name")).to_have_text("test.txt")
         expect(page.locator("#content")).to_contain_text("unstaged")
@@ -481,7 +482,8 @@ def check_mermaid_previews(page, choose, settings_action, url, requested_paths):
     finally:
         page.unroute(url + "/api", delay_image)
         for route in held_images:
-            route.continue_()
+            # Yield our interception; do not continue a request the browser already aborted.
+            route.fallback()
     choose("one-diagram.md")
     recovered = page.frame_locator("iframe.document-preview")
     read_png(recovered.locator(".mermaid-figure"))
