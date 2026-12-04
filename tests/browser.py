@@ -844,10 +844,23 @@ def check_filesystem_first_tree(browser, url, folder):
                 expect(probe.locator("#stage")).to_have_value("staged")
                 expect(probe.locator(".diff-side").last).to_contain_text("staged")
 
-        # The late ordinary overlay must not decorate a superseded filter view.
-        pause_git = True
-        with probe.expect_request(lambda request: scoped(request, "tree-git")):
-            probe.reload(wait_until="domcontentloaded")
+        # Hold a completed, real overlay before delivery: even a reply that wins the
+        # network race must not decorate the replacement tree.
+        stale_message = "obsolete overlay must stay out of the current tree"
+        probe.evaluate("""message => {
+          const original = window.fetch;
+          window.fetch = async (url, init) => {
+            if (url !== "/api" || JSON.parse(init.body).op !== "tree-git") return original(url, init);
+            window.fetch = original;
+            const result = await (await original(url, init)).json();
+            init.signal.addEventListener("abort", () => document.body.dataset.overlay = "cancelled", {once:true});
+            document.body.dataset.overlay = "pending";
+            return new Promise(resolve => window.releaseOverlay = () =>
+              resolve(Response.json({...result, gitMessage: message})));
+          };
+        }""", stale_message)
+        sync_from_heading_in(probe)
+        expect(probe.locator("body")).to_have_attribute("data-overlay", "pending")
         for control, forbidden in [("changedOnly", "readme.md"), ("excludeIgnored", "ignored.skip")]:
             probe.get_by_role("button", name="絞り込み", exact=True).click()
             selector = "#changed-only" if control == "changedOnly" else "#exclude-ignored"
@@ -875,16 +888,11 @@ def check_filesystem_first_tree(browser, url, folder):
             expect(probe.locator("#tree")).to_contain_text("test.txt")
             expect(probe.locator("#tree")).not_to_contain_text(forbidden)
 
-            if held_git:
-                old = held_git.pop()
-                actual = old.fetch()
-                stale = actual.json()
-                stale["gitMessage"] = "obsolete overlay must stay out of the current tree"
-                pause_git = False
-                with probe.expect_response(lambda response: scoped(response.request, "tree-git")):
-                    old.fulfill(response=actual, json=stale)
+            if control == "changedOnly":
+                expect(probe.locator("body")).to_have_attribute("data-overlay", "cancelled")
+                probe.evaluate("window.releaseOverlay()")
                 probe.evaluate("async () => { await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); }")
-                expect(probe.locator("#status")).not_to_contain_text(stale["gitMessage"])
+                expect(probe.locator("#status")).not_to_contain_text(stale_message)
             assert forbidden not in probe.evaluate("window.appearedTreeRows")
             probe.evaluate("window.treeRowObserver.disconnect()")
             toggle.uncheck()

@@ -238,6 +238,7 @@ export function createTree(
     button.onkeydown = (event) => keyboardMenu(event, entry);
   }
   let generation = 0;
+  let metadataRequest: AbortController | undefined;
   let expansion = 0;
   let currentRows = () => false;
   const fileSelections = new WeakMap<HTMLButtonElement, (keepDiff?: boolean) => void>();
@@ -291,6 +292,7 @@ export function createTree(
     restoreExpanded = true,
   ) {
     const current = ++generation;
+    metadataRequest?.abort();
     cancelExpansion();
     close();
     tree.replaceChildren();
@@ -722,8 +724,10 @@ export function createTree(
     }
 
     async function applyMetadata() {
-      if (pumping || !active()) return;
+      if (pumping || !queued.size || !active()) return;
       pumping = true;
+      const request = new AbortController();
+      metadataRequest = request;
       const encoder = new TextEncoder();
       const limited = "表示の上限に達したため、Gitの変更をすべて確認できませんでした。";
       try {
@@ -760,6 +764,7 @@ export function createTree(
                 "tree-git",
                 { ids, excludeGit: filters.excludeGit },
                 requestContext,
+                request.signal,
               );
               if (!active()) return;
               if (result.git === "ready") {
@@ -787,6 +792,7 @@ export function createTree(
           if (warning) report(new Error(warning));
         }
       } finally {
+        if (metadataRequest === request) metadataRequest = undefined;
         pumping = false;
       }
     }

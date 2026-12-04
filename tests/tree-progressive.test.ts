@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, rename, rm, symlink, writeFile } from "node:fs/promises
 import os from "node:os";
 import path from "node:path";
 import { repositoryState } from "../src/server/git";
+import { startServer } from "../src/server/server";
 import { createViewerOperation } from "../src/server/viewer-operations";
 import {
   expansionRowLimit,
@@ -81,6 +82,77 @@ it("makes the ordinary path operable while the one delayed Git snapshot is unres
     git: "ready",
     folders: { [id]: { changedIds: [] }, [folder]: { changedIds: [] } },
   });
+});
+
+it("stops only the disconnected tab's Git overlay while another tab reads the same folder", async () => {
+  const { home, root } = await setup();
+  const server = await startServer({
+    home,
+    loadedAssets: { index: '<meta name="ev-session" content="__EV_SESSION__">', assets: new Map() },
+  });
+  const first = new AbortController();
+  let releaseOld!: () => void;
+  let releaseOther!: () => void;
+  const held = new Promise<void>((resolve) => (releaseOld = resolve));
+  const other = new Promise<void>((resolve) => (releaseOther = resolve));
+  try {
+    const token = (await (await fetch(server.url)).text()).match(/content="([a-f0-9]{64})"/u)?.[1];
+    if (!token) throw new Error("missing fixture session");
+    const post = (body: object, signal?: AbortSignal) =>
+      fetch(server.url + "/api", {
+        method: "POST",
+        headers: { Origin: server.url, "X-EV-Session": token, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        ...(signal && { signal }),
+      });
+    const state = (await (
+      await post({ op: "state", target: root })
+    ).json()) as ViewerOutput<"state">;
+    const body = {
+      op: "tree-git",
+      ids: [state.root!.id],
+      excludeGit: true,
+      context: { root, selected: null, diffMode: false },
+    };
+    git.mockClear();
+    git.mockImplementationOnce(async (_top, signal) => {
+      await held;
+      signal?.throwIfAborted();
+      return { repo: root, changes: [], gitMessage: null };
+    });
+    git.mockImplementationOnce(async (_top, signal) => {
+      await other;
+      signal?.throwIfAborted();
+      return { repo: root, changes: [], gitMessage: null };
+    });
+    const old = post(body, first.signal).then(
+      () => false,
+      () => true,
+    );
+    await vi.waitFor(() => expect(git).toHaveBeenCalledTimes(1));
+    const oldSignal = git.mock.calls[0]?.[1];
+    const fresh = post(body);
+    await vi.waitFor(() => expect(git).toHaveBeenCalledTimes(2));
+    const freshSignal = git.mock.calls[1]?.[1];
+    // The request bodies were received; both responses are still pending.
+    expect(oldSignal?.aborted).toBe(false);
+    expect(freshSignal?.aborted).toBe(false);
+    expect(freshSignal).not.toBe(oldSignal);
+    first.abort();
+    expect(await old).toBe(true);
+    await vi.waitFor(() => expect(oldSignal?.aborted).toBe(true));
+    expect(freshSignal?.aborted).toBe(false);
+    releaseOther();
+    expect(await (await fresh).json()).toMatchObject({
+      git: "ready",
+      folders: { [state.root!.id]: { changedIds: [] } },
+    });
+  } finally {
+    first.abort();
+    releaseOld();
+    releaseOther();
+    await server.close();
+  }
 });
 
 it("rejects a plain request with a Git filter and validates folder IDs before starting Git", async () => {

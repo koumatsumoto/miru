@@ -196,7 +196,8 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
     },
     list: ({ workspace, body, context }) => listTree(workspace, body, context?.selected),
     "list-batch": ({ workspace, body }) => listBatch(workspace, body),
-    "tree-git": ({ workspace, body, context }) => treeGit(workspace, body, context?.selected),
+    "tree-git": ({ workspace, body, context, signal }) =>
+      treeGit(workspace, body, context?.selected, signal),
     "tree-search": ({ workspace, body, context }) => filterTree(workspace, body, context?.selected),
     parent: async ({ workspace, diffMode }) => {
       await workspace.parent();

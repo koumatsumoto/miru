@@ -233,6 +233,7 @@ async function projectFolderGit(
   excludeGit: boolean,
   maxRows: number,
   deadline: number,
+  signal?: AbortSignal,
 ): Promise<TreeGitFolder> {
   const candidates = new Map<string, { name: string; directory: boolean; removed: boolean }>();
   for (const child of changedChildren(folder, changes)) {
@@ -251,6 +252,7 @@ async function projectFolderGit(
   const changedIds: string[] = [];
   const deleted: DeletedTreeEntry[] = [];
   for (const { name, directory, removed } of candidates.values()) {
+    signal?.throwIfAborted();
     if (Date.now() >= deadline) return { limited: true };
     let target = path.join(folder, name);
     const windows = process.platform === "win32";
@@ -281,6 +283,7 @@ export async function treeGit(
   workspace: Workspace,
   body: ReceivedInput<"tree-git">,
   selected?: string | null,
+  signal?: AbortSignal,
 ): Promise<TreeGit> {
   const ids = folderIds(body.ids);
   const requested = requestedFilters(body);
@@ -290,6 +293,7 @@ export async function treeGit(
   const live: string[] = [];
   let firstError: string | undefined;
   for (const id of new Set(ids)) {
+    signal?.throwIfAborted();
     try {
       await resolveFolder(workspace, id, false);
       live.push(id);
@@ -301,11 +305,12 @@ export async function treeGit(
   }
   if (!live.length) throw new UserError(firstError ?? "表示できるフォルダを選んでください。");
 
-  const snapshot = await repositoryState(workspace.root!);
+  const snapshot = await repositoryState(workspace.root!, signal);
   const meta = gitMetadata(requested, snapshot);
   let remaining = expansionRowLimit;
   const deadline = Date.now() + 5000;
   for (const id of live) {
+    signal?.throwIfAborted();
     if (meta.git !== "ready") break;
     if (Date.now() >= deadline) {
       folders[id] = { limited: true };
@@ -319,6 +324,7 @@ export async function treeGit(
         requested.excludeGit,
         remaining,
         deadline,
+        signal,
       );
       folders[id] = delta;
       if ("changedIds" in delta) remaining -= delta.changedIds.length + delta.deleted.length;
@@ -326,6 +332,7 @@ export async function treeGit(
       folders[id] = folderError(error);
     }
   }
+  signal?.throwIfAborted();
   return { ...meta, folders, ...(await settleSelection(workspace, selected, snapshot)) };
 }
 
