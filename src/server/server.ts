@@ -33,7 +33,8 @@ export async function loadWebAssets(
 ): Promise<WebAssets> {
   const assets = new Map<string, Buffer>();
   const index = await readFile(path.join(webRoot, "index.html"), "utf8");
-  if (!index.includes("__EV_SESSION__")) throw new Error("The Miru web bundle is incomplete.");
+  if (index.split("__EV_SESSION__").length !== 2)
+    throw new Error("The Miru web bundle is incomplete.");
   async function walk(directory: string, prefix: string): Promise<void> {
     for (const entry of await readdir(directory, { withFileTypes: true })) {
       if (!isWebAssetPath(entry.name)) continue;

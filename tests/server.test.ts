@@ -13,7 +13,7 @@ import {
 import os from "node:os";
 import { request } from "node:http";
 import path from "node:path";
-import { startServer } from "../src/server/server";
+import { loadWebAssets, startServer } from "../src/server/server";
 import { randomBytes } from "node:crypto";
 
 const fileOpen = vi.hoisted(() => ({
@@ -111,6 +111,21 @@ async function fixture(withTarget = true) {
   const newTab = () => tabClient(server.url, headers);
   return { root, server, headers, api: newTab(), newTab, opened, revealed, foldersOpened, edited };
 }
+it("requires exactly one session marker to load the built viewer", async () => {
+  const web = await mkdtemp(path.join(os.tmpdir(), "miru-built-viewer-"));
+  cleanup.push(() => rm(web, { recursive: true, force: true }));
+  await mkdir(path.join(web, "assets"));
+  const index = path.join(web, "index.html");
+  const template = (markers: number) =>
+    `<meta name="ev-session" content="${"__EV_SESSION__".repeat(markers)}">`;
+  for (const markers of [0, 2]) {
+    await writeFile(index, template(markers));
+    await expect(loadWebAssets(web)).rejects.toThrow("The Miru web bundle is incomplete.");
+  }
+  await writeFile(index, template(1));
+  expect((await loadWebAssets(web)).index).toBe(template(1));
+});
+
 it("writes theme only to the authenticated server home preference, independent of the active folder", async () => {
   const { root, server, headers, api, newTab } = await fixture();
   const settings = path.join(root, ".miru", "settings.json");
