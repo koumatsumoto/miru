@@ -104,7 +104,7 @@ it.each([
 
     await writeUpdateSources(root, to);
     await expect(updateLocalBuild(entry, "local", activate)).rejects.toThrow(
-      /Rebuild the linked launcher.+npm ci --include=dev --ignore-scripts/u,
+      /Rebuild the linked launcher.+npm ci --include=dev --include=optional --ignore-scripts/u,
     );
     expect(await readFile(marker, "utf8")).toBe(previous);
     expect(await preferredEntry(entry, true)).toBe(legacy);

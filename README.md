@@ -43,7 +43,7 @@ without copying them to Windows.
 - From the cloned repository, install dependencies and build once:
 
 ```sh
-npm ci --include=dev --ignore-scripts
+npm ci --include=dev --include=optional --ignore-scripts
 npm run build
 ```
 
@@ -102,7 +102,7 @@ For `miru update`, it must also be on clean `main` with an official HTTPS or SSH
 ignored files. If you develop on a feature branch or want to test uncommitted
 edits, run **`miru update --local`** instead: it rebuilds the linked working
 tree with its installed dependencies, without fetching or installing anything.
-Run `npm ci --include=dev --ignore-scripts` yourself when changing that local checkout's build dependencies.
+Run `npm ci --include=dev --include=optional --ignore-scripts` yourself when changing that local checkout's build dependencies.
 The prebuilt npm tarball has no source checkout and cannot self-update.
 
 If an interrupted update reports `update.lock`, first confirm that no update or
@@ -119,7 +119,7 @@ use the [tarball replacement steps](#distribution).
 
 ```sh
 git pull --ff-only origin main
-npm ci --include=dev --ignore-scripts
+npm ci --include=dev --include=optional --ignore-scripts
 npm run build
 node ./dist/cli.mjs update --local
 ```
