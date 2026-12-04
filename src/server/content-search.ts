@@ -116,12 +116,12 @@ function* matchingLines(source: string, needle: string) {
       if (isLowSurrogate(line.charCodeAt(start))) start++;
       let snippetEnd = start + snippetLimit;
       if (isLowSurrogate(line.charCodeAt(snippetEnd))) snippetEnd--;
+      // An excerpt outlives this file's scan. Detach its code units so a tiny result
+      // cannot retain the entire decoded file through a substring.
+      const excerpt = Buffer.from(line.slice(start, snippetEnd), "utf16le").toString("utf16le");
       yield {
         line: n,
-        snippet:
-          (start ? "…" : "") +
-          line.slice(start, snippetEnd) +
-          (line.length > snippetEnd ? "…" : ""),
+        snippet: (start ? "…" : "") + excerpt + (line.length > snippetEnd ? "…" : ""),
       };
     }
     if (!ending) return;
