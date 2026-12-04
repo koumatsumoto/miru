@@ -1,5 +1,5 @@
 import { nodeErrorCode } from "./node-errors.js";
-import type { Theme } from "../shared/theme.js";
+import { isTheme, type Theme } from "../shared/theme.js";
 import { randomBytes } from "node:crypto";
 import { constants, type Stats } from "node:fs";
 import { lstat, mkdir, open, realpath, rename, rm } from "node:fs/promises";
@@ -9,7 +9,6 @@ import { UserError } from "./workspace.js";
 const sizeLimit = 8 * 1024;
 const settingsFile = "settings.json";
 const noFollow = (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
-const isTheme = (value: unknown): value is Theme => value === "light" || value === "dark";
 const sameFile = (a: Stats, b: Stats) => a.ino === b.ino && a.dev === b.dev;
 const samePath = (a: string, b: string) => path.relative(a, b) === "";
 const unsafe = () =>

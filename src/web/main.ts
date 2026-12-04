@@ -7,7 +7,7 @@ import {
   type State,
   type TreeFilters,
 } from "../shared/viewer-api";
-import type { Theme } from "../shared/theme";
+import { isTheme, type Theme } from "../shared/theme";
 import { openBrowserTab } from "./tab-session";
 import { element, errorMessage, notify } from "./dom";
 import { createTree, type NavigateArgs } from "./tree";
@@ -291,7 +291,7 @@ async function loadTheme() {
   try {
     const prefs = await api("preferences", {});
     if (pendingTheme !== read) return;
-    if (prefs.theme === "light" || prefs.theme === "dark") applyTheme(prefs.theme);
+    if (prefs.theme !== undefined) applyTheme(prefs.theme);
     themeLoadFailed = false;
     themeMessage.textContent = "";
   } catch (error) {
@@ -313,7 +313,7 @@ themeFields.addEventListener("change", async (event) => {
     !(control instanceof HTMLInputElement) ||
     !control.checked ||
     pendingTheme !== undefined ||
-    (control.value !== "light" && control.value !== "dark")
+    !isTheme(control.value)
   )
     return;
   pendingTheme = "save";

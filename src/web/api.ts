@@ -1,3 +1,4 @@
+import { isTheme } from "../shared/theme";
 import {
   isNavigationState,
   isRecord,
@@ -20,6 +21,14 @@ const navigation = {
   openEntry: true,
   openSearch: true,
 } satisfies Record<NavigationOperation, true>;
+
+function validReply(op: ViewerOperation, result: unknown): boolean {
+  if (Object.hasOwn(navigation, op)) return isNavigationState(result);
+  if (!isRecord(result)) return false;
+  if (op === "set-theme" || (op === "preferences" && Object.hasOwn(result, "theme")))
+    return isTheme(result["theme"]);
+  return true;
+}
 
 export const reconnect =
   "ターミナルから miru <path> をもう一度実行し、表示されたURLを開いてください。";
@@ -69,7 +78,6 @@ export async function request<K extends ViewerOperation>(
           : "読み込みに失敗しました。フォルダを更新してください。",
       response.status,
     );
-  if (!(Object.hasOwn(navigation, op) ? isNavigationState(result) : isRecord(result)))
-    throw new Error("Miruから有効な応答がありませんでした。");
+  if (!validReply(op, result)) throw new Error("Miruから有効な応答がありませんでした。");
   return result as ViewerOutput<K>;
 }

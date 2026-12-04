@@ -71,3 +71,19 @@ it("keeps server error text and non-navigation response contracts separate", asy
     truncated: false,
   });
 });
+
+it("accepts unset preferences only when reading, and validates a saved theme before applying it", async () => {
+  reply({});
+  await expect(request("session", "preferences", {})).resolves.toEqual({});
+  await expect(request("session", "set-theme", { theme: "dark" })).rejects.toThrow("有効な応答");
+  for (const invalid of ["auto", "Dark", "", null, false, 1, { name: "dark" }]) {
+    reply({ theme: invalid });
+    await expect(request("session", "preferences", {})).rejects.toThrow("有効な応答");
+    await expect(request("session", "set-theme", { theme: "dark" })).rejects.toThrow("有効な応答");
+  }
+  for (const theme of ["light", "dark"] as const) {
+    reply({ theme });
+    await expect(request("session", "set-theme", { theme })).resolves.toEqual({ theme });
+    await expect(request("session", "preferences", {})).resolves.toEqual({ theme });
+  }
+});
