@@ -270,6 +270,7 @@ it.each([
     const makeGutter = vi.mocked(createCodeRangeGutter);
     makeGutter.mockClear().mockImplementation(() => ({
       element: document.createElement("div"),
+      locationOutOfRange: false,
       selection: () => undefined,
       reveal() {},
       dispose() {},

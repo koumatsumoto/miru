@@ -8,7 +8,6 @@ import { disposePreview, renderPreview, renderSource, type SourceView } from "./
 import { readMode, type Mode, type TabView } from "./tab-view";
 import { currentTheme } from "./theme";
 import { createCodeRangeGutter, type SourceSelection } from "./reading/code-range-gutter";
-import { sourceLines } from "./reading/source-locations";
 
 export function createFilePane(api: ViewerClient) {
   const content = element("content");
@@ -137,10 +136,6 @@ export function createFilePane(api: ViewerClient) {
       }
       if (signal.aborted) return;
       if (lineSource) {
-        if (location && !sourceLines(lineSource.source, location)) {
-          notify("指定された行はファイルの範囲外です。");
-          location = undefined;
-        }
         rangeGutter = createCodeRangeGutter(lineSource.element, {
           source: lineSource.source,
           relativePath: lineSource.relativePath,
@@ -148,6 +143,7 @@ export function createFilePane(api: ViewerClient) {
           ...(selection ? { selection } : {}),
           clipboard: (text) => navigator.clipboard.writeText(text),
         });
+        if (rangeGutter.locationOutOfRange) notify("指定された行はファイルの範囲外です。");
         content.replaceChildren(rangeGutter.element);
         rangeGutter.reveal();
       } else {

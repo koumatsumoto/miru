@@ -342,6 +342,7 @@ export function createCodeRangeGutter(pre: HTMLPreElement, options: Options) {
 
   return {
     element,
+    locationOutOfRange: location !== undefined && initial === undefined,
     selection: (): SourceSelection | undefined => (active ? { anchor, active } : undefined),
     reveal() {
       if (signal.aborted || scroller || !element.parentElement) return;

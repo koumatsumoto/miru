@@ -95,6 +95,19 @@ def check_code_location(browser, build, home, env):
                 page.get_by_role("menuitem", name="行の範囲をコピー", exact=True).click()
                 assert page.evaluate("navigator.clipboard.readText()") == f"{filename}:1-2"
 
+            # A terminal CRLF opens a real empty last line, not the line after it.
+            for requested, inside in ((501, True), (502, False)):
+                with foreground(build, env, root, f"src/{filename}:{requested}") as origin:
+                    page.goto(origin)
+                    gutter = page.get_by_role("group", name="コードの行番号")
+                    expect(gutter).to_be_visible()
+                    expect(gutter.locator(".code-range-status")).to_have_text(
+                        "501行を選択" if inside else ""
+                    )
+                    expect(page.locator("#status")).to_have_text(
+                        "" if inside else "指定された行はファイルの範囲外です。"
+                    )
+
             # A launch can finish reading while Settings is covering the code.
             # Apply its deep location when the code has a viewport, not while hidden.
             with foreground(build, env, root, f"src/{filename}:420-423") as origin:
