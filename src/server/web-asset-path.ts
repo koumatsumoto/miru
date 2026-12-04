@@ -4,3 +4,10 @@ export function isWebAssetPath(relative: string): boolean {
     .split("/")
     .every((part) => part !== "." && part !== ".." && /^[\w.-]+$/u.test(part));
 }
+
+// Only the generated viewer template uses these literal packaged-asset references.
+export function* builtHtmlAssetReferences(html: string): Generator<string> {
+  for (const [, reference] of html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/gu)) {
+    if (reference !== undefined) yield reference;
+  }
+}

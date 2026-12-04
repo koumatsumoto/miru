@@ -126,6 +126,31 @@ it("requires exactly one session marker to load the built viewer", async () => {
   expect((await loadWebAssets(web)).index).toBe(template(1));
 });
 
+it("loads the viewer only when all assets declared by the built HTML are present and nonempty", async () => {
+  const web = await mkdtemp(path.join(os.tmpdir(), "miru-declared-assets-"));
+  cleanup.push(() => rm(web, { recursive: true, force: true }));
+  const assets = path.join(web, "assets");
+  await mkdir(path.join(assets, "scripts"), { recursive: true });
+  const entry = path.join(assets, "scripts", "app.js");
+  const style = path.join(assets, "theme.css");
+  await writeFile(
+    path.join(web, "index.html"),
+    '<meta name="ev-session" content="__EV_SESSION__"><link href="/assets/theme.css" rel="stylesheet"><script type="module" src="/assets/scripts/app.js"></script>',
+  );
+  await writeFile(style, ".visible {}");
+  await expect(loadWebAssets(web)).rejects.toThrow("The Miru web bundle is incomplete.");
+  await writeFile(entry, "");
+  await expect(loadWebAssets(web)).rejects.toThrow("The Miru web bundle is incomplete.");
+  await writeFile(entry, "export {};");
+  await writeFile(style, "");
+  await expect(loadWebAssets(web)).rejects.toThrow("The Miru web bundle is incomplete.");
+  await writeFile(style, ".visible {}");
+  await writeFile(path.join(assets, "unused.txt"), "");
+  const loaded = await loadWebAssets(web);
+  expect(loaded.assets.get("/assets/scripts/app.js")?.toString()).toBe("export {};");
+  expect(loaded.assets.get("/assets/theme.css")?.toString()).toBe(".visible {}");
+});
+
 it("writes theme only to the authenticated server home preference, independent of the active folder", async () => {
   const { root, server, headers, api, newTab } = await fixture();
   const settings = path.join(root, ".miru", "settings.json");

@@ -1,4 +1,4 @@
-import { isWebAssetPath } from "./web-asset-path.js";
+import { builtHtmlAssetReferences, isWebAssetPath } from "./web-asset-path.js";
 import { isRecord } from "../shared/viewer-api.js";
 import { readFilePrefix } from "./bounded-read.js";
 import { nodeErrorCode } from "./node-errors.js";
@@ -147,10 +147,10 @@ async function validateBuild(directory: string): Promise<Build> {
   if (html.split("__EV_SESSION__").length !== 2)
     throw new Error("The staged viewer is missing its session marker.");
   const referenced = [];
-  for (const [, reference] of html.matchAll(/(?:src|href)="\/assets\/([^"]+)"/gu)) {
-    if (!validAsset("web/assets/" + reference))
-      throw new Error("The staged viewer has an invalid asset path.");
-    referenced.push("web/assets/" + reference);
+  for (const reference of builtHtmlAssetReferences(html)) {
+    const file = "web" + reference;
+    if (!validAsset(file)) throw new Error("The staged viewer has an invalid asset path.");
+    referenced.push(file);
   }
   const metadata = await readSmallFile(
     path.join(directory, "build-manifest.json"),

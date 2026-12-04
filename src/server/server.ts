@@ -8,7 +8,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { isWebAssetPath } from "./web-asset-path.js";
+import { builtHtmlAssetReferences, isWebAssetPath } from "./web-asset-path.js";
 import { UserError } from "./workspace.js";
 import { createViewerOperation, type ViewerOptions } from "./viewer-operations.js";
 export interface WebAssets {
@@ -45,6 +45,9 @@ export async function loadWebAssets(
     }
   }
   await walk(path.join(webRoot, "assets"), "/assets");
+  for (const reference of builtHtmlAssetReferences(index)) {
+    if (!assets.get(reference)?.length) throw new Error("The Miru web bundle is incomplete.");
+  }
   return { index, assets };
 }
 

@@ -1,4 +1,4 @@
-import { isWebAssetPath } from "../src/server/web-asset-path.ts";
+import { builtHtmlAssetReferences, isWebAssetPath } from "../src/server/web-asset-path.ts";
 import { lstat, readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -35,7 +35,7 @@ if (html.split("__EV_SESSION__").length !== 2)
   throw new Error("Built HTML must contain exactly one session marker.");
 const listed = new Set(webAssets);
 let hasEntry = false;
-for (const [, reference] of html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/gu)) {
+for (const reference of builtHtmlAssetReferences(html)) {
   const file = "web" + reference;
   if (!listed.has(file)) throw new Error("Built HTML refers to a missing artifact: " + file);
   if (file.endsWith(".js")) hasEntry = true;
