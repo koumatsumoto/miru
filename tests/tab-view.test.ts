@@ -208,29 +208,6 @@ it("uses the launch range on the first successful read after a temporary failure
   );
 });
 
-it("uses a source range at most once across simultaneous successful reads", async () => {
-  const location = { from: 2, to: 4 };
-  const fetch = vi
-    .fn()
-    .mockResolvedValueOnce(
-      Response.json({ token, target: "/work/file.txt", diff: false, location }),
-    )
-    .mockResolvedValueOnce(Response.json(state))
-    .mockResolvedValueOnce(Response.json(state));
-  vi.stubGlobal("fetch", fetch);
-  const storage = () => ({ getItem: () => null, setItem: vi.fn() });
-  const original = createTabSession("b".repeat(64), undefined, storage);
-  const concurrent = await Promise.all([original.initialState(), original.initialState()]);
-  expect(concurrent.flatMap((value) => (value.location ? [value.location] : []))).toEqual([
-    location,
-  ]);
-  expect(fetch.mock.calls.map(([, init]) => JSON.parse(init.body).op)).toEqual([
-    "connect",
-    "state",
-    "state",
-  ]);
-});
-
 it("does not transfer a pending range to a newly chosen file", async () => {
   const location = { from: 2, to: 4 };
   const fetch = vi

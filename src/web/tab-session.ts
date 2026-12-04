@@ -35,7 +35,8 @@ export function createTabSession(
           !canReadToken(result.token) ||
           (result.target !== undefined && typeof result.target !== "string") ||
           typeof result.diff !== "boolean" ||
-          (result.location !== undefined && (!result.target || !readLineLocation(result.location)))
+          (result.location !== undefined &&
+            (!result.target || result.diff || !readLineLocation(result.location)))
         )
           throw new Error("Miruの接続情報を取得できませんでした。");
         token = result.token;
