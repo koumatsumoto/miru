@@ -430,7 +430,7 @@ export async function updateLocalBuild(
           build.format
       )
         throw new Error(
-          "Rebuild the linked launcher before activating this version. In your clean main checkout, run git pull --ff-only origin main, npm ci, npm run build, then node ./dist/cli.mjs update --local.",
+          "Rebuild the linked launcher before activating this version. In your clean main checkout, run git pull --ff-only origin main, npm ci --include=dev --ignore-scripts, npm run build, then node ./dist/cli.mjs update --local.",
         );
       const staged = await stageActiveBuild(builds, path.basename(directory), revision);
       marker = staged;

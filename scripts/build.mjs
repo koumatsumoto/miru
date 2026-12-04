@@ -14,7 +14,9 @@ const env =
 try {
   await access(vp);
 } catch {
-  throw new Error("Vite+ is not installed in this checkout. Run npm ci first.");
+  throw new Error(
+    "Vite+ is not installed in this checkout. Run npm ci --include=dev --ignore-scripts first.",
+  );
 }
 
 async function run(file, args = []) {
