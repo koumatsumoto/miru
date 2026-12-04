@@ -1918,7 +1918,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             expect(folder_button).to_have_css("height", "24px")
             expect(folder_button).to_have_css("font-size", "13px")
             root_file = page.locator("#tree .tree-entry").filter(has=page.locator(".tree-label", has_text=re.compile("^test.txt$")))
-            expect(root_file.locator(".tree-chevron")).to_be_hidden()
+            expect(root_file.locator(".tree-chevron")).to_have_count(0)
             assert root_file.locator(".tree-label").bounding_box()["x"] == folder_button.locator(".tree-label").bounding_box()["x"]
             before_reveal = page.locator("#file-name").text_content()
             file_actions = []

@@ -108,6 +108,7 @@ aside {
 }
 #tree {
   --tree-indent: 13px;
+  --tree-chevron-size: 12px;
   --tree-pad: 9px;
   --tree-hover: color-mix(in srgb, var(--fg) 7%, var(--canvas));
   --tree-inactive-selection: color-mix(in srgb, var(--fg) 13%, var(--canvas));
@@ -170,12 +171,12 @@ aside {
   stroke-linejoin: round;
 }
 .tree-chevron {
-  width: 12px;
-  height: 12px;
+  width: var(--tree-chevron-size);
+  height: var(--tree-chevron-size);
   color: var(--muted);
 }
-.tree-chevron-spacer {
-  visibility: hidden;
+.tree-file > .tree-icon {
+  margin-inline-start: calc(var(--tree-chevron-size) + var(--space-compact));
 }
 .tree-entry[aria-expanded="true"] .tree-chevron {
   transform: rotate(90deg);

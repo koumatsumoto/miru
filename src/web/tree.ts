@@ -489,7 +489,7 @@ export function createTree(
         const group = document.createElement("div");
         group.className = "tree-group";
         const button = document.createElement("button");
-        button.className = "tree-entry";
+        button.className = entry.directory ? "tree-entry" : "tree-entry tree-file";
         if (!entry.directory) {
           if (entry.id === selectedId) markSelected(button);
           if (entry.id === pendingId) pendingButton = button;
@@ -500,8 +500,6 @@ export function createTree(
           button.setAttribute("aria-description", "Shift+F10でフォルダの操作メニューを開きます。");
         } else bindFileMenu(button, entry);
         const kind = fileIcon(entry);
-        const marker = treeIcon("chevron", "tree-chevron");
-        marker.classList.toggle("tree-chevron-spacer", !entry.directory);
         const icon = treeIcon(kind, `tree-icon tree-icon-${kind}`);
         const dependency =
           entry.directory && !entry.symlink ? dependencyFolderKind(entry.path) : undefined;
@@ -518,7 +516,8 @@ export function createTree(
         name.className = "tree-label";
         name.textContent = entry.displayPath ?? entry.name;
         button.style.setProperty("--tree-depth", String(depth));
-        button.append(marker, icon, name);
+        if (entry.directory) button.append(treeIcon("chevron", "tree-chevron"));
+        button.append(icon, name);
         let dot: HTMLElement | undefined;
         function decorate() {
           button.classList.toggle("dependency-folder", Boolean(dependency && !entry.deleted));
