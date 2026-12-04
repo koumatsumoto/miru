@@ -686,6 +686,26 @@ it("rejects malformed and oversized API bodies without breaking subsequent autho
   expect(await (await api("state")).json()).toEqual(initial);
 });
 
+it("rejects malformed UTF-8 without confusing it with a real replacement character in a filename", async () => {
+  const { root, server, headers, api } = await fixture();
+  const name = "資料-\uFFFD.txt";
+  const target = path.join(root, "files", name);
+  await writeFile(target, "日本語");
+  const request = JSON.stringify({ op: "state", target });
+  const split = request.indexOf("\uFFFD");
+  const malformed = Uint8Array.from([
+    ...Buffer.from(request.slice(0, split)),
+    0x80, // A lone continuation byte is not the encoded replacement character.
+    ...Buffer.from(request.slice(split + 1)),
+  ]);
+  const response = await fetch(server.url + "/api", { method: "POST", headers, body: malformed });
+  expect(response.status).toBe(400);
+  expect(await response.json()).toEqual({ error: "JSON形式が不正です。" });
+  const valid = await api("state", { target });
+  expect(valid.status).toBe(200);
+  expect(await valid.json()).toMatchObject({ selected: { name } });
+});
+
 it("revalidates a listed HTML file before reading or opening after a symlink replacement", async () => {
   const { root, api, opened } = await fixture();
   const file = path.join(root, "files", "page.html");

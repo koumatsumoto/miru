@@ -194,7 +194,12 @@ async function readBody(request: IncomingMessage): Promise<Record<string, unknow
   }
   let value: unknown;
   try {
-    value = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    // Keep a literal replacement character distinct from malformed input bytes.
+    // Preserve any BOM for JSON.parse, as the existing JSON syntax contract does.
+    const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+      Buffer.concat(chunks),
+    );
+    value = JSON.parse(text);
   } catch {
     throw new UserError("JSON形式が不正です。");
   }
