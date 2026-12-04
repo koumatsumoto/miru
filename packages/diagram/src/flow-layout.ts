@@ -292,7 +292,7 @@ export function arrangeBoard(
     toCross: number,
     exit: number,
     entry: number,
-  ) {
+  ): number | undefined {
     const middle = (exit + entry) / 2;
     if (fromCross === toCross) return middle;
     const bends = bendsByRank[ranks[start]];
@@ -318,6 +318,7 @@ export function arrangeBoard(
         return main;
       }
     }
+    return undefined;
   }
   let rail = -14;
   const guides = boxes.map((box, i) => {

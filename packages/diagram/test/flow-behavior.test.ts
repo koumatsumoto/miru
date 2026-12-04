@@ -156,6 +156,25 @@ it.each(["LR", "RL", "TB", "BT"] as const)(
   },
 );
 
+it("routes a crossing link outside the nodes when all bends between two ranks are occupied", () => {
+  const routes = Array.from({ length: 6 }, (_, i) => i);
+  const diagram = flow(
+    [
+      ...routes.map((i) => "From" + i),
+      ...routes.map((i) => "To" + i),
+      ...routes.map((i) => "From" + i + " --> To" + (routes.length - 1 - i)),
+    ].join("; "),
+  );
+  const { boxes, paths } = layoutDiagram(diagram, (text) => text.length * 8);
+  const top = Math.min(...boxes.map((box) => box.y - box.height / 2));
+  expect(paths).toHaveLength(routes.length);
+  expect(paths.some(({ points }) => points.some(({ y }) => y < top))).toBe(true);
+  for (const [i, path] of paths.entries()) {
+    expect(path.points[0].y).toBe(boxes[i].y);
+    expect(path.points.at(-1)!.y).toBe(boxes[boxes.length - 1 - i].y);
+  }
+});
+
 describe("flowchart node outlines", () => {
   it("keeps a circle round and connects off-center parallel links to its circumference", () => {
     const result = flow("Mark((合図)) --> Out; Mark ==> Out; Mark -.-> Out");
