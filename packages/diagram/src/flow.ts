@@ -105,7 +105,7 @@ function subgraphTitle(input: Row): { id?: string; label: string } {
 
 type Item = { node: FlowNode; explicit: boolean } | { group: FlowGroup };
 
-export function flowBody() {
+export function flowBody(direction: FlowDirection) {
   const items = new Map<string, Item>();
   const groups: FlowGroup[] = [];
   const scopes = new Map<string, Map<string, number>>();
@@ -201,7 +201,7 @@ export function flowBody() {
     return item && "group" in item ? item.group.parent : undefined;
   }
 
-  function diagram(direction: FlowDirection): Flow | undefined {
+  function diagram(): Flow | undefined {
     const missingEnd = stack.at(-1);
     if (missingEnd)
       throw new Error("Mermaidのサブグラフに end がありません（" + missingEnd.line + "行目）。");

@@ -20,27 +20,22 @@ export function parseDiagram(source: string): Diagram {
   if (lines.at(-1) === "") lines.pop();
   if (lines.length > diagramLimits.sourceLines) throw new Error(tooLarge);
 
-  let header: Pick<Flow, "kind" | "direction"> | Pick<Sequence | State, "kind"> | undefined;
-  const flow = flowBody();
-  const sequence = sequenceBody();
-  const state = stateBody();
+  let body: ReturnType<typeof flowBody | typeof sequenceBody | typeof stateBody> | undefined;
 
   const rows = lines.entries();
   for (const [index, line] of rows) {
     const input = row(line, index + 1);
     while (!input.end()) {
       if (input.take(";")) continue;
-      if (header?.kind === "flow") flow.statement(input);
-      else if (header?.kind === "sequence") sequence.statement(input);
-      else if (header?.kind === "state") state.statement(input);
+      if (body) body.statement(input);
       else {
         if (input.take("---")) throw new Error(noConfiguration);
         const kind = input.name();
         if (kind === "flowchart" || kind === "graph") {
-          header = { kind: "flow", direction: flowDirection(input) };
-        } else if (kind === "sequenceDiagram") header = { kind: "sequence" };
+          body = flowBody(flowDirection(input));
+        } else if (kind === "sequenceDiagram") body = sequenceBody();
         else if (kind === "pie") return parsePie(line, index + 1, rows);
-        else if (kind === "stateDiagram-v2") header = { kind: "state" };
+        else if (kind === "stateDiagram-v2") body = stateBody();
         else if (kind === "timeline") {
           const direction = input.end() ? "LR" : input.name().toUpperCase();
           if ((direction !== "LR" && direction !== "TD") || !input.end()) return input.invalid();
@@ -61,13 +56,8 @@ export function parseDiagram(source: string): Diagram {
       input.finish();
     }
   }
-  if (!header) throw new Error("Mermaidの内容が空です。");
-  const diagram =
-    header.kind === "flow"
-      ? flow.diagram(header.direction)
-      : header.kind === "sequence"
-        ? sequence.diagram()
-        : state.diagram();
+  if (!body) throw new Error("Mermaidの内容が空です。");
+  const diagram = body.diagram();
   if (diagram) return diagram;
   throw new Error("Mermaidに描画する項目がありません。");
 }
