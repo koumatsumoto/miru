@@ -167,6 +167,7 @@ try {
     )
       throw new Error("Invalid packed layout.");
     verifyContents(info);
+    execFileSync(process.execPath, ["--check", path.join(root, "dist", layout.entries.worker)]);
     // Users can pack a previously built checkout. Exercise npm's real inclusion
     // rules without leaving a test artifact in the developer's dist directory.
     await writeFile(path.join(root, "dist", "retired-cli-map.txt"), "old build output\n");

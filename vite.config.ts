@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite-plus";
-import { version } from "./package.json";
+import manifest from "./package.json";
 import { checkoutEnvironment } from "./src/server/git-environment";
 const outDir = path.resolve(
   process.env["MIRU_BUILD_DIR"] ?? fileURLToPath(new URL("./dist", import.meta.url)),
@@ -31,7 +31,11 @@ export function buildRevision(root: string): string {
 const revision = buildRevision(fileURLToPath(new URL(".", import.meta.url)));
 export default defineConfig({
   root: "src/web",
-  define: { __MIRU_VERSION__: JSON.stringify(`v${version}${revision ? ` · ${revision}` : ""}`) },
+  // Unicode table keys are data, not identifiers in the target JavaScript engine.
+  json: { namedExports: false },
+  define: {
+    __MIRU_VERSION__: JSON.stringify(`v${manifest.version}${revision ? ` · ${revision}` : ""}`),
+  },
   worker: {
     format: "es",
     rolldownOptions: { output: { entryFileNames: "assets/reading-worker-[hash].js" } },
