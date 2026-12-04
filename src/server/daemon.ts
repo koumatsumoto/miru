@@ -310,6 +310,9 @@ export async function serveDaemon(
         });
         break;
       }
+      default:
+        void (command satisfies never);
+        reply(response, 400, { ok: false, error: "リクエストが不正です。" });
     }
   }
 
