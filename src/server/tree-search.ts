@@ -36,6 +36,7 @@ interface Folder {
 
 const entryLimit = 30_000;
 const resultLimit = 150;
+const searchTime = 1800;
 const pathKey = (value: string) => (process.platform === "win32" ? value.toLowerCase() : value);
 const slash = (value: string) => value.split(path.sep).join("/");
 const samePath = (a: string, b: string) => path.relative(a, b) === "";
@@ -105,10 +106,16 @@ export async function searchTree(
   const changes = new Set<string>();
   const changedParents = new Set<string>();
   const seen = new Set<string>();
-  const deadline = performance.now() + 1800;
+  const deadline = performance.now() + searchTime;
+  // The same walk budget also applies while Git is checking nested repositories and ignore rules.
+  const gitDeadline =
+    options.excludeIgnored && options.repo && !options.changedOnly
+      ? AbortSignal.timeout(searchTime)
+      : undefined;
   let visited = 0;
   let truncated = false;
-  const overBudget = () => performance.now() >= deadline || entries.length >= resultLimit;
+  const overBudget = () =>
+    gitDeadline?.aborted || performance.now() >= deadline || entries.length >= resultLimit;
   function add(target: string, deleted: boolean) {
     if (seen.has(target)) return;
     if (entries.length >= resultLimit) {
@@ -190,7 +197,7 @@ export async function searchTree(
         ) {
           const metadata = await lstat(path.join(folder.target, ".git")).catch(() => null);
           if (metadata?.isDirectory() || metadata?.isFile()) {
-            const detected = await detectRepository(folder.target);
+            const detected = await detectRepository(folder.target, gitDeadline);
             if (detected && samePath(folder.target, detected)) owner = path.resolve(detected);
           }
         }
@@ -236,8 +243,21 @@ export async function searchTree(
         truncated = true;
         break;
       }
-      const ignored = await ignoredNames(owner, base, [...candidates.keys()], directories);
-      for (const [name, include] of candidates) if (!ignored.has(name)) include();
+      try {
+        const ignored = await ignoredNames(
+          owner,
+          base,
+          [...candidates.keys()],
+          directories,
+          gitDeadline,
+        );
+        for (const [name, include] of candidates) if (!ignored.has(name)) include();
+      } catch (error) {
+        if (!gitDeadline?.aborted || error !== gitDeadline.reason) throw error;
+        // Do not include candidates whose ignore check was interrupted.
+        truncated = true;
+        break;
+      }
     }
   }
   entries.sort((a, b) => compareTreeNames(a.displayPath, b.displayPath));

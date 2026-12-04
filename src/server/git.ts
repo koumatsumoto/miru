@@ -199,7 +199,9 @@ export async function ignoredNames(
   directory: string,
   names: string[],
   directories: ReadonlySet<string> = new Set(),
+  signal?: AbortSignal,
 ) {
+  const bounds = signal ? { signal } : undefined;
   const ignored = new Set<string>();
   if (!names.length) return ignored;
   const parts = path.relative(repo, directory).split(path.sep);
@@ -242,6 +244,7 @@ export async function ignoredNames(
           cwd,
           ["check-ignore", "-z", "--stdin", ...(noIndex ? ["--no-index"] : [])],
           Buffer.from(batch.join("\0") + "\0"),
+          bounds,
         );
         for (const value of result.toString("utf8").split("\0")) {
           if (!value) continue;
@@ -258,24 +261,34 @@ export async function ignoredNames(
     const contentsCandidates = [...ignoredContents].filter((name) => !ignored.has(name));
     const contentsPaths = contentsCandidates.map((name) => "./" + prefix + name + "/");
     for (const batch of nameBatches(contentsPaths, 12 * 1024)) {
-      const visible = await git(cwd, [
-        "ls-files",
-        "--cached",
-        "--others",
-        "--exclude-standard",
-        "--directory",
-        "--no-empty-directory",
-        "-z",
-        "--",
-        ...batch,
-      ]);
+      const visible = await git(
+        cwd,
+        [
+          "ls-files",
+          "--cached",
+          "--others",
+          "--exclude-standard",
+          "--directory",
+          "--no-empty-directory",
+          "-z",
+          "--",
+          ...batch,
+        ],
+        undefined,
+        bounds,
+      );
       for (const value of visible.toString("utf8").split("\0"))
         for (const name of coveringNames(value)) ignoredContents.delete(name);
     }
     // Keep tracked files and directories with any tracked descendants, even
     // when an ignore rule now matches them. Keep argv below Windows' limit.
     for (const batch of nameBatches(literalIndexChecks, 12 * 1024)) {
-      const tracked = await git(cwd, ["ls-files", "--cached", "-z", "--", ...batch]);
+      const tracked = await git(
+        cwd,
+        ["ls-files", "--cached", "-z", "--", ...batch],
+        undefined,
+        bounds,
+      );
       for (const value of tracked.toString("utf8").split("\0"))
         for (const name of coveringNames(value)) {
           ignored.delete(name);
@@ -283,6 +296,7 @@ export async function ignoredNames(
         }
     }
   } catch {
+    signal?.throwIfAborted();
     throw new UserError("Gitの除外設定を読み込めません。除外フィルターをオフにして表示できます。");
   }
   for (const name of ignoredContents) ignored.add(name);

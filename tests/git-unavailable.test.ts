@@ -3,6 +3,8 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { parseTreeQuery, searchTree } from "../src/server/tree-search";
+import { Workspace } from "../src/server/workspace";
 import { startServer } from "../src/server/server";
 import type { ViewerInput, ViewerOperation, ViewerOutput } from "../src/shared/viewer-api";
 
@@ -12,6 +14,9 @@ const gitProbe = vi.hoisted(() => ({
   mode: "missing" as "missing" | "outside" | "statusError",
   root: "",
   ambientGitMarkers: new Set<string>(),
+  inspectTree: undefined as
+    | ((args: readonly string[], signal: AbortSignal | undefined, finish: GitFinish) => void)
+    | undefined,
   delayStatus: undefined as
     | ((signal: AbortSignal | undefined, finish: GitFinish) => void)
     | undefined,
@@ -28,6 +33,10 @@ vi.mock("node:child_process", async (importOriginal) => {
       callback: GitFinish,
     ) => {
       if (command !== "git") throw new Error("Unexpected subprocess in Git lifecycle test");
+      if (gitProbe.inspectTree) {
+        gitProbe.inspectTree(args, options.signal, callback);
+        return {};
+      }
       if (args.includes("status") && gitProbe.delayStatus) {
         gitProbe.delayStatus(options.signal, callback);
         return {};
@@ -242,6 +251,81 @@ it("stops the old Git diff when its view is replaced by an ordinary file read", 
     release?.();
     gitProbe.delayStatus = undefined;
     await server?.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it.each([
+  "check-ignore",
+  "ignored directory contents",
+  "literal tracked name",
+  "nested repository",
+  "Git error",
+] as const)("keeps the tree budget and real ignore errors distinct during %s", async (stage) => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-tree-budget-")));
+  const deadline = new AbortController();
+  const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+  const observed: string[] = [];
+  gitProbe.inspectTree = (args, signal, finish) => {
+    const command = args.includes("check-ignore")
+      ? "check-ignore"
+      : args.includes("--others")
+        ? "ignored directory contents"
+        : args.includes("ls-files")
+          ? "literal tracked name"
+          : "nested repository";
+    observed.push(command);
+    if (stage === "Git error") {
+      queueMicrotask(() =>
+        finish(Object.assign(new Error("ordinary Git failure"), { code: 128 }), Buffer.alloc(0)),
+      );
+    } else if (command !== stage) {
+      const ignored =
+        stage === "ignored directory contents"
+          ? "./uncertain/\0"
+          : stage === "literal tracked name" && args.includes("--no-index")
+            ? "./hit[1].txt\0"
+            : "";
+      queueMicrotask(() => finish(null, Buffer.from(ignored)));
+    } else {
+      expect(signal).toBe(deadline.signal);
+      signal?.addEventListener(
+        "abort",
+        () => {
+          finish(Object.assign(new Error("test deadline"), { code: "ABORT_ERR" }), Buffer.alloc(0));
+        },
+        { once: true },
+      );
+      queueMicrotask(() => deadline.abort());
+    }
+  };
+  try {
+    const confirmed = path.join(root, "hit-confirmed.txt");
+    await writeFile(confirmed, "");
+    const pending = path.join(root, "uncertain");
+    await mkdir(pending);
+    if (stage === "literal tracked name") await writeFile(path.join(root, "hit[1].txt"), "");
+    if (stage === "nested repository") await mkdir(path.join(pending, ".git"));
+    await writeFile(path.join(pending, "hit-unconfirmed.txt"), "");
+    const workspace = new Workspace(root);
+    await workspace.open(root);
+    const search = searchTree(workspace, parseTreeQuery("hit"), {
+      repo: root,
+      changes: [{ path: confirmed, indexStatus: " ", worktreeStatus: "M" }],
+      excludeIgnored: true,
+      changedOnly: false,
+    });
+    if (stage === "Git error") {
+      await expect(search).rejects.toThrow("Gitの除外設定を読み込めません");
+      return;
+    }
+    const result = await search;
+    expect(observed.at(-1)).toBe(stage);
+    expect(result.truncated).toBe(true);
+    expect(result.entries.map(({ name }) => name)).toEqual(["hit-confirmed.txt"]);
+  } finally {
+    timeout.mockRestore();
+    gitProbe.inspectTree = undefined;
     await rm(root, { recursive: true, force: true });
   }
 });
