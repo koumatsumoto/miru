@@ -1161,7 +1161,10 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             settings.press("Enter")
             expect(settings).to_have_attribute("aria-expanded", "true")
             expect(panel.locator("#version-value")).to_have_count(0)
-            expect(page.locator("footer #version-value")).to_have_text(re.compile(r"^v\d+\.\d+\.\d+( · [a-f0-9]{8,40})?$"))
+            version = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"]
+            expect(page.locator("footer #version-value")).to_have_text(
+                re.compile(rf"^v{re.escape(version)}(?: · [a-f0-9]{{8,64}})?$")
+            )
             expect(page.locator("#settings-title")).to_be_focused()
             expect(page.locator(".viewer #settings-panel")).to_be_visible()
             expect(page.locator("#file-pane")).to_be_hidden()
