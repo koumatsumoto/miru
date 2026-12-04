@@ -410,6 +410,8 @@ show the accepted syntax and resource limits.
 
 ## Distribution
 
+If your npm configuration disables lifecycle scripts (`ignore-scripts=true`), run `npm run prepack` explicitly before `npm pack` so the tarball contains the current build.
+
 Install the tarball printed by `npm pack` (use the actual filename):
 
 ```sh
