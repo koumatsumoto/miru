@@ -140,11 +140,12 @@ header {
   padding: 6px;
 }
 .content-snippet {
-  display: block;
-  color: var(--muted);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  color: var(--muted);
   font-size: var(--text-compact);
 }
 #search-loading {

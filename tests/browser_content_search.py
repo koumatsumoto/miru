@@ -190,5 +190,33 @@ def check_content_search(browser, build, home, env):
                       const bar = document.querySelector('.search-toolbar').getBoundingClientRect();
                       return button.matches('#results .result') && button.getBoundingClientRect().top >= bar.bottom - 1;
                     }""")
+
+                # The matching word itself must remain visible after wide Japanese context.
+                term = "採用決定"
+                (scope / "article.txt").write_text("題名\n" + "会議の資料です。" * 12 + term + "詳しい説明。" * 30, encoding="utf-8")
+                query.fill(term)
+                button.click()
+                hit = results.get_by_role("button", name="article.txt:2", exact=False)
+                excerpt = hit.locator(".content-snippet")
+                expect(excerpt).to_contain_text(term)
+                assert excerpt.evaluate("""(element, term) => {
+                  const text = element.firstChild;
+                  const start = text.textContent.indexOf(term);
+                  const range = document.createRange();
+                  range.setStart(text, start);
+                  range.setEnd(text, start + term.length);
+                  const box = element.getBoundingClientRect();
+                  const rects = [...range.getClientRects()];
+                  return rects.length > 0 && rects.every(r => r.width > 0 && r.left >= box.left - 1 &&
+                    r.right <= box.right + 1 && r.top >= box.top - 1 && r.bottom <= box.bottom + 1);
+                }""", term)
+                height = hit.bounding_box()["height"]
+                hit.focus()
+                expect(hit).to_be_focused()
+                hit.hover()
+                assert hit.bounding_box()["height"] == height
+                hit.press("Enter")
+                expect(page.locator("#file-name")).to_have_text("article.txt")
+                expect(page.locator(".code-range-status")).to_have_text("2行を選択")
             finally:
                 context.close()
