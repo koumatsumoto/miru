@@ -1,4 +1,4 @@
-import { type Inline, type Mark, type Range, type SourceSegment } from "./ast.ts";
+import type { Inline, Mark, Range, SourceSegment } from "./ast.ts";
 import { decodeCharacterReferences, escapeable, isPunctuation, whitespace } from "./characters.ts";
 import { extendedLink, tagFilterMetadata } from "./gfm.ts";
 import { originalRanges, subsections } from "./lines.ts";
