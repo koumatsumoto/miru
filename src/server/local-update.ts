@@ -1,4 +1,8 @@
-import { builtHtmlAssetReferences, isWebAssetPath } from "./web-asset-path.js";
+import {
+  builtHtmlAssetReferences,
+  isReadingWorkerAsset,
+  isWebAssetPath,
+} from "./web-asset-path.js";
 import { isRecord } from "../shared/viewer-api.js";
 import { readFilePrefix } from "./bounded-read.js";
 import { nodeErrorCode } from "./node-errors.js";
@@ -170,7 +174,7 @@ async function validateBuild(directory: string): Promise<Build> {
       entries["licenses"] !== licenses ||
       (format === 2 ? entries["mermaid"] !== mermaid : Object.hasOwn(entries, "mermaid")) ||
       typeof entries["worker"] !== "string" ||
-      !/^web\/assets\/reading-worker-[\w-]+\.js$/u.test(entries["worker"]) ||
+      !isReadingWorkerAsset(entries["worker"]) ||
       !sortedAssets(webAssets)
     ) {
       throw new Error("The staged viewer has an invalid build manifest.");
@@ -184,6 +188,11 @@ async function validateBuild(directory: string): Promise<Build> {
       !referenced.some((file) => file.endsWith(".js"))
     )
       throw new Error("The staged viewer is missing required manifest entries.");
+    if (
+      format === 3 &&
+      webAssets.some((file) => file !== entries["worker"] && isReadingWorkerAsset(file))
+    )
+      throw new Error("The staged viewer contains multiple reading workers.");
     // Check lazy chunks as well as entries. Match the actual directory to catch
     // a manifest that accidentally omits a write or was left by another build.
     const actual = await readdir(assets, { recursive: true, withFileTypes: true });

@@ -171,6 +171,38 @@ it("rejects the old Mermaid Tiny asset and manifest role in format 3", async () 
   }
 });
 
+it("keeps the previous build when a candidate contains two reading workers, but accepts unrelated chunks", async () => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-reading-worker-")));
+  try {
+    await writeUpdateSources(root, 3);
+    const entry = await linkedLauncher(root, 3);
+    const activate: Parameters<typeof updateLocalBuild>[2] = async (_, publish) => {
+      await publish(async () => {});
+      return {};
+    };
+    await updateLocalBuild(entry, "local", activate);
+    const previous = await preferredEntry(entry);
+    expect(previous).not.toBe(entry);
+    const marker = path.join(root, ".cache/miru-builds/active.json");
+    const pointer = await readFile(marker, "utf8");
+
+    await writeUpdateSources(root, 3, "reading-worker-previous.js");
+    await expect(updateLocalBuild(entry, "local", activate)).rejects.toMatchObject({
+      cause: { message: "The staged viewer contains multiple reading workers." },
+    });
+    expect(await readFile(marker, "utf8")).toBe(pointer);
+    expect(await preferredEntry(entry)).toBe(previous);
+
+    await writeUpdateSources(root, 3, "other-worker-chunk.js");
+    await updateLocalBuild(entry, "local", activate);
+    const current = await preferredEntry(entry);
+    expect(current).not.toBe(previous);
+    await access(path.join(path.dirname(current), "web/assets/other-worker-chunk.js"));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 it("requires a strictly ordered, duplicate-free asset list before activating the staged viewer", async () => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-assets-order-")));
   try {

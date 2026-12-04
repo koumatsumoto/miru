@@ -1,4 +1,8 @@
-import { builtHtmlAssetReferences, isWebAssetPath } from "../src/server/web-asset-path.ts";
+import {
+  builtHtmlAssetReferences,
+  isReadingWorkerAsset,
+  isWebAssetPath,
+} from "../src/server/web-asset-path.ts";
 import { lstat, readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -23,7 +27,7 @@ for (const file of webAssets) {
 }
 if (webAssets.includes(assets + "mermaid.tiny.js"))
   throw new Error("The build contains the obsolete Mermaid Tiny bundle.");
-const workers = webAssets.filter((file) => /^web\/assets\/reading-worker-[\w-]+\.js$/u.test(file));
+const workers = webAssets.filter(isReadingWorkerAsset);
 if (workers.length !== 1) throw new Error("Expected one bundled reading worker.");
 for (const file of [...Object.values(entries), ...webAssets]) {
   const info = await lstat(path.join(root, file));
