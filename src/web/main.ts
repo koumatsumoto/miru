@@ -337,9 +337,23 @@ showSelectedTheme();
 element("parent").onclick = () => {
   void navigate("parent");
 };
-async function reloadWorkspace() {
+async function reloadWorkspace(replacement?: () => HTMLButtonElement | undefined) {
   if (busy) return;
   const trigger = document.activeElement;
+  const root = currentState?.root?.id;
+  const triggerTop = replacement ? trigger?.getBoundingClientRect().top : undefined;
+  const intent = new AbortController();
+  if (replacement) {
+    const cancel = () => intent.abort();
+    for (const event of ["pointerdown", "keydown", "wheel"])
+      document.addEventListener(event, cancel, {
+        capture: true,
+        passive: true,
+        signal: intent.signal,
+      });
+    window.addEventListener("blur", cancel, { signal: intent.signal });
+  }
+  let refreshed = false;
   setBusy(true, true);
   headerSearch.clear();
   try {
@@ -348,11 +362,21 @@ async function reloadWorkspace() {
       : await initialState();
     if (!currentState) await loadTheme();
     await apply(state, true);
+    refreshed = root !== undefined && root === state.root?.id;
   } catch (error) {
     notify(errorMessage(error));
   } finally {
     setBusy(false);
-    restoreWorkspaceFocus(trigger);
+    if (!intent.signal.aborted) {
+      const row =
+        refreshed && document.activeElement === document.body ? replacement?.() : undefined;
+      if (row?.isConnected && row.getClientRects().length && triggerTop !== undefined) {
+        row.focus({ preventScroll: true });
+        element("explorer").scrollTop += row.getBoundingClientRect().top - triggerTop;
+      }
+      restoreWorkspaceFocus(trigger);
+    }
+    intent.abort();
   }
 }
 for (const button of document.querySelectorAll<HTMLButtonElement>("[data-mode]"))

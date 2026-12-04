@@ -671,6 +671,68 @@ def check_expand_all_row_budget(browser, url, home):
             page.close()
 
 
+def check_explorer_sync_position(browser, url, home):
+    with tempfile.TemporaryDirectory(dir=home) as directory:
+        root = Path(directory)
+        for index in range(120):
+            (root / f"entry-{index:03}.txt").write_text(str(index), encoding="utf-8")
+        page = browser.new_page(viewport={"width": 1000, "height": 650})
+        try:
+            page.goto(url)
+            page.get_by_role("button", name=root.name, exact=True).click(button="right")
+            page.get_by_role("menuitem", name="ここをトップにして表示").click()
+            tree, explorer = page.locator("#tree"), page.locator("#explorer")
+            selected = tree.get_by_role("button", name="entry-080.txt", exact=True)
+            target = tree.get_by_role("button", name="entry-081.txt", exact=True)
+            selected.click()
+            expect(page.locator("#content pre.code")).to_have_text("80")
+            target.focus()
+            before = explorer.evaluate("el => el.scrollTop")
+            assert before > 0
+
+            def sync():
+                target.press("Shift+F10")
+                page.get_by_role("menuitem", name="最新に同期").press("Enter")
+                expect(page.locator("body")).to_have_attribute("aria-busy", "false")
+
+            sync()
+            expect(target).to_be_focused()
+            expect(explorer).to_have_js_property("scrollTop", before)
+            expect(selected).to_have_attribute("aria-current", "true")
+            expect(page.locator("#content pre.code")).to_have_text("80")
+
+            # A newer action during a real pending refresh owns focus.
+            held = []
+
+            def hold(route):
+                if (route.request.post_data_json or {}).get("op") == "refresh" and not held:
+                    held.append(route)
+                else:
+                    route.continue_()
+            page.route("**/api", hold)
+            target.click(button="right")
+            page.get_by_role("menuitem", name="最新に同期").click()
+            expect(page.locator("body")).to_have_attribute("aria-busy", "true")
+            page.locator("#settings-toggle").click()
+            assert held
+            held[0].continue_()
+            expect(page.locator("body")).to_have_attribute("aria-busy", "false")
+            expect(target).not_to_be_focused()
+            expect(page.locator("#settings-panel")).to_be_visible()
+            assert page.evaluate("""() => document.activeElement === document.querySelector("#settings-toggle")
+                || document.querySelector("#settings-panel").contains(document.activeElement)""")
+            page.locator("#settings-close").click()
+
+            # No similarly named row may inherit focus when the origin disappears.
+            (root / "entry-081.txt").unlink()
+            sync()
+            expect(target).to_have_count(0)
+            expect(page.locator("#folder-name")).to_be_focused()
+            expect(selected).to_have_attribute("aria-current", "true")
+        finally:
+            page.close()
+
+
 def check_folder_retry_notice(browser, url, home):
     with tempfile.TemporaryDirectory(dir=home) as directory:
         root = Path(directory)
@@ -1592,6 +1654,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             check_long_file_heading(browser, build, home, env)
             check_filtered_empty_tree(browser, url, home, env)
             check_expand_all_row_budget(browser, url, home)
+            check_explorer_sync_position(browser, url, home)
             check_folder_retry_notice(browser, url, home)
             check_directory_display_order(browser, url, home, env)
             check_filesystem_first_tree(browser, url, folder)

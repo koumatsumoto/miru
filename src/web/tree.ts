@@ -98,7 +98,7 @@ export function createTree(
   select: (entry: Entry, keepDiff?: boolean) => void,
   navigate: (...args: NavigateArgs) => Promise<void>,
   fileAction: (op: FileAction, id: string) => Promise<void>,
-  sync: () => Promise<void>,
+  sync: (replacement?: () => HTMLButtonElement | undefined) => Promise<void>,
   expansionChanged: (id: string, expanded: boolean) => void,
   doubleClickInterval: () => number,
   presentStatus: (result: TreeStatus) => string | null | undefined,
@@ -109,6 +109,7 @@ export function createTree(
   const context = element("context-menu");
   let menuTrigger: { element: HTMLElement; entry: Entry | null } | null = null;
   let canParent = false;
+  let syncRow: { id: string; button?: HTMLButtonElement } | undefined;
   const close = (restoreFocus = false) => {
     if (context.hidden) return;
     const trigger = menuTrigger?.element;
@@ -207,7 +208,16 @@ export function createTree(
         }
       });
     }
-    addItem("最新に同期", sync);
+    addItem("最新に同期", async () => {
+      if (root || !entry || entry.deleted) return sync();
+      const target: { id: string; button?: HTMLButtonElement } = { id: entry.id };
+      syncRow = target;
+      try {
+        await sync(() => target.button);
+      } finally {
+        if (syncRow === target) syncRow = undefined;
+      }
+    });
     context.setAttribute(
       "aria-label",
       !entry || entry.directory ? "フォルダの操作" : "ファイルの操作",
@@ -559,6 +569,7 @@ export function createTree(
           }
         }
         decorate();
+        if (syncRow?.id === entry.id && !entry.deleted) syncRow.button = button;
         group.append(button);
         container.insertBefore(group, before);
         listing?.rows.set(entry.id, { entry, group, decorate });
