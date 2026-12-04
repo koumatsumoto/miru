@@ -1641,10 +1641,17 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             check_mermaid_previews(page, choose, settings_action, url, requested_paths)
             check_pending_diff(page, choose)
             choose("pixel.png")
-            expect(page.locator(".image-preview img")).to_be_visible()
+            pixel = page.locator(".image-preview img")
+            expect(pixel).to_be_visible()
+            assert pixel.evaluate("async image => { await image.decode(); return [image.naturalWidth, image.naturalHeight]; }") == [1, 1]
             check_css_only_theme_change(page.locator(".image-preview"), "background-image")
-            choose("empty-raster.png")
+            choose("corrupt-raster.png")
             preview = page.locator("#content")
+            expect(preview.locator(".message")).to_have_text(
+                "画像を表示できません。ファイルの内容または画像形式を確認してください。"
+            )
+            expect(preview.locator("img")).to_have_count(0)
+            choose("empty-raster.png")
             expect(preview.locator(".message")).to_have_text("画像ファイルが空です。")
             expect(preview.locator("img")).to_have_count(0)
             page.locator("[data-mode=code]").press("Enter")

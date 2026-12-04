@@ -214,6 +214,18 @@ export async function renderPreview(
     wrapper.className = "image-preview";
     const image = document.createElement("img");
     image.alt = "選択した画像";
+    const current = generation;
+    image.addEventListener(
+      "error",
+      () => {
+        if (current === generation)
+          image.replaceWith(
+            contentNotice("画像を表示できません。ファイルの内容または画像形式を確認してください。")
+              .element,
+          );
+      },
+      { once: true },
+    );
     image.src = "data:" + content.mime + ";base64," + content.data;
     wrapper.append(image);
     return { element: wrapper };

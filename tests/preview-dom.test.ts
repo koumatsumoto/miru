@@ -144,6 +144,50 @@ it("explains supported text encoding in both Preview and Code without showing un
   }
 });
 
+it("keeps a usable raster in place and explains a decode error only in the current preview", async () => {
+  const makeImage = () =>
+    Object.assign(new EventTarget(), { src: "", alt: "", replaceWith: vi.fn() });
+  const images = [makeImage(), makeImage(), makeImage()];
+  const pending = [...images];
+  vi.stubGlobal("document", {
+    createElement: (tag: string) =>
+      tag === "img" ? pending.shift() : { append: vi.fn(), textContent: "" },
+  });
+  const resource = vi.fn();
+  const preview = (data: string) =>
+    renderPreview(
+      { mime: "image/png", binary: false, text: "", data },
+      "light",
+      "picture.png",
+      resource,
+    );
+  try {
+    const pixel =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+    await preview(pixel);
+    images[0]!.dispatchEvent(new Event("load"));
+    expect(images[0]!.src).toBe("data:image/png;base64," + pixel);
+    expect(images[0]!.replaceWith).not.toHaveBeenCalled();
+    const corrupt = btoa("not PNG bytes");
+    await preview(corrupt);
+    disposePreview();
+    await preview(corrupt);
+    images[1]!.dispatchEvent(new Event("error"));
+    expect(images[1]!.replaceWith).not.toHaveBeenCalled();
+    images[2]!.dispatchEvent(new Event("error"));
+    expect(images[2]!.replaceWith).toHaveBeenCalledWith(
+      expect.objectContaining({
+        className: "message",
+        textContent: "画像を表示できません。ファイルの内容または画像形式を確認してください。",
+      }),
+    );
+    expect(resource).not.toHaveBeenCalled();
+  } finally {
+    disposePreview();
+    vi.unstubAllGlobals();
+  }
+});
+
 it("does not build a source fallback for a superseded Markdown parse", async () => {
   const createElement = vi.fn((localName: string) => ({
     localName,
