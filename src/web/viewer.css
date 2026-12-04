@@ -78,6 +78,12 @@
   font-weight: 700;
   overflow-wrap: anywhere;
 }
+#file-name {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .modes {
   display: flex;
   background: var(--canvas);

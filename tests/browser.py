@@ -492,6 +492,47 @@ def check_mermaid_previews(page, choose, settings_action, url, requested_paths):
     assert "/renderer/mermaid" not in requested_paths
 
 
+def check_long_file_heading(browser, build, home, env):
+    with tempfile.TemporaryDirectory(dir=home) as temporary:
+        root = Path(temporary)
+        long_name = "W" * 237 + "日本語.html"
+        for name in (long_name, "short.html"):
+            (root / name).write_text("<p>readable source</p>", encoding="utf-8")
+        with foreground(build, env, root, ".") as origin:
+            page = browser.new_page(viewport={"width": 900, "height": 650})
+            try:
+                page.goto(origin)
+                tree = page.get_by_role("navigation", name="ファイルツリー")
+                heading, content = page.locator("#file-name"), page.locator("#content")
+                tree.get_by_text(long_name, exact=True).click()
+                page.get_by_role("separator", name="サイドナビの幅").press("End")
+                source = content.locator("pre.code")
+                expect(source).to_have_text("<p>readable source</p>")
+                assert content.evaluate("el => el.clientHeight") > 100
+                expect(heading).to_have_text(long_name)
+                expect(heading).to_have_attribute("title", long_name)
+                expect(heading).to_have_css("text-overflow", "ellipsis")
+                assert heading.evaluate("el => el.scrollWidth > el.clientWidth")
+                assert long_name in heading.aria_snapshot()
+                for control in ("コード", "既定のアプリで開く"):
+                    button = page.get_by_role("button", name=control, exact=True)
+                    expect(button).to_be_in_viewport()
+                    button.focus()
+                    expect(button).to_be_focused()
+                settings = page.get_by_role("button", name="設定", exact=True)
+                settings.press("Enter")
+                expect(page.get_by_role("heading", name="設定")).to_be_focused()
+                page.keyboard.press("Escape")
+                expect(settings).to_be_focused()
+                page.set_viewport_size({"width": 1280, "height": 800})
+                tree.get_by_text("short.html", exact=True).click()
+                expect(heading).to_have_attribute("title", "short.html")
+                assert heading.evaluate("el => el.scrollWidth <= el.clientWidth")
+                expect(source).to_be_in_viewport()
+            finally:
+                page.close()
+
+
 def check_filtered_empty_tree(browser, url, home):
     with tempfile.TemporaryDirectory(dir=home) as metadata, tempfile.TemporaryDirectory(dir=home) as empty:
         (Path(metadata) / ".git").mkdir()
@@ -1335,6 +1376,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             expect(page.locator("aside #repo")).to_have_count(0)
             expect(page.locator("aside")).to_have_css("scrollbar-width", "thin")
             expect(page.locator("aside")).not_to_contain_text("件の変更（表示範囲内）")
+            check_long_file_heading(browser, build, home, env)
             check_filtered_empty_tree(browser, url, home)
             check_directory_display_order(browser, url, home, env)
             check_filesystem_first_tree(browser, url, folder)

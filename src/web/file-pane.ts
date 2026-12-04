@@ -12,6 +12,7 @@ import { sourceLines } from "./reading/source-locations";
 
 export function createFilePane(api: ViewerClient) {
   const content = element("content");
+  const fileName = element("file-name");
   const modeButtons = document.querySelectorAll<HTMLButtonElement>("[data-mode]");
   let pendingRead:
     | {
@@ -71,13 +72,14 @@ export function createFilePane(api: ViewerClient) {
     const mode = displayMode(entry, view.mode);
     presentMode(mode);
     disposePreview();
+    const name = entry?.name ?? "";
+    fileName.textContent = name;
+    fileName.title = name;
     if (!entry) {
-      element("file-name").textContent = "";
       content.replaceChildren();
       content.removeAttribute("aria-busy");
       return;
     }
-    element("file-name").textContent = entry.name;
     if (!mode) {
       if (location) notify("行番号はUTF-8のコード表示でのみ指定できます。");
       content.replaceChildren();
