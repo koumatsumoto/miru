@@ -105,6 +105,30 @@ it("connects and renders in memory when the browser denies tab storage", async (
   });
 });
 
+it("does not resend a rejected launch grant on retry, but a new launch can connect", async () => {
+  const expired = "1".repeat(64);
+  const fresh = "2".repeat(64);
+  const storage = { getItem: vi.fn(() => null), setItem: vi.fn() };
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({}, { status: 403 }))
+    .mockResolvedValueOnce(Response.json({ token, diff: false }))
+    .mockResolvedValueOnce(Response.json(state));
+  vi.stubGlobal("fetch", fetch);
+
+  const oldTab = createTabSession(expired, undefined, () => storage);
+  await expect(oldTab.initialState()).rejects.toThrow("もう一度");
+  await expect(oldTab.initialState()).rejects.toThrow("もう一度");
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(storage.setItem).not.toHaveBeenCalled();
+
+  const newTab = createTabSession(fresh, undefined, () => storage);
+  expect(await newTab.initialState()).toEqual(state);
+  expect(
+    fetch.mock.calls.map(([, init]) => new Headers(init?.headers).get("X-EV-Session")),
+  ).toEqual([expired, fresh, token]);
+});
+
 it("preserves a staged comparison for a deferred deleted selection without keeping stale content", () => {
   const context = { root: "/work", selected: "missing-file-id", diffMode: false };
   const save = vi.fn();
