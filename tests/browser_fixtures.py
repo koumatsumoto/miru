@@ -190,7 +190,7 @@ def build_workspace(home: Path, external: str, git_env: dict[str, str]) -> Brows
     (folder / "empty-raster.png").touch()
     (folder / "corrupt-raster.png").write_bytes(b"not PNG bytes")
     (home / "outside-secret.png").write_bytes((folder / "pixel.png").read_bytes())
-    (folder / "readme.md").write_text(f'# Safe Markdown\n\n![Local](pixel.png)\n\n![Outside]({external}/markdown)\n\n<script>parent.pwned=true</script>\n\n| Name | Value |\n| --- | --- |\n| GFM | <details open><summary>Log</summary>Ready</details> |\n\n- [x] Done\n- [ ] Next\n- Reference\n\n```ts\nconst readOnly = true;\n```\n')
+    (folder / "readme.md").write_text(f'# Safe Markdown\n\n![Local](pixel.png)\n\n![Outside]({external}/markdown)\n\n<script>parent.pwned=true</script>\n\n| Name | State | Count | Notes |\n| :--- | :---: | ---: | --- |\n| GFM | Ready | 12 | <details open><summary>Log</summary>Ready</details> |\n\n- [x] Done\n- [ ] Next\n- Reference\n\n```ts\nconst readOnly = true;\n```\n')
     (folder / "reference-index.md").write_text(
         "# Reference index\n\nSee [doc-16999].\n\n"
         + "\n".join(f"[doc-{i}]: references/{i}.md" for i in range(17_000)),

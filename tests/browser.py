@@ -1924,6 +1924,10 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             expect(skeleton).to_have_count(0)
             expect(preview).not_to_have_attribute("aria-busy", "true")
             expect(md.locator("table")).to_contain_text("GFM")
+            # Explicit alignment applies to both rows; an unmarked column keeps the browser default.
+            assert md.locator("table tr").evaluate_all(
+                "rows => rows.map(row => Array.from(row.cells, cell => getComputedStyle(cell).textAlign))"
+            ) == [["left", "center", "right", "center"], ["left", "center", "right", "start"]]
             expect(md.locator("td details[open]")).to_contain_text("Ready")
             md.locator("td summary").press("Enter")
             expect(md.locator("td details")).not_to_have_attribute("open", "")
