@@ -23,7 +23,6 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run check
       - run: npm audit --audit-level=low
-      - run: node scripts/pack-smoke.mjs
       - run: node scripts/daemon-smoke.mjs
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
@@ -32,6 +31,13 @@ jobs:
       - run: python -m pip install playwright==1.62.0
       - run: python -m playwright install --with-deps chromium
       - run: npm run test:browser
+      - name: Use the oldest supported Node for the packaged artifact
+        if: matrix.node == 24
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24.11.0
+          package-manager-cache: false
+      - run: node scripts/pack-smoke.mjs
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: always()
         with:
