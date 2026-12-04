@@ -98,13 +98,8 @@ export async function openBrowser(
   environment: BrowserEnvironment = systemEnvironment(),
 ): Promise<DesktopHandoff> {
   if (environment.platform === "win32" || isWsl(environment)) {
-    const program = "Start-Process -FilePath '" + url.replaceAll("'", "''") + "'";
-    await environment.run("powershell.exe", [
-      "-NoProfile",
-      "-NonInteractive",
-      "-EncodedCommand",
-      Buffer.from(program, "utf16le").toString("base64"),
-    ]);
+    // The one-use launch URL belongs in the input stream, not in PowerShell's command line.
+    await launchDefault(url, environment);
   } else if (environment.platform === "linux") {
     return (environment.launch ?? launchDetached)("xdg-open", [url]);
   } else await environment.run(environment.platform === "darwin" ? "open" : "xdg-open", [url]);

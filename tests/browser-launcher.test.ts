@@ -84,6 +84,26 @@ it("does not fall back to another launcher when wslpath fails", async () => {
   ).rejects.toThrow("conversion failed");
   expect(run).toHaveBeenCalledOnce();
 });
+it.each(["win32", "wsl"] as const)(
+  "keeps the %s browser launch grant out of PowerShell arguments",
+  async (platform) => {
+    const run = vi.fn(async (_command: string, _args: string[], _input?: string) => "");
+    const grant = "synthetic-one-use-grant";
+    const url = "http://127.0.0.1:41783/#grant=" + grant;
+    const environment =
+      platform === "wsl"
+        ? { platform: "linux" as const, release: "generic", distro: "Ubuntu", run }
+        : { platform: "win32" as const, release: "", run };
+    expect(await openBrowser(url, environment)).toBe("accepted");
+    expect(run).toHaveBeenCalledOnce();
+    const [command, args, input] = run.mock.calls[0];
+    expect(command).toBe("powershell.exe");
+    expect(args.slice(0, -1)).toEqual(["-NoProfile", "-NonInteractive", "-EncodedCommand"]);
+    expect(decode(args)).not.toContain(grant);
+    expect(args.join(" ")).not.toContain(grant);
+    expect(Buffer.from(input ?? "", "base64").toString("utf8")).toBe(url);
+  },
+);
 it("preserves the Linux opener's handoff result for the exact local URL", async () => {
   const url = "http://localhost:12345";
   for (const handoff of ["accepted", "pending"] as const) {
