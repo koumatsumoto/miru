@@ -8,6 +8,7 @@ import { expect, it } from "vite-plus/test";
 const checker = fileURLToPath(new URL("../scripts/check-package-boundaries.mjs", import.meta.url));
 const diagramManifest = {
   name: "@example/diagram",
+  version: "0.0.0",
   exports: { ".": "./src/index.ts", "./browser": "./src/browser.ts" },
   dependencies: { "@example/text": "0.0.0" },
 };
@@ -26,6 +27,7 @@ const fixture: Record<string, string> = {
   "src/web/reader.ts": 'import { label } from "@example/diagram";',
   "packages/text/package.json": JSON.stringify({
     name: "@example/text",
+    version: "0.0.0",
     exports: { ".": "./src/index.ts" },
   }),
   "packages/text/src/index.ts": 'export const text = "example";',
@@ -144,6 +146,7 @@ it.each([
   [
     JSON.stringify({
       name: "@example/text",
+      version: "0.0.0",
       exports: { ".": "./src/index.ts" },
       dependencies: { "some-package": "1.0.0" },
     }),
@@ -152,6 +155,7 @@ it.each([
   [
     JSON.stringify({
       name: "@example/text",
+      version: "0.0.0",
       exports: { ".": "./src/index.ts" },
       dependencies: { "@example/diagram": "0.0.0" },
     }),
@@ -174,3 +178,35 @@ it.each(["bundleDependencies", "bundledDependencies"])(
     expect(result.stderr).toContain("@example/diagram cannot declare " + field);
   },
 );
+
+it("requires declarations of a first-party workspace to resolve to its local version", () => {
+  const result = run({
+    "packages/diagram/package.json": JSON.stringify({
+      ...diagramManifest,
+      dependencies: { "@example/text": "1.0.0" },
+    }),
+  });
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("@example/diagram must pin @example/text to local version 0.0.0");
+});
+
+it("also checks first-party entries among the app's development tools", () => {
+  const target = "package.json";
+  const manifest = { name: "app", workspaces: ["packages/*"] };
+  expect(
+    run({
+      [target]: JSON.stringify({
+        ...manifest,
+        devDependencies: { "@example/text": "0.0.0", tool: "^1.0.0" },
+      }),
+    }).status,
+  ).toBe(0);
+  const result = run({
+    [target]: JSON.stringify({
+      ...manifest,
+      devDependencies: { "@example/text": "^1.0.0", tool: "^1.0.0" },
+    }),
+  });
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("app must pin @example/text to local version 0.0.0");
+});
