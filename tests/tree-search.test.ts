@@ -452,6 +452,46 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
+it.each(["elapsed", "closed"] as const)(
+  "stops issuing results within a verified Git ignore batch when the search is %s",
+  async (stop) => {
+    const { root, workspace } = await setup();
+    git(root, "init", "-q");
+    await put(root, ".gitignore", "hidden-*\n");
+    for (const name of ["first-note", "second-note", "hidden-note"]) await put(root, name);
+    const options = { ...defaultOptions, repo: root, excludeGit: true, excludeIgnored: true };
+    const query = parseTreeQuery("note");
+    const expected = ["first-note", "second-note"];
+    const search = (signal?: AbortSignal) => preparedSearchTree(workspace, query, options, signal);
+    expect((await search()).entries.map(({ name }) => name)).toEqual(expected);
+
+    const controller = new AbortController();
+    const id = workspace.id.bind(workspace);
+    const issued = vi.spyOn(workspace, "id").mockImplementation((target) => {
+      if (stop === "closed") controller.abort();
+      return id(target);
+    });
+    const clock = vi
+      .spyOn(performance, "now")
+      .mockImplementation(() => (stop === "elapsed" && issued.mock.calls.length ? 1800 : 0));
+    try {
+      if (stop === "closed") {
+        await expect(search(controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+      } else {
+        const result = await search();
+        expect(result.truncated).toBe(true);
+        expect(result.entries).toHaveLength(1);
+        expect(expected).toContain(result.entries[0].name);
+      }
+      expect(issued).toHaveBeenCalledTimes(1);
+    } finally {
+      clock.mockRestore();
+      issued.mockRestore();
+    }
+    expect((await search()).entries.map(({ name }) => name)).toEqual(expected);
+  },
+);
+
 it("batches repository-relative candidates without mixing parent and submodule rules", async () => {
   const { root, workspace } = await setup();
   git(root, "init", "-q");

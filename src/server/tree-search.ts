@@ -279,7 +279,14 @@ export async function searchTree(
           directories,
           gitSignal,
         );
-        for (const [name, include] of candidates) if (!ignored.has(name)) include();
+        for (const [name, include] of candidates) {
+          if (ignored.has(name)) continue;
+          if (overBudget()) {
+            truncated = true;
+            break;
+          }
+          include();
+        }
       } catch (error) {
         signal?.throwIfAborted();
         if (!gitDeadline?.aborted || error !== gitDeadline.reason) throw error;
