@@ -400,7 +400,8 @@ export async function updateLocalBuild(
   const lock = await open(lockPath, "wx", 0o600).catch((error: unknown) => {
     if (nodeErrorCode(error) === "EEXIST")
       throw new Error(
-        "A Miru update is running, or an interrupted update left update.lock in the build cache.",
+        `A Miru update is running or an interrupted update left this lock: ${lockPath}. ` +
+          "Confirm that no Miru update is running before removing this lock.",
       );
     throw error;
   });

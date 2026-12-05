@@ -160,6 +160,43 @@ it("points a packed install to the new tarball without starting an update", asyn
   }
 });
 
+it("identifies the linked checkout's existing update lock without removing it or touching the active build", async () => {
+  const parent = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-update-lock-")));
+  const root = path.join(parent, "linked checkout 日本語");
+  try {
+    await writeUpdateSources(root, 3);
+    const entry = await linkedLauncher(root, 3);
+    await updateLocalBuild(entry, "local", async (_, publish) => {
+      await publish(async () => {});
+      return {};
+    });
+    const builds = path.join(root, ".cache/miru-builds");
+    const marker = path.join(builds, "active.json");
+    const lock = path.join(builds, "update.lock");
+    const active = await preferredEntry(entry);
+    expect(active).not.toBe(entry);
+    const oldMarker = await readFile(marker);
+    await writeFile(lock, "existing update", { mode: 0o600 });
+    const oldFiles = (await readdir(builds)).sort();
+    for (const mode of ["upstream", "local"] as const) {
+      const forbidden = async () => {
+        throw new Error("Must not activate a build when another update holds the lock.");
+      };
+      const update = updateLocalBuild(entry, mode, forbidden);
+      await expect(update).rejects.toThrow(lock);
+      await expect(update).rejects.toThrow(
+        "Confirm that no Miru update is running before removing this lock.",
+      );
+      expect(await readFile(lock, "utf8")).toBe("existing update");
+      expect(await readFile(marker)).toEqual(oldMarker);
+      expect(await preferredEntry(entry)).toBe(active);
+      expect((await readdir(builds)).sort()).toEqual(oldFiles);
+    }
+  } finally {
+    await rm(parent, { recursive: true, force: true });
+  }
+});
+
 it("rolls back a failed server publication; preserves backup and both builds if rollback itself fails", async () => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-publish-test-")));
   try {
