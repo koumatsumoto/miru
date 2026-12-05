@@ -113,6 +113,22 @@ describe("HTML source", () => {
     });
   });
 
+  it("distinguishes the real closing tag from longer names in raw text and RCDATA", () => {
+    expectHighlighted(
+      html,
+      "<title>概要🐈 </title-note> &amp;</TiTlE>\r\n" +
+        '<script type="application/json">{"note":"</script-note> <label> &amp;"}</ScRiPt>' +
+        '<style>.label::before { content: "虫 </stylesheet> &amp;"; }</STYLE>' +
+        '<p title="後続 &lt; 🐈">本文</p>',
+      {
+        tag: ["title", "TiTlE", "script", "ScRiPt", "style", "STYLE", "p", "p"],
+        attribute: ["type", "title"],
+        literal: ["&amp;", "&lt;"],
+        string: ['"application/json"', '"後続 ', ' 🐈"'],
+      },
+    );
+  });
+
   it("reads the slash in a non-void tag as written instead of repairing it like a browser", () => {
     expectHighlighted(html, "<textarea/><sample>文字</sample>", {
       tag: ["textarea", "sample", "sample"],
@@ -150,6 +166,24 @@ describe("XML source", () => {
       keyword: [instruction],
       tag: ["item"],
       literal: ["&amp;"],
+    });
+  });
+
+  it("does not close an XML internal subset at brackets inside its quoted or opaque parts", () => {
+    const subset =
+      "<!DOCTYPE note [\r\n" +
+      '<!ENTITY label "猫🐈 ]> &amp;">\r\n' +
+      "<!-- ]> <heading/> -->\r\n" +
+      "<?memo ]> <heading/> ?>\r\n" +
+      "<!ELEMENT note (#PCDATA)>\r\n" +
+      "]>";
+    expectHighlighted(xml, subset + '<note label="𐐨 &label;">&label;</note>', {
+      keyword: [subset],
+      tag: ["note", "note"],
+      attribute: ["label"],
+      literal: ["&label;", "&label;"],
+      string: ['"𐐨 ', '"'],
+      comment: [],
     });
   });
 
