@@ -201,8 +201,20 @@ try {
   verifyContents(packedFiles);
   execFileSync(process.execPath, ["--check", path.join(root, "dist", layout.entries.worker)]);
   // Users can pack a previously built checkout. Exercise npm's real inclusion
-  // rules without leaving a test artifact in the developer's dist directory.
-  await writeFile(path.join(root, "dist", "retired-cli-map.txt"), "old build output\n");
+  // rules with ordinary development leftovers, only inside the isolated install.
+  for (const file of [
+    "dist/retired-cli-map.txt",
+    "dist/cli.d.mts",
+    "dist/cli.mjs.map",
+    "dist/web/index.html.map",
+    ".cache/local-draft.txt",
+    "packages/fixture/src/index.ts",
+    "tests/fixture.test.ts",
+  ]) {
+    const target = path.join(root, file);
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, "not part of the distributable\n");
+  }
   verifyContents(
     archivePaths(JSON.parse(runNpm([...pack, "--dry-run"], { cwd: root, encoding: "utf8" }))[0]),
   );
