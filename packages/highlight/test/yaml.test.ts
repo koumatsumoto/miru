@@ -664,3 +664,18 @@ it("keeps tabs and extra spaces inside block scalars without hiding later keys",
     expect(spans(source, "literal")).toEqual(["true"]);
   }
 });
+
+it("keeps a decorated explicit key whole before its separate nested flow value", () => {
+  const key = '"項目🐈\r\n      [false, 1979-05-27]\r\n      尾𐐨"';
+  const source = [
+    "plans:",
+    "  ? !!str &name " + key,
+    '  : {"時刻":"1979-05-27", count: 3, flag: true, original: *name}',
+  ].join("\r\n");
+  expect(spans(source, "property")).toEqual(["plans", key, '"時刻"', "count", "flag", "original"]);
+  expect(spans(source, "tag")).toEqual(["!!str"]);
+  expect(spans(source, "attribute")).toEqual(["&name", "*name"]);
+  expect(spans(source, "number")).toEqual(["3"]);
+  expect(spans(source, "literal")).toEqual(["true"]);
+  expect(spans(source, "string")).toEqual(['"1979-05-27"']);
+});
