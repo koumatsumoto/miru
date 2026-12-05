@@ -210,6 +210,10 @@ export async function setThemePreference(home: string, theme: unknown): Promise<
     }
   }).catch((error: unknown) => {
     const code = nodeErrorCode(error);
+    if (code === "ENOSPC" || code === "EDQUOT")
+      throw new UserError(
+        "テーマを保存できませんでした。ホームフォルダーの空き容量または使用量の上限を確認し、もう一度選んでください。",
+      );
     if (code === "EACCES" || code === "EPERM" || code === "EROFS")
       throw new UserError(
         "テーマを保存できませんでした。.miru に書き込める状態か確認して、もう一度選んでください。",
