@@ -3,9 +3,10 @@ import { once } from "node:events";
 import { copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { expect, it } from "vite-plus/test";
 
-it("rebuilds after CLI edits, config-only fixes, repeated atomic saves and whole-workspace moves", async () => {
+it("rebuilds for CLI, build-script and workspace changes but not standalone smoke checks", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "miru-dev-"));
   const staged = path.join(root, "src", "開発 output");
   try {
@@ -22,6 +23,7 @@ it("rebuilds after CLI edits, config-only fixes, repeated atomic saves and whole
       await writeFile(temporary, value);
       await rename(temporary, file);
     };
+    await writeFile(path.join(root, "notice"), "initial");
     await writeFile(manifest, '{"version":"0.1.0"}');
     const cli = path.join(root, "src/cli/help.txt");
     const reader = path.join(root, "packages/reader/src/text.txt");
@@ -33,12 +35,14 @@ it("rebuilds after CLI edits, config-only fixes, repeated atomic saves and whole
       path.join(root, "scripts/build.mjs"),
       `import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 const output = process.env.MIRU_BUILD_DIR;
 mkdirSync(output, { recursive: true });
 const cli = readFileSync("src/cli/help.txt", "utf8");
 if (!existsSync("packages/reader")) { writeFileSync(path.join(output, "failure"), "workspace missing"); process.exit(1); }
 const config = JSON.parse(readFileSync("packages/reader/tsconfig.json", "utf8"));
 if (config.state === "broken") { writeFileSync(path.join(output, "failure"), "config"); process.exit(1); }
+writeFileSync(path.join(output, "notice"), readFileSync("notice"));
 writeFileSync(path.join(output, "version"), JSON.parse(readFileSync("package.json", "utf8")).version);
 writeFileSync(path.join(output, "result"), [cli, readFileSync("packages/reader/src/text.txt", "utf8"), config.state].join("/"));`,
     );
@@ -52,6 +56,18 @@ writeFileSync(path.join(output, "result"), [cli, readFileSync("packages/reader/s
       expect.poll(() => readFile(path.join(staged, file), "utf8"), { timeout: 4000 });
     try {
       await produced("result").toBe("first/reader/valid");
+      // The untracked probe is outside the build inputs. A rebuild would copy its new value.
+      await writeFile(path.join(root, "notice"), "updated");
+      for (const name of ["daemon", "pack", "upstream", "windows-reveal"])
+        await replace(path.join(root, "scripts", name + "-smoke.mjs"), "export {};");
+      await delay(500);
+      expect(await readFile(path.join(staged, "notice"), "utf8")).toBe("initial");
+      // A new helper is a build input until its role is known, even with a similar name.
+      await writeFile(path.join(root, "scripts/other-smoke.mjs"), "export {};");
+      await produced("notice").toBe("updated");
+      await writeFile(path.join(root, "notice"), "licenses changed");
+      await replace(path.join(root, "scripts/licenses.mjs"), "export {};");
+      await produced("notice").toBe("licenses changed");
       await writeFile(cli, "second");
       await produced("result").toBe("second/reader/valid");
       await writeFile(config, '{"state":"broken"}');
