@@ -1,4 +1,5 @@
 """Round-trip a copied source range through the actual packaged CLI."""
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -254,6 +255,41 @@ def check_code_location(browser, build, home, env):
 
         with foreground(build, env, source_dir, ".") as origin:
             check_code_menu_across_tabs(browser, origin, filename, alternate)
+        if os.name == "posix":
+            check_posix_location_with_colons(browser, build, root, env)
+
+
+def check_posix_location_with_colons(browser, build, root, env):
+    folder = root / "年度:2026"
+    folder.mkdir()
+    filename = "報告:42"
+    source = "発行\n売上\n利益\n"
+    (folder / filename).write_text(source, encoding="utf-8")
+    (folder / "報告").write_text("同じ接頭名の別の本文\n" * 42, encoding="utf-8")
+    (root / filename).write_text("別のトップにある同名ファイル\n", encoding="utf-8")
+    context = browser.new_context(viewport={"width": 1050, "height": 760})
+    page = context.new_page()
+    try:
+        with foreground(build, env, root, f"./{folder.name}/.") as origin:
+            context.grant_permissions(["clipboard-read", "clipboard-write"], origin=origin)
+            page.goto(origin)
+            expect(page.locator("#folder-name")).to_have_attribute("title", str(folder))
+            page.locator("#tree").get_by_text(filename, exact=True).click()
+            gutter = page.get_by_role("group", name="コードの行番号")
+            for key in ("Home", "ArrowDown", "Shift+ArrowDown", "Shift+F10"):
+                gutter.press(key)
+            page.get_by_role("menuitem", name="行のパスをコピー", exact=True).click()
+            reference = page.evaluate("navigator.clipboard.readText()")
+            assert reference == f"{filename}:2-3"
+
+        with foreground(build, env, root, f"./{folder.name}/{reference}") as origin:
+            page.goto(origin)
+            expect(page.locator("#folder-name")).to_have_attribute("title", str(folder))
+            expect(page.locator("#file-name")).to_have_text(filename)
+            expect(page.locator(".code-range-status")).to_have_text("2〜3行を選択")
+            assert page.locator("#content .code").text_content() == source
+    finally:
+        context.close()
 
 
 def check_code_menu_across_tabs(browser, origin, filename, alternate):
