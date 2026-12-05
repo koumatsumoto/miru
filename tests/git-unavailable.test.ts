@@ -7,6 +7,7 @@ import { repositoryState, searchWorktreePaths } from "../src/server/git";
 import { parseTreeQuery, searchTree } from "../src/server/tree-search";
 import { Workspace } from "../src/server/workspace";
 import { startServer } from "../src/server/server";
+import { createViewerOperation } from "../src/server/viewer-operations";
 import type { ViewerInput, ViewerOperation, ViewerOutput } from "../src/shared/viewer-api";
 
 type GitFinish = (
@@ -236,6 +237,78 @@ it.each([
       });
     } finally {
       gitProbe.inspectCommand = undefined;
+    }
+  },
+);
+
+it.each([
+  { scenario: "ordinary status", full: " M notes.txt\0", retry: undefined, comparison: true },
+  { scenario: "oversized status", full: null, retry: " M notes.txt\0", comparison: true },
+  { scenario: "ambiguous addition", full: null, retry: "A  notes.txt\0", comparison: false },
+  {
+    scenario: "warning before overflow",
+    full: null,
+    retry: undefined,
+    comparison: false,
+    warning: true,
+  },
+  {
+    scenario: "warning during retry",
+    full: null,
+    retry: " M notes.txt\0",
+    comparison: false,
+    warning: true,
+  },
+])(
+  "preserves the Git comparison contract for $scenario",
+  async ({ full, retry, comparison, warning }) => {
+    const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-checkout-status-")));
+    const name = "notes.txt";
+    const file = path.join(root, name);
+    const requested: string[] = [];
+    gitProbe.inspectCommand = (args, _signal, finish) => {
+      const ok = (result: string, warn = false) =>
+        finish(null, Buffer.from(result), Buffer.from(warn ? "ordinary filesystem warning" : ""));
+      if (args.includes("--show-toplevel")) return ok(root + "\n");
+      if (args.includes("--get-regexp"))
+        return finish(Object.assign(new Error(), { code: 1 }), Buffer.alloc(0));
+      if (args.includes("status")) {
+        const scope = args.at(-1) ?? "";
+        requested.push(scope);
+        if (scope === "." && full !== null) return ok(full);
+        if (scope === name && retry !== undefined) return ok(retry, warning);
+        expect(scope).toBe(".");
+        return finish(
+          Object.assign(new Error(), { code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" }),
+          Buffer.alloc(2 * 1024 * 1024),
+          Buffer.from(warning && !retry ? "ordinary filesystem warning" : ""),
+        );
+      }
+      if (args.includes("ls-files")) return ok(`100644 ${"1".repeat(40)} 0\t${name}\0`);
+      expect(args).toContain("cat-file");
+      ok("original text\n");
+    };
+    try {
+      await writeFile(file, "updated text\n");
+      const operation = createViewerOperation({ home: root, target: file }, Buffer.alloc(32, 3));
+      const state = await operation({ op: "state" });
+      if (!("root" in state) || !state.selected) throw new Error("Expected the selected fixture");
+      const { id } = state.selected;
+      const context = { root, selected: id, diffMode: true };
+      const stages = await operation({ op: "diff-stages", context, id });
+      const diff = await operation({ op: "diff", context, id, stage: "unstaged" });
+      if (comparison) {
+        expect(stages).toEqual({ stages: ["unstaged"] });
+        expect(diff).toEqual({ before: "original text\n", after: "updated text\n", binary: false });
+      } else {
+        const message = "Git状態を取得できません。ファイル閲覧は利用できます。";
+        expect(stages).toEqual({ stages: [], message });
+        expect(diff).toEqual({ before: "", after: "", binary: false, message });
+      }
+      expect(requested).toEqual(retry ? [".", name, ".", name] : [".", "."]);
+    } finally {
+      gitProbe.inspectCommand = undefined;
+      await rm(root, { recursive: true, force: true });
     }
   },
 );

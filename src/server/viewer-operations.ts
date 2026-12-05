@@ -248,7 +248,7 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
           message:
             "シンボリックリンク自体の差分は表示できません。リンク先は通常のファイル表示で確認できます。",
         };
-      const { repo, changes, gitMessage } = await repositoryState(workspace.root!, signal);
+      const { repo, changes, gitMessage } = await repositoryState(workspace.root!, signal, target);
       if (!repo || gitMessage)
         return {
           before: "",

@@ -13,10 +13,12 @@ export interface GitChange {
   worktreeStatus: string;
 }
 const LIMIT = 2 * 1024 * 1024;
+const GIT_TIMEOUT_MS = 6000;
 import { checkoutEnvironment } from "./git-environment.js";
 type GitBounds = { timeout?: number; signal?: AbortSignal };
 
 class NoGitWorktree extends Error {}
+class GitStatusTooLarge extends Error {}
 
 function noWorktreeDiagnostic(stderr: string) {
   const line = stderr.split(/\r?\n/u, 1)[0] ?? "";
@@ -33,7 +35,7 @@ async function gitOutput(
   args: string[],
   input?: Buffer,
   bounds?: GitBounds,
-  partial?: "nul-paths",
+  overflow?: "keep-complete-paths" | "status-too-large",
 ): Promise<{ stdout: Buffer; incomplete: boolean }> {
   bounds?.signal?.throwIfAborted();
   const checkIgnore = args[0] === "check-ignore";
@@ -67,7 +69,7 @@ async function gitOutput(
       {
         encoding: "buffer",
         maxBuffer: LIMIT,
-        timeout: bounds?.timeout ?? 6000,
+        timeout: bounds?.timeout ?? GIT_TIMEOUT_MS,
         signal: bounds?.signal,
         windowsHide: true,
         env: {
@@ -103,14 +105,17 @@ async function gitOutput(
         } else if (findingRoot && discoveryMessage && noWorktreeDiagnostic(discoveryMessage)) {
           reject(new NoGitWorktree());
         } else if (
-          partial === "nul-paths" &&
+          overflow &&
           error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" &&
           stdout.length === LIMIT &&
           stderr?.length === 0 &&
           !bounds?.signal?.aborted
         ) {
-          // execFile retains the byte prefix. A partial UTF-8 character or path is never a record.
-          resolve({ stdout: stdout.subarray(0, stdout.lastIndexOf(0) + 1), incomplete: true });
+          if (overflow === "status-too-large") reject(new GitStatusTooLarge());
+          else {
+            // execFile retains the byte prefix. A partial UTF-8 character or path is never a record.
+            resolve({ stdout: stdout.subarray(0, stdout.lastIndexOf(0) + 1), incomplete: true });
+          }
         } else reject(error);
       },
     );
@@ -219,7 +224,7 @@ export async function searchWorktreePaths(
       ],
       undefined,
       bounds,
-      "nul-paths",
+      "keep-complete-paths",
     );
   // Keep absent sparse directories as single entries instead of spending the search budget
   // expanding their tracked files. Older Git does not know this ls-files option.
@@ -365,7 +370,7 @@ export async function ignoredNames(
   for (const name of ignoredContents) ignored.add(name);
   return ignored;
 }
-async function readStatus(repo: string, top: string, signal?: AbortSignal) {
+async function readStatus(repo: string, top: string, signal?: AbortSignal, file?: string) {
   const bounds = signal ? { signal } : undefined;
   // status can run clean/process filters merely to compare working files, including
   // filters inherited from user/system config. Do not execute status in such repos.
@@ -384,7 +389,50 @@ async function readStatus(repo: string, top: string, signal?: AbortSignal) {
   } catch (error) {
     if (nodeErrorCode(error) !== 1) throw error;
   }
-  const relative = path.relative(repo, top).split(path.sep).join("/") || ".";
+  const deadline = performance.now() + GIT_TIMEOUT_MS;
+  const recovery =
+    file !== undefined &&
+    inside(top, file) &&
+    inside(repo, file) &&
+    path.relative(file, top) !== "";
+  try {
+    return await statusAt(repo, top, top, bounds, recovery);
+  } catch (error) {
+    signal?.throwIfAborted();
+    // A large list of unrelated changes should not erase a verified modification,
+    // but a scoped status cannot establish the source of a rename or copy.
+    const remaining = Math.floor(deadline - performance.now());
+    if (!recovery || !(error instanceof GitStatusTooLarge) || remaining <= 0) throw error;
+    try {
+      const selected = await statusAt(repo, top, file, { ...bounds, timeout: remaining });
+      signal?.throwIfAborted();
+      const [change] = selected.changes;
+      const code = change && change.indexStatus + change.worktreeStatus;
+      if (
+        !selected.incomplete &&
+        selected.changes.length === 1 &&
+        change &&
+        path.relative(file, change.path) === "" &&
+        code &&
+        /^[ MT]{2}$/u.test(code) &&
+        code !== "  "
+      )
+        return selected;
+    } catch {
+      signal?.throwIfAborted();
+    }
+    throw error;
+  }
+}
+
+async function statusAt(
+  repo: string,
+  top: string,
+  scope: string,
+  bounds?: GitBounds,
+  recoverOverflow = false,
+) {
+  const relative = path.relative(repo, scope).split(path.sep).join("/") || ".";
   const { stdout, incomplete } = await gitOutput(
     repo,
     [
@@ -398,6 +446,7 @@ async function readStatus(repo: string, top: string, signal?: AbortSignal) {
     ],
     undefined,
     bounds,
+    recoverOverflow ? "status-too-large" : undefined,
   );
   if (!isUtf8(stdout))
     throw new UserError("UTF-8でないファイル名があるため、Gitの変更一覧を取得できません。");
@@ -503,14 +552,14 @@ async function blob(
     throw error;
   }
 }
-export async function repositoryState(root: string, signal?: AbortSignal) {
+export async function repositoryState(root: string, signal?: AbortSignal, selectedFile?: string) {
   let repo: string | null = null;
   let changes: GitChange[] = [];
   let gitMessage: string | null = null;
   let incomplete = false;
   try {
     repo = await detectRepository(root, signal);
-    if (repo) ({ changes, incomplete } = await readStatus(repo, root, signal));
+    if (repo) ({ changes, incomplete } = await readStatus(repo, root, signal, selectedFile));
   } catch (error) {
     signal?.throwIfAborted();
     gitMessage =
@@ -544,7 +593,7 @@ export async function readDiffStages(
 ): Promise<DiffStages> {
   signal?.throwIfAborted();
   if (externalKind(file) === "pdf" || isRasterMime(mediaType(file))) return { stages: [] };
-  const { repo, changes, gitMessage, incomplete } = await repositoryState(root, signal);
+  const { repo, changes, gitMessage, incomplete } = await repositoryState(root, signal, file);
   if (gitMessage) return { stages: [], message: gitMessage };
   if (!repo) return { stages: [] };
   const relevant = changes.filter((item) => item.path === file || item.originalPath === file);
