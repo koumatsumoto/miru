@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
+import { builtHtmlAssetReferences } from "../src/server/web-asset-path.ts";
 const windows = process.platform === "win32";
 const npmCli = windows ? process.env.npm_execpath : undefined;
 if (windows && (!npmCli || !path.isAbsolute(npmCli))) {
@@ -192,14 +193,26 @@ try {
     const brandIcon = /class="brand">\s*<img src="([^"]+)"/u.exec(html)?.[1];
     if (!(html.includes("<title>Miru</title>") && favicon && favicon === brandIcon))
       throw new Error("The Miru header and browser tab must share the brand icon.");
-    const iconResponse = await get(new URL(favicon, url));
-    const iconSource = await readFile(new URL("../src/web/miru.svg", import.meta.url), "utf8");
-    if (
-      iconResponse.headers.get("content-type") !== "image/svg+xml" ||
-      !iconResponse.ok ||
-      (await iconResponse.text()) !== iconSource
-    )
-      throw new Error("The packaged Miru icon did not match its source.");
+    const assets = new Set(layout.webAssets);
+    for (const reference of builtHtmlAssetReferences(html)) {
+      if (!assets.has("web" + reference))
+        throw new Error("Packaged HTML refers to an unlisted asset: " + reference);
+    }
+    if (!assets.has("web" + favicon)) throw new Error("Packaged icon is not listed.");
+    for (const asset of assets) {
+      const resource = asset.slice("web".length);
+      const received = await get(resource);
+      if (!received.ok) throw new Error("Packaged asset missing: " + asset);
+      const bytes = Buffer.from(await received.arrayBuffer());
+      if (!bytes.equals(await readFile(path.join(root, "dist", asset))))
+        throw new Error("Served asset differs from the installed file: " + asset);
+      if (
+        resource === favicon &&
+        (received.headers.get("content-type") !== "image/svg+xml" ||
+          !bytes.equals(await readFile(new URL("../src/web/miru.svg", import.meta.url))))
+      )
+        throw new Error("The packaged Miru icon did not match its source.");
+    }
     const token = /<meta name="ev-session" content="([a-f0-9]{64})"/u.exec(html)?.[1];
     if (!token) throw new Error("Packaged foreground session unavailable.");
     async function api(body) {
@@ -231,13 +244,6 @@ try {
     const renderer = await get(url + "/renderer/mermaid");
     if (renderer.status !== 404)
       throw new Error("Obsolete Mermaid renderer route is still served.");
-    for (const match of html.matchAll(/(?:src|href)="(\/assets\/[^" ]+)"/gu)) {
-      if (!(await get(url + match[1])).ok) throw new Error("Packaged asset missing.");
-    }
-    for (const asset of layout.webAssets) {
-      if (!(await get(url + "/" + asset.replace(/^web\//u, ""))).ok)
-        throw new Error("Packaged asset missing: " + asset);
-    }
     console.log(
       "PASS: offline-installed CLI opens the requested range; file, HTML, assets, worker and licenses verified.",
     );
