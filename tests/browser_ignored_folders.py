@@ -14,7 +14,11 @@ def check_ignored_folders(browser, url, home, git_env):
             (root / name).mkdir(parents=True)
             (root / name / "note.txt").touch()
         (root / ".gitignore").write_text("/output/\n/retained/\n/source/cache/\n", encoding="utf-8")
-        for args in [["init", "-q"], ["add", "-f", "retained/note.txt"]]:
+        for args in [
+            ["init", "-q"],
+            ["add", "-f", ".gitignore", "retained/note.txt", "node_modules/note.txt"],
+            ["-c", "user.name=Miru test", "-c", "user.email=miru@example.test", "commit", "-qm", "fixture"],
+        ]:
             subprocess.run(["git", "-C", str(root), *args], env=git_env, check=True)
 
         context = browser.new_context()
@@ -37,6 +41,7 @@ def check_ignored_folders(browser, url, home, git_env):
             dependency = row("node_modules")
             color = dependency.locator(".tree-label").evaluate("(label) => getComputedStyle(label).color")
             expect(ignored.locator(".tree-label")).to_have_css("color", color)
+            expect(retained.locator(".tree-label")).not_to_have_css("color", color)
 
             row("source").click()
             expect(row("cache")).to_have_accessible_name(re.compile("Gitで無視"))

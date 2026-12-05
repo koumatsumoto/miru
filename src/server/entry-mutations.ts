@@ -47,7 +47,7 @@ function checkGitPath(target: string) {
 }
 
 function directoryChanged() {
-  return new UserError("項目が変わりました。フォルダを更新して再度選んでください。");
+  return new UserError("項目が変わりました。ページを再読み込みして選び直してください。");
 }
 
 function sameEntry(current: Stats, previous: Stats): boolean {
@@ -176,9 +176,7 @@ export async function deleteEntry(
     }
   } catch (error) {
     if (removed)
-      throw new UserError(
-        "削除は途中で止まりました。フォルダを更新し、残っている項目を確認してください。",
-      );
+      throw new UserError("削除は途中で止まりました。残っている項目を確認してください。");
     mutationError(error, "項目を削除できません。アクセス権を確認してください。");
   }
   return { ok: true };

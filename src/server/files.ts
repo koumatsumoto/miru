@@ -236,7 +236,7 @@ export async function listDirectory(
       });
   }
   if (missingDirectory && !entries.size)
-    throw new UserError("このフォルダは見つかりません。フォルダを更新してください。");
+    throw new UserError("このフォルダは見つかりません。ページを再読み込みしてください。");
   return [...entries.values()].sort(compareTreeEntries).map((entry) => {
     const entryPath = path.join(target, entry.name);
     return { ...entry, id: workspace.id(entryPath), path: entryPath };

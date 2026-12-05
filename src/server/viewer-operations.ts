@@ -82,7 +82,9 @@ async function editablePath(workspace: Workspace, id: unknown): Promise<string> 
     throw textOnly();
   const bytes = await readRegular(target, undefined, workspace.root!).catch((error: unknown) => {
     if (error instanceof UserError) throw error;
-    throw new UserError("ファイルを読めません。アクセス権を確認し、フォルダを更新してください。");
+    throw new UserError(
+      "ファイルを読めません。アクセス権を確認し、ページを再読み込みしてください。",
+    );
   });
   if (
     !isUtf8(bytes) ||
@@ -222,7 +224,7 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
         const code = nodeErrorCode(error);
         // An editor can move the file after scope resolution but before opening it.
         if (code === "ENOENT" || code === "ENOTDIR")
-          throw new UserError("この項目は見つかりません。フォルダを更新してください。");
+          throw new UserError("この項目は見つかりません。ページを再読み込みしてください。");
         throw error;
       }
     },

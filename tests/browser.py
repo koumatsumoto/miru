@@ -1158,6 +1158,8 @@ def check_filesystem_first_tree(browser, url, folder):
         probe.get_by_role("button", name="絞り込み", exact=True).click()
         probe.locator("#exclude-git").uncheck()
         expect(probe.locator("body")).to_have_attribute("data-overlay", "pending")
+        if probe.locator("#tree-filters").is_visible():
+            probe.locator("#tree-query").press("Escape")
         for control, forbidden in [("changedOnly", "readme.md"), ("excludeIgnored", "ignored.skip")]:
             probe.get_by_role("button", name="絞り込み", exact=True).click()
             selector = "#changed-only" if control == "changedOnly" else "#exclude-ignored"
@@ -2566,7 +2568,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             # The selected row can outlive an ordinary local file until it is read again.
             edited_file.unlink()
             edited_row.press("Enter")
-            failure = "この項目は見つかりません。フォルダを更新してください。"
+            failure = "この項目は見つかりません。ページを再読み込みしてください。"
             expect(page.locator("#content .message")).to_have_text(failure)
             expect(page.locator("#status")).to_have_text(failure)
             expect(edited_row).to_be_focused()

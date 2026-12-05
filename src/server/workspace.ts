@@ -62,7 +62,7 @@ export class Workspace {
       signature === undefined ||
       !timingSafeEqual(Buffer.from(signature), Buffer.from(this.#mac(kind, root, data)))
     )
-      throw new UserError("この項目は表示範囲から外れました。フォルダを更新してください。");
+      throw new UserError("この項目は表示範囲から外れました。ページを再読み込みしてください。");
     const target = path.resolve(root, Buffer.from(data, "base64url").toString("utf8"));
     if (!inside(root, target)) throw new UserError("表示範囲外のパスです。");
     return target;
@@ -151,7 +151,7 @@ export class Workspace {
         return target;
       }
       if (missingPath(error) || nodeErrorCode(error) === "ENOTDIR")
-        throw new UserError("この項目は見つかりません。フォルダを更新してください。");
+        throw new UserError("この項目は見つかりません。ページを再読み込みしてください。");
       throw error;
     }
   }

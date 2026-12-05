@@ -158,7 +158,7 @@ export async function startServer(options: ServerOptions = {}) {
             error:
               error instanceof UserError
                 ? error.message
-                : "この項目を読み込めません。アクセス権を確認し、フォルダを更新してください。",
+                : "この項目を読み込めません。アクセス権を確認し、ページを再読み込みしてください。",
           });
         } finally {
           pending--;

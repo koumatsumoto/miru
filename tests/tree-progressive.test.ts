@@ -552,7 +552,7 @@ it("reports a moved untracked folder instead of treating it as empty", async () 
     api("list-batch", { ids: [folder, id], ...scoped }, context),
     api("list", { id: empty, ...filters }, context),
   ]);
-  const missing = "このフォルダは見つかりません。フォルダを更新してください。";
+  const missing = "このフォルダは見つかりません。ページを再読み込みしてください。";
   expect({ single, staleFolder: batch.folders[folder] }).toEqual({
     single: missing,
     staleFolder: { error: missing },
