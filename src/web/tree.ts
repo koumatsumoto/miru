@@ -658,24 +658,29 @@ export function createTree(
         }
         if (!folder) fileSelections.set(button, selectFile);
 
-        let loading = false;
+        let opening = false;
+        let folderChoice = 0;
         button.onclick = async () => {
-          if (!active()) return;
-          if (loading) return;
-          loading = true;
+          if (!active() || opening) return;
           try {
             if (folder) {
+              const choice = ++folderChoice;
               cancelExpansion();
               if (folder.expanded) {
                 folder.collapse();
                 expansionChanged(entry.id, false);
               } else {
-                const descendants = await folder.open(active);
+                // Only the direct listing locks the toggle. The parent is already
+                // usable while its remembered descendants load in the background.
+                opening = true;
+                const descendants = await folder.open(active).finally(() => {
+                  opening = false;
+                });
                 if (!active()) return;
                 expansionChanged(entry.id, true);
                 // An explicit click under an install folder lists only the directory chosen.
                 if (!dependency && !button.closest(".tree-children[data-defer-restore]"))
-                  await walk(descendants, () => folder.expanded);
+                  await walk(descendants, () => folderChoice === choice && folder.expanded);
               }
             } else selectFile();
           } catch (error) {
@@ -684,8 +689,6 @@ export function createTree(
               if (folder) clearFolderFailure = notify(errorMessage(error));
               else report(error);
             }
-          } finally {
-            loading = false;
           }
         };
       }

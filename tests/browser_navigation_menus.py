@@ -1,4 +1,4 @@
-"""The Explorer and line-gutter menus retain their focused command on window resize."""
+"""Desktop navigation preserves the latest keyboard action and its focus."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -13,7 +13,8 @@ def check_navigation_menus(browser, build, home, env):
         root = Path(directory)
         name = "resize.txt"
         (root / "folder").mkdir()
-        (root / "folder" / "entry.txt").touch()
+        (root / "folder" / "child").mkdir()
+        (root / "folder" / "child" / "entry.txt").touch()
         (root / "another.txt").touch()
         (root / name).write_text("one row\n" * 100, encoding="utf-8")
         with foreground(build, env, root, name) as url:
@@ -22,6 +23,7 @@ def check_navigation_menus(browser, build, home, env):
                 page.goto(url)
                 tree_file = page.locator("#tree").get_by_role("button", name=name, exact=True)
                 _check_independent_file_actions(page, url, tree_file)
+                _collapse_while_children_restore(page, url)
                 tree_file.press("Shift+F10")
                 file_menu = page.get_by_role("menu", name="ファイルの操作")
                 _resize_with_focus(page, file_menu, tree_file, "ファイルを削除")
@@ -153,3 +155,52 @@ def _check_independent_file_actions(page, url, tree_file):
         for route in pending:
             route.abort()
         page.unroute(api, hold_desktop)
+
+
+def _collapse_while_children_restore(page, url):
+    tree = page.locator("#tree")
+    folder = tree.get_by_role("button", name="folder", exact=True)
+    child = tree.get_by_role("button", name="child", exact=True)
+    file = tree.get_by_role("button", name="entry.txt", exact=True)
+    folder.press("Enter")
+    child.press("Enter")
+    expect(file).to_be_visible()
+    child_id = child.get_attribute("aria-controls").removeprefix("children-")
+    folder.press("Enter")
+    expect(folder).to_have_attribute("aria-expanded", "false")
+    page.reload()
+    expect(folder).to_have_attribute("aria-expanded", "false")
+
+    api = url + "/api"
+    pending = []
+
+    def is_child(request):
+        return request.url == api and request.post_data_json.get("op") == "list" and request.post_data_json.get("id") == child_id
+
+    def hold_child(route):
+        if is_child(route.request):
+            pending.append(route)
+        else:
+            route.continue_()
+
+    page.route(api, hold_child)
+    try:
+        with page.expect_request(is_child):
+            folder.press("Enter")
+        expect(folder).to_have_attribute("aria-expanded", "true")
+        folder.press("Enter")
+        expect(folder).to_have_attribute("aria-expanded", "false", timeout=5000)
+        expect(folder).to_be_focused()
+        # Reopening before the same child read finishes must not duplicate it or lose the latest choice.
+        folder.press("Enter")
+        expect(folder).to_have_attribute("aria-expanded", "true")
+        assert len(pending) == 1
+        pending.pop().continue_()
+        expect(file).to_be_visible()
+        expect(folder).to_be_focused()
+        folder.press("Enter")
+        expect(folder).to_have_attribute("aria-expanded", "false")
+    finally:
+        for route in pending:
+            route.continue_()
+        page.unroute(api, hold_child)
