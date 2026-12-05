@@ -1012,7 +1012,7 @@ def check_folder_retry_notice(browser, url, home):
             page.close()
 
 
-def check_directory_display_order(browser, url, home, git_env):
+def check_directory_display_order(browser, build, home, git_env):
     with tempfile.TemporaryDirectory(dir=home) as temporary:
         folder = Path(temporary).resolve()
         files = ["a.txt", "ä.txt", "z.txt"]
@@ -1023,46 +1023,52 @@ def check_directory_display_order(browser, url, home, git_env):
             (folder / name).write_text(name, encoding="utf-8")
         for args in (["init", "--quiet"], ["add", "--", *files]):
             subprocess.run(["git", "-C", str(folder), *args], env=git_env, check=True)
-        page = browser.new_page(locale="sv-SE")
-        supplied_orders = []
-        try:
-            # Keep real file IDs and Git changes; make server order independent of the CI host.
-            def serve_listing(route):
-                body = route.request.post_data_json or {}
-                if body.get("op") != "list" or (body.get("context") or {}).get("root") != str(folder):
-                    route.continue_()
-                    return
-                response = route.fetch()
-                result = response.json()
-                result["entries"].sort(key=lambda entry: server_order.index(entry["name"]))
-                supplied_orders.append([entry["name"] for entry in result["entries"]])
-                route.fulfill(response=response, json=result)
-            page.route(url + "/api", serve_listing)
-            page.goto(url)
-            folder_top_button(page.get_by_role("button", name=folder.name, exact=True)).press("Enter")
-            labels = page.locator("#tree .tree-label")
-            expect(labels).to_have_text(browser_order)
-            assert supplied_orders and all(order == server_order for order in supplied_orders), supplied_orders
-            (folder / "ä.txt").unlink()
-            page.reload(wait_until="domcontentloaded")
-            deleted = page.locator("#tree .tree-entry.deleted .tree-label")
-            expect(deleted).to_have_text("ä.txt")
-            expect(labels).to_have_text(browser_order)
-            deleted_row = page.get_by_role("button", name="ä.txt · 削除済み · Gitの変更あり", exact=True)
-            assert deleted_row.get_attribute("title") is None
-            deleted.click()
-            heading = page.locator("#file-name")
-            expect(heading).to_have_text("ä.txt")
-            expect(heading).to_have_attribute("title", str(folder / "ä.txt"))
-            expect(page.locator("[data-mode=diff]")).to_have_attribute("aria-pressed", "true")
-            page.reload(wait_until="domcontentloaded")
-            expect(heading).to_have_text("ä.txt")
-            expect(heading).to_have_attribute("title", str(folder / "ä.txt"))
-            expect(labels).to_have_text(browser_order)
-            expect(page.locator(".diff-side .removed")).to_contain_text("ä.txt")
-        finally:
-            page.unroute_all(behavior="wait")
-            page.close()
+
+        # Force a different collation in the real server and browser without
+        # replaying, intercepting or reordering the browser's API responses.
+        with foreground(build, {**git_env, "LC_ALL": "C"}, target=str(folder)) as origin:
+            page = browser.new_page(locale="sv-SE")
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+
+            def is_current_listing(response):
+                if response.url != origin + "/api":
+                    return False
+                body = response.request.post_data_json or {}
+                return body.get("op") == "list" and (body.get("context") or {}).get("root") == str(folder)
+
+            def expect_listing(response, order):
+                assert response.ok, response.status
+                assert [entry["name"] for entry in response.json()["entries"]] == order
+
+            try:
+                with page.expect_response(is_current_listing) as listing:
+                    page.goto(origin)
+                expect_listing(listing.value, server_order)
+                labels = page.locator("#tree .tree-label")
+                expect(labels).to_have_text(browser_order)
+                (folder / "ä.txt").unlink()
+                with page.expect_response(is_current_listing) as listing:
+                    page.reload(wait_until="domcontentloaded")
+                expect_listing(listing.value, ["zzz-folder", "a.txt", "z.txt"])
+                deleted = page.locator("#tree .tree-entry.deleted .tree-label")
+                expect(deleted).to_have_text("ä.txt")
+                expect(labels).to_have_text(browser_order)
+                deleted_row = page.get_by_role("button", name="ä.txt · 削除済み · Gitの変更あり", exact=True)
+                assert deleted_row.get_attribute("title") is None
+                deleted.click()
+                heading = page.locator("#file-name")
+                expect(heading).to_have_text("ä.txt")
+                expect(heading).to_have_attribute("title", str(folder / "ä.txt"))
+                expect(page.locator("[data-mode=diff]")).to_have_attribute("aria-pressed", "true")
+                page.reload(wait_until="domcontentloaded")
+                expect(heading).to_have_text("ä.txt")
+                expect(heading).to_have_attribute("title", str(folder / "ä.txt"))
+                expect(labels).to_have_text(browser_order)
+                expect(page.locator(".diff-side .removed")).to_contain_text("ä.txt")
+                assert not errors, errors
+            finally:
+                page.close()
 
 
 def check_filesystem_first_tree(browser, url, folder):
@@ -1920,7 +1926,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             check_expand_all_row_budget(browser, url, home)
             check_explorer_file_actions(browser, url, home)
             check_folder_retry_notice(browser, url, home)
-            check_directory_display_order(browser, url, home, env)
+            check_directory_display_order(browser, build, home, env)
             check_filesystem_first_tree(browser, url, folder)
             check_tree_navigation(browser, url, home, env)
             check_dependency_folders(browser, url, home)
