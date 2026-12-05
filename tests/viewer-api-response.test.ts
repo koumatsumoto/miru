@@ -15,7 +15,13 @@ const navigation = [
 ];
 const state: State = {
   root: { id: "folder", name: "作業", displayPath: "/作業", canParent: true },
-  selected: { id: "file", name: "本文.html", externalKind: "html", deleted: false },
+  selected: {
+    id: "file",
+    name: "本文.html",
+    path: "/作業/本文.html",
+    externalKind: "html",
+    deleted: false,
+  },
   diffMode: false,
   location: { from: 2, to: 4 },
 };
@@ -78,6 +84,7 @@ it("rejects malformed nested state and invalid one-based ranges", async () => {
     { ...state, root: { ...state.root, canParent: 0 } },
     { ...state, root: { id: "folder", name: "作業", canParent: true } },
     { ...state, selected: { id: 17, name: "wrong.txt" } },
+    { ...state, selected: { ...state.selected, path: 42 } },
     { ...state, selected: { ...state.selected, externalKind: "script" } },
     { ...state, selected: { ...state.selected, deleted: "false" } },
     { ...state, diffMode: "false" },

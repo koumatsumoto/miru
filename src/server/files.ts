@@ -42,7 +42,7 @@ export function externalKind(target: string): ExternalKind | null {
   return mime === "application/pdf" ? "pdf" : mime === "text/html" ? "html" : null;
 }
 
-type Selection = { file: SelectedFile } | { missing: string; id: string; name: string };
+type Selection = { file: SelectedFile } | { missing: string; id: string; name: string; path: string };
 export async function inspectSelection(
   workspace: Workspace,
   id?: string | null,
@@ -50,12 +50,13 @@ export async function inspectSelection(
   if (!id) return null;
   try {
     const target = await workspace.resolve(id, true);
-    const name = path.basename(workspace.entryPath(id));
+    const entryPath = workspace.entryPath(id);
+    const selection = { id, name: path.basename(entryPath), path: entryPath };
     try {
       if (!(await lstat(target)).isFile()) return null;
-      return { file: { id, name, externalKind: externalKind(target) } };
+      return { file: { ...selection, externalKind: externalKind(target) } };
     } catch (error) {
-      return missingPath(error) ? { missing: target, id, name } : null;
+      return missingPath(error) ? { ...selection, missing: target } : null;
     }
   } catch {
     // Malformed, stale, or escaping selections do not prevent the rest of the tab from opening.

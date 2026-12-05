@@ -504,19 +504,18 @@ def check_long_file_heading(browser, build, home, env):
             (root / folder / "notes.txt").write_text("source")
         for name in (long_name, "short.html"):
             (root / name).write_text("<p>readable source</p>", encoding="utf-8")
-        with foreground(build, env, root, ".") as origin:
+        with foreground(build, env, root, long_name) as origin:
             page = browser.new_page(viewport={"width": 900, "height": 650})
             try:
                 page.goto(origin)
                 tree = page.get_by_role("navigation", name="ファイルツリー")
                 heading, content = page.locator("#file-name"), page.locator("#content")
-                tree.get_by_text(long_name, exact=True).click()
                 page.get_by_role("separator", name="サイドナビの幅").press("End")
                 source = content.locator("pre.code")
                 expect(source).to_have_text("<p>readable source</p>")
                 assert content.evaluate("el => el.clientHeight") > 100
                 expect(heading).to_have_text(long_name)
-                expect(heading).to_have_attribute("title", long_name)
+                expect(heading).to_have_attribute("title", str(root / long_name))
                 expect(heading).to_have_css("text-overflow", "ellipsis")
                 assert heading.evaluate("el => el.scrollWidth > el.clientWidth")
                 assert long_name in heading.aria_snapshot()
@@ -532,7 +531,7 @@ def check_long_file_heading(browser, build, home, env):
                 expect(settings).to_be_focused()
                 page.set_viewport_size({"width": 1280, "height": 800})
                 tree.get_by_text("short.html", exact=True).click()
-                expect(heading).to_have_attribute("title", "short.html")
+                expect(heading).to_have_attribute("title", str(root / "short.html"))
                 assert heading.evaluate("el => el.scrollWidth <= el.clientWidth")
                 expect(source).to_be_in_viewport()
 
@@ -552,6 +551,9 @@ def check_long_file_heading(browser, build, home, env):
                     expect(folder_heading).to_have_css("white-space", "nowrap")
                     expect(folder_heading).to_have_css("text-overflow", "ellipsis")
                     expect(tree.get_by_text("notes.txt", exact=True)).to_be_in_viewport()
+                    tree.get_by_text("notes.txt", exact=True).click()
+                    expect(heading).to_have_text("notes.txt")
+                    expect(heading).to_have_attribute("title", str(root / name / "notes.txt"))
                     folder_heading.press("Shift+F10")
                     expect(page.get_by_role("menu", name="フォルダの操作")).to_be_visible()
                     page.keyboard.press("Escape")
@@ -853,8 +855,17 @@ def check_directory_display_order(browser, url, home, git_env):
             assert supplied_orders and all(order == server_order for order in supplied_orders), supplied_orders
             (folder / "ä.txt").unlink()
             page.reload(wait_until="domcontentloaded")
-            expect(page.locator("#tree .tree-entry.deleted .tree-label")).to_have_text("ä.txt")
+            deleted = page.locator("#tree .tree-entry.deleted .tree-label")
+            expect(deleted).to_have_text("ä.txt")
             expect(labels).to_have_text(browser_order)
+            deleted.click()
+            heading = page.locator("#file-name")
+            expect(heading).to_have_text("ä.txt")
+            expect(heading).to_have_attribute("title", str(folder / "ä.txt"))
+            expect(page.locator("[data-mode=diff]")).to_have_attribute("aria-pressed", "true")
+            page.reload(wait_until="domcontentloaded")
+            expect(heading).to_have_text("ä.txt")
+            expect(heading).to_have_attribute("title", str(folder / "ä.txt"))
         finally:
             page.close()
 
@@ -1220,6 +1231,8 @@ def check_filesystem_first_tree(browser, url, folder):
         assert isinstance(body(git.value.request)["context"]["selected"], str)
         assert git.value.json()["git"] == "ready"
         assert git.value.json()["selected"] is None
+        expect(probe.locator("#file-bar")).to_be_hidden()
+        expect(probe.locator("#file-name")).to_have_attribute("title", "")
         expect(row.locator(".change-dot")).to_be_visible()
         probe.get_by_role("button", name="絞り込み", exact=True).click()
         with probe.expect_request(lambda request: scoped(request, "tree-search")) as search:
@@ -2585,6 +2598,8 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             page.locator("#results .result").click()
             expect(page.locator("#folder-name")).to_have_text("nested")
             expect(page.locator("#content")).to_contain_text("child file")
+            expect(page.locator("#file-name")).to_have_text("child.txt")
+            expect(page.locator("#file-name")).to_have_attribute("title", str(folder / "nested" / "child.txt"))
             expect(page.locator("[data-mode=preview]")).to_have_attribute("aria-pressed", "true")
             expect(page.locator("#results")).to_be_hidden()
             search.fill("readme.md")
