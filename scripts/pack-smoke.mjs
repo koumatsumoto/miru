@@ -336,6 +336,11 @@ try {
   if (saved.theme !== "dark" || JSON.parse(expectedSettings.toString("utf8")).theme !== "dark")
     throw new Error("The installed CLI did not persist its theme in the fixture home.");
   await stopViewer(child);
+  // Windows terminates the child directly; only POSIX exercises the Ctrl+C handler.
+  if (!windows && child.exitCode !== 0)
+    throw new Error(
+      `Packaged CLI did not exit cleanly on SIGINT: ${child.signalCode ?? child.exitCode}.`,
+    );
   runNpm(["uninstall", ...globalArgs, "@koumatsumoto/miru"], { cwd: directory, stdio: "pipe" });
   const extensions = windows ? ["", ".cmd", ".ps1"] : [""];
   for (const filename of [
@@ -365,7 +370,8 @@ try {
 async function stopViewer(viewer) {
   if (!viewer?.pid || viewer.exitCode !== null || viewer.signalCode !== null) return;
   const exited = once(viewer, "exit");
-  const escalation = setTimeout(() => viewer.kill("SIGKILL"), 1500);
+  // Allow the viewer's 1.5-second write drain to finish before forcing cleanup.
+  const escalation = setTimeout(() => viewer.kill("SIGKILL"), 5000);
   try {
     viewer.kill(process.platform === "win32" ? "SIGTERM" : "SIGINT");
     await exited;
