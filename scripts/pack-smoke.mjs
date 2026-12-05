@@ -95,6 +95,11 @@ try {
   const root = path.join(prefix, windows ? "" : "lib", "node_modules", "@koumatsumoto", "miru");
   const manifest = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
   checkDependencyFields(manifest);
+  // Smoke installs with scripts disabled; the documented tarball install must also be inert.
+  for (const hook of ["preinstall", "install", "postinstall"]) {
+    if (Object.hasOwn(manifest.scripts ?? {}, hook))
+      throw new Error("The installed package must not declare a " + hook + " script.");
+  }
   if (
     !manifest.bin ||
     Object.keys(manifest.bin).length !== commands.length ||
