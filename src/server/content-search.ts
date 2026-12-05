@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import { lstat, opendir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { setImmediate as yieldToIo } from "node:timers/promises";
@@ -81,17 +82,29 @@ async function* regularCandidates(
         }
         continue;
       }
-      for await (const entry of await opendir(dir)) {
+      // Node supports byte names in its buffered directory iterator, but its
+      // type declarations do not include this encoding or the resulting Buffer name.
+      const directory =
+        process.platform === "win32"
+          ? await opendir(dir)
+          : await opendir(dir, { encoding: "buffer" as BufferEncoding });
+      for await (const entry of directory) {
         if (!visit()) return;
-        const target = path.join(dir, entry.name);
-        if (
-          entry.isSymbolicLink() ||
-          excludedContentName(entry.name) ||
-          (entry.isDirectory() && dependencyFolderKind(target))
-        )
+        const folder = entry.isDirectory();
+        if (!folder && !entry.isFile()) continue;
+        const raw: unknown = entry.name;
+        const bytes = Buffer.isBuffer(raw) ? raw : null;
+        const name = bytes?.toString("utf8") ?? entry.name;
+        if (excludedContentName(name)) continue;
+        if (bytes && !isUtf8(bytes)) {
+          // An undecodable name can affect completeness but must not be opened as U+FFFD.
+          incomplete();
           continue;
-        if (entry.isDirectory()) pending.push(target);
-        else if (entry.isFile()) yield target;
+        }
+        const target = path.join(dir, name);
+        if (folder) {
+          if (!dependencyFolderKind(target)) pending.push(target);
+        } else yield target;
       }
     } catch (error) {
       if (i === 0 || !missingEntry(error)) incomplete();

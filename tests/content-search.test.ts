@@ -686,6 +686,48 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
 );
 
 it.skipIf(process.platform !== "linux")(
+  "does not mistake legacy byte names for a real replacement character outside Git",
+  async () => {
+    const { root, workspace } = await fixture();
+    const supported = "資料�.txt";
+    const legacy = (prefix: string, suffix: string) =>
+      Buffer.concat([Buffer.from(root + "/" + prefix), Buffer.from([0xff]), Buffer.from(suffix)]);
+    const legacyFile = legacy("資料", ".txt");
+    const legacyDirectory = legacy("reports-", "");
+    const excluded = legacy(".ENV_local-", "");
+    await put(root, supported, "ScopeMarker supported");
+    await mkdir(excluded);
+    await writeFile(Buffer.concat([excluded, Buffer.from("/notes.txt")]), "ScopeMarker private");
+    await symlink(path.join(root, supported), legacy("notes-", ".txt"));
+    const search = () => searchContents(workspace, "ScopeMarker");
+
+    const complete = await search();
+    expect(complete.truncated).toBe(false);
+    expect(complete.results).toMatchObject([
+      { displayPath: supported, line: 1, snippet: "ScopeMarker supported" },
+    ]);
+    await writeFile(legacyFile, "ScopeMarker legacy file");
+    vi.mocked(open).mockClear();
+    await expect(search()).resolves.toEqual({ ...complete, truncated: true });
+    expect(vi.mocked(open).mock.calls.map(([target]) => target)).toEqual([
+      path.join(root, supported),
+    ]);
+
+    await rm(legacyFile);
+    await mkdir(legacyDirectory);
+    await writeFile(
+      Buffer.concat([legacyDirectory, Buffer.from("/notes.txt")]),
+      "ScopeMarker legacy folder",
+    );
+    await expect(search()).resolves.toEqual({ ...complete, truncated: true });
+    await rm(path.join(root, supported));
+    await expect(search()).resolves.toEqual({ results: [], truncated: true });
+    await rm(legacyDirectory, { recursive: true });
+    await expect(search()).resolves.toEqual({ results: [], truncated: false });
+  },
+);
+
+it.skipIf(process.platform !== "linux")(
   "a legacy filename only makes full-text results partial inside the search scope",
   async () => {
     const { root, workspace } = await fixture();
