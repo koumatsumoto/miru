@@ -151,6 +151,12 @@ def _check_independent_file_actions(page, url, tree_file):
         page.evaluate("() => new Promise(requestAnimationFrame)")
         expect(status).to_have_text("ファイルマネージャーでフォルダを表示しました。")
         expect(folder).to_be_focused()
+        # HTTP success alone is not confirmation that the handoff completed.
+        with page.expect_request(lambda r: r.url == api and r.post_data_json.get("op") == "reveal"):
+            choose(tree_file, manager)
+        pending.pop().fulfill(status=200, json={"ok": False})
+        expect(status).to_have_text("Miruから有効な応答がありませんでした。")
+        expect(tree_file).to_be_focused()
     finally:
         for route in pending:
             route.abort()

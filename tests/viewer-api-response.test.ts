@@ -124,3 +124,21 @@ it("accepts unset preferences only when reading, and validates a saved theme bef
     await expect(request("session", "preferences", {})).resolves.toEqual({ theme });
   }
 });
+
+it("requires explicit completion before reporting a file mutation or desktop handoff as successful", async () => {
+  const target = { id: "entry" };
+  const actions = [
+    () => request("session", "create-entry", { ...target, name: "notes", directory: false }),
+    () => request("session", "delete-entry", { ...target, directory: false }),
+    () => request("session", "edit", target),
+    () => request("session", "reveal", target),
+    () => request("session", "open-folder", target),
+    () => request("session", "external", { ...target, expectedKind: "pdf" }),
+  ];
+  for (const invalid of [{}, { ok: false }, { ok: "true" }, { error: "unfinished" }]) {
+    reply(invalid);
+    for (const run of actions) await expect(run()).rejects.toThrow("有効な応答");
+  }
+  reply({ ok: true });
+  for (const run of actions) await expect(run()).resolves.toEqual({ ok: true });
+});

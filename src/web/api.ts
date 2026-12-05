@@ -9,8 +9,8 @@ import {
   type ViewContext,
 } from "../shared/viewer-api";
 
-type NavigationOperation = {
-  [K in ViewerOperation]: ViewerOutput<K> extends State ? K : never;
+type OperationsReturning<T> = {
+  [K in ViewerOperation]: ViewerOutput<K> extends T ? K : never;
 }[ViewerOperation];
 const navigation = {
   state: true,
@@ -20,11 +20,20 @@ const navigation = {
   top: true,
   openEntry: true,
   openSearch: true,
-} satisfies Record<NavigationOperation, true>;
+} satisfies Record<OperationsReturning<State>, true>;
+const completedActions = {
+  "create-entry": true,
+  "delete-entry": true,
+  edit: true,
+  reveal: true,
+  "open-folder": true,
+  external: true,
+} satisfies Record<OperationsReturning<{ ok: true }>, true>;
 
 function validReply(op: ViewerOperation, result: unknown): boolean {
   if (Object.hasOwn(navigation, op)) return isNavigationState(result);
   if (!isRecord(result)) return false;
+  if (Object.hasOwn(completedActions, op)) return result["ok"] === true;
   if (op === "diff-stages") {
     const { stages, message } = result;
     return (
