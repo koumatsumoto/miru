@@ -274,6 +274,7 @@ def check_content_search(browser, build, home, env):
             finally:
                 context.close()
             check_search_after_changing_top(browser, origin, scope)
+            check_repeated_matches(browser, origin, scope)
 
 
 def check_search_after_changing_top(browser, origin, scope):
@@ -349,3 +350,58 @@ def check_search_after_changing_top(browser, origin, scope):
         expect(page.locator("#folder-name")).to_have_text(child.name)
         expect(page.locator(".code-range-status")).to_have_text("3行を選択")
         expect(panel).to_be_hidden()
+
+
+def check_repeated_matches(browser, origin, scope):
+    marker = "RepeatedExact"
+    name = "同じ名前 𠮷.md"
+    folders = [scope / "第1分室", scope / "第2分室"]
+    sources = {}
+    expected = {}
+    for folder in folders:
+        folder.mkdir()
+        file = folder / name
+        lines = [folder.name, f"{marker} {marker}", "", "本文", marker]
+        source = "\r\n".join(lines) + "\r\n"
+        file.write_bytes(source.encode())
+        sources[file] = source
+        for n in (2, 5):
+            expected[f"{folder.name}/{name}:{n}"] = lines[n - 1]
+
+    with browser.new_context(viewport={"width": 960, "height": 700}) as context:
+        for folder, line in zip(folders, (5, 2), strict=True):
+            # Each tab starts with the common top, then opens the selected result's folder.
+            page = context.new_page()
+            try:
+                page.goto(origin)
+                query = page.locator("#query")
+                expect(query).to_be_enabled()
+                query.fill(marker)
+                expect(page.locator("#status")).to_have_text("0件")
+                query.press("ArrowDown")
+                mode = page.get_by_role("button", name="全文", exact=True)
+                expect(mode).to_be_focused()
+                page.keyboard.press("Enter")
+
+                expect(page.locator("#search-summary")).to_have_text("4行")
+                rows = page.locator("#results .result")
+                actual = rows.evaluate_all("""rows => rows.map(row => [
+                  row.firstChild.textContent, row.querySelector('.content-snippet').textContent,
+                ])""")
+                assert len(actual) == len(expected) and dict(actual) == expected
+                label = f"{folder.name}/{name}:{line}"
+                index = [path for path, _ in actual].index(label)
+                query.press("ArrowDown")
+                for _ in range(index):
+                    page.keyboard.press("Tab")
+                expect(rows.nth(index)).to_be_focused()
+                page.keyboard.press("Enter")
+
+                file = folder / name
+                expect(page.locator("#file-name")).to_have_attribute("title", str(file.resolve()))
+                expect(page.locator("#folder-name")).to_have_text(folder.name)
+                expect(page.locator(".code-range-status")).to_have_text(f"{line}行を選択")
+                expect(page.locator("#content")).to_be_focused()
+                assert page.locator("#content .code").text_content() == sources[file]
+            finally:
+                page.close()
