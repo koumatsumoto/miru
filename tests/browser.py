@@ -83,7 +83,15 @@ def check_settings_recovery(browser, url, home):
         probe.keyboard.press("Tab")
         expect(status).to_be_focused()
         expect(status).to_have_css("white-space", "normal")
-        assert status.evaluate("el => el.scrollWidth <= el.clientWidth")
+        wrapped = status.evaluate("""el => {
+          const { font, overflowWrap } = getComputedStyle(el);
+          return {
+            scrollWidth: el.scrollWidth, clientWidth: el.clientWidth,
+            scrollHeight: el.scrollHeight, clientHeight: el.clientHeight,
+            font, overflowWrap,
+          };
+        }""")
+        assert wrapped["scrollWidth"] <= wrapped["clientWidth"], wrapped
         probe.locator("#folder-name").focus()
         expect(status).to_have_css("white-space", "nowrap")
         status.hover()
