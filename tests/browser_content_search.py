@@ -279,6 +279,7 @@ def check_content_search(browser, build, home, env):
             check_keyboard_retry(browser, origin, name)
             check_same_folder_names_in_one_tab(browser, origin, scope)
     check_content_search_dismissed_by_file_selection(browser, build, home, env)
+    check_empty_full_text_keyboard(browser, build, home, env)
 
 
 
@@ -727,3 +728,36 @@ def check_content_search_dismissed_by_file_selection(browser, build, home, env):
                     expect(query).to_have_value("")
             finally:
                 page.close()
+
+
+def check_empty_full_text_keyboard(browser, build, home, env):
+    """After an empty or excluded full-text query, ArrowDown offers the other usable search."""
+    with TemporaryDirectory(prefix="content-fallback-", dir=home) as folder:
+        root = Path(folder)
+        for top, expected in ((root / "sources", "0行"), (root / "node_modules", "検索対象外")):
+            top.mkdir()
+            name = "release-summary.txt"
+            source = "publication notes\n"
+            (top / name).write_text(source, encoding="utf-8")
+            with foreground(build, env, target=str(top)) as origin, browser.new_context() as context:
+                page = context.new_page()
+                page.goto(origin)
+                query = page.get_by_role("searchbox", name="ファイルを検索")
+                paths = page.get_by_role("button", name="ファイル名", exact=True)
+                contents = page.get_by_role("button", name="全文", exact=True)
+                hit = page.locator("#results").get_by_role("button", name=f"· {name}")
+                query.fill("release")
+                expect(hit).to_be_visible()
+                contents.click()
+                expect(page.locator("#search-summary")).to_have_text(expected)
+                # Down chooses a control but never starts another read by itself.
+                query.press("ArrowDown")
+                expect(paths).to_be_focused()
+                expect(contents).to_have_attribute("aria-pressed", "true")
+                page.keyboard.press("Enter")
+                expect(hit).to_be_visible()
+                query.press("ArrowDown")
+                expect(hit).to_be_focused()
+                page.keyboard.press("Enter")
+                expect(page.locator("#file-name")).to_have_text(name)
+                expect(page.locator("#content pre")).to_have_text(source)
