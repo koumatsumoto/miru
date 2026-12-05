@@ -1173,7 +1173,7 @@ it("detects the worktree removal of a PDF that still has a staged modification",
   const changes = await getStatus(root, root);
   expect(changes.find((change) => change.path === source)).toMatchObject({
     indexStatus: "M",
-    worktreeStatus: " ",
+    worktreeStatus: "D",
   });
   expect(changes.find((change) => change.path === destination)).toMatchObject({
     indexStatus: " ",
@@ -1298,6 +1298,83 @@ it("never invokes configured fsmonitor, textconv, or external diff", async () =>
   await readDiff(root, path.join(root, "file"), "unstaged", changes, root);
   await expect(stat(marker)).rejects.toThrow();
 });
+it("keeps a selected file readable in both stages when it moves again after staging", async () => {
+  const root = await repo();
+  const source = "下書き/原稿.txt";
+  const middle = "中間/原稿.txt";
+  const destination = "冊子/原稿.txt";
+  const sameName = "別/原稿.txt";
+  const text = "Draft contents.\nSecond line.\n";
+  for (const name of [source, middle, destination, sameName])
+    await mkdir(path.dirname(path.join(root, name)), { recursive: true });
+  await writeFile(path.join(root, source), text);
+  await writeFile(path.join(root, sameName), "An unrelated file with the same name.\n");
+  git(root, "config", "status.renames", "true");
+  git(root, "add", "--", source, sameName);
+  git(root, "commit", "-qm", "Base");
+  git(root, "mv", "--", source, middle);
+
+  const key = Buffer.alloc(32, 67);
+  const workspace = new Workspace(root, key);
+  await workspace.open(root);
+  const folder = workspace.id(path.join(root, "中間"));
+  const otherFolder = workspace.id(path.join(root, "別"));
+  const operation = createViewerOperation({ home: root }, key);
+  const selected = workspace.id(path.join(root, middle));
+  const context = { root, selected, diffMode: true };
+  const list = (id: string) => operation({ op: "list", id, context, changedOnly: true });
+  await expect(list(folder)).resolves.toMatchObject({
+    entries: [{ id: selected, name: path.basename(middle), deleted: false, changed: true }],
+    selected: { id: selected },
+  });
+
+  await rename(path.join(root, middle), path.join(root, destination));
+  git(root, "add", "-N", "--", destination);
+  expect(git(root, "status", "--porcelain=v1", "-z").split("\0")).toEqual([
+    "R  " + middle,
+    source,
+    " R " + destination,
+    middle,
+    "",
+  ]);
+  const index = path.join(root, ".git", "index");
+  const before = await readFile(index);
+  await expect(list(folder)).resolves.toMatchObject({
+    entries: [{ id: selected, name: path.basename(middle), deleted: true, changed: true }],
+    selected: { id: selected, path: path.join(root, middle), deleted: true },
+  });
+  await expect(list(otherFolder)).resolves.toMatchObject({ entries: [] });
+  await expect(operation({ op: "tree-git", context, ids: [folder] })).resolves.toMatchObject({
+    folders: {
+      [folder]: { changedIds: [], deleted: [{ id: selected, name: path.basename(middle) }] },
+    },
+    selected: { id: selected, deleted: true },
+  });
+  const diff = (id: string, stage: "unstaged" | "staged") =>
+    operation({ op: "diff", context, id, stage });
+  await expect(operation({ op: "diff-stages", context, id: selected })).resolves.toEqual({
+    stages: ["unstaged", "staged"],
+  });
+  await expect(diff(selected, "staged")).resolves.toEqual({
+    before: text,
+    after: text,
+    binary: false,
+    notice: `移動・名前変更: ${source} → ${middle}（本文の変更なし）`,
+  });
+  await expect(diff(selected, "unstaged")).resolves.toEqual({
+    before: text,
+    after: "",
+    binary: false,
+  });
+  await expect(diff(workspace.id(path.join(root, destination)), "unstaged")).resolves.toEqual({
+    before: text,
+    after: text,
+    binary: false,
+    notice: `移動・名前変更: ${middle} → ${destination}（本文の変更なし）`,
+  });
+  expect(await readFile(index)).toEqual(before);
+});
+
 it("does not disclose a rename source outside the visible top", async () => {
   const root = await repo();
   const sub = path.join(root, "visible");

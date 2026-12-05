@@ -465,6 +465,8 @@ async function statusAt(
     throw new UserError("UTF-8でないファイル名があるため、Gitの変更一覧を取得できません。");
   const records = stdout.toString("utf8").split("\0").values();
   const result: GitChange[] = [];
+  const stagedMoves = new Set<string>(),
+    worktreeMoves = new Set<string>();
   for (const record of records) {
     if (!record) continue;
     if (record.length < 4 || record[2] !== " ")
@@ -477,11 +479,22 @@ async function statusAt(
       const original = records.next().value;
       if (!original) throw new UserError("Gitの変更元パスを読み取れません。");
       change.originalPath = path.resolve(repo, original);
+      if (indexStatus === "R") stagedMoves.add(change.originalPath);
+      if (worktreeStatus === "R") worktreeMoves.add(change.originalPath);
     }
     if (inside(top, target)) result.push(change);
     // A rename leaving the subtree still needs a deleted source entry.
     if (change.originalPath && inside(top, change.originalPath) && !inside(top, target))
       result.push({ ...change, path: change.originalPath, indexStatus: "D" });
+  }
+  // Renames are reported at their destinations. A source that also has an
+  // independent change in the other stage must stay selectable at its old path.
+  if (stagedMoves.size || worktreeMoves.size) {
+    for (const change of result) {
+      if (change.indexStatus === " " && stagedMoves.has(change.path)) change.indexStatus = "D";
+      if (change.worktreeStatus === " " && worktreeMoves.has(change.path))
+        change.worktreeStatus = "D";
+    }
   }
   // Git may omit unreadable directories while still returning a usable status.
   return { changes: result, incomplete };
