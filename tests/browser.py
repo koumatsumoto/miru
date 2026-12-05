@@ -43,6 +43,46 @@ def retry_startup(page):
     page.get_by_role("menuitem", name="再試行", exact=True).press("Enter")
 
 
+def check_japanese_markdown_typography(page, choose):
+    choose("japanese-typography.md")
+    frame = page.frame_locator("iframe.document-preview")
+    expect(frame.locator("html")).to_have_attribute("lang", "ja")
+    expect(frame.locator("p")).to_have_css("font-family", re.compile(r'^"Noto Sans JP", "Noto Sans CJK JP",'))
+    expect(frame.locator("p")).to_have_css("font-size", "15px")
+    expect(frame.locator("p")).to_have_css("line-height", "26.25px")
+    expect(frame.locator("p")).to_have_css("letter-spacing", "-0.15px")
+    expect(frame.locator("p > code")).to_have_css("white-space", "pre-wrap")
+    expect(frame.locator("p > code")).to_have_css("letter-spacing", "normal")
+    expect(frame.locator("h1")).to_have_css("letter-spacing", "normal")
+    for level, size in enumerate((25, 21, 18, 16, 15, 14), start=1):
+        expect(frame.locator(f"h{level}")).to_have_css("font-size", f"{size}px")
+    assert frame.locator("h1").evaluate("""heading => {
+      const range = heading.ownerDocument.createRange();
+      range.selectNodeContents(heading);
+      return range.getClientRects().length > 1;
+    }""")
+    highlighted = frame.locator("pre.syntax-highlighted")
+    plain = frame.locator("pre:not(.syntax-highlighted)")
+    expect(highlighted.locator(".token-keyword")).to_have_text("const")
+    comment = highlighted.locator(".token-comment")
+    expect(comment).to_have_text("// 続き")
+    expect(comment).to_have_css("font-style", "normal")
+    expect(highlighted.locator("code")).to_have_css(
+        "font-family", re.compile(r'^ui-monospace, .*"Noto Sans JP", "Noto Sans CJK JP",')
+    )
+    expected = 'const value = "' + "日本語abc" * 50 + '";\n  // 続き\n'
+    for block in (highlighted, plain):
+        expect(block.locator("code")).to_have_css("font-size", "12.5px")
+        expect(block.locator("code")).to_have_css("line-height", "18.75px")
+        expect(block.locator("code")).to_have_css("letter-spacing", "normal")
+        assert block.evaluate("node => node.scrollWidth > node.clientWidth")
+        assert block.text_content() == expected
+    assert frame.locator("html").evaluate("node => node.scrollWidth === node.clientWidth")
+    assert highlighted.evaluate("node => getComputedStyle(node).backgroundColor") == plain.evaluate(
+        "node => getComputedStyle(node).backgroundColor"
+    )
+
+
 def add_explorer_entry(page, row, name, directory=False):
     row.press("Shift+F10")
     page.once("dialog", lambda dialog: dialog.accept(name))
@@ -1994,6 +2034,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             choose("large.html")
             expect(page.locator("#content .message")).to_have_text("大きすぎるため表示できません（上限 2 MiB）。")
             expect(page.locator("#external")).to_be_visible()
+            check_japanese_markdown_typography(page, choose)
             choose("sized-images.md")
             sized = page.frame_locator("iframe.document-preview")
             expect(page.locator("iframe.document-preview")).to_have_attribute("sandbox", "")
@@ -2051,6 +2092,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             expect(frame.locator("body")).to_contain_text("Outside（読み込めません）")
             expect(frame.locator("a[href], script, iframe")).to_have_count(0)
             assert frame.locator("code").evaluate("node => node.textContent") == 'const kitty = "🐈";\r\n'
+            expect(frame.locator("blockquote pre code")).to_have_css("letter-spacing", "normal")
             assert frame.locator("body").evaluate("node => { try { return parent.document.body ? 'read' : 'empty'; } catch { return 'blocked'; } }") == "blocked"
             assert frame.locator("body").evaluate("(node, origin) => fetch(origin + '/api', {method:'POST'}).then(response => response.status).catch(() => 'blocked')", url) == "blocked"
             assert page.locator("meta[name=ev-session]").get_attribute("content") not in page.locator("iframe.document-preview").get_attribute("srcdoc")

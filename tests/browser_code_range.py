@@ -67,6 +67,9 @@ def check_code_ranges(browser, url, home):
             menu = page.get_by_role("menu", name="行の操作")
             expect(gutter).to_be_visible()
             assert code.text_content() == source
+            primer_mono = 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'
+            expect(code).to_have_css("font-family", primer_mono)
+            expect(numbers).to_have_css("font-family", primer_mono)
 
             reads = []
             def record_read(request):

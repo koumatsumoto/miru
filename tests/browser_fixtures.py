@@ -242,6 +242,15 @@ def build_workspace(home: Path, external: str, git_env: dict[str, str]) -> Brows
         '<img src="pixel.png" alt="flat" width="80" height="20" style="height: 5px">\n\n'
         '<img src="pixel.png" alt="zero" width="80" height="0">\n'
     )
+    (folder / "japanese-typography.md").write_text(
+        "# " + "折り返しのある日本語の見出し" * 8 + "\n\n"
+        "本文の読みやすさを確認します。`inline code` を含む段落です。\n\n"
+        "## 節の見出し\n\n### 小節の見出し\n\n"
+        "#### 項の見出し\n\n##### 細目の見出し\n\n###### 末尾の見出し\n\n"
+        "```js\nconst value = \"" + "日本語abc" * 50 + "\";\n  // 続き\n```\n\n"
+        "```\nconst value = \"" + "日本語abc" * 50 + "\";\n  // 続き\n```\n",
+        encoding="utf-8",
+    )
     (folder / "allowed.MDOWN").write_text(f"""
 <details open><summary>Summary</summary>
 

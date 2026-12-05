@@ -1,39 +1,57 @@
+:root {
+  --document-japanese:
+    "Noto Sans JP", "Noto Sans CJK JP", "Hiragino Sans", "BIZ UDPGothic", "Yu Gothic", Meiryo,
+    IPAPGothic;
+  --document-mono:
+    ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono",
+    var(--document-japanese), monospace;
+}
 body {
-  font:
-    16px/1.6 -apple-system,
-    BlinkMacSystemFont,
-    "Segoe UI",
-    sans-serif;
+  font-family: var(--document-japanese), sans-serif;
+  font-size: 0.9375rem;
+  line-height: 1.75;
   color: var(--fg);
   background: var(--bg);
   margin: 0;
   padding: 32px;
   overflow-wrap: anywhere;
 }
+p,
+li,
+td,
+th,
+blockquote {
+  letter-spacing: -0.01em;
+}
 img {
   max-width: 100%;
 }
-pre {
+pre,
+pre.syntax-highlighted {
   overflow: auto;
-  padding: 16px;
+  padding: 10px 14px;
   background: var(--canvas);
   border-radius: 6px;
-  line-height: 1.45;
+  font-family: var(--document-mono);
+  font-size: 0.78125rem;
+  line-height: 1.5;
+  letter-spacing: normal;
 }
-code {
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+:not(pre) > code {
+  font-family: var(--document-mono);
   font-size: 85%;
+  letter-spacing: normal;
   background: var(--canvas);
   padding: 0.15em 0.4em;
   border-radius: 6px;
-}
-:not(pre) > code {
   white-space: pre-wrap;
 }
 pre code {
-  font-size: 100%;
-  padding: 0;
+  font: inherit;
   background: none;
+}
+pre .token-comment {
+  font-style: normal;
 }
 h1,
 h2,
@@ -42,9 +60,10 @@ h4,
 h5,
 h6 {
   font-weight: 600;
-  line-height: 1.25;
+  line-height: 1.45;
+  letter-spacing: normal;
   margin-top: 24px;
-  margin-bottom: 16px;
+  margin-bottom: 10px;
 }
 h1,
 h2 {
@@ -52,15 +71,26 @@ h2 {
   padding-bottom: 0.3em;
 }
 h1 {
-  font-size: 2em;
+  font-size: 1.5625rem;
 }
 h2 {
-  font-size: 1.5em;
+  font-size: 1.3125rem;
+}
+h3 {
+  font-size: 1.125rem;
+}
+h4 {
+  font-size: 1rem;
+}
+h5 {
+  font-size: 0.9375rem;
+}
+h6 {
+  font-size: 0.875rem;
 }
 body > :first-child {
   margin-top: 0;
 }
-p,
 blockquote,
 ul,
 ol,
@@ -68,6 +98,9 @@ table,
 pre {
   margin-top: 0;
   margin-bottom: 16px;
+}
+p {
+  margin: 0 0 12px;
 }
 li + li {
   margin-top: 0.25em;
