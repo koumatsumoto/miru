@@ -1,4 +1,5 @@
 import type { Language, ScanContext, TokenKind } from "../index.ts";
+import { lineTerminator, skipTrivia } from "./ecmascript-trivia.ts";
 import { jsxOpening, scanJsx } from "./jsx.ts";
 
 const words = (text: string, extra?: ReadonlySet<string>) =>
@@ -23,7 +24,6 @@ const beforeExpression = words(
 const control = words("if while for with catch switch");
 const blockLead = words("catch do else finally try");
 const nestingLimit = 128;
-const lineTerminator = /[\r\n\u2028\u2029]/u;
 const operator =
   />>>=|===|!==|\*\*=|>>>|>>=|<<=|\?\?=|&&=|\|\|=|=>|\.\.\.|\?\.(?![0-9])|==|!=|<=|>=|\+\+|--|\*\*|&&|\|\||\?\?|<<|>>|[-+*/%&|^]=|[=+*/%!~<>?:&|^-]/y;
 
@@ -208,7 +208,7 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
       if (id) {
         const word = id[0];
         i = identifier.lastIndex;
-        const following = /^[ \t]*([:(])/u.exec(source.slice(i, i + 512))?.[1];
+        const following = source[skipTrivia(source, i)];
         const forOf: boolean =
           word === "of" &&
           parens.at(-1) === "for" &&

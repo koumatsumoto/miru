@@ -796,3 +796,39 @@ describe("Python contextual keywords and expressions", () => {
     },
   ]);
 });
+
+describe("Calls and property names separated from their punctuation by trivia", () => {
+  it.each([
+    ["report.js", "js"],
+    ["report.ts", "ts"],
+    ["report.jsx", "jsx"],
+    ["report.tsx", "tsx"],
+  ])("keeps the name and authored comments separate in %s", (filename, fence) => {
+    const annotation = "/* " + "集計🐈".repeat(180) + " */";
+    const source = [
+      "const summary = { 合計 " + annotation + " : 3 };",
+      "report // displayed next",
+      "(summary);",
+      "inspect\u2028(summary);",
+      "const copied = unchanged /* not a call */ + summary.合計;",
+      "const object = flag ? first /* not a key */ : 42;",
+    ].join("\r\n");
+    expectHighlights({
+      behavior: "only the next significant token identifies calls and property names",
+      filename,
+      fence,
+      source,
+      excerpts: [
+        ["合計", "property"],
+        [annotation, "comment"],
+        ["report", "function"],
+        ["// displayed next", "comment"],
+        ["inspect", "function"],
+        ["unchanged", "plain"],
+        ["/* not a call */", "comment"],
+        ["first", "plain"],
+        ["42", "number"],
+      ],
+    });
+  });
+});
