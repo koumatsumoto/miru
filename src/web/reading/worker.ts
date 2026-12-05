@@ -73,7 +73,7 @@ function respond(request: Request): Reply {
       return { id, op, error: error instanceof MarkdownLimitError ? "limit" : "failed" };
     }
   }
-  let remaining = syntaxLimits.tokens;
+  let remaining: number = syntaxLimits.tokens;
   let remainingInput = syntaxLimits.total;
   let blocks = 0;
   const results: TokenResult[] = request.blocks.map(({ source, hint }) => {
