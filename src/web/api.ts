@@ -34,6 +34,16 @@ function validReply(op: ViewerOperation, result: unknown): boolean {
   if (Object.hasOwn(navigation, op)) return isNavigationState(result);
   if (!isRecord(result)) return false;
   if (Object.hasOwn(completedActions, op)) return result["ok"] === true;
+  if (op === "read") {
+    const { relativePath, mime, binary, text, data } = result;
+    return (
+      (relativePath === undefined || typeof relativePath === "string") &&
+      typeof mime === "string" &&
+      typeof binary === "boolean" &&
+      typeof text === "string" &&
+      typeof data === "string"
+    );
+  }
   if (op === "diff-stages") {
     const { stages, message } = result;
     return (

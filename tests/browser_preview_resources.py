@@ -84,6 +84,27 @@ def check_preview_status(page, url, entry):
     expect(skeleton).to_have_count(0)
     expect(pane).not_to_have_attribute("aria-busy", "true")
 
+    # A 200 reply without source text isn't evidence that the selected document is empty.
+    def omit_source(route):
+        if (route.request.post_data_json or {}).get("op") == "read":
+            route.fulfill(json={"mime": "text/markdown", "binary": False, "data": ""})
+        else:
+            route.continue_()
+
+    page.route(endpoint, omit_source)
+    try:
+        entry("empty.md").click()
+        expect(pane).to_have_text("Miruから有効な応答がありませんでした。")
+        expect(status).to_have_text("Miruから有効な応答がありませんでした。")
+    finally:
+        page.unroute(endpoint, omit_source)
+    entry("retry.md").click()
+    expect(frame.get_by_role("heading", name="Recovered", exact=True)).to_be_visible()
+    expect(status).to_have_text("")
+    entry("empty.md").click()
+    expect(pane).to_have_text("このMarkdownファイルは空です。")
+    expect(status).to_have_text("")
+
 
 def check_optional_fence_highlighting(page, entry):
     # Parsing succeeds in the real Worker; lose only the optional decoration reply.
