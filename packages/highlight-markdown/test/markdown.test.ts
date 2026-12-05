@@ -239,3 +239,28 @@ it("colors the task at its own source position without promoting checkbox-shaped
   const literal = source.indexOf("[X]");
   expect(result.tokens.some(({ from, to }) => from < literal + 3 && to > literal)).toBe(false);
 });
+
+it("leaves GFM URL suffix punctuation and an explicit link's quote prefix outside link color", () => {
+  const automatic = "https://example.invalid/工程🐈(一覧)";
+  const literal = "plan\\(v2\\).md?x=1&amp;y=2";
+  const suffix = ")&copy;!";
+  const source = ["﻿> 参照 (" + automatic + suffix, "> [日程\\]](" + literal, '>  "予定" )'].join(
+    "\r\n",
+  );
+  const result = tokenize(createRegistry([markdownLanguage]), markdownLanguage, source, {
+    maxTokens: 100,
+    maxEmbeddedDepth: 1,
+  });
+  if (result.status !== "ok") throw new Error(result.reason);
+  expect(result.tokens.map(({ kind, from, to }) => [kind, source.slice(from, to)])).toEqual([
+    ["marker", ">"],
+    ["link", automatic],
+    ["marker", ">"],
+    ["marker", "["],
+    ["link", "日程\\]"],
+    ["marker", "]"],
+    ["link", "(" + literal + "\r\n"],
+    ["marker", ">"],
+    ["link", '"予定" )'],
+  ]);
+});

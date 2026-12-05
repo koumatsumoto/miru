@@ -1006,3 +1006,69 @@ it("does not promote a task-shaped second paragraph when the list item begins wi
     });
   }
 });
+
+it("ends a GFM bare URL before surplus parentheses and entity-shaped suffixes without changing their source", () => {
+  const url = "www.example.invalid/比較(表🐈)";
+  const prefix = "\uFEFF> 参照 (";
+  const suffix = ")&copy;!";
+  const source = prefix + url + suffix;
+  const quote = parseMarkdown(source, { dialect: "gfm" }).children[0];
+  if (quote.kind !== "blockQuote" || quote.children[0]?.kind !== "paragraph")
+    throw new Error("quoted text missing");
+  const range = { from: prefix.length, to: prefix.length + url.length };
+  expect(quote.children[0].children).toMatchObject([
+    { kind: "text", value: "参照 (" },
+    {
+      kind: "link",
+      range,
+      destination: "http://" + url,
+      title: null,
+      marks: [{ role: "linkLabel", range }],
+      children: [{ kind: "text", value: url, range }],
+    },
+    { kind: "text", value: ")©!", range: { from: range.to, to: source.length } },
+  ]);
+  for (const options of [
+    { dialect: "commonmark" },
+    { dialect: "gfm", extendedAutolinks: false },
+  ] as const) {
+    expect(parseMarkdown(source, options).children).toMatchObject([
+      {
+        kind: "blockQuote",
+        children: [
+          { kind: "paragraph", children: [{ kind: "text", value: "参照 (" + url + ")©!" }] },
+        ],
+      },
+    ]);
+  }
+});
+
+it.each(["\n", "\r\n", "\r"])(
+  "decodes an explicit link's escaped URL and title while marks describe only authored text (%j)",
+  (eol) => {
+    const label = "\\[案内🐈\\]";
+    const url = "guide\\(draft\\).md?key=one&amp;v=%E6%9C%AC";
+    const title = '"前半\\"引用\\""';
+    const source = ["\uFEFF> [" + label + "](" + url, ">  " + title, "> )"].join(eol);
+    for (const dialect of ["commonmark", "gfm"] as const) {
+      const quote = parseMarkdown(source, { dialect }).children[0];
+      if (quote.kind !== "blockQuote" || quote.children[0]?.kind !== "paragraph")
+        throw new Error("quoted link missing");
+      const [link] = quote.children[0].children;
+      if (link.kind !== "link") throw new Error("link missing");
+      expect(link).toMatchObject({
+        destination: "guide(draft).md?key=one&v=%E6%9C%AC",
+        title: '前半"引用"',
+        children: [{ kind: "text", value: "[案内🐈]" }],
+      });
+      expect(
+        link.marks.map(({ role, range }) => [role, source.slice(range.from, range.to)]),
+      ).toEqual([
+        ["linkDelimiter", "["],
+        ["linkLabel", label],
+        ["linkDelimiter", "]"],
+        ...["(" + url, eol, title, eol, ")"].map((part) => ["linkDestination", part]),
+      ]);
+    }
+  },
+);
