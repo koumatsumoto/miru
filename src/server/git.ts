@@ -503,9 +503,10 @@ async function hasHead(repo: string, bounds?: GitBounds): Promise<boolean> {
     if (nodeErrorCode(error) !== 1) throw error;
     // Only a symbolic HEAD whose branch ref does not exist is an unborn branch.
     // A damaged/missing referenced object is not an empty side of the diff.
+    // Git allows Unicode spaces in ref names; remove only the output record terminator.
     const ref = (await git(repo, ["symbolic-ref", "--quiet", "HEAD"], undefined, bounds))
       .toString("utf8")
-      .trim();
+      .replace(/\r?\n$/u, "");
     try {
       await git(repo, ["show-ref", "--verify", "--quiet", ref], undefined, bounds);
     } catch (refError) {

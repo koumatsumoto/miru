@@ -517,6 +517,42 @@ it("handles unborn HEAD, binary and Git-free folders", async () => {
   dirs.push(other);
   expect(await detectRepository(other)).toBeNull();
 });
+it("compares the first staged file on an unborn branch without confusing a similarly named existing branch", async () => {
+  const root = await repo();
+  const previous = "原稿";
+  const next = previous + "\u3000";
+  const name = "memo.txt";
+  const file = path.join(root, name);
+  git(root, "symbolic-ref", "HEAD", "refs/heads/" + previous);
+  await writeFile(file, "Older branch\n");
+  git(root, "add", "--", name);
+  git(root, "commit", "-qm", "Other history");
+  git(root, "switch", "--orphan", next);
+  await writeFile(file, "First draft\n");
+  git(root, "add", "--", name);
+  await writeFile(file, "Working draft\n");
+  expect(git(root, "symbolic-ref", "HEAD")).toBe("refs/heads/" + next + "\n");
+
+  const key = Buffer.alloc(32, 6);
+  const workspace = new Workspace(root, key);
+  await workspace.open(root);
+  const id = workspace.id(file);
+  const context = { root, selected: id, diffMode: true };
+  const operation = createViewerOperation({ home: root }, key);
+  await expect(operation({ op: "diff-stages", id, context })).resolves.toEqual({
+    stages: ["unstaged", "staged"],
+  });
+  await expect(operation({ op: "diff", stage: "staged", id, context })).resolves.toEqual({
+    before: "",
+    after: "First draft\n",
+    binary: false,
+  });
+  await expect(operation({ op: "diff", stage: "unstaged", id, context })).resolves.toEqual({
+    before: "First draft\n",
+    after: "Working draft\n",
+    binary: false,
+  });
+});
 it("does not report Git failure for a bare repository or its metadata directory", async () => {
   const root = await repo();
   const bare = path.join(root, "bare");
