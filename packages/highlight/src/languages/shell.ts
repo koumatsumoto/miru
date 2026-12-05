@@ -358,7 +358,6 @@ class CommandScope {
 
   private operator(source: string, start: number, emit?: Emit) {
     const c = source.charAt(start);
-    const next = source[start + 1];
     // A header is provisional until a whole subject and the bare "in" arrive.
     // An unrelated or incomplete command must not capture later parentheses.
     const previous = this.cases[this.cases.length - 1];
@@ -374,7 +373,7 @@ class CommandScope {
     } else if (c === "(" && phase === "pattern") {
       // Balanced parentheses inside an extended pattern are not an arm terminator.
       if (++this.patternDepth > maxGroupDepth) return source.length;
-    } else if (c === "(" && this.wordStart && next === "(") {
+    } else if (c === "(" && this.wordStart && source[afterLineJoins(source, start + 1)] === "(") {
       this.position = "argument";
       return "arithmetic";
     } else if (c === ")" && pattern) {
@@ -479,8 +478,9 @@ export const shell: Language = {
       if (typeof step === "number") at = step;
       else if (step === "group" || step === "close") at++;
       else if (step === "arithmetic") {
-        at = groupEnd(source, at + 1, ")");
-        emit(start, start + 2, "operator");
+        const second = afterLineJoins(source, at + 1);
+        at = groupEnd(source, second, ")");
+        emit(start, second + 1, "operator");
         if (at > start + 3 && source.slice(at - 2, at) === "))") emit(at - 2, at, "operator");
       } else {
         const c = source.charAt(at);

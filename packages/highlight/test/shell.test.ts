@@ -359,6 +359,25 @@ it("does not search for heredoc bodies after arithmetic shifts or a here-string 
   ]);
 });
 
+it("treats an arithmetic opening split by a line join as one operator without queuing a heredoc", () => {
+  for (const eol of ["\n", "\r\n", "\r"]) {
+    const opening = "(\\" + eol + "(";
+    const arithmetic = opening + " value = 2 << 1 ))";
+    expect(ranges(arithmetic + eol + 'printf "$outside"')).toEqual([
+      ["operator", opening],
+      ["operator", "))"],
+      ["string", '"'],
+      ["property", "$outside"],
+      ["string", '"'],
+    ]);
+    const substitution = '"$( ' + arithmetic + eol + 'printf "$inside")"';
+    expect(ranges("printf " + substitution + " $outside")).toEqual([
+      ["string", substitution],
+      ["property", "$outside"],
+    ]);
+  }
+});
+
 it.each([
   ["an empty list", 'case "$name" in esac'],
   ["ordinary, optional and alternative patterns", "case x in a|x) : ;; (esac) : ;; *) :; esac"],
