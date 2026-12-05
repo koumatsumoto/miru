@@ -1036,3 +1036,24 @@ describe("parser limits", () => {
     ).toBe("blockQuote");
   });
 });
+
+it.each(["\v", "\f"])(
+  "respects the GFM-only inline tag spaces %j without rewriting raw text",
+  (space) => {
+    const open = "<mark" + space + "data-label" + space + "=" + space + '"花' + space + '🐈">';
+    const close = "</mark" + space + ">";
+    const title = "<title" + space + ">";
+    const source = "前 " + open + "内容" + close + " " + title + " 後";
+    const [paragraph] = parseMarkdown(source, { dialect: "gfm" }).children;
+    if (paragraph.kind !== "paragraph") throw new Error("expected paragraph");
+    const tags = paragraph.children.filter((n) => n.kind === "rawHtml");
+    expect(tags.map((n) => n.value)).toEqual([open, close, title]);
+    expect(tags.map((n) => source.slice(n.range.from, n.range.to))).toEqual([open, close, title]);
+    expect(tags[2].filteredValue).toBe("&lt;" + title.slice(1));
+    const [common] = parseMarkdown(source, { dialect: "commonmark" }).children;
+    expect(common).toMatchObject({
+      kind: "paragraph",
+      children: [{ kind: "text", value: source }],
+    });
+  },
+);

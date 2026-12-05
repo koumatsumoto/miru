@@ -118,9 +118,12 @@ export function extendedLink(source: string, at: number, inLabel: boolean) {
   return undefined;
 }
 
+// Only classify against this view: offsets and raw HTML keep the authored characters.
+export const gfmTagSyntax = (text: string) => text.replace(/[\v\f]/gu, " ");
+
 export function tagFilterMetadata(value: string): Pick<RawHtml, "filteredValue"> {
   const result = value.replace(
-    /<(?=\/?(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?=[ />\t\n]))/giu,
+    /<(?=\/?(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?=[ />\t\n\v\f]))/giu,
     "&lt;",
   );
   return result === value ? {} : { filteredValue: result };

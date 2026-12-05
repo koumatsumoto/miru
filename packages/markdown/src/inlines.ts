@@ -1,6 +1,6 @@
 import type { Inline, Mark, Range, SourceSegment } from "./ast.ts";
 import { decodeCharacterReferences, escapeable, isPunctuation, whitespace } from "./characters.ts";
-import { extendedLink, tagFilterMetadata } from "./gfm.ts";
+import { extendedLink, gfmTagSyntax, tagFilterMetadata } from "./gfm.ts";
 import { originalRanges, subsections } from "./lines.ts";
 import { inlineDestination, labelAt, labelKey, type Destination } from "./references.ts";
 
@@ -172,6 +172,7 @@ export function parseInlines(
     if (afterEscape !== undefined) tickEnds.set(run.index + 1, afterEscape);
     tickNext.set(len, run.index);
   }
+  let tagSource: string | undefined;
   let i = 0;
   while (i < source.length) {
     const c = source[i];
@@ -229,7 +230,9 @@ export function parseInlines(
         i = end;
         continue;
       }
-      const tag = html.exec(rest) ?? (gfm ? gfmDeclaration : commonmarkDeclaration).exec(rest);
+      tagSource ??= gfm ? gfmTagSyntax(source) : source;
+      const tag =
+        html.exec(tagSource.slice(i)) ?? (gfm ? gfmDeclaration : commonmarkDeclaration).exec(rest);
       if (
         tag &&
         !(
@@ -238,7 +241,7 @@ export function parseInlines(
           !/^<!--(?!>|->)(?:(?!--)[\s\S])*?(?<!-)-->$/u.test(tag[0])
         )
       ) {
-        const value = tag[0];
+        const value = rest.slice(0, tag[0].length);
         const end = i + value.length;
         append({
           kind: "rawHtml",

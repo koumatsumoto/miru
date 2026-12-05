@@ -11,7 +11,13 @@ import {
   MarkdownLimitError,
 } from "./ast.ts";
 import { unescape } from "./characters.ts";
-import { tagFilterMetadata, tableAlignment, tableCellInline, tableRow } from "./gfm.ts";
+import {
+  gfmTagSyntax,
+  tagFilterMetadata,
+  tableAlignment,
+  tableCellInline,
+  tableRow,
+} from "./gfm.ts";
 import { parseInlines } from "./inlines.ts";
 import {
   indent,
@@ -55,7 +61,7 @@ function htmlBlock(text: string, gfm: boolean): { end?: RegExp; paragraph: boole
 
   // GFM 0.29 also accepts form feed and vertical tab as tag whitespace.
   // Normalize only for classification: raw value and source ranges still use the original text.
-  const syntax = gfm ? text.replace(/[\v\f]/gu, " ") : text;
+  const syntax = gfm ? gfmTagSyntax(text) : text;
   const tag = tagName.exec(syntax);
   if (!tag) return;
   const closing = syntax[1] === "/";
