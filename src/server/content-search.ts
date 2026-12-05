@@ -126,8 +126,12 @@ function copySnippet(text: string) {
   return Buffer.from(text, "utf16le").toString("utf16le");
 }
 
-function excerpt(line: string, from: number, to: number) {
+function excerpt(line: string, lowered: string, foldedStart: number, foldedEnd: number) {
   if (line.length <= snippetLimit) return copySnippet(line);
+  const [from, to]: [number, number] =
+    lowered.length === line.length
+      ? [foldedStart, foldedEnd]
+      : originalMatchRange(line, foldedStart, foldedEnd);
   let segments: Intl.Segments | undefined;
   function boundary(index: number, direction: "before" | "after"): number {
     if (index <= 0 || index >= line.length) return Math.min(line.length, Math.max(0, index));
@@ -166,14 +170,8 @@ async function* matchingLines(source: string, needle: string, signal: AbortSigna
     const line = source.slice(offset, ending?.index ?? source.length);
     const lowered = foldSearchText(line);
     const match = lowered.indexOf(needle);
-    if (match >= 0) {
-      const matchEnd = match + needle.length;
-      const [from, to]: [number, number] =
-        lowered.length === line.length
-          ? [match, matchEnd]
-          : originalMatchRange(line, match, matchEnd);
-      yield { line: n, snippet: excerpt(line, from, to) };
-    }
+    if (match >= 0)
+      yield { line: n, snippet: excerpt(line, lowered, match, match + needle.length) };
     if (!ending) return;
     offset = breaks.lastIndex;
   }

@@ -1012,10 +1012,11 @@ it("measures a folded match in source characters, including partial matches of e
   const { root, workspace } = await fixture();
   const middle = "M".repeat(140);
   const sourceMatch = "İ" + middle + "İ";
-  await put(root, "folded.txt", "İ".repeat(80) + sourceMatch + "z".repeat(80));
+  const fullLine = "İ".repeat(18) + sourceMatch; // Exactly 160 source units, longer when folded.
+  await put(root, "folded.txt", fullLine + "\n" + "İ".repeat(80) + sourceMatch + "z".repeat(80));
   // The first combining dot and the last i each match only part of an original İ.
   const { results } = await searchContents(workspace, "\u0307" + middle.toLowerCase() + "i");
-  expect(results.map(({ snippet }) => snippet)).toEqual(["…" + "İ".repeat(18) + sourceMatch + "…"]);
+  expect(results.map(({ snippet }) => snippet)).toEqual([fullLine, "…" + fullLine + "…"]);
 });
 
 it("preserves a fitting match and leaves complete emoji at the new excerpt boundaries", async () => {
