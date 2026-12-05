@@ -13,7 +13,7 @@ import {
   mediaType,
   readRegular,
 } from "./files.js";
-import { readDiff, repositoryState } from "./git.js";
+import { readDiff, readDiffStages, repositoryState } from "./git.js";
 import { searchContents } from "./content-search.js";
 import { localResource } from "./preview-resources.js";
 import { createEntry, deleteEntry } from "./entry-mutations.js";
@@ -230,6 +230,11 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
     },
     resource: ({ workspace, body, signal }) =>
       localResource(workspace, body.id, body.reference, signal),
+    "diff-stages": async ({ workspace, body, signal }) => {
+      const target = await workspace.resolve(body.id, true);
+      if (path.relative(workspace.entryPath(body.id), target) !== "") return { stages: [] };
+      return readDiffStages(workspace.root!, target, signal);
+    },
     diff: async ({ workspace, body, signal }) => {
       if (body.stage !== "staged" && body.stage !== "unstaged")
         throw new UserError("比較対象を選んでください。");

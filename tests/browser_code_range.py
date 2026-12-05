@@ -75,10 +75,11 @@ def check_code_ranges(browser, url, home):
 
             page.on("request", record_read)
             code_mode = page.locator("[data-mode=code]")
+            # Plain text already has Code active. Choosing it saves the preference without reading again.
             code_mode.click()
             expect(code_mode).to_have_attribute("aria-pressed", "true")
             expect(gutter).to_be_visible()
-            assert len(reads) == 1
+            assert not reads
 
             gutter.focus()
             gutter.press("End")
@@ -102,7 +103,7 @@ def check_code_ranges(browser, url, home):
             expect(selection).to_have_text(f"{lines}〜{lines + 1}行を選択")
             code_mode.click()
             expect(selection).to_have_text(f"{lines}〜{lines + 1}行を選択")
-            assert len(reads) == 1
+            assert not reads
 
             page.locator("#tree-filter-toggle").click()
             query = page.locator("#tree-query")
@@ -111,7 +112,7 @@ def check_code_ranges(browser, url, home):
             expect(selection).to_have_text(f"{lines}〜{lines + 1}行を選択")
             query.fill("")
             expect(tree.get_by_text("wide.txt", exact=True)).to_be_visible()
-            assert len(reads) == 1
+            assert not reads
 
             # Creating a sibling keeps the reading position and source selection.
             position = pane.evaluate("el => { el.scrollTo(85, 740); return [el.scrollLeft, el.scrollTop]; }")
@@ -144,7 +145,7 @@ def check_code_ranges(browser, url, home):
             expect(page.locator("body")).to_have_attribute("aria-busy", "false")
             expect(code_mode).to_have_attribute("aria-pressed", "true")
             expect(selection).to_have_text(f"{lines}〜{lines + 1}行を選択")
-            assert len(reads) == 2
+            assert len(reads) == 1
             page.remove_listener("request", record_read)
 
             # The active (lower-numbered) endpoint still extends in the same direction.

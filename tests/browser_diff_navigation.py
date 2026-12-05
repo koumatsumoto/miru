@@ -115,8 +115,8 @@ def check_diff_navigation(browser, url, home, git_env):
             expect(deleted_file).to_have_attribute("aria-current", "true")
             expect(page.locator(".diff-side .removed")).to_contain_text("deleted on purpose")
             expect(page.locator("[data-mode=diff]")).to_have_attribute("aria-pressed", "true")
-            expect(page.locator("[data-mode=preview]")).to_be_disabled()
-            expect(page.locator("[data-mode=code]")).to_be_disabled()
+            expect(page.locator("[data-mode=preview]")).to_be_hidden()
+            expect(page.locator("[data-mode=code]")).to_be_hidden()
             expect(page.locator("#external")).to_be_hidden()
             assert "read" not in requests, requests
 
@@ -173,10 +173,10 @@ def check_diff_navigation(browser, url, home, git_env):
                 ):
                     create_during_read("new-during-restore.txt")
                 expect(page.locator("body")).to_have_attribute("aria-busy", "true")
+                held_restore.pop("read").continue_()
                 expect(page.locator("[data-mode=preview]")).to_have_attribute("aria-pressed", "true")
                 assert page.evaluate("window.restoreKeptOldDiff") is False
                 expect(page.locator("#content .diff-grid")).to_have_count(0)
-                held_restore.pop("read").continue_()
                 expect(page.frame_locator("iframe.document-preview").locator("h1")).to_have_text(
                     "Recreated on disk"
                 )
@@ -283,11 +283,12 @@ def check_diff_navigation(browser, url, home, git_env):
             next_change.press("Enter")
             expect(position).to_have_text("1 / 1")
             expect(panes.locator(".added[data-current-hunk]")).to_contain_text("intentionally staged")
-            # Existing comparison mode survives changing files, even in normal browsing.
+            # Use the only available stage without losing the choice for files with both.
             next_file.press("Enter")
             expect(row(extra.name)).to_have_attribute("aria-current", "true")
-            expect(stage).to_have_value("staged")
-            expect(position).to_have_text("本文の変更なし")
+            expect(stage).to_have_value("unstaged")
+            expect(stage.locator('option[value="staged"]')).to_have_js_property("disabled", True)
+            expect(position).to_have_text("– / 1")
             expect(page.locator("#content .diff-notice")).to_have_count(0)
             expect(next_file).to_be_focused()
             previous_file.press("Enter")
@@ -348,8 +349,10 @@ def check_diff_navigation(browser, url, home, git_env):
                 else:
                     route.continue_()
 
+            page.locator("[data-mode=code]").click()
+            expect(page.locator("#content pre.code")).to_contain_text("new content")
             page.route(endpoint, unavailable)
-            stage.select_option("staged")
+            page.get_by_role("button", name="差分", exact=True).click()
             expect(page.locator("#content .message")).to_have_text("差分の取得に失敗しました。")
             expect(position).to_have_text("変更位置を表示できません")
             expect(next_change).to_be_disabled()
@@ -436,8 +439,9 @@ def _check_diff_navigation_with_collapsed_selection(browser, url, home, git_env)
             for action, target in ((following, right), (previous, left)):
                 group.press("Enter")
                 current.press("Enter")
+                expect(diff).to_be_enabled()
                 diff.press("Enter")
-                stage.select_option("staged")
+                expect(stage).to_have_value("staged")
                 expect(panel).to_contain_text(f"staged {selected_path}")
                 group.press("Enter")
                 expect(group).to_have_attribute("aria-expanded", "false")
@@ -460,11 +464,13 @@ def _check_diff_navigation_with_collapsed_selection(browser, url, home, git_env)
                 expect(selected).to_have_text(Path(target).name)
                 expect(action).to_be_focused()
                 expect(toggle).to_have_attribute("data-active", "")
-                assert requests == ["diff"], requests
+                assert requests.count("diff") == 1, requests
+                assert set(requests) <= {"diff", "diff-stages", "read"}, requests
 
             # Unlike collapsing a known row, a name filter can remove the anchor entirely.
             group.press("Enter")
             current.press("Enter")
+            expect(diff).to_be_enabled()
             diff.press("Enter")
             toggle.press("Enter")
             query.fill("beside-")
@@ -477,6 +483,7 @@ def _check_diff_navigation_with_collapsed_selection(browser, url, home, git_env)
             expect(changed_only).to_be_checked()
             query.press("Escape")
             row(left).press("Enter")
+            expect(diff).to_be_enabled()
             diff.press("Enter")
             following.press("Enter")
             expect(row(right)).to_have_attribute("aria-current", "true")

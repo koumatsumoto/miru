@@ -2,7 +2,12 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 import type { State } from "../src/shared/viewer-api";
 import { createTabSession } from "../src/web/tab-session";
 import { createTabView } from "../src/web/tab-view";
-import { availableModes, displayMode, externalKind } from "../src/web/file-modes";
+import {
+  createModePreference,
+  externalKind,
+  resolveMode,
+  sourceModes,
+} from "../src/web/file-modes";
 
 const token = "a".repeat(64);
 const state: State = {
@@ -163,52 +168,105 @@ it("preserves a staged comparison for a deferred deleted selection without keepi
   expect(save).toHaveBeenCalledWith(expect.objectContaining({ context }));
 });
 
-it("shows the Git diff for a known deleted selection without losing the tab's source preference", () => {
+it("can show the Git diff for a deleted selection without replacing the tab's requested mode", () => {
   const file = { id: "file-id", name: "notes.md" };
   const context = { root: "/work", selected: file.id, diffMode: false };
   for (const mode of ["preview", "code"] as const) {
     const tab = createTabView({ context, mode, stage: "staged", expanded: [] }, vi.fn());
     const pending = tab.apply({ ...state, selected: null, pendingSelection: file.id }, true);
-    const deleted = { ...file, deleted: true, externalKind: null };
     expect(pending.keepContent).toBe(false);
-    expect(availableModes(deleted)).toEqual(["diff"]);
-    expect(displayMode(deleted, pending.view.mode)).toBe("diff");
+    expect(
+      resolveMode({ preview: false, code: false, stages: ["unstaged"] }, mode, pending.view.stage),
+    ).toEqual({
+      mode: "diff",
+      stage: "unstaged",
+    });
     expect(tab.current()).toMatchObject({ mode, stage: "staged" });
-
     const refreshed = tab.apply({ ...state, selected: file }, true);
-    expect(availableModes(file)).toContain(mode);
-    expect(displayMode(file, refreshed.view.mode)).toBe(mode);
+    expect(
+      resolveMode(
+        { preview: true, code: true, stages: [] },
+        refreshed.view.mode,
+        refreshed.view.stage,
+      ),
+    ).toEqual({ mode });
     expect(refreshed.view.stage).toBe("staged");
   }
 });
 
-it("offers the default app for existing HTML and PDF but only a diff when they are deleted", () => {
-  for (const [name, kind] of [
-    ["report.html", "html"],
-    ["report.pdf", "pdf"],
-  ] as const) {
-    const file = { id: "report", name };
-    expect(externalKind(file)).toBe(kind);
-    expect(availableModes(file)).toEqual(kind === "html" ? ["code", "diff"] : ["diff"]);
-    expect(displayMode(file, "preview")).toBe(kind === "html" ? "code" : undefined);
-    const deleted = { ...file, deleted: true };
-    expect(externalKind(deleted)).toBeNull();
-    expect(availableModes(deleted)).toEqual(["diff"]);
-    expect(displayMode(deleted, "preview")).toBe("diff");
-  }
+it("offers the default app only for existing HTML and PDF, using the resolved kind of aliases", () => {
+  expect(externalKind({ id: "legacy", name: "report.html" })).toBe("html");
+  expect(externalKind({ id: "legacy", name: "report.pdf" })).toBe("pdf");
+  expect(externalKind({ id: "alias", name: "report.pdf", externalKind: null })).toBeNull();
+  expect(externalKind({ id: "alias", name: "notes.txt", externalKind: "pdf" })).toBe("pdf");
+  expect(externalKind({ id: "missing", name: "file.html", deleted: true })).toBeNull();
 });
 
-it("uses the resolved file kind for aliases, even when the displayed suffix disagrees", () => {
-  for (const [name, kind, modes, preview] of [
-    ["report.pdf", null, ["preview", "code", "diff"], "preview"],
-    ["notes.txt", "pdf", ["diff"], undefined],
-    ["notice.pdf", "html", ["code", "diff"], "code"],
-  ] as const) {
-    const file = { id: "alias", name, externalKind: kind };
-    expect(externalKind(file)).toBe(kind);
-    expect(availableModes(file)).toEqual(modes);
-    expect(displayMode(file, "preview")).toBe(preview);
-  }
+it("offers preview for Markdown and raster, code for UTF-8 source, and neither for unsupported content", () => {
+  for (const [mime, data, binary, preview, code] of [
+    ["text/plain", "", false, false, true],
+    ["text/markdown", "", false, true, true],
+    ["text/html", "", false, false, true],
+    ["image/svg+xml", "c3Zn", false, false, true],
+    ["image/png", "cG5n", false, true, false],
+    ["image/png", "", false, false, false],
+    ["application/octet-stream", "", true, false, false],
+    ["application/pdf", "", true, false, false],
+  ] as const)
+    expect(sourceModes({ mime, data, binary, text: "" })).toEqual({ preview, code });
+});
+
+it("prefers code to diff when Preview is unavailable and preview to diff when Code is unavailable", () => {
+  expect(
+    resolveMode({ preview: false, code: true, stages: ["staged"] }, "preview", "staged"),
+  ).toEqual({ mode: "code" });
+  expect(
+    resolveMode({ preview: true, code: false, stages: ["unstaged"] }, "code", "staged"),
+  ).toEqual({ mode: "preview" });
+});
+
+it("uses the other comparison stage when needed and prefers Preview to Code when there is no Diff", () => {
+  const markdown = { preview: true, code: true, stages: ["staged"] as const };
+  expect(resolveMode(markdown, "diff", "unstaged")).toEqual({ mode: "diff", stage: "staged" });
+  expect(resolveMode({ ...markdown, stages: ["staged", "unstaged"] }, "diff", "unstaged")).toEqual({
+    mode: "diff",
+    stage: "unstaged",
+  });
+  expect(resolveMode({ ...markdown, stages: [] }, "diff", "staged")).toEqual({ mode: "preview" });
+  expect(
+    resolveMode({ preview: false, code: false, stages: [] }, "diff", "staged"),
+  ).toBeUndefined();
+});
+
+it("reads a shared preference on navigation while retaining the current tab's same-file mode on refresh", () => {
+  let backing: string | null = "unexpected";
+  const storage = () => ({
+    getItem: () => backing,
+    setItem: (_key: string, value: string) => {
+      backing = value;
+    },
+  });
+  const one = createModePreference(storage);
+  const two = createModePreference(storage);
+  const tab = createTabView(undefined, vi.fn());
+  expect(tab.apply(state, false, one.read).view.mode).toBe("preview");
+  two.write("code");
+  expect(tab.apply(state, true, one.read).view.mode).toBe("preview");
+  expect(tab.apply(state, false, one.read).view.mode).toBe("code");
+  expect(tab.apply({ ...state, diffMode: true }, false, one.read).view.mode).toBe("diff");
+  expect(two.read()).toBe("code");
+});
+
+it("remembers an explicit choice within the tab if writing local storage fails", () => {
+  const pref = createModePreference(() => ({
+    getItem: () => "preview",
+    setItem: () => {
+      throw new Error("Access denied");
+    },
+  }));
+  expect(pref.read()).toBe("preview");
+  pref.write("code");
+  expect(pref.read()).toBe("code");
 });
 
 it("uses the launch range on the first successful read after a temporary failure", async () => {

@@ -199,9 +199,12 @@ do not navigate there expecting Miru.
   link focuses the file content without switching modes. Selecting a file in the tree leaves the top unchanged.
 - Drag the Explorer divider to resize the sidebar (desktop, 200px minimum). Focus the divider
   and use the arrow keys to resize or Home to go to the minimum. The preview stays blank until
-  you select a file. Choose Preview, Code, or Diff when available. Markdown
-  and raster images have previews. SVG and HTML display their source. Text views
-  require UTF-8. The text and individual resource read limit is **2 MiB**.
+  you select a file. Choose Preview, Code, or Diff when available. Miru remembers
+  the last display button you choose and uses it when you open another file in the
+  same browser. If that mode is unavailable, Miru opens an available view. Markdown
+  offers Preview and Code, raster images offer Preview, and other UTF-8 files
+  (including SVG and HTML) offer Code. The text and individual resource read limit
+  is **2 MiB**.
 - Open a source location with `miru src/example.ts:42` or select a range with
   `miru src/example.ts:42-48`. Run from the viewing root for copied relative
   references; quote arguments with spaces. For example, after opening `miru src`
@@ -262,18 +265,18 @@ do not navigate there expecting Miru.
   color. `miru diff` filters the same tree to changed paths. A top inside a repository detects the
   parent repository, but marks only paths below the visible top. Selecting a
   Git-deleted file opens Diff instead of trying to show its missing source. The
-  selected comparison stage stays the same. Explorer dims Git-ignored folders
+  selected comparison stage carries over when available. Explorer dims Git-ignored folders
   and identifies them in the accessible row name.
 - Diff shows **unstaged: index → working tree** or **staged: HEAD → index**, with
-  before on the left and after on the right. Untracked files are empty → current
-  on the unstaged side; the staged view tells you to switch to unstaged.
+  before on the left and after on the right. Miru opens the other comparison stage
+  when the selected stage has no readable change. Untracked files are empty → current
+  on the unstaged side.
   Deleted files, rename sources, unborn HEAD, binary content,
   and unmerged files are handled explicitly. A rename source outside the visible top
   is never read; it is displayed as an addition if that source is reported by Git. The viewer never stages,
   commits, or updates the Git index. The displayed diff compares stored
-  text without applying Git filters or normalizing line endings. A CRLF
-  working file can therefore show line-ending changes against an LF index, even
-  when Git does not report an unstaged content change.
+  text without applying Git filters or normalizing line endings. When Git reports
+  a change, the comparison can show CRLF in the working file against LF in the index.
   The pane headings identify differing final line endings when both sides
   have text; individual interior line endings are not annotated.
 - The lower-left gear opens Settings in the viewer. Light/dark is stored in

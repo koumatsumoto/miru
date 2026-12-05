@@ -52,6 +52,47 @@ async function repo() {
 afterEach(async () => {
   await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
+it("reports only usable comparisons for the selected worktree path", async () => {
+  const root = await repo();
+  const write = (name: string, content: string | Buffer) =>
+    writeFile(path.join(root, name), content);
+  for (const name of ["clean", "unstaged", "staged", "both", "deleted", "renamed", "binary"])
+    await write(name, "base\n");
+  git(root, "add", ".");
+  git(root, "commit", "-qm", "initial");
+  await write("staged", "index\n");
+  await write("both", "index\n");
+  await write("binary", "readable index\n");
+  git(root, "add", "staged", "both", "binary");
+  git(root, "mv", "renamed", "new-name");
+  await write("unstaged", "worktree\n");
+  await write("both", "worktree\n");
+  await write("new", "");
+  await write("binary", Buffer.from([0, 1]));
+  await write("new-binary", Buffer.from([0, 1]));
+  await rm(path.join(root, "deleted"));
+
+  const key = Buffer.alloc(32, 7);
+  const workspace = new Workspace(root, key);
+  await workspace.open(root);
+  const operation = createViewerOperation({ home: root }, key);
+  const context = { root, selected: null, diffMode: false };
+  const stages = (name: string) =>
+    operation({ op: "diff-stages", id: workspace.id(path.join(root, name)), context });
+  await expect(stages("clean")).resolves.toEqual({ stages: [] });
+  await expect(stages("unstaged")).resolves.toEqual({ stages: ["unstaged"] });
+  await expect(stages("staged")).resolves.toEqual({ stages: ["staged"] });
+  await expect(stages("both")).resolves.toEqual({ stages: ["unstaged", "staged"] });
+  await expect(stages("deleted")).resolves.toEqual({ stages: ["unstaged"] });
+  await expect(stages("renamed")).resolves.toEqual({ stages: ["staged"] });
+  await expect(stages("new-name")).resolves.toEqual({ stages: ["staged"] });
+  await expect(stages("new")).resolves.toEqual({ stages: ["unstaged"] });
+  await expect(stages("binary")).resolves.toEqual({ stages: ["staged"] });
+  await expect(stages("new-binary")).resolves.toMatchObject({
+    stages: [],
+    message: expect.stringContaining("バイナリ"),
+  });
+});
 it("keeps a disconnected linked worktree distinct from an ordinary folder, then resumes its Git view", async () => {
   const root = await repo();
   const home = await realpath(await mkdtemp(path.join(os.tmpdir(), "ev-linked-view-")));

@@ -1,6 +1,19 @@
-import type { LineLocation, State } from "../shared/viewer-api";
+import type {
+  Content,
+  LineLocation,
+  SelectedFile,
+  Stage,
+  State,
+  ViewContext,
+} from "../shared/viewer-api";
 import type { ViewerClient } from "./api";
-import { availableModes, displayMode, externalKind } from "./file-modes";
+import {
+  externalKind,
+  resolveMode,
+  sourceModes,
+  supportsMode,
+  unreadableContent,
+} from "./file-modes";
 import { renderDiff } from "./diff";
 import { element, errorMessage, notify } from "./dom";
 import { createLoadingSkeleton, skeletonDelay } from "./loading-skeleton";
@@ -9,10 +22,27 @@ import { readMode, type Mode, type TabView } from "./tab-view";
 import { currentTheme } from "./theme";
 import { createCodeRangeGutter, type SourceSelection } from "./reading/code-range-gutter";
 
+type FileData = {
+  entry: SelectedFile;
+  controller: AbortController;
+  file?: Content;
+  sourceError?: string;
+  stages: Stage[];
+  gitError?: string;
+  sourceReady?: Promise<void>;
+  stagesReady?: Promise<void>;
+};
+
 export function createFilePane(api: ViewerClient) {
   const content = element("content");
   const fileName = element("file-name");
   const modeButtons = document.querySelectorAll<HTMLButtonElement>("[data-mode]");
+  const stageControl = element<HTMLSelectElement>("stage");
+  let selected: State["selected"] = null;
+  let busy = true;
+  let data: FileData | undefined;
+  let effectiveMode: Mode | undefined;
+  let committedMode: Mode | undefined;
   let pendingRead:
     | {
         controller: AbortController;
@@ -32,17 +62,60 @@ export function createFilePane(api: ViewerClient) {
     p.textContent = text;
     content.replaceChildren(p);
   }
-  function updateControls(entry: State["selected"], busy: boolean) {
-    element("file-bar").hidden = !entry;
-    element("external").hidden = !externalKind(entry);
-    const choices = availableModes(entry);
+  function available() {
+    const current = selected && data?.entry === selected ? data : undefined;
+    return { ...sourceModes(current?.file), stages: current?.stages ?? [] };
+  }
+  function renderControls() {
+    element("file-bar").hidden = !selected;
+    element("external").hidden = !externalKind(selected);
+    const choices = available();
     for (const button of modeButtons) {
       const choice = readMode(button.dataset["mode"]);
-      button.disabled = busy || !choice || !choices.includes(choice);
+      const supported = choice !== undefined && supportsMode(choices, choice);
+      button.hidden = choice !== "diff" && !supported;
+      button.disabled = busy || !supported;
     }
+    for (const option of stageControl.options)
+      option.disabled = !choices.stages.some((stage) => stage === option.value);
+  }
+  function updateControls(entry: State["selected"], pending: boolean) {
+    selected = entry;
+    busy = pending;
+    renderControls();
+  }
+  function loadData(entry: SelectedFile, context: ViewContext): FileData {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const current: FileData = { entry, controller, stages: [] };
+    if (!entry.deleted && externalKind(entry) !== "pdf") {
+      current.sourceReady = api("read", { id: entry.id }, context, signal).then(
+        (file) => {
+          if (signal.aborted) return;
+          current.file = file;
+          renderControls();
+        },
+        (error: unknown) => {
+          if (!signal.aborted) current.sourceError = errorMessage(error);
+        },
+      );
+    }
+    current.stagesReady = api("diff-stages", { id: entry.id }, context, signal).then(
+      (result) => {
+        if (signal.aborted) return;
+        current.stages = result.stages;
+        if (result.message !== undefined) current.gitError = result.message;
+        renderControls();
+      },
+      (error: unknown) => {
+        if (!signal.aborted) current.gitError = errorMessage(error);
+      },
+    );
+    return current;
   }
   // A Git update can change which modes are available without displaying a different mode.
   function presentMode(mode: Mode | undefined) {
+    effectiveMode = mode;
     for (const button of modeButtons) {
       const choice = readMode(button.dataset["mode"]);
       const active = choice !== undefined && choice === mode;
@@ -74,20 +147,22 @@ export function createFilePane(api: ViewerClient) {
     rangeGutter?.dispose();
     rangeGutter = undefined;
     themedPreview = false;
-    const { context, stage } = view;
-    const mode = displayMode(entry, view.mode);
-    presentMode(mode);
+    const { context } = view;
+    if (data?.entry !== entry) {
+      data?.controller.abort();
+      data = entry ? loadData(entry, context) : undefined;
+    }
+    const current = data;
+    const previousMode = effectiveMode;
+    committedMode = undefined;
+    // Keep focus on the diff navigation controls while the next file is loading.
+    const continuingDiff = previousMode === "diff" && view.mode === "diff";
+    if (!entry || (!keepContent && !continuingDiff)) presentMode(undefined);
     disposePreview();
     const name = entry?.name ?? "";
     fileName.textContent = name;
     fileName.title = entry?.path ?? name;
-    if (!entry) {
-      content.replaceChildren();
-      content.removeAttribute("aria-busy");
-      return;
-    }
-    if (!mode) {
-      if (location) clearPaneNotice = notify("行番号はUTF-8のコード表示でのみ指定できます。");
+    if (!entry || !current) {
       content.replaceChildren();
       content.removeAttribute("aria-busy");
       return;
@@ -102,43 +177,72 @@ export function createFilePane(api: ViewerClient) {
       if (!retainedSource && !signal.aborted) content.replaceChildren(createLoadingSkeleton());
     }, skeletonDelay);
     try {
-      let view: HTMLElement;
+      // A regular file can render as soon as its content is ready. Only an
+      // explicit/requested Diff or a missing source mode needs to wait for Git.
+      if (view.mode === "diff" && current.stagesReady) await current.stagesReady;
+      if ((view.mode !== "diff" || !current.stages.length) && current.sourceReady)
+        await current.sourceReady;
+      if (signal.aborted) return;
+      const resolve = () =>
+        resolveMode(
+          { ...sourceModes(current.file), stages: current.stages },
+          view.mode,
+          view.stage,
+        );
+      let resolved = resolve();
+      if (!resolved && current.stagesReady) {
+        await current.stagesReady;
+        if (signal.aborted) return;
+        resolved = resolve();
+      }
+      if (resolved?.mode !== previousMode) content.replaceChildren();
+      presentMode(resolved?.mode);
+      if (location && current.sourceError) unreadLocation = location;
+      if (!resolved) {
+        const problem =
+          current.sourceError ??
+          unreadableContent(current.file) ??
+          current.gitError ??
+          (entry.deleted ? "表示できる差分がありません。" : undefined);
+        if (problem) message(problem);
+        else content.replaceChildren();
+        if (problem && current.sourceError) clearPaneNotice = notify(problem);
+        else if (location)
+          clearPaneNotice = notify("行番号はUTF-8のコード表示でのみ指定できます。");
+        return;
+      }
+      let renderedView: HTMLElement;
       let lineSource: (SourceView & { relativePath: string }) | undefined;
-      if (mode === "diff") {
-        const result = await api("diff", { id: entry.id, stage }, context, signal);
+      if (resolved.mode === "diff") {
+        stageControl.value = resolved.stage;
+        const result = await api("diff", { id: entry.id, stage: resolved.stage }, context, signal);
         if (signal.aborted) return;
         if (result.message) {
           message(result.message);
           return;
         }
-        view = await renderDiff(result.before, result.after);
+        renderedView = await renderDiff(result.before, result.after);
         if (result.notice) {
           const wrapper = document.createElement("div");
           wrapper.className = "diff-notice";
           const notice = document.createElement("p");
           notice.className = "message";
           notice.textContent = result.notice;
-          wrapper.append(notice, view);
-          view = wrapper;
+          wrapper.append(notice, renderedView);
+          renderedView = wrapper;
         }
       } else {
-        const file = await api("read", { id: entry.id }, context, signal).catch(
-          (error: unknown) => {
-            if (mode === "code" && !signal.aborted) unreadLocation = location;
-            throw error;
-          },
-        );
-        if (signal.aborted) return;
-        // Only the isolated Markdown document bakes its theme into the rendered result.
-        const rawMode = mode === "code" || file.mime === "text/html";
-        themedPreview = !rawMode && !file.binary && file.mime === "text/markdown";
+        const file = current.file;
+        if (!file) return;
+        const rawMode = resolved.mode === "code";
+        themedPreview = !rawMode && file.mime === "text/markdown";
         const rendered = rawMode
           ? await renderSource(file, entry.name)
           : await renderPreview(file, currentTheme(), entry.name, (reference) =>
               api("resource", { id: entry.id, reference }, context, signal),
             );
         if (!rendered || signal.aborted) return;
-        view = rendered.element;
+        renderedView = rendered.element;
         if (rendered.source !== undefined && file.relativePath)
           lineSource = { ...rendered, relativePath: file.relativePath };
       }
@@ -156,9 +260,10 @@ export function createFilePane(api: ViewerClient) {
         content.replaceChildren(rangeGutter.element);
         rangeGutter.reveal();
       } else {
-        content.replaceChildren(view);
+        content.replaceChildren(renderedView);
         if (location) clearPaneNotice = notify("行番号はUTF-8のコード表示でのみ指定できます。");
       }
+      committedMode = resolved.mode;
     } catch (error) {
       if (!signal.aborted) {
         const text = errorMessage(error);
@@ -176,7 +281,18 @@ export function createFilePane(api: ViewerClient) {
   return {
     show,
     updateControls,
-    hasSourceGutter: () => rangeGutter?.element.parentElement === content,
+    observeDeletion(entry: SelectedFile, view: TabView) {
+      // The tree may discover an external deletion while the user is still
+      // reading the snapshot. Refresh its available actions without replacing it.
+      if (pendingRead) {
+        void show(entry, view);
+        return;
+      }
+      data?.controller.abort();
+      data = loadData(entry, view.context);
+    },
+    isDisplayed: (mode: Mode) => committedMode === mode,
+    supports: (mode: Mode) => supportsMode(available(), mode),
     needsThemeRefresh: () => themedPreview,
   };
 }

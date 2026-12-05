@@ -1,5 +1,11 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
-import type { Content, Resource, ViewContext, ViewerOperation } from "../src/shared/viewer-api";
+import type {
+  Content,
+  Resource,
+  Stage,
+  ViewContext,
+  ViewerOperation,
+} from "../src/shared/viewer-api";
 import type { ViewerClient } from "../src/web/api";
 import { createCodeRangeGutter } from "../src/web/reading/code-range-gutter";
 import { createFilePane } from "../src/web/file-pane";
@@ -55,6 +61,7 @@ function stubElement() {
 
 interface Request {
   op: ViewerOperation;
+  input: unknown;
   signal: AbortSignal | undefined;
   respond(value: unknown): void;
   fail(reason: Error): void;
@@ -70,11 +77,19 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function fixture() {
+function fixture(stages: Stage[] | "manual" = []) {
   const content = stubElement();
   const fileName = stubElement();
   const status = stubElement();
   const diffOptions = stubElement();
+  const stage = {
+    ...stubElement(),
+    value: "unstaged",
+    options: [
+      { value: "unstaged", disabled: false },
+      { value: "staged", disabled: false },
+    ],
+  };
   const buttons = {
     preview: { ...stubElement(), dataset: { mode: "preview" } },
     code: { ...stubElement(), dataset: { mode: "code" } },
@@ -86,6 +101,7 @@ function fixture() {
     ["file-name", fileName],
     ["external", stubElement()],
     ["diff-options", diffOptions],
+    ["stage", stage],
     ["status", status],
   ]);
   vi.stubGlobal("document", {
@@ -96,26 +112,27 @@ function fixture() {
 
   // A simulated transport can still settle after abort; the pane must ignore it.
   const requests: Request[] = [];
-  let waiting: ((request: Request) => void) | undefined;
+  const waiting: { op: ViewerOperation | undefined; resolve: (request: Request) => void }[] = [];
   const api = (
     op: ViewerOperation,
-    _input: unknown,
+    input: unknown,
     _context?: ViewContext | null,
     signal?: AbortSignal,
   ) => {
+    if (op === "diff-stages" && stages !== "manual") return Promise.resolve({ stages });
     const { promise, resolve, reject } = deferred<unknown>();
-    const request = { op, signal, respond: resolve, fail: reject };
-    const release = waiting;
-    waiting = undefined;
-    if (release) release(request);
+    const request = { op, input, signal, respond: resolve, fail: reject };
+    const waiter = waiting.findIndex((wait) => !wait.op || wait.op === op);
+    if (waiter >= 0) waiting.splice(waiter, 1)[0]?.resolve(request);
     else requests.push(request);
     return promise;
   };
-  function next() {
-    const request = requests.shift();
+  function next(op?: ViewerOperation) {
+    const match = requests.findIndex((request) => !op || request.op === op);
+    const request = match < 0 ? undefined : requests.splice(match, 1)[0];
     if (request) return Promise.resolve(request);
     const wait = deferred<Request>();
-    waiting = wait.resolve;
+    waiting.push({ op, resolve: wait.resolve });
     return wait.promise;
   }
   return {
@@ -126,6 +143,7 @@ function fixture() {
     status,
     buttons,
     diffOptions,
+    stage,
   };
 }
 
@@ -170,8 +188,9 @@ it("aborts an obsolete file read without clearing the replacement's loading stat
 });
 
 it("aborts a pending diff when the pane's selection is cleared", async () => {
-  const { pane, next, content, fileName } = fixture();
+  const { pane, next, content, fileName } = fixture(["unstaged"]);
   const previous = pane.show(entry("old.txt"), view("diff"));
+  const source = await next();
   const diff = await next();
   await pane.show(null, view());
   diff.respond({ before: "before", after: "obsolete diff", binary: false });
@@ -179,12 +198,13 @@ it("aborts a pending diff when the pane's selection is cleared", async () => {
 
   expect(diff.op).toBe("diff");
   expect(diff.signal?.aborted).toBe(true);
+  expect(source.signal?.aborted).toBe(true);
   expect(content.textContent).toBe("");
   expect(fileName.textContent).toBe("");
   expect(content.getAttribute("aria-busy")).toBeUndefined();
 });
 
-it("aborts an obsolete Markdown image with its selection's read signal", async () => {
+it("aborts an obsolete Markdown image when the selection changes", async () => {
   const { pane, next, content } = fixture();
   const previous = pane.show(entry("old.md"), view());
   const markdown = await next();
@@ -199,7 +219,7 @@ it("aborts an obsolete Markdown image with its selection's read signal", async (
   await previous;
 
   expect(image.op).toBe("resource");
-  expect(image.signal).toBe(markdown.signal);
+  expect(markdown.signal?.aborted).toBe(true);
   expect(image.signal?.aborted).toBe(true);
   expect(fresh.signal?.aborted).toBe(false);
   expect(content.textContent).toBe("latest pane");
@@ -221,39 +241,115 @@ it("still reports the active read's error and clears it on the next selection", 
 });
 
 it("disables removed file modes without switching the pane", async () => {
-  const { pane, next, content, buttons, diffOptions } = fixture();
+  const { pane, next, content, buttons, diffOptions, stage } = fixture("manual");
   const file = entry("old.txt");
   pane.updateControls(file, false);
   const reading = pane.show(file, view());
-  const read = await next();
-  expect(buttons.preview.disabled).toBe(false);
+  (await next("read")).respond(text("snapshot"));
+  (await next("diff-stages")).respond({ stages: [] });
+  await reading;
+  expect(buttons.preview.disabled).toBe(true);
   expect(buttons.code.disabled).toBe(false);
-  expect(buttons.preview.getAttribute("aria-pressed")).toBe("true");
+  expect(buttons.code.getAttribute("aria-pressed")).toBe("true");
 
   const deleted = { ...file, deleted: true };
   pane.updateControls(deleted, false);
+  pane.observeDeletion(deleted, view());
+  const deletion = await next("diff-stages");
+  deletion.respond({ stages: ["staged"] });
+  await vi.waitFor(() => expect(buttons.diff.disabled).toBe(false));
   expect(buttons.preview.disabled).toBe(true);
   expect(buttons.code.disabled).toBe(true);
-  expect(buttons.diff.disabled).toBe(false);
-  expect(buttons.preview.getAttribute("aria-pressed")).toBe("true");
+  expect(buttons.code.getAttribute("aria-pressed")).toBe("true");
   expect(buttons.diff.getAttribute("aria-pressed")).toBe("false");
   expect(diffOptions.hidden).toBe(true);
 
-  read.fail(new Error("Cannot read the removed file"));
-  await reading;
-  expect(content.textContent).toBe("Cannot read the removed file");
+  expect(content.textContent).toBe("snapshot");
   expect(content.getAttribute("aria-busy")).toBeUndefined();
-  expect(buttons.code.disabled).toBe(true);
-  expect(buttons.diff.getAttribute("aria-pressed")).toBe("false");
 
   const compare = pane.show(deleted, view("diff"));
-  const diff = await next();
-  expect(diff.op).toBe("diff");
+  const diff = await next("diff");
+  expect(diff.input).toEqual({ id: file.id, stage: "staged" });
   diff.respond({ before: "before", after: "", binary: false });
   await compare;
-  expect(buttons.preview.getAttribute("aria-pressed")).toBe("false");
+  expect(buttons.code.getAttribute("aria-pressed")).toBe("false");
   expect(buttons.diff.getAttribute("aria-pressed")).toBe("true");
   expect(diffOptions.hidden).toBe(false);
+  expect(stage.value).toBe("staged");
+  expect(stage.options.map((option) => option.disabled)).toEqual([true, false]);
+});
+
+it("switches a pending source read to the available diff when deletion is discovered", async () => {
+  const { pane, next, content, status } = fixture("manual");
+  const file = entry("pending.txt");
+  pane.updateControls(file, false);
+  const reading = pane.show(file, view());
+  const read = await next("read");
+  const originalGit = await next("diff-stages");
+  const deleted = { ...file, deleted: true };
+  pane.updateControls(deleted, false);
+  pane.observeDeletion(deleted, view());
+  expect(read.signal?.aborted).toBe(true);
+  expect(originalGit.signal?.aborted).toBe(true);
+
+  (await next("diff-stages")).respond({ stages: ["unstaged"] });
+  (await next("diff")).respond({
+    before: "before deletion",
+    after: "",
+    binary: false,
+  });
+  read.fail(new Error("Cannot read the removed file"));
+  originalGit.respond({ stages: [] });
+  await reading;
+  await vi.waitFor(() => expect(pane.isDisplayed("diff")).toBe(true));
+  expect(content.getAttribute("aria-busy")).toBeUndefined();
+  expect(status.textContent).toBe("");
+});
+
+it("renders source while Git checks run and ignores a late Git reply after selection changes", async () => {
+  const { pane, next, content, buttons, stage } = fixture("manual");
+  const old = entry("old.txt");
+  pane.updateControls(old, false);
+  const reading = pane.show(old, view());
+  const oldGit = await next("diff-stages");
+  (await next("read")).respond(text("old text"));
+  await reading;
+  expect(content.textContent).toBe("old text");
+  expect(buttons.diff.disabled).toBe(true);
+
+  const fresh = entry("fresh.txt");
+  pane.updateControls(fresh, false);
+  const opened = pane.show(fresh, view("diff"));
+  const freshGit = await next("diff-stages");
+  const freshRead = await next("read");
+  freshGit.respond({ stages: ["staged"] });
+  const diff = await next("diff");
+  expect(diff.input).toEqual({ id: fresh.id, stage: "staged" });
+  diff.respond({ before: "before", after: "fresh diff", binary: false });
+  await opened;
+  expect(content.textContent).toBe("fresh diff");
+  expect(buttons.code.disabled).toBe(true);
+
+  oldGit.respond({ stages: ["unstaged"] });
+  freshRead.respond(text("fresh source"));
+  await vi.waitFor(() => expect(buttons.code.disabled).toBe(false));
+  expect(oldGit.signal?.aborted).toBe(true);
+  expect(content.textContent).toBe("fresh diff");
+  expect(stage.options.map((option) => option.disabled)).toEqual([true, false]);
+});
+
+it("explains when a deleted file has no usable comparison", async () => {
+  const { pane, next, content, buttons, diffOptions } = fixture("manual");
+  const file = { ...entry("deleted.txt"), deleted: true };
+  pane.updateControls(file, false);
+  const opened = pane.show(file, view());
+  const git = await next();
+  expect(git.op).toBe("diff-stages");
+  git.respond({ stages: [] });
+  await opened;
+  expect(buttons.diff.disabled).toBe(true);
+  expect(diffOptions.hidden).toBe(true);
+  expect(content.textContent).toBe("表示できる差分がありません。");
 });
 
 function mockGutter(outOfRange = false) {
@@ -324,8 +420,11 @@ it.each([
     expect(content.textContent).toBe("Unreadable");
     expect(makeGutter).not.toHaveBeenCalled();
     const reopened = pane.show(entry(nextFile), view(nextMode), sameView);
-    const file = { ...text("one\ntwo\nthree"), relativePath: nextFile };
+    const mime = nextMode === "preview" ? "text/markdown" : "text/plain";
+    const file = { ...text("one\ntwo\nthree", mime), relativePath: nextFile };
     (await next()).respond(file);
+    if (nextMode === "preview")
+      (await next("resource")).respond({ mime: "image/png", data: "example" });
     await reopened;
     expect(status.textContent).toBe("");
     if (nextMode === "code") {
