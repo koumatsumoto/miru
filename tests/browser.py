@@ -755,6 +755,12 @@ def check_expand_all_row_budget(browser, url, home):
             child.press("Enter")
             expect(tree.get_by_role("button", name="only-after-click.txt", exact=True)).to_be_visible()
             assert lists.count(child_id) == 1
+            explorer = page.locator("#explorer")
+            expect(explorer).to_have_css("scrollbar-width", "none")
+            explorer.hover()
+            scroll_top = explorer.evaluate("el => el.scrollTop")
+            page.mouse.wheel(0, 240)
+            page.wait_for_function("top => document.querySelector('#explorer').scrollTop > top", arg=scroll_top)
         finally:
             page.close()
 
@@ -1801,7 +1807,6 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             expect(page.locator("#file-bar")).to_be_hidden()
             expect(page.locator("#content")).to_be_empty()
             expect(page.locator("aside #repo")).to_have_count(0)
-            expect(page.locator("aside")).to_have_css("scrollbar-width", "thin")
             expect(page.locator("aside")).not_to_contain_text("件の変更（表示範囲内）")
             check_long_file_heading(browser, build, home, env)
             check_filtered_empty_tree(browser, url, home, env)
