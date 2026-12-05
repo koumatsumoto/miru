@@ -219,8 +219,12 @@ export async function listDirectory(
   for (const { name, directory, removed } of changedChildren(target, changes)) {
     const child = key(name);
     const item = entries.get(child);
-    if (item) item.changed = true;
-    else if (removed)
+    if (item) {
+      item.changed = true;
+      // A staged file/directory replacement can leave both the name and its children deleted.
+      // Keep those children reachable, but never change the kind of a live filesystem entry.
+      if (item.deleted && removed && directory) item.directory = true;
+    } else if (removed)
       addEntry({
         name,
         directory,

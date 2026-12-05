@@ -328,6 +328,43 @@ it("does not show an absent modification or addition as a Git deletion", async (
   ]);
 });
 
+it.each([
+  { from: "file", direct: "D ", child: "AD" },
+  { from: "directory", direct: "AD", child: "D " },
+])("exposes deleted children after a staged $from replacement disappears", async (shape) => {
+  const { root, state, context, api } = await setup();
+  const id = state.root!.id;
+  const pivot = path.join(root, "pivot");
+  const status = (file: string, xy: string) => ({
+    path: file,
+    indexStatus: xy[0]!,
+    worktreeStatus: xy[1]!,
+  });
+  git.mockResolvedValue({
+    repo: root,
+    gitMessage: null,
+    changes: [status(pivot, shape.direct), status(path.join(pivot, "child.txt"), shape.child)],
+  });
+
+  const changed = { ...filters, changedOnly: true };
+  const complete = await api("list", { id, ...changed }, context);
+  expect(complete.entries).toMatchObject([{ name: "pivot", directory: true, deleted: true }]);
+  const folderId = complete.entries[0]!.id;
+  const overlay = await api("tree-git", { ids: [id], ...filters }, context);
+  expect(overlay.folders[id]).toMatchObject({
+    deleted: [{ id: folderId, name: "pivot", directory: true }],
+  });
+  const restored = await api("list-batch", { ids: [id, folderId], ...changed }, context);
+  expect(restored.folders[id]).toEqual({ entries: complete.entries });
+  expect(restored.folders[folderId]).toMatchObject({
+    entries: [{ name: "child.txt", directory: false, deleted: true }],
+  });
+
+  await writeFile(pivot, "restored as a real file");
+  const live = await api("list", { id, ...changed }, context);
+  expect(live.entries).toMatchObject([{ id: folderId, directory: false, deleted: false }]);
+});
+
 it("settles saved selections against the filesystem before projecting Git deletions", async () => {
   const { root, state, context, api } = await setup();
   const id = state.root!.id;
