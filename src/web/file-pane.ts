@@ -36,6 +36,7 @@ type FileData = {
   gitError?: string;
   sourceReady?: Promise<void>;
   stagesReady?: Promise<void>;
+  parkedSource?: SourcePosition;
 };
 
 type SourcePosition = { left: number; top: number; selection: SourceSelection | undefined };
@@ -152,6 +153,20 @@ export function createFilePane(api: ViewerClient) {
     // sync supersedes the replacement read before a new gutter can render.
     // Keep the one-shot reference until the first replacement gutter can actually paint it.
     if (keepContent) location ??= pendingRead?.location ?? unreadLocation;
+    // Comparing the same file does not discard the place where the reader left its source.
+    if (
+      !keepContent &&
+      !location &&
+      view.mode === "diff" &&
+      rangeGutter &&
+      data &&
+      data.entry === entry
+    )
+      data.parkedSource = {
+        left: content.scrollLeft,
+        top: content.scrollTop,
+        selection: rangeGutter.selection(),
+      };
     unreadLocation = undefined;
     const keepPosition = keepContent && !location;
     const recoveredPosition = keepPosition
@@ -175,10 +190,13 @@ export function createFilePane(api: ViewerClient) {
     themedPreview = false;
     const { context } = view;
     if (data?.entry !== entry) {
+      const parkedSource = keepPosition ? data?.parkedSource : undefined;
       data?.controller.abort();
       data = entry ? loadData(entry, context) : undefined;
+      if (data && parkedSource) data.parkedSource = parkedSource;
     }
     const current = data;
+    if (current && location) delete current.parkedSource;
     const previousMode = effectiveMode;
     committedMode = undefined;
     // Keep focus on the diff navigation controls while the next file is loading.
@@ -287,6 +305,8 @@ export function createFilePane(api: ViewerClient) {
       }
       if (signal.aborted) return;
       if (lineSource) {
+        const position = recoveredPosition ?? current.parkedSource;
+        const sourceSelection = selection ?? position?.selection;
         // The file may have changed since the search. Never relocate an ambiguous match.
         const staleMatch =
           location?.searchTerm !== undefined &&
@@ -299,7 +319,7 @@ export function createFilePane(api: ViewerClient) {
           ...(location && !staleMatch
             ? { location: { from: location.from, to: location.to } }
             : {}),
-          ...(selection ? { selection } : {}),
+          ...(sourceSelection ? { selection: sourceSelection } : {}),
           clipboard: (text) => navigator.clipboard.writeText(text),
         });
         if (staleMatch)
@@ -309,7 +329,8 @@ export function createFilePane(api: ViewerClient) {
         else if (rangeGutter.locationOutOfRange)
           clearPaneNotice = notifyReadResult("指定された行はファイルの範囲外です。");
         content.replaceChildren(rangeGutter.element);
-        if (recoveredPosition) content.scrollTo(recoveredPosition.left, recoveredPosition.top);
+        if (position) content.scrollTo(position.left, position.top);
+        delete current.parkedSource;
         rangeGutter.reveal();
       } else {
         content.replaceChildren(renderedView);

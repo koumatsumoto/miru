@@ -501,6 +501,7 @@ def check_diff_navigation(browser, url, home, git_env):
 
     _check_diff_navigation_with_collapsed_selection(browser, url, home, git_env)
     _check_diff_navigation_at_comparison_limits(browser, url, home, git_env)
+    _check_source_position_across_diff(browser, url, home, git_env)
 
 
 def _check_diff_navigation_with_collapsed_selection(browser, url, home, git_env):
@@ -788,5 +789,127 @@ def _check_diff_navigation_at_comparison_limits(browser, url, home, git_env):
             following.press("Enter")
             expect(position).to_have_text("1 / 2")
             assert _fixture_snapshot(git, files) == before
+        finally:
+            context.close()
+
+
+def _check_source_position_across_diff(browser, url, home, git_env):
+    with TemporaryDirectory(prefix="diff-return-to-source-", dir=home) as directory:
+        root = Path(directory)
+        primary = root / "primary.txt"
+        other = root / "other.txt"
+        lines = [f"{i:03} 原文" for i in range(1, 121)]
+        lines[39] = "SecondMarker"
+        lines[66] = "FirstMarker " + "wide " * 80
+
+        def write_primary():
+            primary.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+        def git(*args):
+            return subprocess.run(
+                ["git", "-C", str(root), "-c", "user.name=Miru", "-c", "user.email=miru@example.test", *args],
+                env=git_env, check=True, capture_output=True, text=True,
+            ).stdout
+
+        write_primary()
+        other.write_text("other base\n", encoding="utf-8")
+        git("init", "-q")
+        git("add", "--", primary.name, other.name)
+        git("commit", "-qm", "before")
+        lines[21] = "staged edit"
+        write_primary()
+        git("add", "--", primary.name)
+        lines[43] = "working copy edit"
+        write_primary()
+        other.write_text("other edited\n", encoding="utf-8")
+        before = _fixture_snapshot(git, (primary, other))
+
+        context = browser.new_context(viewport={"width": 1050, "height": 720})
+        context.grant_permissions(["clipboard-read", "clipboard-write"], origin=url)
+        page = context.new_page()
+        try:
+            page.goto(url)
+            tree = page.locator("#tree")
+            folder = tree.get_by_role("button", name=root.name, exact=True)
+            folder.hover()
+            folder_top_button(folder).click()
+            code = page.locator("[data-mode=code]")
+            diff = page.locator("[data-mode=diff]")
+            content = page.locator("#content")
+            gutter = page.get_by_role("group", name="コードの行番号")
+            selection = gutter.locator(".code-range-status")
+            new_side = content.get_by_role("region", name="変更後")
+            next_change = page.get_by_role("button", name="次の変更", exact=True)
+            next_file = page.get_by_role("button", name="次の変更ファイル", exact=True)
+            previous_file = page.get_by_role("button", name="前の変更ファイル", exact=True)
+
+            def find(marker, line):
+                page.locator("#query").fill(marker)
+                page.get_by_role("button", name="全文", exact=True).click()
+                results = page.locator("#results")
+                results.get_by_role("button", name=f"{primary.name}:{line}", exact=False).press("Enter")
+                expect(code).to_have_attribute("aria-pressed", "true")
+                expect(selection).to_have_text(f"{line}行を選択")
+
+            def position():
+                return content.evaluate("el => [el.scrollLeft, el.scrollTop]")
+
+            def compare():
+                expect(diff).to_be_enabled()
+                diff.press("Enter")
+
+            # Review a working-tree match, compare both Git stages, then continue reading.
+            find("FirstMarker", 67)
+            gutter.press("Shift+ArrowDown")
+            gutter.press("Shift+ArrowDown")
+            content.evaluate("el => el.scrollLeft = 237")
+            before_diff = position()
+            assert min(before_diff) > 0
+            compare()
+            expect(new_side).to_contain_text("working copy edit")
+            page.get_by_role("combobox", name="比較対象").select_option("staged")
+            expect(new_side).to_contain_text("staged edit")
+            expect(new_side).not_to_contain_text("working copy edit")
+            next_change.press("Enter")
+            expect(page.locator(".diff-navigation-status")).to_have_text("1 / 1")
+            # Refresh the same comparison via the Explorer's existing create action.
+            page.locator("#folder-name").press("Shift+F10")
+            page.once("dialog", lambda dialog: dialog.accept("temp.txt"))
+            page.get_by_role("menuitem", name="ファイルを追加", exact=True).press("Enter")
+            expect(tree.get_by_text("temp.txt", exact=True)).to_be_visible()
+            expect(new_side).to_contain_text("staged edit")
+            code.press("Enter")
+            expect(selection).to_have_text("67〜69行を選択")
+            assert position() == before_diff
+            assert content.locator("pre.code").text_content() == primary.read_text(encoding="utf-8")
+            gutter.press("Shift+F10")
+            page.get_by_role("menuitem", name="行のパスをコピー").press("Enter")
+            assert page.evaluate("navigator.clipboard.readText()") == f"{primary.name}:67-69"
+
+            # Do not carry the old selection and offset through a different file.
+            compare()
+            expect(previous_file).to_be_enabled()
+            previous_file.press("Enter")
+            expect(new_side).to_contain_text("other edited")
+            code.press("Enter")
+            expect(selection).to_be_empty()
+            assert position() == [0, 0]
+            compare()
+            expect(next_file).to_be_enabled()
+            next_file.press("Enter")
+            expect(new_side).to_contain_text("staged edit")
+            code.press("Enter")
+            expect(selection).to_be_empty()
+            assert position() == [0, 0]
+
+            # An explicit new match in the same file takes priority over the parked range.
+            find("FirstMarker", 67)
+            compare()
+            expect(new_side).to_contain_text("staged edit")
+            find("SecondMarker", 40)
+            left, top = position()
+            assert left == 0 and 0 < top < before_diff[1]
+            (root / "temp.txt").unlink()
+            assert _fixture_snapshot(git, (primary, other)) == before
         finally:
             context.close()
