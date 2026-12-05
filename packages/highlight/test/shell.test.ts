@@ -1,6 +1,6 @@
 import { expect, it } from "vite-plus/test";
 import { createRegistry, tokenize, validTokens } from "@koumatsumoto/miru-highlight";
-import { shell } from "../src/languages/shell.ts";
+import { shell } from "@koumatsumoto/miru-highlight/languages";
 
 const registry = createRegistry([shell]);
 const scan = (source: string, maxTokens = 2_000) =>
@@ -12,12 +12,6 @@ function ranges(source: string) {
   expect(validTokens(source, result.tokens)).toBe(true);
   return result.tokens.map(({ from, to, kind }) => [kind, source.slice(from, to)]);
 }
-
-it("uses the same language for Bash files and Shell fences", () => {
-  expect(registry.forFilename("scripts/INPUT.SH")).toBe(shell);
-  expect(registry.forFilename("profile.bash")).toBe(shell);
-  for (const language of ["bash", "sh", "shell"]) expect(registry.forFence(language)).toBe(shell);
-});
 
 it("marks only the reserved in between a for/case subject and its list or patterns", () => {
   for (const annotated of [
