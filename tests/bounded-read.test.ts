@@ -1,15 +1,27 @@
 import { execFileSync } from "node:child_process";
-import { chmod, mkdtemp, open, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import {
+  appendFile,
+  chmod,
+  mkdtemp,
+  open,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { expect, it, vi } from "vite-plus/test";
+import { readRegular } from "../src/server/files";
 import { readFilePrefix } from "../src/server/bounded-read";
 import { readPublishedDaemon } from "../src/server/daemon-protocol";
 import { checkoutEnvironment } from "../src/server/git-environment";
 import { createViewerOperation } from "../src/server/viewer-operations";
 import { Workspace } from "../src/server/workspace";
 
-const readObserver = vi.hoisted(() => ({ afterRead: undefined as (() => void) | undefined }));
+const readObserver = vi.hoisted(() => ({
+  afterRead: undefined as (() => void | Promise<void>) | undefined,
+}));
 
 // Apply a short-read condition to real, test-owned files. Node callers must
 // accept a positive read smaller than the request even before EOF.
@@ -25,7 +37,7 @@ vi.mock("node:fs/promises", async (load) => {
         close: () => file.close(),
         read: async (buffer: Buffer, offset: number, length: number, position: number | null) => {
           const result = await file.read(buffer, offset, Math.min(length, 3), position);
-          readObserver.afterRead?.();
+          await readObserver.afterRead?.();
           return result;
         },
       };
@@ -48,6 +60,24 @@ it("stops at EOF or the prefix capacity, retaining the extra byte used to detect
       await file.close();
     }
   } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("retains a small buffer when a file grows slightly during a preview read", async () => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-growing-preview-")));
+  try {
+    const target = path.join(root, "draft.md");
+    await writeFile(target, "a");
+    readObserver.afterRead = async () => {
+      readObserver.afterRead = undefined;
+      await appendFile(target, "b".repeat(64));
+    };
+    const bytes = await readRegular(target, undefined, root);
+    expect(bytes.toString()).toBe("a" + "b".repeat(64));
+    expect(bytes.buffer.byteLength).toBeLessThanOrEqual(8192);
+  } finally {
+    readObserver.afterRead = undefined;
     await rm(root, { recursive: true, force: true });
   }
 });

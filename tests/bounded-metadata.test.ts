@@ -54,3 +54,15 @@ it("reads all bytes added after stat up to the limit and preserves the sentinel 
     expect(await readFilePrefix(file, 0, size)).toHaveLength(0);
   });
 });
+
+it("keeps source bytes and the single overflow marker across several buffer expansions", async () => {
+  await withRecord("", async (name, file, size) => {
+    const content = Buffer.from("あいう".repeat(2200));
+    await appendFile(name, content);
+    for (const cap of [8192, 16_385, content.length, content.length + 1]) {
+      const prefix = await readFilePrefix(file, cap, size);
+      expect(prefix.equals(content.subarray(0, cap))).toBe(true);
+      expect(prefix.buffer.byteLength).toBeLessThanOrEqual(cap);
+    }
+  });
+});

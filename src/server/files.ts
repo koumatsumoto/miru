@@ -14,6 +14,7 @@ import { lstat, opendir, open, realpath } from "node:fs/promises";
 import path from "node:path";
 import { constants } from "node:fs";
 import { isUtf8 } from "node:buffer";
+import { readFilePrefix } from "./bounded-read.js";
 import { foldSearchText } from "./search-case.js";
 import { inside, UserError, type Workspace } from "./workspace.js";
 import type { GitChange } from "./git.js";
@@ -106,23 +107,12 @@ export async function readRegular(
         throw error;
       }
     }
-    signal?.throwIfAborted();
-    let bytes = Buffer.alloc(info.size + 1);
-    let length = 0;
-    while (length < bytes.length) {
-      const result = await handle.read(bytes, length, bytes.length - length, null);
-      signal?.throwIfAborted();
-      if (!result.bytesRead) break;
-      length += result.bytesRead;
-      // Reserve the full bound only when a file grew after the initial stat.
-      if (length === bytes.length && length <= limit) {
-        const grown = Buffer.alloc(limit + 1);
-        bytes.copy(grown);
-        bytes = grown;
-      }
-    }
-    if (length > limit) throw new UserError("読み込み中にファイルが上限サイズを超えました。");
-    return bytes.subarray(0, length);
+    const bytes = await readFilePrefix(handle, limit + 1, info.size, {
+      signal,
+      position: "current",
+    });
+    if (bytes.length > limit) throw new UserError("読み込み中にファイルが上限サイズを超えました。");
+    return bytes;
   } finally {
     await handle.close();
   }

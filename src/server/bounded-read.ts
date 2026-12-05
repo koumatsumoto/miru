@@ -6,18 +6,30 @@ export async function readFilePrefix(
   file: FileHandle,
   capacity: number,
   observedSize = capacity,
+  {
+    signal,
+    position = "start",
+  }: { signal?: AbortSignal | undefined; position?: "start" | "current" } = {},
 ): Promise<Buffer> {
   // The size from fstat is only a hint. The extra byte distinguishes EOF
   // from post-stat growth without reserving the full limit on ordinary reads.
+  signal?.throwIfAborted();
   let buffer = Buffer.alloc(Math.min(capacity, observedSize + 1));
   let offset = 0;
   while (offset < capacity) {
     if (offset === buffer.length) {
-      const grown = Buffer.alloc(capacity);
+      // A file that grew slightly should not retain the entire policy limit.
+      const grown = Buffer.alloc(Math.min(capacity, Math.max(4096, offset * 2)));
       buffer.copy(grown);
       buffer = grown;
     }
-    const { bytesRead } = await file.read(buffer, offset, buffer.length - offset, offset);
+    const { bytesRead } = await file.read(
+      buffer,
+      offset,
+      buffer.length - offset,
+      position === "start" ? offset : null,
+    );
+    signal?.throwIfAborted();
     if (bytesRead === 0) break;
     offset += bytesRead;
   }
