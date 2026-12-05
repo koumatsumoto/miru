@@ -108,20 +108,39 @@ export function createTree(
   presentSelectedDeletion: (id: string) => void,
 ) {
   const tree = element("tree");
+  const explorer = element("explorer");
   const heading = element("folder-name");
   const context = element("context-menu");
   const menuPosition = createMenuPosition(context, 0);
   let rootPrefix = "";
-  let menuTrigger: { element: HTMLElement; entry: Entry | null } | null = null;
-  const close = (restoreFocus = false) => {
+  let menuTrigger: {
+    element: HTMLElement;
+    entry: Entry | null;
+    scrollTop: number;
+    scrollLeft: number;
+  } | null = null;
+  const close = (restoreFocus = false, preventScroll = false) => {
     if (context.hidden) return;
     menuPosition.close();
     const trigger = menuTrigger?.element;
     menuTrigger = null;
     context.hidden = true;
     context.replaceChildren();
-    if (restoreFocus && trigger?.isConnected) trigger.focus();
+    if (restoreFocus && trigger?.isConnected) trigger.focus({ preventScroll });
   };
+  // The menu follows viewport coordinates, not a row that just scrolled away.
+  explorer.addEventListener(
+    "scroll",
+    () => {
+      if (
+        menuTrigger &&
+        (menuTrigger.scrollTop !== explorer.scrollTop ||
+          menuTrigger.scrollLeft !== explorer.scrollLeft)
+      )
+        close(context.contains(document.activeElement), true);
+    },
+    { passive: true },
+  );
   document.addEventListener("click", () => close());
   document.addEventListener("pointerdown", (event) => {
     if (event.target instanceof Node && !context.contains(event.target)) close();
@@ -145,7 +164,12 @@ export function createTree(
     event.preventDefault();
     close();
     const trigger = event.currentTarget as HTMLElement;
-    menuTrigger = { element: trigger, entry };
+    menuTrigger = {
+      element: trigger,
+      entry,
+      scrollTop: explorer.scrollTop,
+      scrollLeft: explorer.scrollLeft,
+    };
     const rect = trigger.getBoundingClientRect();
     const x = event instanceof MouseEvent ? event.clientX : rect.left;
     const y = event instanceof MouseEvent ? event.clientY : rect.bottom;

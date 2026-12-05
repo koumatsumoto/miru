@@ -85,6 +85,46 @@ def check_navigation_menus(browser, build, home, env):
                 expect(heading).to_be_focused()
             finally:
                 page.close()
+    _check_menu_anchor_when_scrolling(browser, build, home, env)
+
+
+def _check_menu_anchor_when_scrolling(browser, build, home, env):
+    with TemporaryDirectory(prefix="menu-scroll-", dir=home) as directory:
+        root = Path(directory)
+        name = "00-first.txt"
+        (root / name).write_text("long file\n" * 140, encoding="utf-8")
+        for index in range(1, 55):
+            (root / f"{index:02d}-next.txt").touch()
+        with foreground(build, env, root, name) as url:
+            page = browser.new_page(viewport={"width": 1050, "height": 720})
+            try:
+                page.goto(url)
+                expect(page.locator("body")).to_have_attribute("aria-busy", "false")
+                row = page.locator("#tree").get_by_role("button", name=name, exact=True)
+                pane = page.locator("#content")
+                expect(pane.locator("pre.code")).to_contain_text("long file")
+                explorer = page.locator("#explorer")
+                row.press("Shift+F10")
+                menu = page.get_by_role("menu", name="ファイルの操作", exact=True)
+                first = menu.get_by_role("menuitem", name="パスをコピー", exact=True)
+                expect(first).to_be_focused()
+                # Scrolling the reader doesn't move the Explorer row or its menu.
+                for scroller in (pane, explorer):
+                    box = scroller.bounding_box()
+                    page.mouse.move(box["x"] + box["width"] - 12, box["y"] + box["height"] - 36)
+                    page.mouse.wheel(0, 440)
+                    page.wait_for_function("node => node.scrollTop >= 300", arg=scroller.element_handle())
+                    if scroller == pane:
+                        expect(menu).to_be_visible()
+                        expect(first).to_be_focused()
+                expect(row).not_to_be_in_viewport()
+                expect(menu).to_be_hidden()
+                expect(row).to_be_focused()
+                assert explorer.evaluate("node => node.scrollTop") >= 300
+                expect(row).to_have_attribute("aria-current", "true")
+                expect(pane.locator("pre.code")).to_contain_text("long file")
+            finally:
+                page.close()
 
 
 def _resize_with_focus(page, menu, trigger, last_label):
