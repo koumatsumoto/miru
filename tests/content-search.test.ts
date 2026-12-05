@@ -850,6 +850,40 @@ it("keeps emoji intact at both excerpt boundaries as well as inside the excerpt"
   ]);
 });
 
+it("clips combining letters and joined emoji only between displayed characters", async () => {
+  const { root, workspace } = await fixture();
+  const leading = "x".repeat(7) + "e\u0301" + "y".repeat(35) + "Match" + "z".repeat(140);
+  const ending = "Match" + "z".repeat(154) + "e\u0301" + "z".repeat(30);
+  const joined = "Match" + "z".repeat(152) + "👩‍💻" + "z".repeat(20);
+  await put(root, "excerpt.txt", [leading, ending, joined].join("\r\n"));
+  const { results } = await searchContents(workspace, "match");
+  expect(results.map(({ line, snippet }) => [line, snippet])).toEqual([
+    [1, "…" + "y".repeat(35) + "Match" + "z".repeat(120) + "…"],
+    [2, "Match" + "z".repeat(154) + "…"],
+    [3, "Match" + "z".repeat(152) + "…"],
+  ]);
+});
+
+it("keeps a fitting match intact after trimming a joined emoji from the leading context", async () => {
+  const { root, workspace } = await fixture();
+  const match = "計画" + "M".repeat(150) + "👩‍💻";
+  await put(root, "nearLimit.txt", "x".repeat(75) + "👨‍🔬" + match + "後".repeat(12));
+  const { results } = await searchContents(workspace, match);
+  expect(results.map(({ snippet }) => snippet)).toEqual(["…" + match + "後".repeat(3) + "…"]);
+});
+
+it("omits an oversized combining cluster instead of showing its pieces", async () => {
+  const { root, workspace } = await fixture();
+  const cluster = "a" + "\u0301".repeat(250_000);
+  await put(root, "long.txt", cluster + "Match");
+  const match = await searchContents(workspace, "match");
+  expect(match.truncated).toBe(false);
+  expect(match.results.map(({ snippet }) => snippet)).toEqual(["…Match"]);
+  const insideCluster = await searchContents(workspace, "\u0301\u0301");
+  expect(insideCluster.truncated).toBe(false);
+  expect(insideCluster.results.map(({ snippet }) => snippet)).toEqual(["…"]);
+});
+
 it("does not bypass Git ignore rules when Git finds a damaged local configuration", async () => {
   const { root, workspace } = await fixture();
   git(root, "init", "-q");

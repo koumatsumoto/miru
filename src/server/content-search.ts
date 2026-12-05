@@ -99,8 +99,39 @@ function originalMatchRange(line: string, start: number, end: number): [number, 
   return [from, original];
 }
 
-function isLowSurrogate(code: number) {
-  return code >= 0xdc00 && code <= 0xdfff;
+let graphemeSegmenter: Intl.Segmenter | undefined;
+
+function copySnippet(text: string) {
+  // An excerpt outlives this file's scan. Detach its code units so a tiny result
+  // cannot retain the entire decoded file through a substring.
+  return Buffer.from(text, "utf16le").toString("utf16le");
+}
+
+function excerpt(line: string, from: number, to: number) {
+  if (line.length <= snippetLimit) return copySnippet(line);
+  let segments: Intl.Segments | undefined;
+  function boundary(index: number, direction: "before" | "after"): number {
+    if (index <= 0 || index >= line.length) return Math.min(line.length, Math.max(0, index));
+    // Lines do not contain CR or LF. Adjacent ASCII units cannot combine.
+    if (line.charCodeAt(index - 1) <= 0x7f && line.charCodeAt(index) <= 0x7f) return index;
+    // Look up only the boundaries we need in this bounded-size file, without
+    // collecting the line's graphemes into an array.
+    graphemeSegmenter ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
+    segments ??= graphemeSegmenter.segment(line);
+    const cluster = segments.containing(index);
+    if (!cluster || cluster.index === index) return index;
+    return direction === "after" ? cluster.index + cluster.segment.length : cluster.index;
+  }
+
+  const matchStart = boundary(from, "before");
+  const matchEnd = boundary(to, "after");
+  let start = Math.max(0, matchStart - 36);
+  if (matchEnd - matchStart <= snippetLimit) start = Math.max(start, matchEnd - snippetLimit);
+  start = boundary(start, "after");
+  const end = boundary(start + snippetLimit, "before");
+  // A single cluster can exceed the entire allowance. Do not display a piece of it.
+  if (start === end) return "…";
+  return (start ? "…" : "") + copySnippet(line.slice(start, end)) + (end < line.length ? "…" : "");
 }
 
 async function* matchingLines(source: string, needle: string, signal: AbortSignal) {
@@ -122,18 +153,7 @@ async function* matchingLines(source: string, needle: string, signal: AbortSigna
         lowered.length === line.length
           ? [match, matchEnd]
           : originalMatchRange(line, match, matchEnd);
-      let start = Math.max(0, from - 36);
-      if (to - from <= snippetLimit) start = Math.max(start, to - snippetLimit);
-      if (isLowSurrogate(line.charCodeAt(start))) start++;
-      let snippetEnd = start + snippetLimit;
-      if (isLowSurrogate(line.charCodeAt(snippetEnd))) snippetEnd--;
-      // An excerpt outlives this file's scan. Detach its code units so a tiny result
-      // cannot retain the entire decoded file through a substring.
-      const excerpt = Buffer.from(line.slice(start, snippetEnd), "utf16le").toString("utf16le");
-      yield {
-        line: n,
-        snippet: (start ? "…" : "") + excerpt + (line.length > snippetEnd ? "…" : ""),
-      };
+      yield { line: n, snippet: excerpt(line, from, to) };
     }
     if (!ending) return;
     offset = breaks.lastIndex;
