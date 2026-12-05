@@ -30,7 +30,7 @@ function onChange(directory, filename) {
   if (
     directory === "packages" &&
     relative &&
-    !/^[^/]+\/(?:src(?:\/|$)|package\.json$)/u.test(relative)
+    !/^[^/]+\/(?:src(?:\/|$)|(?:package|tsconfig)\.json$)/u.test(relative)
   )
     return;
   if (filename) {
