@@ -63,6 +63,8 @@ jobs:
       - run: npm run build
       - name: Start and read a fixture through the installed foreground CLI
         run: npm run test:pack
+      - name: Test Git diffs and search with native Windows paths
+        run: npm test -- tests/git-checkout.test.ts tests/search-checkout.test.ts
       - name: Test native Explorer filesystem operations
         run: npm test -- tests/server.test.ts -t "Explorer filesystem operations"
       - name: Check native Explorer selection bindings without opening a window
