@@ -106,14 +106,25 @@ export async function createEntry(
   const parent = workspace.entryPath(body.id);
   const name = entryName(body.name);
   checkGitPath(path.join(parent, name));
+  let created = false;
   try {
     const expected = await canonicalDirectory(parent);
     await inDirectory(parent, expected, async (folder) => {
       const target = path.join(folder, name);
-      if (directory) await mkdir(target);
-      else await (await open(target, "wx")).close();
+      if (directory) {
+        await mkdir(target);
+        created = true;
+      } else {
+        const file = await open(target, "wx");
+        created = true;
+        await file.close();
+      }
     });
   } catch (error) {
+    if (created)
+      throw new UserError(
+        "項目の作成後に処理が中断されました。再読み込みして結果を確認してください。",
+      );
     if (nodeErrorCode(error) === "ENAMETOOLONG")
       throw new UserError(
         "名前またはパスが長すぎます。短い名前または浅いフォルダを選んでください。",

@@ -166,3 +166,38 @@ it("closes the opened file without reading after its tab disconnects, then serve
     }
   });
 });
+
+it("asks to refresh rather than retry blindly when closing an already created file fails", async () => {
+  await withViewer(async (_home, send) => {
+    const state: unknown = await (await send({ op: "state" })).json();
+    if (!isNavigationState(state) || !state.root) throw new Error("Missing fixture root");
+    const id = state.root.id;
+    const context = { root: state.root.displayPath, selected: null, diffMode: false };
+    const request = { op: "create-entry", context, id, name: "draft.txt", directory: false };
+    const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    vi.mocked(open).mockImplementation(async (...args) => {
+      const handle = await fs.open(...args);
+      if (args[1] === "wx") {
+        const close = handle.close.bind(handle);
+        vi.spyOn(handle, "close").mockImplementationOnce(async () => {
+          await close();
+          throw Object.assign(new Error("Close result unavailable"), { code: "EIO" });
+        });
+      }
+      return handle;
+    });
+    const response = await send(request);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: "項目の作成後に処理が中断されました。再読み込みして結果を確認してください。",
+    });
+    expect(await fs.readFile(path.join(context.root, request.name), "utf8")).toBe("");
+    const listing = await send({ op: "list", context, id, phase: "plain" });
+    expect(await listing.json()).toMatchObject({
+      entries: expect.arrayContaining([expect.objectContaining({ name: request.name })]),
+    });
+    const duplicate = await send(request);
+    expect(duplicate.status).toBe(400);
+    expect(await duplicate.json()).toEqual({ error: "同じ名前の項目がすでにあります。" });
+  });
+});
