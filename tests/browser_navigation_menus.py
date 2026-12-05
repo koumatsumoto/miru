@@ -89,6 +89,7 @@ def check_navigation_menus(browser, build, home, env):
     _check_menu_anchor_when_scrolling(browser, build, home, env)
     _check_focus_when_git_removes_folder_shortcut(browser, build, home, env)
     _check_git_keeps_the_retained_entry_kind(browser, build, home, env)
+    _restore_saved_siblings_while_opening_another_folder(browser, build, home, env)
 
 
 def _check_menu_anchor_when_scrolling(browser, build, home, env):
@@ -434,6 +435,112 @@ def _check_independent_file_actions(page, url, tree_file):
         for route in pending:
             route.abort()
         page.unroute(api, hold_desktop)
+
+
+def _restore_saved_siblings_while_opening_another_folder(browser, build, home, env):
+    """A new folder choice must not discard restoration of unrelated saved branches."""
+    with TemporaryDirectory(prefix="restore-siblings-", dir=home) as directory:
+        root = Path(directory)
+        notes = {"a-saved": "a-note.txt", "b-saved": "b-note.txt", "c-manual": "manual.txt"}
+        for name, note in notes.items():
+            (root / name).mkdir()
+            (root / name / note).write_text(name, encoding="utf-8")
+        (root / "a-saved" / "inner").mkdir()
+        (root / "a-saved" / "inner" / "inner.txt").touch()
+
+        with foreground(build, env, root, ".") as url:
+            page = browser.new_page()
+            tree = page.locator("#tree")
+            hold = []
+            batches = []
+            list_id = None
+            listed = []
+            endpoint = url + "/api"
+
+            def folder(name):
+                return tree.get_by_role("button", name=name, exact=True)
+
+            def note(name):
+                return tree.get_by_role("button", name=notes[name], exact=True)
+
+            def hold_restoration(route):
+                request = route.request.post_data_json
+                op = request.get("op")
+                if (list_id is None and op == "list-batch") or (op == "list" and request["id"] == list_id):
+                    real = route.fetch()
+                    assert real.ok
+                    if op == "list-batch":
+                        batches.append(request["ids"])
+                    else:
+                        listed.append(request["id"])
+                    hold.append((route, real))
+                    page.evaluate("document.body.dataset.restoration = 'held'")
+                else:
+                    route.continue_()
+
+            def release():
+                route, response = hold.pop()
+                with page.expect_response(lambda r: r.request == route.request):
+                    route.fulfill(response=response)
+
+            try:
+                page.goto(url)
+                for name in ("a-saved", "b-saved"):
+                    folder(name).press("Enter")
+                    expect(note(name)).to_be_visible()
+                note("a-saved").press("Enter")
+                expect(page.locator("#file-name")).to_have_text(notes["a-saved"])
+                page.route(endpoint, hold_restoration)
+                page.reload()
+                expect(page.locator("body")).to_have_attribute("data-restoration", "held")
+                expect(folder("a-saved")).to_have_attribute("aria-expanded", "false")
+                expect(folder("b-saved")).to_have_attribute("aria-expanded", "false")
+                folder("c-manual").press("Enter")
+                expect(note("c-manual")).to_be_visible()
+                note("c-manual").press("Enter")
+                expect(page.locator("#file-name")).to_have_text(notes["c-manual"])
+                release()
+                for name in ("a-saved", "b-saved"):
+                    expect(note(name)).to_be_visible()
+                assert len(batches) == 1
+                assert set(batches[0]) == {
+                    folder(name).get_attribute("aria-controls").removeprefix("children-")
+                    for name in ("a-saved", "b-saved")
+                }
+                expect(note("c-manual")).to_have_attribute("aria-current", "true")
+                expect(note("c-manual")).to_be_focused()
+                folder("a-saved").press("Enter")
+                expect(note("a-saved")).to_be_hidden()
+                page.unroute(endpoint, hold_restoration)
+                page.reload()
+                expect(note("a-saved")).to_be_hidden()
+                expect(note("b-saved")).to_be_visible()
+                expect(note("c-manual")).to_have_attribute("aria-current", "true")
+
+                # A child response already in flight must not reopen a branch that
+                # the user collapses during the same automatic restoration.
+                folder("a-saved").press("Enter")
+                folder("inner").press("Enter")
+                expect(tree.get_by_text("inner.txt", exact=True)).to_be_visible()
+                list_id = folder("inner").get_attribute("aria-controls").removeprefix("children-")
+                page.route(endpoint, hold_restoration)
+                page.reload()
+                expect(page.locator("body")).to_have_attribute("data-restoration", "held")
+                expect(folder("a-saved")).to_have_attribute("aria-expanded", "true")
+                folder("a-saved").press("Enter")
+                with page.expect_response(
+                    lambda response: response.url == endpoint
+                    and response.request.post_data_json.get("op") == "tree-git"
+                ):
+                    release()
+                expect(note("b-saved")).to_be_visible()
+                expect(folder("a-saved")).to_have_attribute("aria-expanded", "false")
+                expect(tree.get_by_text("inner.txt", exact=True)).to_have_count(0)
+                expect(folder("a-saved")).to_be_focused()
+                expect(note("c-manual")).to_have_attribute("aria-current", "true")
+                assert listed == [list_id]
+            finally:
+                page.close()
 
 
 def _collapse_while_children_restore(page, url):

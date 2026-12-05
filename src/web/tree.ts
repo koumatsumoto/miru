@@ -70,6 +70,7 @@ interface Folder {
   recursive: boolean;
   readonly expanded: boolean;
   collapse(): void;
+  availableForWalk(started: number): boolean;
   needsListing(): boolean;
   open(wanted: () => boolean, budget?: { rows: number }, batch?: TreeBatch): Promise<Folder[]>;
 }
@@ -368,6 +369,7 @@ export function createTree(
     const listings = new Map<string, Listing>();
     const queued = new Set<string>();
     let restoring = true;
+    let bulkExpansionStarted = false;
     let pumping = false;
 
     async function list(
@@ -434,6 +436,7 @@ export function createTree(
         target === folder.path ||
         (target !== undefined && target.startsWith(childPath(folder.path, "")));
       if (!active() || !wanted()) return;
+      const started = expansion;
       const queue: { folder: Folder; depth: number }[] = [];
       const deadline = performance.now() + expansionLimits.ms;
       const budget = { rows: expansionLimits.rows };
@@ -470,6 +473,7 @@ export function createTree(
         : 0;
       for (const [index, { folder, depth }] of queue.entries()) {
         if (!active() || !wanted()) return;
+        if (!folder.availableForWalk(started)) continue;
         if (performance.now() >= deadline) {
           limited = true;
           break;
@@ -481,7 +485,7 @@ export function createTree(
             const ids: string[] = [];
             let length = envelopeBytes;
             for (const item of queue.slice(index, index + treeBatchLimit)) {
-              if (!item.folder.needsListing()) continue;
+              if (!item.folder.availableForWalk(started) || !item.folder.needsListing()) continue;
               length += item.folder.id.length + 3;
               if (length > viewerRequestByteLimit) break;
               ids.push(item.folder.id);
@@ -496,7 +500,7 @@ export function createTree(
               );
           }
           const descendants = await folder.open(
-            () => wanted() && performance.now() < deadline,
+            () => wanted() && folder.availableForWalk(started) && performance.now() < deadline,
             budget,
             batch,
           );
@@ -505,6 +509,7 @@ export function createTree(
             limited = true;
             break;
           }
+          if (!folder.availableForWalk(started) || !folder.expanded) continue;
           opened++;
           if (all || shouldReveal(folder)) expansionChanged(folder.id, true);
           enqueue(descendants, depth + 1);
@@ -521,6 +526,7 @@ export function createTree(
       }
     }
     function expandAll(folders: Folder[]) {
+      bulkExpansionStarted = true;
       const run = ++expansion;
       return walk(folders, () => run === expansion, true);
     }
@@ -619,6 +625,7 @@ export function createTree(
         if (topButton) row.append(topButton);
         container.insertBefore(group, before);
         let clearFolderFailure: (() => void) | undefined;
+        let manualChoice = 0;
         function createFolder(): Folder {
           const nested = document.createElement("div");
           nested.className = "tree-children";
@@ -647,6 +654,10 @@ export function createTree(
               return !nested.hidden;
             },
             collapse: () => setExpanded(false),
+            availableForWalk: (started) =>
+              manualChoice <= started &&
+              button.isConnected &&
+              !button.closest(".tree-children[hidden]"),
             needsListing: () => !listed && !pending,
             async open(wanted, budget, batch) {
               if (!active() || !button.isConnected || !wanted()) return [];
@@ -691,14 +702,13 @@ export function createTree(
         if (!folder) fileSelections.set(button, selectFile);
 
         let opening = false;
-        let folderChoice = 0;
         button.onclick = async () => {
           if (!active() || opening) return;
-          const folderAction = folder ? ++expansion : undefined;
+          const folderAction = folder ? ++expansion : 0;
           const showFailure = notifyIfUnchanged();
           try {
             if (folder) {
-              const choice = ++folderChoice;
+              manualChoice = folderAction;
               if (folder.expanded) {
                 folder.collapse();
                 expansionChanged(entry.id, false);
@@ -713,7 +723,7 @@ export function createTree(
                 expansionChanged(entry.id, true);
                 // An explicit click under an install folder lists only the directory chosen.
                 if (!dependency && !button.closest(".tree-children[data-defer-restore]"))
-                  await walk(descendants, () => folderChoice === choice && folder.expanded);
+                  await walk(descendants, () => manualChoice === folderAction && folder.expanded);
               }
             } else selectFile();
           } catch (error) {
@@ -984,7 +994,8 @@ export function createTree(
       bindHeading(rootEntry, () =>
         folders.some((folder) => folder.recursive) ? () => expandAll(folders) : undefined,
       );
-      const restoration = expansion;
+      // Direct folder choices retire only a branch from the saved walk.
+      // A new explicit bulk walk can replace the initial background walk.
       const startMetadata = () => {
         restoring = false;
         if (plain) void applyMetadata();
@@ -992,9 +1003,7 @@ export function createTree(
       if (restoreExpanded && (expandedFolders.size || revealFolder)) {
         // A missing saved file needs the root Git result, not unrelated folder listings.
         if (plain && pendingId) void applyMetadata();
-        void walk(folders, () => restoration === expansion, false, revealFolder).finally(
-          startMetadata,
-        );
+        void walk(folders, () => !bulkExpansionStarted, false, revealFolder).finally(startMetadata);
       } else startMetadata();
     }
   }
