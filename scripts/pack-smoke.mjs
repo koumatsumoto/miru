@@ -1,4 +1,5 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { lstatSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -64,25 +65,22 @@ try {
     throw new Error("npm pack did not report a local tarball filename.");
   const tarball = path.join(directory, filename);
   const packedFiles = archivePaths(info);
-  const install = path.join(directory, "install");
-  runNpm(
-    [
-      "install",
-      "--prefix",
-      install,
-      "--omit=dev",
-      "--offline",
-      "--no-update-notifier",
-      "--cache",
-      npmCache,
-      "--ignore-scripts",
-      "--no-audit",
-      "--no-fund",
-      tarball,
-    ],
-    { cwd: directory, stdio: "pipe" },
-  );
-  const root = path.join(install, "node_modules", "@koumatsumoto", "miru");
+  // Match the documented global install, but never touch the machine's npm prefix.
+  const prefix = path.join(directory, "installation 日本語");
+  const globalArgs = [
+    "--global",
+    "--prefix",
+    prefix,
+    "--offline",
+    "--no-update-notifier",
+    "--cache",
+    npmCache,
+    "--ignore-scripts",
+    "--no-audit",
+    "--no-fund",
+  ];
+  runNpm(["install", ...globalArgs, "--omit=dev", tarball], { cwd: directory, stdio: "pipe" });
+  const root = path.join(prefix, windows ? "" : "lib", "node_modules", "@koumatsumoto", "miru");
   const manifest = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
   checkDependencyFields(manifest);
   if (manifest.bin.miru !== "dist/cli.mjs" || manifest.bin.ev !== "dist/cli.mjs")
@@ -94,7 +92,7 @@ try {
     (await readFile(path.join(root, "LICENSE"), "utf8")) !== projectLicense
   )
     throw new Error("Packed 0BSD license is missing or does not match the project license.");
-  const bin = path.join(install, "node_modules", ".bin");
+  const bin = windows ? prefix : path.join(prefix, "bin");
   for (const name of ["miru", "ev"]) {
     // Exercise npm's actual shims. The Windows command receives only fixed alias names and flags.
     const help = windows
@@ -271,24 +269,48 @@ try {
 
   const renderer = await get(url + "/renderer/mermaid");
   if (renderer.status !== 404) throw new Error("Obsolete Mermaid renderer route is still served.");
+  const saved = await api({ op: "set-theme", theme: "dark" });
+  const settings = path.join(home, ".miru", "settings.json");
+  const expectedSettings = await readFile(settings);
+  if (saved.theme !== "dark" || JSON.parse(expectedSettings.toString("utf8")).theme !== "dark")
+    throw new Error("The installed CLI did not persist its theme in the fixture home.");
+  await stopViewer(child);
+  runNpm(["uninstall", ...globalArgs, "@koumatsumoto/miru"], { cwd: directory, stdio: "pipe" });
+  const extensions = windows ? ["", ".cmd", ".ps1"] : [""];
+  for (const filename of [
+    root,
+    ...["ev", "miru"].flatMap((alias) => extensions.map((ext) => path.join(bin, alias + ext))),
+  ]) {
+    // Check the link itself; a dangling shim must not look like a successful uninstall.
+    if (lstatSync(filename, { throwIfNoEntry: false }))
+      throw new Error("Uninstall left part of the installed package in the isolated prefix.");
+  }
+  if (
+    !(await readFile(settings)).equals(expectedSettings) ||
+    (await readFile(fixture, "utf8")) !== expectedText
+  )
+    throw new Error("Uninstall changed the saved theme or the file being viewed.");
   console.log(
-    "PASS: offline-installed CLI opens the requested range; file, HTML, assets, worker and licenses verified.",
+    "PASS: offline global install opens the requested range and serves verified assets; uninstall removes both commands and retains settings and source.",
   );
 } finally {
   try {
-    if (child?.pid && child.exitCode === null && child.signalCode === null) {
-      const exited = once(child, "exit");
-      const escalation = setTimeout(() => child.kill("SIGKILL"), 1500);
-      try {
-        child.kill(process.platform === "win32" ? "SIGTERM" : "SIGINT");
-        await exited;
-      } finally {
-        clearTimeout(escalation);
-        child.stdout.destroy();
-      }
-    }
+    await stopViewer(child);
   } finally {
     await rm(directory, { recursive: true, force: true });
+  }
+}
+
+async function stopViewer(viewer) {
+  if (!viewer?.pid || viewer.exitCode !== null || viewer.signalCode !== null) return;
+  const exited = once(viewer, "exit");
+  const escalation = setTimeout(() => viewer.kill("SIGKILL"), 1500);
+  try {
+    viewer.kill(process.platform === "win32" ? "SIGTERM" : "SIGINT");
+    await exited;
+  } finally {
+    clearTimeout(escalation);
+    viewer.stdout.destroy();
   }
 }
 
