@@ -642,6 +642,48 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   },
 );
 
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "does not mark Git search partial when only excluded directories cannot be read",
+  async () => {
+    const { home, root } = await fixture();
+    git(root, "init", "-q");
+    const excluded = ["notes/.DEV.VARS-test", "notes/.dev.vars", "notes/.ENV_local", "notes/.GIT"];
+    for (const folder of excluded) await put(root, folder + "/draft.txt", "SearchMarker");
+    await put(root, "notes/.dev.varsity/archive.txt", "SearchMarker");
+    await put(root, "notes/.envoy/archive.txt", "SearchMarker");
+    await put(root, "notes/.git-history/archive.txt", "SearchMarker");
+    const operation = createViewerOperation({ home }, Buffer.alloc(32));
+    const request = {
+      op: "content-search",
+      context: { root, selected: null, diffMode: false },
+      query: "SearchMarker",
+    };
+    async function check() {
+      const result = (await operation(request)) as ContentSearch;
+      expect(result.results.map(({ displayPath }) => displayPath).sort()).toEqual([
+        "notes/.dev.varsity/archive.txt",
+        "notes/.envoy/archive.txt",
+        "notes/.git-history/archive.txt",
+      ]);
+      expect(result.truncated).toBe(false);
+    }
+    try {
+      for (const folder of excluded) {
+        const target = path.join(root, folder);
+        await chmod(target, 0);
+        await expect(readFile(path.join(target, "draft.txt"))).rejects.toHaveProperty(
+          "code",
+          "EACCES",
+        );
+      }
+      await check();
+    } finally {
+      for (const folder of excluded) await chmod(path.join(root, folder), 0o700);
+    }
+    await check();
+  },
+);
+
 it("keeps matches already available when a nested repository uses the remaining search time", async () => {
   const { root, workspace } = await fixture();
   const nested = path.join(root, "subproject");

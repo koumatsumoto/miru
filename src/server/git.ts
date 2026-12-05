@@ -4,6 +4,7 @@ import { execFile } from "node:child_process";
 import path from "node:path";
 import { lstat, realpath } from "node:fs/promises";
 import { isUtf8 } from "node:buffer";
+import { contentSearchGitExcludes } from "./content-search-scope.js";
 import { externalKind, isTextContent, mediaType, readRegular } from "./files.js";
 import { inside, UserError } from "./workspace.js";
 export interface GitChange {
@@ -216,10 +217,7 @@ export async function searchWorktreePaths(
         "--exclude=node_modules/",
         "--exclude=.venv/",
         "--exclude=**/.nuget/packages/",
-        "--exclude=.env",
-        "--exclude=.env.*",
-        "--exclude=.env-*",
-        "--exclude=.env_*",
+        ...contentSearchGitExcludes,
         "--",
         ".",
       ],
