@@ -3,7 +3,7 @@
   --font-ui: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-navigation:
     "Yu Gothic UI", "Hiragino Sans", "Noto Sans CJK JP", Meiryo, system-ui, sans-serif;
-  --font-code: ui-monospace, SFMono-Regular, Consolas, monospace;
+  --font-code: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
   --tracking-navigation: 0.02em;
 
   --text-meta: 10px;
