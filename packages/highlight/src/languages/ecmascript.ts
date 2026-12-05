@@ -248,7 +248,7 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
         else if (literals.has(word)) kind = "literal";
         else if (
           previous === "function" &&
-          following === "(" &&
+          (following === "(" || (typed && following === "<")) &&
           (contextualKeywords.has(word) || (!keywords.has(word) && !reservedTypeWords.has(word)))
         )
           kind = "function";

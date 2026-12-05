@@ -325,6 +325,29 @@ describe("JavaScript lexical context", () => {
 });
 
 describe("Function names that resemble language words", () => {
+  it.each(["ts", "tsx"])(
+    "recognizes an explicit function name before its type parameters in %s",
+    (extension) => {
+      expectHighlights({
+        behavior:
+          "type parameters belong to the named function, not to an accessor or type keyword",
+        filename: "sequence." + extension,
+        fence: extension,
+        source:
+          "async function* get /* values */ <T>(value: T) { yield value; } " +
+          "const make = function string<U>(value: U): string { return String(value); }; " +
+          "const view = { get length() { return 1; } }; const less = holder.function < limit;",
+        excerpts: [
+          ["get", "function"],
+          ["string", "function"],
+          ["string", "type", 2],
+          ["get", "keyword", 2],
+          ["function", "property", 3],
+          ["limit", "plain"],
+        ],
+      });
+    },
+  );
   examples([
     {
       behavior: "distinguishes a named function from an accessor and import alias",
