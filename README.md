@@ -430,7 +430,9 @@ show the accepted syntax and resource limits.
 
 ## Distribution
 
-If your npm configuration disables lifecycle scripts (`ignore-scripts=true`), run `npm run prepack` explicitly before `npm pack` so the tarball contains the current build.
+`npm pack` normally rebuilds via `prepack`. If your npm configuration disables
+lifecycle scripts (`ignore-scripts=true`), use `npm run prepack && npm pack`
+so a failed build is never packaged.
 
 Install the tarball printed by `npm pack` (use the actual filename):
 
