@@ -288,9 +288,18 @@ try {
     // Keep the parent component intact so the filesystem sees it after following the link.
     viewTarget = `${alias}/../${path.basename(fixture)}`;
   }
-  child = spawn(launcher, [...launcherArgs, "--foreground", viewTarget + ":1-2"], {
+  // The actual POSIX npm alias is a symlink; a user's Node options can preserve that
+  // path instead of the physical package entry path exposed by the default loader.
+  const viewLauncher = windows ? launcher : path.join(bin, "ev");
+  child = spawn(viewLauncher, [...launcherArgs, "--foreground", viewTarget + ":1-2"], {
     cwd: viewRoot,
-    env: { ...process.env, HOME: home, USERPROFILE: home, MIRU_NO_OPEN: "1" },
+    env: {
+      ...process.env,
+      HOME: home,
+      USERPROFILE: home,
+      MIRU_NO_OPEN: "1",
+      ...(windows ? {} : { NODE_OPTIONS: "--preserve-symlinks-main" }),
+    },
     stdio: ["ignore", "pipe", "ignore"],
   });
   const url = await foregroundOrigin(child);

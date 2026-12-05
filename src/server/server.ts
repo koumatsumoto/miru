@@ -6,7 +6,7 @@ import {
 } from "../shared/viewer-api.js";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { readFile, readdir } from "node:fs/promises";
+import { readFile, readdir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -38,11 +38,17 @@ function reportMissingBundleFile(error: unknown): never {
   throw error;
 }
 
-export async function loadWebAssets(
-  webRoot = fileURLToPath(new URL("./web/", import.meta.url)),
-): Promise<WebAssets> {
+export async function loadWebAssets(webRoot?: string): Promise<WebAssets> {
+  // npm's POSIX bin aliases can remain symlinks in the module URL when Node
+  // preserves the main path. Assets always live beside the physical bundle.
+  const root =
+    webRoot ??
+    path.join(
+      path.dirname(await realpath(fileURLToPath(import.meta.url)).catch(reportMissingBundleFile)),
+      "web",
+    );
   const assets = new Map<string, Buffer>();
-  const index = await readFile(path.join(webRoot, "index.html"), "utf8").catch(
+  const index = await readFile(path.join(root, "index.html"), "utf8").catch(
     reportMissingBundleFile,
   );
   if (index.split("__EV_SESSION__").length !== 2) throw new Error(incompleteBundleNotice);
@@ -55,7 +61,7 @@ export async function loadWebAssets(
       else if (entry.isFile()) assets.set(url, await readFile(filename));
     }
   }
-  await walk(path.join(webRoot, "assets"), "/assets").catch(reportMissingBundleFile);
+  await walk(path.join(root, "assets"), "/assets").catch(reportMissingBundleFile);
   for (const reference of builtHtmlAssetReferences(index)) {
     if (!assets.get(reference)?.length) throw new Error(incompleteBundleNotice);
   }
