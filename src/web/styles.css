@@ -4,4 +4,5 @@
 @import "./shell.css";
 @import "./explorer.css";
 @import "./viewer.css";
+@import "./viewer-scrollbars.css";
 @import "./reading/syntax.css";

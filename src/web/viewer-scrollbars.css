@@ -1,0 +1,39 @@
+@media (forced-colors: none) {
+  :where(
+    #content,
+    .diff-side,
+    .settings-content,
+    html.document-preview,
+    html.document-preview :is(pre, table, .mermaid-figure)
+  ) {
+    --scrollbar-thumb: color-mix(in srgb, var(--muted) 75%, transparent);
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+
+    @supports selector(::-webkit-scrollbar) {
+      /* Native Chromium scrollbars can include end arrows, even at thin width. */
+      scrollbar-width: auto;
+      scrollbar-color: auto;
+
+      &::-webkit-scrollbar {
+        width: 10px;
+        height: 10px;
+      }
+      &::-webkit-scrollbar-thumb {
+        border: 2px solid transparent;
+        border-radius: 8px;
+        background: var(--scrollbar-thumb) padding-box;
+      }
+      &::-webkit-scrollbar-thumb:hover,
+      &::-webkit-scrollbar-thumb:active {
+        background-color: var(--muted);
+      }
+      &::-webkit-scrollbar-button {
+        display: none;
+      }
+      &::-webkit-scrollbar-corner {
+        background: transparent;
+      }
+    }
+  }
+}

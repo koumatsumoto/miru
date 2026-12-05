@@ -48,7 +48,7 @@ function frame(root: HTMLElement, theme: Theme) {
   iframe.setAttribute("sandbox", "");
   iframe.referrerPolicy = "no-referrer";
   iframe.srcdoc =
-    '<!doctype html><html lang="ja" data-theme="' +
+    '<!doctype html><html lang="ja" class="document-preview" data-theme="' +
     theme +
     '"><head><meta charset="utf-8">' +
     '<meta http-equiv="Content-Security-Policy" content="' +
