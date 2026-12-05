@@ -216,6 +216,7 @@
   display: block;
   position: sticky;
   top: 0;
+  inset-inline-start: 0;
   background: var(--canvas);
   padding: 6px 14px;
   font: 11px/2 system-ui;

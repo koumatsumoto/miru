@@ -271,8 +271,21 @@ def check_diff_navigation(browser, url, home, git_env):
               return left.scrollLeft > 0 && right.scrollLeft === left.scrollLeft;
             }""")
             horizontal = panes.evaluate_all("(nodes) => nodes.map(node => node.scrollLeft)")
+
+            # Keep the before/after captions visible while reading wide rows.
+            def captions_in_view():
+                return panes.evaluate_all("""nodes => nodes.every(pane => {
+                    const range = document.createRange();
+                    range.selectNodeContents(pane.querySelector('strong'));
+                    const text = range.getBoundingClientRect(), box = pane.getBoundingClientRect();
+                    return text.left >= box.left && text.right <= box.right &&
+                      text.top >= box.top && text.bottom <= box.bottom;
+                })""")
+
+            assert captions_in_view()
             next_change.press("Enter")
             expect(position).to_have_text("1 / 3")
+            assert captions_in_view()
             expect(next_change).to_be_focused()
             expect(panes.locator(".removed[data-current-hunk]")).to_have_count(1)
             expect(panes.locator(".added[data-current-hunk]")).to_have_count(2)
