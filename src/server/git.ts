@@ -688,6 +688,16 @@ export async function readDiff(
     } catch (error) {
       // A regular file replacing an ancestor also leaves no working-tree side.
       if (!missingPath(error) && !(deleted && nodeErrorCode(error) === "ENOTDIR")) throw error;
+      // Sparse checkouts can omit an indexed file without recording a deletion.
+      if (!deleted && before !== undefined) {
+        signal?.throwIfAborted();
+        return {
+          before: "",
+          after: "",
+          binary: false,
+          message: "作業ツリーに比較対象が見つかりません。Gitで削除は確認されていません。",
+        };
+      }
     }
   }
   signal?.throwIfAborted();

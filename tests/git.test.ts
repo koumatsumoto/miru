@@ -626,6 +626,52 @@ it("shows the staged addition when a file replaces a directory at the same path"
   expect(await diff("staged")).toEqual({ before: "", after: body, binary: false });
   expect(await diff("unstaged")).toEqual({ before: body, after: "", binary: false });
 });
+it.each(["--sparse-index", "--no-sparse-index"])(
+  "does not present a selected file omitted by sparse checkout as a deletion (%s)",
+  async (indexMode) => {
+    const root = await repo();
+    const name = "docs/manual.txt";
+    const file = path.join(root, name);
+    const body = "User manual.\n";
+    await mkdir(path.dirname(file));
+    await writeFile(file, body);
+    await mkdir(path.join(root, "src"));
+    await writeFile(path.join(root, "src/main.txt"), "Program.\n");
+    git(root, "add", "--", "docs", "src");
+    git(root, "commit", "-qm", "Track both directories");
+    const key = Buffer.alloc(32, 37);
+    const workspace = new Workspace(root, key);
+    await workspace.open(root);
+    const id = workspace.id(file);
+    const context = { root, selected: id, diffMode: true };
+    const operation = createViewerOperation({ home: root }, key);
+    const stages = () => operation({ op: "diff-stages", context, id });
+    const diff = (stage: "staged" | "unstaged") => operation({ op: "diff", context, id, stage });
+    const unchanged = { before: body, after: body, binary: false };
+    await expect(diff("unstaged")).resolves.toEqual(unchanged);
+
+    git(root, "sparse-checkout", "set", "--cone", indexMode, "src");
+    expect(git(root, "ls-files", "-t", "--", name).trim()).toBe("S " + name);
+    expect(git(root, "status", "--porcelain=v1", "--", name)).toBe("");
+    const index = path.join(root, ".git", "index");
+    const beforeRead = await readFile(index);
+    await expect(stages()).resolves.toEqual({ stages: [] });
+    await expect(diff("staged")).resolves.toEqual(unchanged);
+    await expect(diff("unstaged")).resolves.toEqual({
+      before: "",
+      after: "",
+      binary: false,
+      message: "作業ツリーに比較対象が見つかりません。Gitで削除は確認されていません。",
+    });
+    expect(await readFile(index)).toEqual(beforeRead);
+
+    git(root, "sparse-checkout", "add", "docs");
+    await expect(diff("unstaged")).resolves.toEqual(unchanged);
+    await rm(file);
+    await expect(stages()).resolves.toEqual({ stages: ["unstaged"] });
+    await expect(diff("unstaged")).resolves.toEqual({ before: body, after: "", binary: false });
+  },
+);
 it("shows deletion in the right stage when a selected file becomes a directory", async () => {
   const root = await repo();
   const name = "chapter.txt";
