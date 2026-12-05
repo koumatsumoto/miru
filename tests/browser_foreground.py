@@ -16,7 +16,7 @@ def save_smoke_failure(exc_type, page, origin, home, destination):
     try:
         if page.is_closed() or page.url != origin + "/":
             return
-        root = page.locator("#location").get_attribute("title", timeout=500)
+        root = page.locator("#folder-name").get_attribute("title", timeout=500)
         if not root or not Path(root).is_absolute():
             return
         if not Path(root).resolve().is_relative_to(home.resolve()):

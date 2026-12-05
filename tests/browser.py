@@ -536,7 +536,7 @@ def check_long_file_heading(browser, build, home, env):
                     row.hover()
                     folder_top_button(row).click()
                     expect(folder_heading).to_have_text(name)
-                    expect(folder_heading).to_have_attribute("title", name)
+                    expect(folder_heading).to_have_attribute("title", str(root / name))
                     assert name in folder_heading.aria_snapshot()
                     expect(folder_heading).to_have_accessible_description(str(root / name))
                     clipped = folder_heading.evaluate("el => el.scrollWidth > el.clientWidth")
@@ -1536,10 +1536,22 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
                 search_bounds = page.locator("#query").bounding_box()
                 assert abs(search_bounds["x"] + search_bounds["width"] / 2 - width / 2) < 2
                 assert search_bounds["x"] >= 15 and search_bounds["x"] + search_bounds["width"] <= width - 15
-                location = page.locator("#location")
-                expect(location).to_have_attribute("title", str(home.resolve()))
-                expect(location).to_have_css("text-overflow", "ellipsis")
-                expect(location).to_have_css("white-space", "nowrap")
+                folder_heading = page.locator("#folder-name")
+                expect(folder_heading).to_have_text(home.name)
+                expect(folder_heading).to_have_attribute("title", str(home.resolve()))
+                expect(folder_heading).to_have_accessible_description(str(home.resolve()))
+                expect(page.locator("#location")).to_be_hidden()
+                expect(folder_heading).to_have_css("text-overflow", "ellipsis")
+                expect(folder_heading).to_have_css("white-space", "nowrap")
+                heading_bounds = page.locator(".folder-heading").bounding_box()
+                folder_bounds = folder_heading.bounding_box()
+                parent_bounds = page.locator("#parent").bounding_box()
+                filter_bounds = page.locator("#tree-filter-toggle").bounding_box()
+                left_margin = parent_bounds["x"] - heading_bounds["x"]
+                right_margin = heading_bounds["x"] + heading_bounds["width"] - filter_bounds["x"] - filter_bounds["width"]
+                assert left_margin == right_margin > 0
+                centers = [bounds["y"] + bounds["height"] / 2 for bounds in (parent_bounds, folder_bounds, filter_bounds)]
+                assert max(centers) - min(centers) < 1
                 if width == 1440:
                     assert search_bounds["width"] == 460
                     expect(page.locator("#query")).to_have_css("background-color", "rgb(246, 248, 250)")
@@ -2468,9 +2480,6 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             deep_file.click()
             expect(deep_file).to_have_attribute("aria-current", "true")
             expect(page.locator("#folder-name")).to_have_text("workspace")
-            parent_icon = page.locator("#parent svg").bounding_box()
-            chevron = folder_button.locator(".tree-chevron").bounding_box()
-            assert parent_icon["x"] + parent_icon["width"] / 2 == chevron["x"] + chevron["width"] / 2
             shortcut = folder_top_button(folder_button)
             expect(shortcut).to_have_attribute("title", "このフォルダをトップにして表示する")
             expect(shortcut).to_have_css("opacity", "0")
