@@ -273,6 +273,8 @@
   background: var(--addedInline);
 }
 .gap {
+  /* Alignment on this side represents only lines on the other side. */
+  user-select: none;
   background: var(--canvas);
 }
 #external {

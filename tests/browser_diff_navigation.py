@@ -258,6 +258,26 @@ def check_diff_navigation(browser, url, home, git_env):
                     arg=expected,
                 )
                 page.evaluate("window.getSelection().removeAllRanges()")
+            # Copy across an insertion and a deletion on both sides. Alignment
+            # gaps are not source lines, but the real empty line after "remove" is.
+            for pane, inserted, removed_line in ((panes.first, "", "remove\n"), (panes.last, "insert\n", "")):
+                for start, end, middle in (
+                    ("second-79", "third-0", inserted),
+                    ("third-79", "last-0", removed_line + "\n"),
+                ):
+                    pane.evaluate("""(pane, [start, end]) => {
+                      const text = [...pane.querySelectorAll(".diff-line > span:last-child")]
+                        .map(el => el.firstChild).filter(n => n?.nodeType === Node.TEXT_NODE);
+                      const a = text.find(n => n.data.includes(start));
+                      const b = text.find(n => n.data.includes(end));
+                      getSelection().setBaseAndExtent(a, a.data.indexOf(start), b, b.data.indexOf(end) + end.length);
+                    }""", [start, end])
+                    page.keyboard.press("ControlOrMeta+c")
+                    page.wait_for_function(
+                        r"text => navigator.clipboard.readText().then(value => value.replace(/\r\n/g, '\n') === text)",
+                        arg=start + "\n" + middle + end,
+                    )
+            page.evaluate("getSelection().removeAllRanges()")
             for edit in (old_inline, new_inline):
                 assert edit.evaluate("""node => getComputedStyle(node).backgroundColor !==
                   getComputedStyle(node.closest(".diff-line")).backgroundColor""")
