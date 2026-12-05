@@ -422,7 +422,8 @@ sequenceDiagram
 ````
 
 Unrecognized syntax stays readable as source rather than rendering a partial
-diagram. The [diagram tests](https://github.com/koumatsumoto/miru/tree/main/packages/diagram/test)
+diagram. Only the first eight Mermaid fences in each document are eligible to
+render, and fences with errors also count toward that limit. The [diagram tests](https://github.com/koumatsumoto/miru/tree/main/packages/diagram/test)
 show the accepted syntax and resource limits.
 
 ## Distribution
