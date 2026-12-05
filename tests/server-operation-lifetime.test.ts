@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, open, readdir, rename, rm, writeFile, type FileHandle } from "node:fs/promises";
 import { createServer, Server } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -8,30 +8,31 @@ import { startServer } from "../src/server/server";
 
 vi.mock("node:fs/promises", async (load) => {
   const fs = await load<typeof import("node:fs/promises")>();
-  return { ...fs, rename: vi.fn(fs.rename) };
+  return { ...fs, open: vi.fn(fs.open), rename: vi.fn(fs.rename) };
 });
 vi.mock("node:http", async (load) => {
   const http = await load<typeof import("node:http")>();
   return { ...http, createServer: vi.fn(http.createServer) };
 });
 
-function gate() {
-  let release!: () => void;
-  const reached = new Promise<void>((resolve) => {
+function gate<T = void>() {
+  let release!: (value: T) => void;
+  const reached = new Promise<T>((resolve) => {
     release = resolve;
   });
   return { reached, release };
 }
 
-it("lets another tab read while saving and finishes the accepted save after its tab closes", async () => {
+const name = "サンプル.md";
+const original = "# 読みながら設定を保存\n";
+type Send = (body: Record<string, unknown>, signal?: AbortSignal) => Promise<Response>;
+
+async function withViewer(
+  check: (home: string, send: Send, responseClosed: () => Promise<void>) => Promise<void>,
+) {
   const home = await mkdtemp(path.join(os.tmpdir(), "miru-operation-lifetime-"));
-  const pending = new AbortController();
-  const renameStarted = gate();
-  const renameAllowed = gate();
-  const responseClosed = gate();
   try {
-    const target = path.join(home, "サンプル.md");
-    const original = "# 読みながら設定を保存\n";
+    const target = path.join(home, name);
     await writeFile(target, original);
     const viewer = await startServer({
       target,
@@ -40,7 +41,7 @@ it("lets another tab read while saving and finishes the accepted save after its 
     });
     try {
       const access = await (await fetch(viewer.url)).text();
-      const send = (body: Record<string, unknown>, signal?: AbortSignal) =>
+      const send: Send = (body, signal) =>
         fetch(`${viewer.url}/api`, {
           method: "POST",
           headers: {
@@ -51,13 +52,43 @@ it("lets another tab read while saving and finishes the accepted save after its 
           body: JSON.stringify(body),
           ...(signal && { signal }),
         });
+      const transport: unknown = vi.mocked(createServer).mock.results.at(-1)?.value;
+      if (!(transport instanceof Server)) throw new Error("No loopback HTTP fixture");
+      const nextResponseClosed = () =>
+        new Promise<void>((resolve) => {
+          transport.once("request", (_, response) => response.once("close", resolve));
+        });
+      await check(home, send, nextResponseClosed);
+    } finally {
+      vi.mocked(open).mockReset();
+      vi.mocked(rename).mockReset();
+      await viewer.close();
+    }
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+}
+
+async function readSelected(send: Send) {
+  const state: unknown = await (await send({ op: "state" })).json();
+  if (!isNavigationState(state) || !state.root || !state.selected)
+    throw new Error("The viewer did not open the fixture file");
+  const id = state.selected.id;
+  const context = { root: state.root.displayPath, selected: id, diffMode: false };
+  return (signal?: AbortSignal) => send({ op: "read", id, context }, signal);
+}
+
+it("lets another tab read while saving and finishes the accepted save after its tab closes", async () => {
+  await withViewer(async (home, send, nextResponseClosed) => {
+    const pending = new AbortController();
+    const renameStarted = gate();
+    const renameAllowed = gate();
+    try {
       const saved = await send({ op: "set-theme", theme: "dark" });
       expect(saved.status).toBe(200);
       expect(await saved.json()).toEqual({ theme: "dark" });
 
-      const transport: unknown = vi.mocked(createServer).mock.results.at(-1)?.value;
-      if (!(transport instanceof Server)) throw new Error("No loopback HTTP fixture");
-      transport.once("request", (_, response) => response.once("close", responseClosed.release));
+      const responseClosed = nextResponseClosed();
       const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
       vi.mocked(rename).mockImplementationOnce(async (from, to) => {
         renameStarted.release();
@@ -75,21 +106,13 @@ it("lets another tab read while saving and finishes the accepted save after its 
       expect(existing.status).toBe(200);
       expect(await existing.json()).toEqual({ theme: "dark" });
 
-      const state: unknown = await (await send({ op: "state" })).json();
-      if (!isNavigationState(state) || !state.root || !state.selected)
-        throw new Error("The viewer did not open the fixture file");
-      const id = state.selected.id;
-      const read = await send({
-        op: "read",
-        id,
-        context: { root: state.root.displayPath, selected: id, diffMode: false },
-      });
+      const read = await (await readSelected(send))();
       expect(read.status).toBe(200);
-      expect(await read.json()).toMatchObject({ text: original, relativePath: "サンプル.md" });
+      expect(await read.json()).toMatchObject({ text: original, relativePath: name });
 
       pending.abort();
       expect(await saving).toMatchObject({ name: "AbortError" });
-      await responseClosed.reached;
+      await responseClosed;
       renameAllowed.release();
       await vi.waitFor(async () => {
         const result = await send({ op: "preferences" });
@@ -100,10 +123,46 @@ it("lets another tab read while saving and finishes the accepted save after its 
     } finally {
       pending.abort();
       renameAllowed.release();
-      vi.mocked(rename).mockReset();
-      await viewer.close();
     }
-  } finally {
-    await rm(home, { recursive: true, force: true });
-  }
+  });
+});
+
+it("closes the opened file without reading after its tab disconnects, then serves a fresh file request", async () => {
+  await withViewer(async (_home, send, nextResponseClosed) => {
+    const pending = new AbortController();
+    const opened = gate<FileHandle>();
+    const returnHandle = gate();
+    try {
+      const readSelectedFile = await readSelected(send);
+      const responseClosed = nextResponseClosed();
+      const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+      vi.mocked(open).mockImplementationOnce(async (...args) => {
+        const handle = await fs.open(...args);
+        opened.release(handle);
+        await returnHandle.reached;
+        return handle;
+      });
+
+      const abandoned = readSelectedFile(pending.signal).then(
+        () => null,
+        (error: unknown) => error,
+      );
+      const handle = await opened.reached;
+      expect(handle.fd).toBeGreaterThanOrEqual(0);
+      const read = vi.spyOn(handle, "read");
+      pending.abort();
+      expect(await abandoned).toMatchObject({ name: "AbortError" });
+      await responseClosed;
+      returnHandle.release();
+      await vi.waitFor(() => expect(handle.fd).toBe(-1));
+      expect(read).not.toHaveBeenCalled();
+
+      const fresh = await readSelectedFile();
+      expect(fresh.status).toBe(200);
+      expect(await fresh.json()).toMatchObject({ text: original, relativePath: name });
+    } finally {
+      pending.abort();
+      returnHandle.release();
+    }
+  });
 });
