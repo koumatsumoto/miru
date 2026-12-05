@@ -202,6 +202,26 @@ describe("XML source", () => {
 });
 
 describe("CSS source", () => {
+  it("recognizes escaped hex colors by value but keeps the spelling of colors and ID selectors", () => {
+    const colors = [
+      String.raw`#\66 00`,
+      String.raw`#\000041bCd`,
+      String.raw`#12\33 456`,
+      String.raw`#010203\66 f`,
+    ];
+    const selector = colors[0];
+    const source =
+      selector +
+      " { color: " +
+      colors.join("; color: ") +
+      String.raw`; --not-colors: #\ff 00 #\g00 #\66 0000; content: "#\66 00"; }`;
+    expectHighlighted(css, source, {
+      literal: colors,
+      attribute: [selector],
+      string: [String.raw`"#\66 00"`],
+    });
+  });
+
   it("distinguishes descriptors, properties, dimensions, and colors from selectors", () => {
     expectHighlighted(
       css,
