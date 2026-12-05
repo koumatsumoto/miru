@@ -87,6 +87,23 @@ it.each([
   expect(diffLinesWithInlineChanges(before, after)).toEqual(diffLines(before, after));
 });
 
+it("falls back only for the long row and still marks editable neighbors in the same block", () => {
+  // A single astral character occupies two UTF-16 code units.
+  const prefix = "🐈".repeat(1_023);
+  const oldRows = [prefix + "A0", prefix + "xx0", "port: 8000"];
+  const newRows = [prefix + "A1", prefix + "xx1", "port: 8001"];
+  const before = oldRows.join("\r\n") + "\r\n";
+  const after = newRows.join("\n") + "\n";
+  const marked = [
+    { line: 0, ranges: [{ from: 2_047, to: 2_048 }] },
+    { line: 2, ranges: [{ from: 9, to: 10 }] },
+  ];
+  expect(diffLinesWithInlineChanges(before, after)).toEqual([
+    { value: before, removed: true, inline: marked },
+    { value: after, added: true, inline: marked },
+  ]);
+});
+
 it("bounds added ranges across the entire comparison and preserves later line changes", () => {
   const before = Array.from({ length: 750 }, (_, i) => `setting = 0\ncontext ${i}\n`).join("");
   const after = before.replaceAll("setting = 0", "setting = 1");
