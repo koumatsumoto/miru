@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -114,6 +115,38 @@ it.skipIf(process.platform === "win32")(
       expect(content.results.map(({ displayPath, line }) => [displayPath, line])).toEqual([
         ["NODE_MODULES/manual.txt", 1],
       ]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+it.each(["plain", "git"])(
+  "searches ordinary files named like install directories in a %s workspace, not installed contents",
+  async (mode) => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "miru-install-name-files-"));
+    try {
+      const files = ["docs/node_modules", "docs/.venv", "docs/.nuget/packages"];
+      const installed = [
+        "project/node_modules/module/index.js",
+        "project/.venv/lib/module.py",
+        "project/.nuget/packages/package/readme.md",
+      ];
+      for (const relative of [...files, ...installed, "docs/.env.example"]) {
+        const target = path.join(root, relative);
+        await mkdir(path.dirname(target), { recursive: true });
+        await writeFile(target, "SearchMarker");
+      }
+      if (mode === "git") {
+        execFileSync("git", ["init", "-q"], { cwd: root });
+        // A tracked dependency still cannot contribute content to search.
+        execFileSync("git", ["add", "-f", "--", ...installed, files[0]!], { cwd: root });
+      }
+      const workspace = new Workspace(root);
+      await workspace.open(root);
+      const search = await searchContents(workspace, "SearchMarker");
+      expect(search.truncated).toBe(false);
+      expect(search.results.map(({ displayPath }) => displayPath).sort()).toEqual(files.toSorted());
     } finally {
       await rm(root, { recursive: true, force: true });
     }

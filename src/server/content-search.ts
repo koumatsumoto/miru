@@ -18,16 +18,16 @@ const workers = 4;
 const snippetLimit = 160;
 const linesPerTurn = 4096;
 
-const excludes = (root: string, target: string) => {
+const excludes = (root: string, target: string, kind: "file" | "directory") => {
   const relative = path.relative(root, target);
   let next = root;
-  return relative.split(path.sep).some((part) => {
+  return relative.split(path.sep).some((part, index, parts) => {
     next = path.join(next, part);
     const name = part.toLowerCase();
     return (
       name === ".git" ||
       /^\.(?:env|dev\.vars)(?:[._-]|$)/u.test(name) ||
-      !!dependencyFolderKind(next)
+      ((kind === "directory" || index < parts.length - 1) && !!dependencyFolderKind(next))
     );
   });
 };
@@ -71,7 +71,7 @@ async function* regularCandidates(
         for (const name of repository.paths) {
           if (!visit()) return;
           const target = path.resolve(dir, name);
-          if (target === dir || !inside(dir, target) || excludes(root, target)) continue;
+          if (target === dir || !inside(dir, target) || excludes(root, target, "file")) continue;
           yield target;
         }
         continue;
@@ -79,7 +79,11 @@ async function* regularCandidates(
       for await (const entry of await opendir(dir)) {
         if (!visit()) return;
         const target = path.join(dir, entry.name);
-        if (excludes(root, target) || entry.isSymbolicLink()) continue;
+        if (
+          entry.isSymbolicLink() ||
+          excludes(root, target, entry.isDirectory() ? "directory" : "file")
+        )
+          continue;
         if (entry.isDirectory()) pending.push(target);
         else if (entry.isFile()) yield target;
       }
@@ -171,7 +175,7 @@ export async function searchContents(
 ): Promise<ContentSearch> {
   if (!workspace.root) throw new UserError("先にフォルダを開いてください。");
   const root = workspace.root;
-  if (excludes(path.parse(root).root, root))
+  if (excludes(path.parse(root).root, root, "directory"))
     return { results: [], truncated: false, skipped: "excluded-root" };
   const value = typeof query === "string" ? query.trim() : "";
   if (!hasTwoSearchCharacters(value)) return { results: [], truncated: false };
