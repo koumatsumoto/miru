@@ -274,3 +274,28 @@ it("colors a quoted attribute macro but leaves a bare [attr] wildcard pattern a 
     ["string", '"[attr]"'],
   ]);
 });
+
+it("keeps an embedded carriage return in the same Git ignore pattern or comment", () => {
+  const source = "\ufeff# note\r!not-a-rule\r\npart\rname\nlast/\r";
+  expect(ranges(gitignore, source)).toEqual([
+    ["comment", "# note\r!not-a-rule"],
+    ["string", "part\rname"],
+    ["string", "last"],
+    ["punctuation", "/"],
+  ]);
+});
+
+it("treats a carriage return inside an attributes rule as field whitespace, not a new pattern", () => {
+  const source = "# note\rnot-a-rule text\r\n*.txt\rtext\reol=lf\n*.md -diff\r";
+  expect(ranges(gitattributes, source)).toEqual([
+    ["comment", "# note\rnot-a-rule text"],
+    ["string", "*.txt"],
+    ["attribute", "text"],
+    ["attribute", "eol"],
+    ["operator", "="],
+    ["string", "lf"],
+    ["string", "*.md"],
+    ["operator", "-"],
+    ["attribute", "diff"],
+  ]);
+});

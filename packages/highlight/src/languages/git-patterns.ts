@@ -1,16 +1,17 @@
 import type { Language, ScanContext } from "../index.ts";
 
-function horizontal(char: string | undefined) {
-  return char === " " || char === "\t";
+function fieldSpace(char: string | undefined) {
+  return char === " " || char === "\t" || char === "\r";
 }
 
 function forEachLine(source: string, scan: (start: number, end: number) => void) {
   let start = source.charCodeAt(0) === 0xfeff ? 1 : 0;
   while (start < source.length) {
-    let end = start;
-    while (end < source.length && source[end] !== "\r" && source[end] !== "\n") end++;
-    scan(start, end);
-    start = end + (source[end] === "\r" && source[end + 1] === "\n" ? 2 : 1);
+    // Git reads LF-delimited records and strips one trailing CR, including at EOF.
+    const next = source.indexOf("\n", start);
+    const end = next < 0 ? source.length : next;
+    scan(start, end > start && source[end - 1] === "\r" ? end - 1 : end);
+    start = end + 1;
   }
 }
 
@@ -50,7 +51,7 @@ function scanIgnore({ source, emit }: ScanContext) {
 function patternEnd(source: string, start: number, end: number): number {
   let cursor = start;
   if (source[cursor] !== '"') {
-    while (cursor < end && !horizontal(source[cursor])) cursor++;
+    while (cursor < end && !fieldSpace(source[cursor])) cursor++;
     return cursor;
   }
   // Only a quoted attribute pattern uses C-style escapes; read, never decode.
@@ -65,7 +66,7 @@ function patternEnd(source: string, start: number, end: number): number {
 
 function scanAttributes({ source, emit }: ScanContext) {
   forEachLine(source, (start, end) => {
-    while (start < end && horizontal(source[start])) start++;
+    while (start < end && fieldSpace(source[start])) start++;
     if (start >= end) return;
     if (source[start] === "#") {
       emit(start, end, "comment");
@@ -77,18 +78,18 @@ function scanAttributes({ source, emit }: ScanContext) {
     const raw = source.slice(start, pattern);
     const name = raw.startsWith('"') && raw.endsWith('"') ? raw.slice(1, -1) : raw;
     // A bare [attr] is an ordinary bracket pattern, not a macro definition.
-    const macro = /^\[attr\][ \t]*[A-Za-z0-9_.]/u.test(name);
+    const macro = /^\[attr\][ \t\r]*[A-Za-z0-9_.]/u.test(name);
     emit(start, pattern, macro ? "keyword" : "string");
-    if (pattern < end && !horizontal(source[pattern])) return;
+    if (pattern < end && !fieldSpace(source[pattern])) return;
 
     let cursor = pattern;
     while (cursor < end) {
-      if (horizontal(source[cursor])) {
+      if (fieldSpace(source[cursor])) {
         cursor++;
         continue;
       }
       const from = cursor;
-      while (cursor < end && !horizontal(source[cursor])) cursor++;
+      while (cursor < end && !fieldSpace(source[cursor])) cursor++;
       const part = source.slice(from, cursor);
       const prefix = part[0] === "-" || part[0] === "!" ? 1 : 0;
       const equals = part.indexOf("=");
