@@ -128,13 +128,20 @@ it("still allows note and autonumber names as participants in messages", () => {
   ]);
 });
 
-it("bounds semicolon-delimited notes independently of the message count", () => {
-  const messages = "A->>A: 送信;".repeat(150);
-  const notes = "Note over A: 注釈;".repeat(200);
-  const diagram = sequence(messages + notes);
+it("counts physical rows, participants, messages and notes independently", () => {
+  const participants = Array.from({ length: 200 }, (_, i) => "participant P" + i + ";").join("");
+  const message = "P0->>P1: 送信;";
+  const note = "Note over P0: 注釈;";
+  // Pack the operations into one row. The header and comments fill the remaining rows.
+  const body = "%%\n".repeat(198) + participants + message.repeat(150) + note.repeat(200);
+  const diagram = sequence(body);
+  expect(diagram.participants).toHaveLength(200);
   expect(diagram.messages).toHaveLength(150);
   expect(diagram.annotations).toHaveLength(200);
-  expect(() => sequence(messages + notes + "Note over A: 注釈")).toThrow("200件");
+  expect(() => sequence(body + "participant Another")).toThrow(/項目は200件/u);
+  expect(() => sequence(body + message)).toThrow(/メッセージは150件/u);
+  expect(() => sequence(body + note)).toThrow(/注釈・活性・区画は200件.*200行目/u);
+  expect(() => sequence(body + "\n%%")).toThrow(/200行まで/u);
 });
 
 it("keeps notes inside the canvas without covering an unrelated adjacent lifeline", () => {
