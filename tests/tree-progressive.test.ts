@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-import { mkdtemp, mkdir, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, mkdir, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import * as files from "../src/server/files";
@@ -52,6 +53,58 @@ async function setup() {
   const context = { root: state.root!.displayPath, selected: state.selected!.id, diffMode: false };
   return { home, root: context.root, state, context, api };
 }
+
+it.each(["list", "list-batch", "tree-git", "tree-search"] as const)(
+  "does not apply the previous repository's snapshot after the displayed top was replaced (%s)",
+  async (op) => {
+    const { home, root, state, context, api } = await setup();
+    const top = state.root!.id;
+    const name = "moved-note.txt";
+    const target = path.join(root, name);
+    await writeFile(target, "only in the first repository");
+    const run = (...args: string[]) =>
+      execFileSync(
+        "git",
+        ["-C", root, "-c", "user.name=Miru test", "-c", "user.email=test@example.test", ...args],
+        { env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: os.devNull } },
+      );
+    run("init", "--quiet");
+    run("add", "--", name);
+    run("commit", "--quiet", "-m", "initial note");
+    await unlink(target);
+
+    const replacement = path.join(home, "replacement");
+    await mkdir(replacement);
+    await writeFile(path.join(replacement, "new-note.txt"), "only in the replacement");
+    const saved = { ...context, selected: null };
+    const request = () => {
+      if (op === "list") return api(op, { id: top, ...filters }, saved);
+      if (op === "list-batch") return api(op, { ids: [top], ...filters }, saved);
+      if (op === "tree-git") return api(op, { ids: [top], excludeGit: true }, saved);
+      return api(op, { ...filters, query: "note" }, saved);
+    };
+    const { repositoryState: actual } =
+      await vi.importActual<typeof import("../src/server/git")>("../src/server/git");
+    git.mockImplementation(actual);
+    git.mockImplementationOnce(async (...args) => {
+      const snapshot = await actual(...args);
+      expect(snapshot.changes).toContainEqual(
+        expect.objectContaining({ path: target, worktreeStatus: "D" }),
+      );
+      await rename(root, path.join(home, "archive"));
+      await rename(replacement, root);
+      return snapshot;
+    });
+
+    await expect(request()).rejects.toThrow("フォルダが変わりました");
+
+    const listing = await api("list", { id: top, ...filters }, saved);
+    expect(listing.git).toBe("unavailable");
+    expect(listing.entries).toMatchObject([
+      { name: "new-note.txt", changed: false, deleted: false },
+    ]);
+  },
+);
 
 it("makes the ordinary path operable while the one delayed Git snapshot is unresolved", async () => {
   const { root, state, context, api } = await setup();

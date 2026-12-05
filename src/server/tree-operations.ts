@@ -113,6 +113,28 @@ async function resolveFolder(workspace: Workspace, id: unknown, allowMissing = t
   return target;
 }
 
+async function treeSnapshot(root: string, signal?: AbortSignal): Promise<Snapshot> {
+  const changed = () => new UserError("フォルダが変わりました。ページを再読み込みしてください。");
+  async function rootDirectory() {
+    signal?.throwIfAborted();
+    try {
+      const info = await lstat(root, { bigint: true });
+      if (!info.isDirectory()) throw changed();
+      return info;
+    } catch (error) {
+      if (missingPath(error) || nodeErrorCode(error) === "ENOTDIR") throw changed();
+      throw error;
+    }
+  }
+  const before = await rootDirectory();
+  const snapshot = await repositoryState(root, signal);
+  const after = await rootDirectory();
+  // The same pathname can now refer to another working copy. Do not overlay
+  // the previous top's Git status onto its replacement.
+  if (before.dev !== after.dev || before.ino !== after.ino) throw changed();
+  return snapshot;
+}
+
 function folderError(error: unknown) {
   return {
     error:
@@ -168,7 +190,7 @@ export async function listTree(
       git: "pending",
     };
 
-  const snapshot = await repositoryState(workspace.root!, signal);
+  const snapshot = await treeSnapshot(workspace.root!, signal);
   const meta = gitMetadata(requested, snapshot);
   const entries = await filteredEntries(
     workspace,
@@ -207,7 +229,7 @@ export async function listBatch(
     }
   }
 
-  const snapshot = !plain && walkIds.length ? await repositoryState(workspace.root!, signal) : null;
+  const snapshot = !plain && walkIds.length ? await treeSnapshot(workspace.root!, signal) : null;
   const meta = snapshot
     ? gitMetadata(requested, snapshot)
     : {
@@ -368,7 +390,7 @@ export async function treeGit(
   }
   if (!live.length) throw new UserError(firstError ?? "表示できるフォルダを選んでください。");
 
-  const snapshot = await repositoryState(workspace.root!, signal);
+  const snapshot = await treeSnapshot(workspace.root!, signal);
   const meta = gitMetadata(requested, snapshot);
   let remaining = expansionRowLimit;
   const deadline = performance.now() + 5000;
@@ -480,7 +502,7 @@ export async function filterTree(
 ): Promise<TreeSearch> {
   const query = parseTreeQuery(body.query);
   const requested = requestedFilters(body, true);
-  const snapshot = await repositoryState(workspace.root!, signal);
+  const snapshot = await treeSnapshot(workspace.root!, signal);
   const { repo, changes } = snapshot;
   const meta = gitMetadata(requested, snapshot);
   const result = await searchTree(
