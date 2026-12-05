@@ -18,6 +18,7 @@ import path from "node:path";
 import { searchContents } from "../src/server/content-search";
 import { readContent, searchInRoot } from "../src/server/files";
 import * as gitInventory from "../src/server/git";
+import { checkoutEnvironment } from "../src/server/git-environment";
 import { parseTreeQuery, searchTree } from "../src/server/tree-search";
 import { createViewerOperation } from "../src/server/viewer-operations";
 import { Workspace } from "../src/server/workspace";
@@ -49,9 +50,26 @@ async function put(root: string, name: string, contents: string | Buffer) {
   await writeFile(target, contents);
 }
 
+function fixtureGitEnvironment() {
+  return {
+    ...checkoutEnvironment(),
+    GIT_CONFIG_COUNT: "0",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: os.devNull,
+  };
+}
+
 function git(root: string, ...args: string[]) {
-  execFileSync("git", ["-C", root, ...args], {
-    env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: os.devNull },
+  return execFileSync("git", ["-C", root, ...args], {
+    env: fixtureGitEnvironment(),
+    encoding: "utf8",
+  });
+}
+
+function addIndexEntries(root: string, rows: readonly string[]) {
+  execFileSync("git", ["-C", root, "update-index", "--index-info"], {
+    env: fixtureGitEnvironment(),
+    input: rows.join(""),
   });
 }
 
@@ -659,7 +677,7 @@ it("does not spend the worktree search budget on an omitted sparse directory", a
   git(root, "init", "-q");
   const support = spawnSync("git", ["-C", root, "ls-files", "--sparse"], {
     encoding: "utf8",
-    env: { ...process.env, LC_ALL: "C", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: os.devNull },
+    env: { ...fixtureGitEnvironment(), LC_ALL: "C" },
   });
   skip(
     support.status === 129 && /^error: unknown option [`']sparse'$/mu.test(support.stderr),
@@ -667,11 +685,9 @@ it("does not spend the worktree search budget on an omitted sparse directory", a
   );
   expect(support.status).toBe(0);
   git(root, "add", "work/report.tsv");
-  const blob = execFileSync("git", ["-C", root, "rev-parse", ":work/report.tsv"], {
-    encoding: "utf8",
-  }).trim();
+  const blob = git(root, "rev-parse", ":work/report.tsv").trim();
   const entries = Array.from({ length: 10_000 }, (_, i) => `100644 ${blob}\tarchive/${i}.ts\n`);
-  execFileSync("git", ["-C", root, "update-index", "--index-info"], { input: entries.join("") });
+  addIndexEntries(root, entries);
   git(
     root,
     "-c",
@@ -695,16 +711,14 @@ it("counts excluded Git inventory entries toward the scan limit", async () => {
   await put(root, "visible.txt", "BudgetMarker");
   git(root, "init", "-q");
   git(root, "add", "visible.txt");
-  const blob = execFileSync("git", ["-C", root, "rev-parse", ":visible.txt"], {
-    encoding: "utf8",
-  }).trim();
+  const blob = git(root, "rev-parse", ":visible.txt").trim();
   // Add only index entries, not ten thousand files: tracked dependencies still
   // occur in Git's candidate list even though their bodies must never be opened.
   const entries = Array.from(
     { length: 10_000 },
     (_, index) => `100644 ${blob}\tnode_modules/pkg/${index}.js\n`,
   );
-  execFileSync("git", ["-C", root, "update-index", "--index-info"], { input: entries.join("") });
+  addIndexEntries(root, entries);
   expect(await searchContents(workspace, "BudgetMarker")).toEqual({ results: [], truncated: true });
 
   git(root, "update-index", "--force-remove", "--", "node_modules/pkg/0.js");
@@ -718,16 +732,14 @@ it("keeps the available search prefix when a tracked path inventory exceeds Git'
   await put(root, "000-readme.txt", "InventoryMarker");
   git(root, "init", "-q");
   git(root, "add", "000-readme.txt");
-  const blob = execFileSync("git", ["-C", root, "rev-parse", ":000-readme.txt"], {
-    encoding: "utf8",
-  }).trim();
+  const blob = git(root, "rev-parse", ":000-readme.txt").trim();
   // Long dependency names occur in real tracked indexes. No dependency bodies need to exist.
   const entries = Array.from(
     { length: 9300 },
     (_, i) =>
       `100644 ${blob}\tnode_modules/graph/${i.toString().padStart(5, "0")}-${"x".repeat(210)}.ts\n`,
   );
-  execFileSync("git", ["-C", root, "update-index", "--index-info"], { input: entries.join("") });
+  addIndexEntries(root, entries);
   const result = await searchContents(workspace, "InventoryMarker");
   expect(result.truncated).toBe(true);
   expect(result.results.map(({ displayPath }) => displayPath)).toEqual(["000-readme.txt"]);

@@ -15,6 +15,7 @@ import {
 import os from "node:os";
 import { request } from "node:http";
 import path from "node:path";
+import { checkoutEnvironment } from "../src/server/git-environment";
 import { loadWebAssets, startServer } from "../src/server/server";
 import { randomBytes } from "node:crypto";
 import { isNavigationState } from "../src/shared/viewer-api";
@@ -42,7 +43,14 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   };
 });
 
-// The fixture setup and Miru's Git subprocesses must see the same plain configuration.
+// Test repositories and Miru see the same basic file-based Git configuration.
+function fixtureGit(directory: string, ...args: string[]) {
+  return execFileSync("git", ["-C", directory, ...args], {
+    env: { ...checkoutEnvironment(), GIT_CONFIG_COUNT: "0" },
+    encoding: "utf8",
+  });
+}
+
 beforeAll(() => {
   vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
   vi.stubEnv("GIT_CONFIG_GLOBAL", os.devNull);
@@ -269,7 +277,7 @@ it("starts with an ordinary HOME directory tree and issues IDs bound to the sele
 it("excludes only Git-ignored entries on request, retaining changed or deleted rows and scoped IDs", async () => {
   const { root, api } = await fixture();
   const directory = path.join(root, "files");
-  const git = (...args: string[]) => execFileSync("git", ["-C", directory, ...args]);
+  const git = (...args: string[]) => fixtureGit(directory, ...args);
   await writeFile(
     path.join(directory, ".gitignore"),
     "*.log\ngone/\nignored-contents/*\nignored-deep/**\nmixed/*\n!mixed/keep.txt\n",
@@ -528,7 +536,7 @@ it.skipIf(process.platform !== "linux").each([
     const directory = path.join(root, "files");
     const file = path.join(directory, "test.md");
     const replacement = path.join(directory, "test-next.md");
-    const git = (...args: string[]) => execFileSync("git", args, { cwd: directory });
+    const git = (...args: string[]) => fixtureGit(directory, ...args);
     git("init", "-q", "--template=");
     git("add", "--", "test.md");
     git(
@@ -588,7 +596,7 @@ it.skipIf(process.platform === "win32")(
     const { root, api } = await fixture();
     const top = path.join(root, "files");
     const link = path.join(top, "latest.txt");
-    const git = (...args: string[]) => execFileSync("git", args, { cwd: top, encoding: "utf8" });
+    const git = (...args: string[]) => fixtureGit(top, ...args);
     await writeFile(path.join(top, "before.txt"), "First draft\n");
     await writeFile(path.join(top, "after.txt"), "Next draft\n");
     await symlink("before.txt", link);
