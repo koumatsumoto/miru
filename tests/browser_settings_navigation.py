@@ -67,7 +67,70 @@ def check_settings_during_navigation(browser, build, home, env):
             _read_before_saved_theme_arrives(browser, url)
             _choose_theme_before_saved_read_returns(browser, url, "dark", "light", during_save=True)
             _choose_theme_before_saved_read_returns(browser, url, "light", "dark", during_save=False)
-            assert json.loads((test_home / ".miru" / "settings.json").read_text()) == {"theme": "dark"}
+            _dismiss_settings_during_theme_save(browser, url)
+            assert json.loads((test_home / ".miru" / "settings.json").read_text()) == {"theme": "light"}
+
+
+def _dismiss_settings_during_theme_save(browser, url):
+    page = browser.new_page(color_scheme="light")
+    held = []
+
+    def delay_save(route):
+        if (route.request.post_data_json or {}).get("op") == "set-theme":
+            held.append(route)
+        else:
+            route.continue_()
+
+    try:
+        page.route(url + "/api", delay_save)
+        page.goto(url)
+        panel = page.get_by_role("region", name="設定", exact=True)
+        title = panel.get_by_role("heading", name="設定", exact=True)
+        toggle = page.get_by_role("button", name="設定", exact=True)
+        close = panel.get_by_role("button", name="設定を閉じる", exact=True)
+        theme = panel.get_by_role("group", name="テーマ", exact=True)
+        dark = theme.get_by_role("radio", name="ダーク", exact=True)
+        light = theme.get_by_role("radio", name="ライト", exact=True)
+
+        toggle.press("Enter")
+        expect(title).to_be_focused()
+        expect(dark).to_be_checked()
+        page.keyboard.press("Tab")
+        expect(close).to_be_focused()
+        page.keyboard.press("Tab")
+        expect(dark).to_be_focused()
+        page.keyboard.press("ArrowLeft")
+        expect(light).to_be_disabled()
+        assert len(held) == 1
+
+        # The reader can leave Settings without waiting for the pending save.
+        page.keyboard.press("Escape")
+        expect(panel).to_be_hidden()
+        expect(toggle).to_be_focused()
+        expect(toggle).to_have_attribute("aria-expanded", "false")
+
+        # A late save must not steal focus when Settings is reopened.
+        page.keyboard.press("Enter")
+        expect(title).to_be_focused()
+        expect(light).to_be_disabled()
+        held.pop().continue_()
+        expect(page.locator("html")).to_have_attribute("data-theme", "light")
+        expect(light).to_be_enabled()
+        expect(title).to_be_focused()
+
+        # Reopening offers the new radio in the same Tab order as before.
+        expect(light).to_be_checked()
+        page.keyboard.press("Tab")
+        expect(close).to_be_focused()
+        page.keyboard.press("Tab")
+        expect(light).to_be_focused()
+        page.keyboard.press("Shift+Tab")
+        expect(close).to_be_focused()
+        page.keyboard.press("Enter")
+        expect(panel).to_be_hidden()
+        expect(toggle).to_be_focused()
+    finally:
+        page.close()
 
 
 def _read_before_saved_theme_arrives(browser, url):

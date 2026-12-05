@@ -272,6 +272,7 @@ async function openFileAction(op: FileAction, id: string) {
 }
 const settingsToggle = element<HTMLButtonElement>("settings-toggle");
 const settingsPanel = element("settings-panel");
+const settingsTitle = element("settings-title");
 const themeFields = element<HTMLFieldSetElement>("theme");
 const themeMessage = element("theme-message");
 let pendingTheme: symbol | "save" | undefined;
@@ -282,7 +283,7 @@ function setSettings(open: boolean, focus = false) {
   settingsPanel.hidden = !open;
   element("file-pane").hidden = open;
   settingsToggle.setAttribute("aria-expanded", String(open));
-  if (focus) (open ? element("settings-title") : settingsToggle).focus();
+  if (focus) (open ? settingsTitle : settingsToggle).focus();
   if (open && themeNeedsRetry && pendingTheme === undefined) void loadTheme();
 }
 settingsToggle.onclick = () => setSettings(settingsPanel.hasAttribute("hidden"), true);
@@ -339,6 +340,15 @@ async function chooseTheme(event: Event) {
   )
     return;
   pendingTheme = "save";
+  let returnFocus = document.activeElement === control;
+  const abandonFocus = () => {
+    returnFocus = false;
+  };
+  if (returnFocus) {
+    // Disabling a focused radio would drop focus out of the Settings panel.
+    settingsTitle.focus();
+    settingsTitle.addEventListener("blur", abandonFocus, { once: true });
+  }
   themeFields.disabled = true;
   try {
     const prefs = await api("set-theme", { theme: control.value });
@@ -352,7 +362,8 @@ async function chooseTheme(event: Event) {
     pendingTheme = undefined;
     showSelectedTheme();
     themeFields.disabled = false;
-    if (!settingsPanel.hidden && document.activeElement === document.body) control.focus();
+    settingsTitle.removeEventListener("blur", abandonFocus);
+    if (returnFocus && document.activeElement === settingsTitle) control.focus();
   }
 }
 // An explicit click also confirms an already-selected fallback while its saved value is unknown.
