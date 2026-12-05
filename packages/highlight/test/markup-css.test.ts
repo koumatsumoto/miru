@@ -375,3 +375,25 @@ it("distinguishes attribute selector names, values and comparison flags from typ
     to: source.indexOf("data-𐐨") + "data-𐐨".length,
   });
 });
+
+it("keeps CSS attribute escapes and incomplete text in their original ranges", () => {
+  const name = String.raw`data-\73 tate`;
+  const source = `a[${name} = "unfinished\r\n]\r\n.card { color: #08f }`;
+  const tokens = marked(source, css);
+  expect(tokens.filter(({ kind }) => kind === "attribute").map(({ text }) => text)).toEqual([
+    name,
+    ".card",
+  ]);
+  expect(tokens.filter(({ kind }) => kind === "string").map(({ text }) => text)).toEqual([
+    '"unfinished',
+  ]);
+  expect(tokens.filter(({ kind }) => kind === "property").map(({ text }) => text)).toEqual([
+    "color",
+  ]);
+  expect(marked("a[data-𐐨=準備", css).at(-1)).toEqual({
+    kind: "string",
+    from: "a[data-𐐨=".length,
+    to: "a[data-𐐨=準備".length,
+    text: "準備",
+  });
+});
