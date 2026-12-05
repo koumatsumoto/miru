@@ -198,11 +198,11 @@ aside {
 .tree-icon-folder {
   fill: color-mix(in srgb, var(--accent) 16%, transparent);
 }
-.tree-entry.dependency-folder .tree-icon-folder,
-.tree-entry.dependency-folder .tree-label {
+.tree-entry:is(.dependency-folder, .ignored-folder) .tree-icon-folder,
+.tree-entry:is(.dependency-folder, .ignored-folder) .tree-label {
   color: var(--muted);
 }
-.tree-entry.dependency-folder .tree-icon-folder {
+.tree-entry:is(.dependency-folder, .ignored-folder) .tree-icon-folder {
   fill: color-mix(in srgb, currentColor 12%, transparent);
 }
 .tree-package-badge {

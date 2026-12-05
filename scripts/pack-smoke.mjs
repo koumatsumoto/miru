@@ -71,7 +71,7 @@ try {
             timeout: 5000,
           })
         : spawnSync(path.join(bin, name), ["--help"], { encoding: "utf8", timeout: 5000 });
-      if (help.status !== 0 || !help.stdout.startsWith("Miru (read-only browser viewer)"))
+      if (help.status !== 0 || !help.stdout.startsWith("Miru (browser viewer)"))
         throw new Error(`Installed ${name} command did not show the Miru help banner.`);
     }
     // Keep direct ownership of the long-running foreground Node process on Windows.

@@ -2,7 +2,7 @@
   "name": "@koumatsumoto/miru",
   "version": "0.1.0",
   "private": true,
-  "description": "A read-only local file and Git viewer",
+  "description": "A local file and Git viewer",
   "license": "0BSD",
   "repository": {
     "type": "git",

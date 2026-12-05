@@ -437,3 +437,41 @@ it.each([false, true])(
     ).toEqual(["one.txt", "two.txt"]);
   },
 );
+
+it("marks ignored directories only after Git is available and preserves tracked descendants", async () => {
+  const { home, root } = await setup();
+  git(root, "init", "-q");
+  await put(root, ".gitignore", "/output/\n/retained/\n/source/cache/\n");
+  await put(root, "output/data.txt");
+  await put(root, "retained/tracked.txt");
+  await put(root, "source/cache/data.txt");
+  git(root, "add", ".gitignore");
+  git(root, "add", "-f", "retained/tracked.txt");
+  git(root, "commit", "-qm", "initial");
+  const handle = createViewerOperation({ home }, Buffer.alloc(32, 17));
+  async function api<K extends ViewerOperation>(op: K, body: ViewerInput<NoInfer<K>>) {
+    return (await handle({
+      op,
+      ...body,
+      context: { root, selected: null, diffMode: false },
+    })) as ViewerOutput<K>;
+  }
+  // Viewer operations use a signed ID codec, so get the browsing IDs from the API.
+  const state = await api("state", { target: root });
+  const top = state.root!.id;
+  const filters = { excludeGit: true, excludeIgnored: false, changedOnly: false };
+  const plain = await api("list", { id: top, ...filters, phase: "plain" });
+  expect(plain.entries.every(({ ignored }) => !ignored)).toBe(true);
+  const source = plain.entries.find(({ name }) => name === "source")!.id;
+  const output = plain.entries.find(({ name }) => name === "output")!.id;
+  const child = await api("list", { id: source, ...filters, phase: "plain" });
+  const overlay = await api("tree-git", { ids: [top, source], excludeGit: true });
+  expect(overlay.folders[top]).toMatchObject({ ignoredIds: [output] });
+  expect(overlay.folders[source]).toMatchObject({ ignoredIds: [child.entries[0]!.id] });
+  const complete = await api("list", { id: top, ...filters });
+  expect(complete.entries.filter(({ ignored }) => ignored).map(({ name }) => name)).toEqual([
+    "output",
+  ]);
+  const excluded = await api("list", { id: top, ...filters, excludeIgnored: true });
+  expect(excluded.entries.map(({ name }) => name)).toEqual(["retained", "source", ".gitignore"]);
+});

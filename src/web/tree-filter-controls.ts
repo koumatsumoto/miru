@@ -136,14 +136,14 @@ export function bindTreeFilterControls(
     },
     update: updateControls,
     resumePendingQuery,
-    reset(sameFolder: boolean) {
+    reset(sameFolder: boolean, clearQuery: boolean) {
       invalidate();
       status = undefined;
       if (!sameFolder) {
         // A request from the previous top must not hold the new top's filter.
         runningTreeQuery = undefined;
-        treeQuery.value = "";
       }
+      if (!sameFolder || clearQuery) treeQuery.value = "";
     },
     invalidate,
   };

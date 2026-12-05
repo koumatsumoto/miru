@@ -94,6 +94,7 @@ it.each(["list-batch", "tree-git"] as const)(
     const top = state.root!.id;
     const listing = await api("list", { id: top, ...filters, phase: "plain" }, context);
     const folder = listing.entries.find((entry) => entry.directory)!.id;
+    await mkdir(path.join(root, "folder", "nested"));
     const changedPath = path.join(root, "folder", "moved.txt");
     git.mockResolvedValue({
       repo: root,
@@ -551,7 +552,7 @@ it("reports a moved untracked folder instead of treating it as empty", async () 
     api("list-batch", { ids: [folder, id], ...scoped }, context),
     api("list", { id: empty, ...filters }, context),
   ]);
-  const missing = "このフォルダは見つかりません。フォルダを更新してください。";
+  const missing = "このフォルダは見つかりません。ページを再読み込みしてください。";
   expect({ single, staleFolder: batch.folders[folder] }).toEqual({
     single: missing,
     staleFolder: { error: missing },

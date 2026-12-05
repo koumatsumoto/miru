@@ -1,4 +1,4 @@
-import { missingPath } from "./node-errors.js";
+import { missingPath, nodeErrorCode } from "./node-errors.js";
 import {
   treeBatchLimit,
   expansionRowLimit,
@@ -13,7 +13,7 @@ import {
   type TreeListing,
   type TreeSearch,
 } from "../shared/viewer-api.js";
-import { lstat, realpath } from "node:fs/promises";
+import { lstat, opendir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { changedChildren, inspectSelection, isGitDeletion, listDirectory } from "./files.js";
 import { type GitChange, ignoredNames, repositoryState } from "./git.js";
@@ -289,6 +289,49 @@ async function projectFolderGit(
   return { changedIds, deleted };
 }
 
+async function projectIgnoredFolders(
+  workspace: Workspace,
+  id: string,
+  repo: string,
+  excludeGit: boolean,
+  changedIds: string[],
+  deadline: number,
+  signal?: AbortSignal,
+): Promise<string[]> {
+  // Reopen only the requested directory. The existing folder IDs keep the
+  // request bounded even when a visible directory has many children.
+  try {
+    const folder = await resolveFolder(workspace, id, false);
+    const timeout = AbortSignal.timeout(Math.max(0, Math.floor(deadline - performance.now())));
+    const pending = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    const directories: string[] = [];
+    const changed = new Set(changedIds);
+    for await (const entry of await opendir(folder)) {
+      signal?.throwIfAborted();
+      if (timeout.aborted || performance.now() >= deadline) return [];
+      if (!entry.isDirectory() || (excludeGit && entry.name === ".git")) continue;
+      if (changed.has(workspace.id(path.join(folder, entry.name)))) continue;
+      if (directories.length >= 10_000) return [];
+      directories.push(entry.name);
+    }
+    const ignored = await ignoredNames(repo, folder, directories, new Set(directories), pending);
+    return [...ignored].map((name) => workspace.id(path.join(folder, name)));
+  } catch (error) {
+    signal?.throwIfAborted();
+    const code = nodeErrorCode(error);
+    if (
+      error instanceof UserError ||
+      (error instanceof Error && error.name === "TimeoutError") ||
+      code === "ENOENT" ||
+      code === "ENOTDIR" ||
+      code === "EACCES" ||
+      code === "EPERM"
+    )
+      return [];
+    throw error;
+  }
+}
+
 export async function treeGit(
   workspace: Workspace,
   body: ReceivedInput<"tree-git">,
@@ -321,7 +364,7 @@ export async function treeGit(
   const deadline = performance.now() + 5000;
   for (const id of live) {
     signal?.throwIfAborted();
-    if (meta.git !== "ready") break;
+    if (meta.git !== "ready" || !snapshot.repo) break;
     if (performance.now() >= deadline) {
       folders[id] = { limited: true };
       continue;
@@ -342,6 +385,25 @@ export async function treeGit(
       folders[id] = folderError(error);
     }
   }
+  // Spend the shared time budget on change markers before optional ignore colors.
+  if (snapshot.repo && meta.git === "ready") {
+    for (const id of live) {
+      signal?.throwIfAborted();
+      if (performance.now() >= deadline) break;
+      const delta = folders[id];
+      if (!delta || !("changedIds" in delta)) continue;
+      const ignoredIds = await projectIgnoredFolders(
+        workspace,
+        id,
+        snapshot.repo,
+        requested.excludeGit,
+        delta.changedIds,
+        deadline,
+        signal,
+      );
+      if (ignoredIds.length) delta.ignoredIds = ignoredIds;
+    }
+  }
   signal?.throwIfAborted();
   return { ...meta, folders, ...(await settleSelection(workspace, selected, snapshot)) };
 }
@@ -360,21 +422,44 @@ async function filteredEntries(
     (entry) => (!excludeGit || entry.name !== ".git") && (!changedOnly || entry.changed),
   );
   signal?.throwIfAborted();
-  if (excludeIgnored && repo && !changedOnly) {
-    // Changed paths include deleted files and their parent directories.
-    const candidates = entries.filter((entry) => !entry.changed);
-    const ignored = await ignoredNames(
+  if (repo && !changedOnly) {
+    const candidates = entries.filter(
+      (entry) => !entry.changed && (excludeIgnored || (entry.directory && !entry.symlink)),
+    );
+    const ignored = await ignoreCandidates(
       repo,
       target,
       candidates.map((entry) => entry.name),
       new Set(
         candidates.filter((entry) => entry.directory && !entry.symlink).map((entry) => entry.name),
       ),
+      excludeIgnored,
       signal,
     );
-    entries = entries.filter((entry) => !ignored.has(entry.name));
+    if (excludeIgnored) entries = entries.filter((entry) => !ignored.has(entry.name));
+    else {
+      for (const entry of candidates) if (ignored.has(entry.name)) entry.ignored = true;
+    }
   }
   return entries;
+}
+
+async function ignoreCandidates(
+  repo: string,
+  folder: string,
+  names: string[],
+  directories: ReadonlySet<string>,
+  required: boolean,
+  signal?: AbortSignal,
+) {
+  try {
+    return await ignoredNames(repo, folder, names, directories, signal);
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (required || !(error instanceof UserError)) throw error;
+    // Git ignore metadata is optional for an unfiltered listing.
+    return new Set<string>();
+  }
 }
 
 export async function filterTree(

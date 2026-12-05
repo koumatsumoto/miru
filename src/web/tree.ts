@@ -57,6 +57,7 @@ class ExpansionLimit extends Error {}
 type ExpandAction = () => (() => Promise<void>) | undefined;
 interface Folder {
   id: string;
+  path: string;
   recursive: boolean;
   readonly expanded: boolean;
   collapse(): void;
@@ -98,7 +99,8 @@ export function createTree(
   select: (entry: Entry, keepDiff?: boolean) => void,
   navigate: (...args: NavigateArgs) => Promise<void>,
   fileAction: (op: FileAction, id: string) => Promise<void>,
-  sync: (replacement?: () => HTMLButtonElement | undefined) => Promise<void>,
+  mutateEntry: (entry: Entry, change: { name: string; directory: boolean } | null) => Promise<void>,
+  retry: () => (() => Promise<void>) | undefined,
   expansionChanged: (id: string, expanded: boolean) => void,
   doubleClickInterval: () => number,
   presentStatus: (result: TreeStatus) => string | null | undefined,
@@ -108,8 +110,6 @@ export function createTree(
   const heading = element("folder-name");
   const context = element("context-menu");
   let menuTrigger: { element: HTMLElement; entry: Entry | null } | null = null;
-  let canParent = false;
-  let syncRow: { id: string; button?: HTMLButtonElement } | undefined;
   const close = (restoreFocus = false) => {
     if (context.hidden) return;
     const trigger = menuTrigger?.element;
@@ -182,19 +182,6 @@ export function createTree(
       };
       context.append(button);
     }
-    if (entry?.directory) {
-      if (root ? canParent : !entry.deleted)
-        addItem(root ? "親を一段表示" : "ここをトップにして表示", () =>
-          root ? navigate("parent") : navigate("top", entry.id),
-        );
-      if (!entry.deleted)
-        addItem("ファイルマネージャーで表示", () => fileAction("open-folder", entry.id));
-      const action = expand?.();
-      if (action) addItem("サブフォルダをすべて展開", action);
-    } else if (entry && !entry.deleted) {
-      addItem("ファイルマネージャーで表示", () => fileAction("reveal", entry.id));
-      addItem("編集する", () => fileAction("edit", entry.id));
-    }
     if (entry) {
       addItem("パスをコピー", async () => {
         const finish = notifyOnCompletion();
@@ -208,16 +195,36 @@ export function createTree(
         }
       });
     }
-    addItem("最新に同期", async () => {
-      if (root || !entry || entry.deleted) return sync();
-      const target: { id: string; button?: HTMLButtonElement } = { id: entry.id };
-      syncRow = target;
-      try {
-        await sync(() => target.button);
-      } finally {
-        if (syncRow === target) syncRow = undefined;
+    if (entry?.directory) {
+      const action = expand?.();
+      if (action) addItem("フォルダ内を全て展開", action);
+      if (!entry.deleted) {
+        addItem("ファイルマネージャーで開く", () => fileAction("open-folder", entry.id));
+        if (!root) addItem("トップにして表示", () => navigate("top", entry.id));
       }
-    });
+      if (!entry.deleted && !entry.symlink) {
+        for (const directory of [false, true]) {
+          const kind = directory ? "フォルダ" : "ファイル";
+          addItem(`${kind}を追加`, async () => {
+            const name = window.prompt(`追加する${kind}の名前を入力してください。`);
+            if (name) await mutateEntry(entry, { name, directory });
+          });
+        }
+      }
+    } else if (entry && !entry.deleted) {
+      addItem("ファイルマネージャーで開く", () => fileAction("reveal", entry.id));
+      addItem("ファイルを編集", () => fileAction("edit", entry.id));
+    }
+    if (entry && !root && !entry.deleted && !entry.symlink) {
+      addItem(entry.directory ? "フォルダを削除" : "ファイルを削除", async () => {
+        const contents = entry.directory ? "とその中身をすべて" : "を";
+        if (window.confirm(`「${entry.name}」${contents}削除します。この操作は元に戻せません。`))
+          await mutateEntry(entry, null);
+      });
+    }
+    const recovery = root ? retry() : undefined;
+    if (recovery) addItem("再試行", recovery);
+    if (!context.childElementCount) return;
     context.setAttribute(
       "aria-label",
       !entry || entry.directory ? "フォルダの操作" : "ファイルの操作",
@@ -304,6 +311,7 @@ export function createTree(
     currentQuery = () => true,
     pendingId: string | null = null,
     restoreExpanded = true,
+    revealFolder?: string,
   ) {
     const current = ++generation;
     cancelSearch();
@@ -322,6 +330,7 @@ export function createTree(
     let selectedId = pendingId ? null : view.selected;
     let selectedButton: HTMLButtonElement | undefined;
     let pendingButton: HTMLButtonElement | undefined;
+
     let rootFilters: TreeFilterState;
     let rootGitWarning = false;
     const treeContext = (restore: boolean): ViewContext => ({
@@ -407,7 +416,10 @@ export function createTree(
       }
       return result.entries;
     }
-    async function walk(folders: Folder[], wanted: () => boolean, all = false) {
+    async function walk(folders: Folder[], wanted: () => boolean, all = false, target?: string) {
+      const shouldReveal = (folder: Folder) =>
+        target === folder.path ||
+        (target !== undefined && target.startsWith(childPath(folder.path, "")));
       if (!active() || !wanted()) return;
       const queue: { folder: Folder; depth: number }[] = [];
       const deadline = performance.now() + expansionLimits.ms;
@@ -417,7 +429,11 @@ export function createTree(
       let opened = 0;
       const enqueue = (items: Folder[], depth: number) => {
         for (const folder of items) {
-          if (!folder.recursive || (!all && !expandedFolders.has(folder.id))) continue;
+          if (
+            !shouldReveal(folder) &&
+            (!folder.recursive || (!all && !expandedFolders.has(folder.id)))
+          )
+            continue;
           if (depth > expansionLimits.depth || queue.length >= expansionLimits.folders) {
             limited = true;
             return;
@@ -477,7 +493,7 @@ export function createTree(
             break;
           }
           opened++;
-          if (all) expansionChanged(folder.id, true);
+          if (all || shouldReveal(folder)) expansionChanged(folder.id, true);
           enqueue(descendants, depth + 1);
         } catch (error) {
           if (error instanceof ExpansionLimit) limited = true;
@@ -546,6 +562,7 @@ export function createTree(
         let dot: HTMLElement | undefined;
         function decorate() {
           button.classList.toggle("dependency-folder", Boolean(dependency && !entry.deleted));
+          button.classList.toggle("ignored-folder", Boolean(entry.ignored && !entry.deleted));
           button.classList.toggle("changed", entry.changed);
           button.classList.toggle("deleted", entry.deleted);
           button.title = [
@@ -553,6 +570,7 @@ export function createTree(
             entry.deleted ? "削除済み" : "",
             entry.symlink ? "シンボリックリンク" : "",
             dependency && !entry.deleted ? dependencyLabels[dependency] : "",
+            entry.ignored && !entry.deleted ? "Gitで無視" : "",
             entry.changed ? "Gitの変更あり" : "",
           ]
             .filter(Boolean)
@@ -569,7 +587,6 @@ export function createTree(
           }
         }
         decorate();
-        if (syncRow?.id === entry.id && !entry.deleted) syncRow.button = button;
         group.append(button);
         container.insertBefore(group, before);
         listing?.rows.set(entry.id, { entry, group, decorate });
@@ -594,6 +611,7 @@ export function createTree(
           }
           return {
             id: entry.id,
+            path: entry.path,
             get recursive() {
               return !entry.symlink && !entry.deleted && !dependency;
             },
@@ -726,18 +744,22 @@ export function createTree(
       delta: Extract<TreeGitFolder, { changedIds: string[] }>,
     ) {
       const changed = new Set(delta.changedIds);
+      const ignored = new Set(delta.ignoredIds);
       const deleted = new Set(delta.deleted.map(({ id }) => id));
       const existing = Array.from(listing.rows.values());
       for (const row of existing) {
+        const isIgnored = row.entry.directory && !row.entry.symlink && ignored.has(row.entry.id);
         const isDeleted = deleted.has(row.entry.id);
         if (
           row.entry.changed === (changed.has(row.entry.id) || isDeleted) &&
-          row.entry.deleted === isDeleted
+          row.entry.deleted === isDeleted &&
+          Boolean(row.entry.ignored) === isIgnored
         )
           continue;
         const menuChanged = row.entry.deleted !== isDeleted && menuTrigger?.entry === row.entry;
         row.entry.changed = changed.has(row.entry.id) || isDeleted;
         row.entry.deleted = isDeleted;
+        row.entry.ignored = isIgnored;
         if (isDeleted) row.entry.externalKind = null;
         row.decorate();
         if (menuChanged) close(context.contains(document.activeElement));
@@ -819,7 +841,7 @@ export function createTree(
                     warning ||=
                       delta && "error" in delta
                         ? `Gitの変更を一部確認できませんでした。${delta.error}`
-                        : "Gitの変更を一部確認できませんでした。最新に同期して再試行してください。";
+                        : "Gitの変更を一部確認できませんでした。ページを再読み込みしてください。";
                 }
               }
               // The initial batch owns filter status and saved selection. Later
@@ -845,8 +867,7 @@ export function createTree(
     location.textContent =
       state.root?.displayPath ?? "ターミナルから miru <path> でフォルダを開けます。";
     location.title = state.root?.displayPath ?? "";
-    canParent = state.root?.canParent ?? false;
-    element<HTMLButtonElement>("parent").disabled = !canParent;
+    element<HTMLButtonElement>("parent").disabled = !state.root?.canParent;
     const rootEntry = state.root
       ? {
           ...state.root,
@@ -902,8 +923,10 @@ export function createTree(
         restoring = false;
         if (plain) void applyMetadata();
       };
-      if (restoreExpanded && expandedFolders.size)
-        void walk(folders, () => restoration === expansion).finally(startMetadata);
+      if (restoreExpanded && (expandedFolders.size || revealFolder))
+        void walk(folders, () => restoration === expansion, false, revealFolder).finally(
+          startMetadata,
+        );
       else startMetadata();
     }
   }

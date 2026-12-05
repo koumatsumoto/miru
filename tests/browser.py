@@ -21,6 +21,7 @@ from browser_code_range import check_code_ranges
 from browser_content_search import check_content_search
 from browser_dependency_folders import check_dependency_folders
 from browser_diff_navigation import check_diff_navigation
+from browser_ignored_folders import check_ignored_folders
 from browser_fixtures import (
     build_workspace, FLOW_DIAGRAM, FLOW_ALTERNATE, SEQUENCE_DIAGRAM, ER_DIAGRAM, PIE_DIAGRAM,
     STATE_DIAGRAM, TIMELINE_DIAGRAM, CLASS_DIAGRAM,
@@ -36,18 +37,15 @@ FAILURE_IMAGE = ROOT / ".cache" / "miru-browser-failure.png"
 FAILURE_IMAGE.unlink(missing_ok=True)
 
 
-def sync_from_heading_in(page, keyboard=False):
-    heading = page.locator("#folder-name")
-    if keyboard:
-        heading.focus()
-        heading.press("Shift+F10")
-        menu = page.get_by_role("menu", name="フォルダの操作", exact=True)
-        menu.locator(":focus").press("End")
-        expect(menu.get_by_role("menuitem", name="最新に同期", exact=True)).to_be_focused()
-        menu.locator(":focus").press("Enter")
-    else:
-        heading.click(button="right")
-        page.get_by_role("menuitem", name="最新に同期", exact=True).click()
+def retry_startup(page):
+    page.locator("#folder-name").press("Shift+F10")
+    page.get_by_role("menuitem", name="再試行", exact=True).press("Enter")
+
+
+def add_explorer_entry(page, row, name, directory=False):
+    row.press("Shift+F10")
+    page.once("dialog", lambda dialog: dialog.accept(name))
+    page.get_by_role("menuitem", name="フォルダを追加" if directory else "ファイルを追加", exact=True).press("Enter")
 
 
 def check_settings_recovery(browser, url, home):
@@ -92,7 +90,7 @@ def check_settings_recovery(browser, url, home):
         expect(status).to_have_css("white-space", "normal")
         probe.mouse.move(0, 0)
         expect(probe.locator("body")).to_have_attribute("data-initial-preference-captured", "true")
-        sync_from_heading_in(probe, keyboard=True)
+        retry_startup(probe)
         expect(probe.locator("body")).to_have_attribute("aria-busy", "false")
         expect(probe.locator("#folder-name")).to_have_text(home.name)
         toggle = probe.get_by_role("button", name="設定", exact=True)
@@ -535,7 +533,7 @@ def check_long_file_heading(browser, build, home, env):
                 folder_heading = page.locator("#folder-name")
                 for name in folders:
                     tree.get_by_text(name, exact=True).click(button="right")
-                    page.get_by_role("menuitem", name="ここをトップにして表示").click()
+                    page.get_by_role("menuitem", name="トップにして表示").click()
                     expect(folder_heading).to_have_text(name)
                     expect(folder_heading).to_have_attribute("title", name)
                     assert name in folder_heading.aria_snapshot()
@@ -565,7 +563,7 @@ def check_filtered_empty_tree(browser, url, home, git_env):
             def open_root(path):
                 name = Path(path).name
                 page.get_by_role("button", name=name, exact=True).click(button="right")
-                page.get_by_role("menuitem", name="ここをトップにして表示").click()
+                page.get_by_role("menuitem", name="トップにして表示").click()
                 expect(page.locator("#folder-name")).to_have_text(name)
 
             open_root(metadata)
@@ -582,7 +580,7 @@ def check_filtered_empty_tree(browser, url, home, git_env):
 
             root = Path(empty)
             subprocess.run(["git", "init", "-q", str(root)], env=git_env, check=True)
-            sync_from_heading_in(page)
+            page.reload(wait_until="domcontentloaded")
             page.get_by_role("button", name="絞り込み", exact=True).click()
             changed = page.locator("#changed-only")
             changed.check()
@@ -595,18 +593,18 @@ def check_filtered_empty_tree(browser, url, home, git_env):
                 (folder / "untracked-note.md").write_text("A real change.\n", encoding="utf-8")
                 folder.chmod(0)
                 try:
-                    sync_from_heading_in(page)
+                    page.reload(wait_until="domcontentloaded")
                     expect(listing.locator(".tree-empty")).to_have_text("確認できた範囲に変更ファイルはありません")
                     expect(page.locator("#status")).to_contain_text("一部確認できませんでした")
                 finally:
                     folder.chmod(0o700)
-                sync_from_heading_in(page)
+                page.reload(wait_until="domcontentloaded")
                 expect(listing.get_by_role("button", name=f"{folder.name} · Gitの変更あり", exact=True)).to_be_visible()
 
             # When Git is unavailable, the requested filter yields to the ordinary listing.
             (root / "ordinary-note.md").write_text("Still readable.\n", encoding="utf-8")
             (root / ".git").rename(Path(metadata) / "saved-git")
-            sync_from_heading_in(page)
+            page.reload(wait_until="domcontentloaded")
             expect(changed).to_be_disabled()
             expect(listing.get_by_role("button", name="ordinary-note.md", exact=True)).to_be_visible()
             expect(listing.locator(".tree-empty")).to_have_count(0)
@@ -638,7 +636,7 @@ def check_expand_all_row_budget(browser, url, home):
                         lists.extend(body["ids"] if "ids" in body else [body["id"]])
 
             page.on("request", record)
-            page.get_by_role("menuitem", name="サブフォルダをすべて展開").press("Enter")
+            page.get_by_role("menuitem", name="フォルダ内を全て展開").press("Enter")
             expect(page.locator("#status")).to_contain_text("表示の上限に達しました。")
             child = tree.get_by_role("button", name=later.name, exact=True)
             expect(child).to_have_attribute("aria-expanded", "false")
@@ -651,64 +649,91 @@ def check_expand_all_row_budget(browser, url, home):
             page.close()
 
 
-def check_explorer_sync_position(browser, url, home):
+def check_explorer_file_actions(browser, url, home):
     with tempfile.TemporaryDirectory(dir=home) as directory:
         root = Path(directory)
-        for index in range(120):
-            (root / f"entry-{index:03}.txt").write_text(str(index), encoding="utf-8")
-        page = browser.new_page(viewport={"width": 1000, "height": 650})
+        nested = root / "nested"
+        nested.mkdir()
+        original = root / "original.txt"
+        original.write_text("still selected", encoding="utf-8")
+        page = browser.new_page()
+        operations = []
+        page.on("request", lambda request: operations.append((request.post_data_json or {}).get("op"))
+                if request.url == url + "/api" else None)
         try:
             page.goto(url)
             page.get_by_role("button", name=root.name, exact=True).click(button="right")
-            page.get_by_role("menuitem", name="ここをトップにして表示").click()
-            tree, explorer = page.locator("#tree"), page.locator("#explorer")
-            selected = tree.get_by_role("button", name="entry-080.txt", exact=True)
-            target = tree.get_by_role("button", name="entry-081.txt", exact=True)
-            selected.click()
-            expect(page.locator("#content pre.code")).to_have_text("80")
-            target.focus()
-            before = explorer.evaluate("el => el.scrollTop")
-            assert before > 0
+            page.get_by_role("menuitem", name="トップにして表示", exact=True).click()
+            heading = page.locator("#folder-name")
+            tree = page.locator("#tree")
+            original_row = tree.get_by_role("button", name=original.name, exact=True)
+            original_row.click()
+            expect(page.locator("#content")).to_contain_text("still selected")
+            nested_row = tree.get_by_role("button", name=nested.name, exact=True)
+            expect(nested_row).to_have_attribute("aria-expanded", "false")
 
-            def sync():
-                target.press("Shift+F10")
-                page.get_by_role("menuitem", name="最新に同期").press("Enter")
-                expect(page.locator("body")).to_have_attribute("aria-busy", "false")
+            heading.press("Shift+F10")
+            menu = page.get_by_role("menu", name="フォルダの操作")
+            expect(menu.get_by_role("menuitem")).to_have_text([
+                "パスをコピー", "フォルダ内を全て展開", "ファイルマネージャーで開く",
+                "ファイルを追加", "フォルダを追加",
+            ])
+            page.keyboard.press("Escape")
+            add_explorer_entry(page, heading, "root-note.txt")
+            root_note = root / "root-note.txt"
+            root_note_row = tree.get_by_role("button", name=root_note.name, exact=True)
+            expect(root_note_row).to_be_visible()
+            assert root_note.read_bytes() == b""
 
-            sync()
-            expect(target).to_be_focused()
-            expect(explorer).to_have_js_property("scrollTop", before)
-            expect(selected).to_have_attribute("aria-current", "true")
-            expect(page.locator("#content pre.code")).to_have_text("80")
+            nested_row.press("Shift+F10")
+            expect(menu.get_by_role("menuitem")).to_have_text([
+                "パスをコピー", "フォルダ内を全て展開", "ファイルマネージャーで開く",
+                "トップにして表示", "ファイルを追加", "フォルダを追加", "フォルダを削除",
+            ])
+            page.keyboard.press("Escape")
+            add_explorer_entry(page, nested_row, "新しいフォルダ", directory=True)
+            expect(nested_row).to_have_attribute("aria-expanded", "true")
+            created_folder = nested / "新しいフォルダ"
+            folder_row = tree.get_by_role("button", name=created_folder.name, exact=True)
+            expect(folder_row).to_be_visible()
+            assert list(created_folder.iterdir()) == []
+            added_file = created_folder / "新しいノート.txt"
+            add_explorer_entry(page, folder_row, added_file.name)
+            added_row = tree.get_by_role("button", name=added_file.name, exact=True)
+            expect(added_row).to_be_visible()
+            assert added_file.read_bytes() == b""
 
-            # A newer action during a real pending refresh owns focus.
-            held = []
+            def remove(row, label, name, accept, recursive=False):
+                seen = []
 
-            def hold(route):
-                if (route.request.post_data_json or {}).get("op") == "refresh" and not held:
-                    held.append(route)
-                else:
-                    route.continue_()
-            page.route("**/api", hold)
-            target.click(button="right")
-            page.get_by_role("menuitem", name="最新に同期").click()
-            expect(page.locator("body")).to_have_attribute("aria-busy", "true")
-            page.locator("#settings-toggle").click()
-            assert held
-            held[0].continue_()
-            expect(page.locator("body")).to_have_attribute("aria-busy", "false")
-            expect(target).not_to_be_focused()
-            expect(page.locator("#settings-panel")).to_be_visible()
-            assert page.evaluate("""() => document.activeElement === document.querySelector("#settings-toggle")
-                || document.querySelector("#settings-panel").contains(document.activeElement)""")
-            page.locator("#settings-close").click()
+                def answer(dialog):
+                    seen.append((dialog.type, dialog.message))
+                    dialog.accept() if accept else dialog.dismiss()
 
-            # No similarly named row may inherit focus when the origin disappears.
-            (root / "entry-081.txt").unlink()
-            sync()
-            expect(target).to_have_count(0)
-            expect(page.locator("#folder-name")).to_be_focused()
-            expect(selected).to_have_attribute("aria-current", "true")
+                row.press("Shift+F10")
+                page.once("dialog", answer)
+                page.get_by_role("menuitem", name=label, exact=True).press("Enter")
+                assert len(seen) == 1 and seen[0][0] == "confirm"
+                assert name in seen[0][1] and "元に戻せません" in seen[0][1]
+                if recursive:
+                    assert "中身" in seen[0][1]
+
+            root_note_row.press("Shift+F10")
+            expect(page.get_by_role("menu", name="ファイルの操作").get_by_role("menuitem")).to_have_text([
+                "パスをコピー", "ファイルマネージャーで開く", "ファイルを編集", "ファイルを削除",
+            ])
+            page.keyboard.press("Escape")
+            before = operations.count("delete-entry")
+            remove(root_note_row, "ファイルを削除", root_note.name, False)
+            assert operations.count("delete-entry") == before and root_note.exists()
+            remove(root_note_row, "ファイルを削除", root_note.name, True)
+            expect(root_note_row).to_have_count(0)
+            assert not root_note.exists()
+            remove(folder_row, "フォルダを削除", created_folder.name, True, recursive=True)
+            expect(folder_row).to_have_count(0)
+            assert not created_folder.exists() and nested.is_dir()
+            expect(original_row).to_have_attribute("aria-current", "true")
+            expect(page.locator("#content")).to_contain_text("still selected")
         finally:
             page.close()
 
@@ -723,7 +748,7 @@ def check_folder_retry_notice(browser, url, home):
         try:
             page.goto(url)
             page.get_by_role("button", name=root.name, exact=True).click(button="right")
-            page.get_by_role("menuitem", name="ここをトップにして表示").click()
+            page.get_by_role("menuitem", name="トップにして表示").click()
             tree = page.locator("#tree")
             status = page.locator("#status")
             first = tree.get_by_role("button", name="first", exact=True)
@@ -775,7 +800,7 @@ def check_folder_retry_notice(browser, url, home):
             request = held[0].request
             tree.get_by_role("button", name="healthy", exact=True).press("Shift+F10")
             with page.expect_event("requestfailed", predicate=lambda q: q == request):
-                page.get_by_role("menuitem", name="ここをトップにして表示").press("Enter")
+                page.get_by_role("menuitem", name="トップにして表示").press("Enter")
             assert re.search(r"abort|cancel", request.failure or "", re.IGNORECASE)
             expect(tree.get_by_role("button", name="healthy.txt", exact=True)).to_be_visible()
             expect(tree.get_by_role("button", name="pending.txt", exact=True)).to_have_count(0)
@@ -817,7 +842,7 @@ def check_directory_display_order(browser, url, home, git_env):
             expect(labels).to_have_text(browser_order)
             assert supplied_orders and all(order == server_order for order in supplied_orders), supplied_orders
             (folder / "ä.txt").unlink()
-            sync_from_heading_in(page, keyboard=True)
+            page.reload(wait_until="domcontentloaded")
             expect(page.locator("#tree .tree-entry.deleted .tree-label")).to_have_text("ä.txt")
             expect(labels).to_have_text(browser_order)
         finally:
@@ -830,11 +855,11 @@ def check_filesystem_first_tree(browser, url, folder):
     endpoint = url + "/api"
     held_git = []
     held_filter = []
-    held_refresh = []
+    held_navigation = []
     requests = []
     pause_git = False
     pause_filter = None
-    pause_refresh = False
+    pause_navigation = False
     fail_state_operation = None
     recreate_saved_file = False
 
@@ -850,8 +875,8 @@ def check_filesystem_first_tree(browser, url, folder):
 
     def gate(route):
         request = route.request
-        if pause_refresh and scoped(request, "refresh"):
-            held_refresh.append(route)
+        if pause_navigation and scoped(request, "parent"):
+            held_navigation.append(route)
         elif fail_state_operation and scoped(request, fail_state_operation):
             route.fulfill(status=500, json={"error": "requested folder operation failed"})
         elif recreate_saved_file and scoped(request, "state"):
@@ -902,15 +927,13 @@ def check_filesystem_first_tree(browser, url, folder):
         heading = probe.locator("#folder-name")
         parent = probe.get_by_role("button", name="親を一段表示", exact=True)
         child = probe.get_by_role("button", name="nested", exact=True)
-        for fail_state_operation, trigger in (("refresh", heading), ("parent", parent), ("top", child)):
-            if fail_state_operation == "refresh":
-                sync_from_heading_in(probe, keyboard=True)
-            elif fail_state_operation == "parent":
+        for fail_state_operation, trigger in (("parent", parent), ("top", child)):
+            if fail_state_operation == "parent":
                 trigger.press("Enter")
             else:
                 trigger.press("Shift+F10")
                 menu = probe.get_by_role("menu", name="フォルダの操作")
-                menu.get_by_role("menuitem", name="ここをトップにして表示").press("Enter")
+                menu.get_by_role("menuitem", name="トップにして表示").press("Enter")
             expect(probe.locator("#status")).to_have_text("requested folder operation failed")
             expect(probe.locator("body")).to_have_attribute("aria-busy", "false")
             expect(heading).to_have_text("workspace")
@@ -930,14 +953,14 @@ def check_filesystem_first_tree(browser, url, folder):
         # a keyboard menu built for the live file must not offer stale actions.
         pause_git = True
         with probe.expect_request(lambda request: scoped(request, "tree-git")):
-            sync_from_heading_in(probe, keyboard=True)
+            probe.reload(wait_until="domcontentloaded")
         expect(probe.locator("body")).to_have_attribute("aria-busy", "false")
         readme = probe.locator("#tree .tree-entry").filter(
             has=probe.locator(".tree-label", has_text=re.compile(r"^readme\.md$"))
         )
         file_menu = probe.get_by_role("menu", name="ファイルの操作")
         readme.press("Shift+F10")
-        expect(file_menu.get_by_role("menuitem", name="編集する")).to_be_visible()
+        expect(file_menu.get_by_role("menuitem", name="ファイルを編集")).to_be_visible()
         readme.evaluate("(element) => { window.menuRowBeforeGit = element; }")
         readme_path = folder / "readme.md"
         original_readme = readme_path.read_bytes()
@@ -967,8 +990,8 @@ def check_filesystem_first_tree(browser, url, folder):
             assert sum(item.get("op") == "diff" for item in requests) == diffs_before
             readme.press("Shift+F10")
             expect(file_menu.get_by_role("menuitem", name="パスをコピー")).to_be_focused()
-            expect(file_menu.get_by_role("menuitem", name="編集する")).to_have_count(0)
-            expect(file_menu.get_by_role("menuitem", name="ファイルマネージャーで表示")).to_have_count(0)
+            expect(file_menu.get_by_role("menuitem", name="ファイルを編集")).to_have_count(0)
+            expect(file_menu.get_by_role("menuitem", name="ファイルマネージャーで開く")).to_have_count(0)
             probe.keyboard.press("Escape")
             expect(readme).to_be_focused()
         finally:
@@ -977,7 +1000,7 @@ def check_filesystem_first_tree(browser, url, folder):
 
         # A volume root has no parent, but still offers its other folder actions.
         def no_parent(route):
-            if not scoped(route.request, "refresh"):
+            if not scoped(route.request, "state"):
                 route.fallback()
                 return
             response = route.fetch()
@@ -987,26 +1010,26 @@ def check_filesystem_first_tree(browser, url, folder):
 
         probe.route(endpoint, no_parent)
         try:
-            sync_from_heading_in(probe, keyboard=True)
+            probe.reload(wait_until="domcontentloaded")
             expect(parent).to_be_disabled()
             expect(probe.locator("body")).to_have_attribute("aria-busy", "false")
             heading.press("Shift+F10")
             menu = probe.get_by_role("menu", name="フォルダの操作")
             expect(menu.get_by_role("menuitem", name="親を一段表示")).to_have_count(0)
-            expect(menu.get_by_role("menuitem", name="ファイルマネージャーで表示")).to_be_focused()
+            expect(menu.get_by_role("menuitem", name="パスをコピー")).to_be_focused()
             probe.keyboard.press("Escape")
             expect(heading).to_be_focused()
             expect(row).to_have_attribute("aria-current", "true")
         finally:
             probe.unroute(endpoint, no_parent)
-        sync_from_heading_in(probe, keyboard=True)
+        probe.reload(wait_until="domcontentloaded")
         expect(parent).to_be_enabled()
         expect(probe.locator("body")).to_have_attribute("aria-busy", "false")
         heading.press("Shift+F10")
-        expect(menu.get_by_role("menuitem", name="親を一段表示")).to_be_focused()
+        expect(menu.get_by_role("menuitem", name="パスをコピー")).to_be_focused()
         probe.keyboard.press("Escape")
 
-        # Fire the latest input's real debounce while refresh is held, then fail refresh.
+        # Fire the latest input's real debounce while navigation is held, then fail navigation.
         probe.get_by_role("button", name="絞り込み", exact=True).click()
         probe.evaluate("""() => {
           const input = document.querySelector("#tree-query");
@@ -1022,14 +1045,14 @@ def check_filesystem_first_tree(browser, url, folder):
             window.setTimeout = set;
           }
         }""")
-        pause_refresh = True
-        with probe.expect_request(lambda request: scoped(request, "refresh")):
-            sync_from_heading_in(probe)
+        pause_navigation = True
+        with probe.expect_request(lambda request: scoped(request, "parent")):
+            parent.press("Enter")
         expect(probe.locator("body")).to_have_attribute("aria-busy", "true")
         probe.evaluate("window.runFixtureTreeDebounce()")
-        pause_refresh = False
+        pause_navigation = False
         with probe.expect_request(lambda request: scoped(request, "tree-search") and body(request).get("query") == "test.txt"):
-            held_refresh.pop().fulfill(status=500, json={"error": "refresh failed before tree search"})
+            held_navigation.pop().fulfill(status=500, json={"error": "navigation failed before tree search"})
         expect(probe.locator("#tree")).not_to_contain_text("readme.md")
         with probe.expect_request(lambda request: scoped(request, "read")):
             row.click()
@@ -1132,8 +1155,11 @@ def check_filesystem_first_tree(browser, url, folder):
               resolve(Response.json({...result, gitMessage: message})));
           };
         }""", stale_message)
-        sync_from_heading_in(probe)
+        probe.get_by_role("button", name="絞り込み", exact=True).click()
+        probe.locator("#exclude-git").uncheck()
         expect(probe.locator("body")).to_have_attribute("data-overlay", "pending")
+        if probe.locator("#tree-filters").is_visible():
+            probe.locator("#tree-query").press("Escape")
         for control, forbidden in [("changedOnly", "readme.md"), ("excludeIgnored", "ignored.skip")]:
             probe.get_by_role("button", name="絞り込み", exact=True).click()
             selector = "#changed-only" if control == "changedOnly" else "#exclude-ignored"
@@ -1179,7 +1205,7 @@ def check_filesystem_first_tree(browser, url, folder):
         removed = folder / "discarded.txt"
         removed.write_text("temporary selection", encoding="utf-8")
         try:
-            sync_from_heading_in(probe)
+            probe.reload(wait_until="domcontentloaded")
             probe.get_by_role("button", name=re.compile(r"^discarded\.txt")).click()
             expect(probe.locator("#content")).to_contain_text("temporary selection")
         finally:
@@ -1434,9 +1460,6 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
                     page.remove_listener("request", collect)
                     original.dispose()
 
-            def sync_from_heading():
-                sync_from_heading_in(page)
-
             # The heading menu can retry a failed bootstrap.
             page.route(url + "/api", lambda route: route.fulfill(status=503, content_type="application/json", body='{"error":"synthetic initial state unavailable"}'))
             page.goto(url)
@@ -1466,7 +1489,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             version_rect = page.locator("footer #version-value").bounding_box()
             assert abs(1440 - version_rect["x"] - version_rect["width"]) <= 10
             assert version_rect["y"] >= 970
-            sync_from_heading()
+            retry_startup(page)
             expect(page.locator("#folder-name")).to_have_text(home.name)
             expect(page.locator(".launcher")).to_have_count(0)
             expect(page).to_have_title("Miru")
@@ -1634,11 +1657,12 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             check_long_file_heading(browser, build, home, env)
             check_filtered_empty_tree(browser, url, home, env)
             check_expand_all_row_budget(browser, url, home)
-            check_explorer_sync_position(browser, url, home)
+            check_explorer_file_actions(browser, url, home)
             check_folder_retry_notice(browser, url, home)
             check_directory_display_order(browser, url, home, env)
             check_filesystem_first_tree(browser, url, folder)
             check_dependency_folders(browser, url, home)
+            check_ignored_folders(browser, url, home, env)
             check_diff_navigation(browser, url, home, env)
             expect(page.locator("#tree")).to_contain_text("node_modules")
             git_row = page.locator("#tree .tree-label").filter(has_text=re.compile(r"^\.git$"))
@@ -1750,7 +1774,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
                 expect(changes_filter).not_to_be_checked()
             finally:
                 git_config("--remove-section", "filter.browser-test")
-            sync_from_heading()
+            page.reload(wait_until="domcontentloaded")
             expect(page.locator("#tree")).not_to_contain_text("readme.md")
             filter_toggle.click()
             expect(changes_filter).to_be_checked()
@@ -2288,21 +2312,24 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             root_file.focus()
             expect(root_file).to_be_focused()
             page.keyboard.press("Shift+F10")
-            reveal = page.get_by_role("menuitem", name="ファイルマネージャーで表示")
-            expect(reveal).to_be_focused()
+            reveal = page.get_by_role("menuitem", name="ファイルマネージャーで開く")
+            copy = page.get_by_role("menuitem", name="パスをコピー", exact=True)
+            expect(copy).to_be_focused()
             expect(page.locator("#context-menu")).to_have_attribute("data-keyboard", "")
             expect(reveal).to_have_css("font-size", "13px")
             expect(reveal).to_have_css("font-weight", "500")
             expect(reveal).to_have_css("line-height", "19.5px")
             expect(reveal).to_have_css("height", "32px")
-            expect(reveal).not_to_have_css("box-shadow", "none")
-            edit = page.get_by_role("menuitem", name="編集する", exact=True)
+            expect(copy).not_to_have_css("box-shadow", "none")
+            edit = page.get_by_role("menuitem", name="ファイルを編集", exact=True)
+            page.keyboard.press("ArrowDown")
+            expect(reveal).to_be_focused()
             page.keyboard.press("ArrowDown")
             expect(edit).to_be_focused()
             page.keyboard.press("End")
-            expect(page.get_by_role("menuitem", name="最新に同期")).to_be_focused()
+            expect(page.get_by_role("menuitem", name="ファイルを削除")).to_be_focused()
             page.keyboard.press("Home")
-            expect(reveal).to_be_focused()
+            expect(copy).to_be_focused()
             page.keyboard.press("Escape")
             expect(root_file).to_be_focused()
             root_file.click(button="right")
@@ -2319,17 +2346,17 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             expect(page.locator("#file-name")).to_have_text(before_reveal)
             assert [action["op"] for action in file_actions] == ["reveal", "edit"]
             assert isinstance(file_actions[0]["id"], str) and file_actions[0]["id"] == file_actions[1]["id"]
-            expect(page.locator(".file-bar")).not_to_contain_text("編集する")
-            expect(page.locator(".file-bar")).not_to_contain_text("ファイルマネージャーで表示")
+            expect(page.locator(".file-bar")).not_to_contain_text("ファイルを編集")
+            expect(page.locator(".file-bar")).not_to_contain_text("ファイルマネージャーで開く")
             folder_button.click(button="right")
-            expect(page.get_by_role("menuitem", name="サブフォルダをすべて展開")).to_be_visible()
+            expect(page.get_by_role("menuitem", name="フォルダ内を全て展開")).to_be_visible()
             expect(edit).to_have_count(0)
             reveal.click()
             expect(page.locator("#status")).to_have_text("ファイルマネージャーでフォルダを表示しました。")
             expect(page.locator("#file-name")).to_have_text(before_reveal)
             expect(page.locator("#folder-name")).to_have_text("workspace")
             page.locator("#folder-name").click(button="right")
-            expect(page.get_by_role("menuitem", name="親を一段表示")).to_be_visible()
+            expect(page.get_by_role("menuitem", name="フォルダを削除")).to_have_count(0)
             with page.expect_response(lambda r: r.url == url + "/api" and r.request.post_data_json.get("op") == "open-folder"):
                 reveal.click()
             expect(page.locator("#context-menu")).to_be_hidden()
@@ -2387,7 +2414,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             expect(page.locator("#file-name")).to_have_text(before_reveal)
             folder_button.focus()
             page.keyboard.press("Shift+F10")
-            expect(page.get_by_role("menuitem", name="ここをトップにして表示")).to_be_focused()
+            expect(page.get_by_role("menuitem", name="パスをコピー")).to_be_focused()
             page.keyboard.press("Escape")
             expect(page.locator("#context-menu")).to_be_hidden()
             expect(folder_button).to_be_focused()
@@ -2411,7 +2438,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             assert page.locator("#tree").evaluate("(tree) => tree.scrollWidth <= tree.clientWidth")
             folder_button.click(button="right")
             with page.expect_response(lambda r: r.url == url + "/api" and r.request.post_data_json.get("op") == "list-batch") as batch:
-                page.get_by_role("menuitem", name="サブフォルダをすべて展開").click()
+                page.get_by_role("menuitem", name="フォルダ内を全て展開").click()
             assert len(batch.value.json()["folders"]) == 2
             expect(page.get_by_role("button", name="sibling-note.txt", exact=True)).to_be_visible()
             deep_file = page.locator("#tree .tree-entry").filter(has=page.locator(".tree-label", has_text=re.compile("^deep-preview.txt$")))
@@ -2432,17 +2459,16 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             expect(page.locator("#folder-name")).to_have_text("workspace")
             folder_button.focus()
             page.keyboard.press("Shift+F10")
-            page.keyboard.press("Enter")
+            page.get_by_role("menuitem", name="トップにして表示").press("Enter")
             expect(page.locator("#folder-name")).to_have_text("nested")
             expect(page.locator("#folder-name")).to_be_focused()
             page.locator("#folder-name").click(button="right")
             page.keyboard.press("Escape")
             expect(page.locator("#context-menu")).to_be_hidden()
-            page.locator("#folder-name").click(button="right")
-            page.get_by_role("menuitem", name="親を一段表示").click()
+            page.get_by_role("button", name="親を一段表示", exact=True).click()
             expect(page.locator("#folder-name")).to_have_text("workspace")
             search = page.get_by_role("searchbox", name="ファイルを検索", exact=True)
-            expect(search).to_have_attribute("placeholder", "ファイルを検索（2文字以上）")
+            expect(search).to_have_attribute("placeholder", "ファイルを検索")
             search.fill("outside-secret")
             expect(page.locator("#status")).to_have_text("0件")
             expect(page.locator("#results")).to_be_hidden()
@@ -2523,14 +2549,14 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             search.fill("child.txt")
             expect(page.locator("#results .result")).to_have_text("· child.txt")
             search.press("Escape")
-            # One manual-sync journey: add, edit in place, remove, and keep browsing.
+            # Re-read an externally replaced file and reload the tab after an external deletion.
             # An untracked file disappears entirely; tracked deletions can remain in Git's tree.
-            edited_file = folder / "nested" / "sync-example.txt"
+            edited_file = folder / "nested" / "edited-example.txt"
             edited_row = page.locator("#tree").get_by_role(
                 "button", name=re.compile(rf"^{re.escape(edited_file.name)}(?:$| · )")
             )
             edited_file.write_text("first version", encoding="utf-8")
-            sync_from_heading()
+            page.reload(wait_until="domcontentloaded")
             expect(edited_row).to_be_visible()
             search.fill("this-workspace-has-no-such-file")
             expect(page.locator("#status")).to_have_text("0件")
@@ -2542,7 +2568,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             # The selected row can outlive an ordinary local file until it is read again.
             edited_file.unlink()
             edited_row.press("Enter")
-            failure = "この項目は見つかりません。フォルダを更新してください。"
+            failure = "この項目は見つかりません。ページを再読み込みしてください。"
             expect(page.locator("#content .message")).to_have_text(failure)
             expect(page.locator("#status")).to_have_text(failure)
             expect(edited_row).to_be_focused()
@@ -2552,13 +2578,12 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             expect(page.locator("#content")).to_contain_text("second version")
             expect(page.locator("#status")).to_be_empty()
             expect(edited_row).to_be_focused()
-            sync_from_heading_in(page, keyboard=True)
+            page.reload(wait_until="domcontentloaded")
             expect(page.locator("#content")).to_contain_text("second version")
-            expect(page.locator("#folder-name")).to_be_focused()
             expect(edited_row).to_have_attribute("aria-current", "true")
             expect(page.locator("#status")).to_have_text("")
             edited_file.unlink()
-            sync_from_heading()
+            page.reload(wait_until="domcontentloaded")
             expect(page.locator("body")).to_have_attribute("aria-busy", "false")
             expect(edited_row).to_have_count(0)
             expect(page.locator("#file-bar")).to_be_hidden()
@@ -2653,4 +2678,4 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
                 finally:
                     resident_command("stop")
             browser.close()
-        print("PASS: real Chromium previews, no external traffic, explicit PDF opening, diffs, tree, refresh, search, context menus, unchanged index")
+        print("PASS: real Chromium previews, no external traffic, explicit PDF opening, diffs, tree, file operations, search, context menus, unchanged index")

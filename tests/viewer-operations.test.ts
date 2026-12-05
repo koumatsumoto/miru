@@ -180,7 +180,7 @@ it("reports stale Explorer actions when a folder ancestor becomes an ordinary fi
   const archive = path.join(folder, "archive");
   await rename(team, archive);
   await writeFile(team, "A regular file with the previous folder name");
-  const stale = "この項目は見つかりません。フォルダを更新してください。";
+  const stale = "この項目は見つかりません。ページを再読み込みしてください。";
   await expect(operation({ op: "open-folder", id: reportsId, context })).rejects.toThrow(stale);
   await expect(operation({ op: "reveal", id: reportId, context })).rejects.toThrow(stale);
   expect(openFolder).toHaveBeenCalledExactlyOnceWith(reports);

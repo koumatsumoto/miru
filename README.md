@@ -3,7 +3,7 @@
 When AI agents write code, people still need to read it, understand what changed,
 and decide whether it is right. You do not need an editor just to do that.
 
-Miru is a **local, read-only file and Git viewer** for desktop browsers.
+Miru is a **local file and Git viewer** for desktop browsers.
 Run `miru` to open a folder, read the source, or review a diff. It is built to
 make that review quick and keep the viewing process on your machine.
 
@@ -156,7 +156,6 @@ do not navigate there expecting Miru.
   Launch `miru diff` from the folder you want to inspect. It keeps that folder as
   the viewing top, shows only changed paths, and opens diffs by default.
   Detecting a parent repository never widens the visible top.
-  Both views are read-only, not an editor or a Git client.
 - Light and dark GitHub-style colors follow the browser preference initially, with
   a manual choice saved in `~/.miru/settings.json`. Document, code and diff colors change together.
   GFM tables, task lists (static checkmarks), strikethrough and fenced code are
@@ -189,13 +188,12 @@ do not navigate there expecting Miru.
   Header search, tree filtering, and full-text search match lowercased text and
   treat Greek sigma forms (Σ, σ, ς) as the same letter without normalizing the source.
 - Click a folder to expand its children. The normal tree hides `.git` by default;
-  uncheck **.git を除外** to show it. `node_modules` is not hidden by default. The funnel beside the folder heading filters the current tree by filename or
-  relative path (not file contents), hides Git-ignored entries, or keeps only
-  changes, including folders with changed descendants. Right-click a folder
-  to show it in your file manager, use it as the top, or expand the visible nested folders.
-  Double-clicking the same folder also makes it the top.
-  Right-click the top name to show it in your file manager or show one parent level (↑). Keyboard users can focus a folder
-  and press Shift+F10 (or the Menu key), then Enter. Escape closes the menu and
+  uncheck **.git を除外** to show it. `node_modules` stays visible by default. The funnel
+  beside the folder heading filters the current tree by filename, relative path,
+  Git ignore rules, or Git changes. Matching paths appear in the tree itself.
+  Double-click a folder to make it the top. Use the ↑ button to show one parent level.
+  To open a context menu, right-click a row or the top name, or focus it and press
+  Shift+F10 (or the Menu key). Enter activates the focused item. Escape closes the menu and
   returns focus. Tab reaches files and the scrollable preview/diff panes; the skip
   link focuses the file content without switching modes. Selecting a file in the tree leaves the top unchanged.
 - Drag the Explorer divider to resize the sidebar (desktop, 200px minimum). Focus the divider
@@ -261,14 +259,15 @@ do not navigate there expecting Miru.
   color. `miru diff` filters the same tree to changed paths. A top inside a repository detects the
   parent repository, but marks only paths below the visible top. Selecting a
   Git-deleted file opens Diff instead of trying to show its missing source. The
-  selected comparison stage stays the same.
+  selected comparison stage stays the same. Explorer dims Git-ignored folders
+  and identifies them in the accessible row name.
 - Diff shows **unstaged: index → working tree** or **staged: HEAD → index**, with
   before on the left and after on the right. Untracked files are empty → current
   on the unstaged side; the staged view tells you to switch to unstaged.
   Deleted files, rename sources, unborn HEAD, binary content,
   and unmerged files are handled explicitly. A rename source outside the visible top
   is never read; it is displayed as an addition if that source is reported by Git. The viewer never stages,
-  commits, saves, or updates the Git index. The displayed diff compares stored
+  commits, or updates the Git index. The displayed diff compares stored
   text without applying Git filters or normalizing line endings. A CRLF
   working file can therefore show line-ending changes against an LF index, even
   when Git does not report an unstaged content change.
@@ -276,14 +275,19 @@ do not navigate there expecting Miru.
   have text; individual interior line endings are not annotated.
 - The lower-left gear opens Settings in the viewer. Light/dark is stored in
   `~/.miru/settings.json`, outside the viewed files. The lower right shows the app version and
-  build revision when available. **最新に同期** in the Explorer context menu
-  rereads the local Git status, file tree, and selected file without contacting a remote.
-  **ファイルマネージャーで表示** reveals a file in File Explorer (Windows/WSL), Finder
-  (macOS), or a compatible Linux file manager without running the file.
-  **編集する** opens a supported text file in Notepad on Windows/WSL or TextEdit
-  on macOS. Miru does not edit or save the file itself.
-  There is no filesystem watcher or automatic reload. Use **最新に同期** for changed
-  documents; `miru update --local` rebuilds changes to Miru itself.
+  build revision when available. Reload the page after external changes to files.
+  `miru update --local` rebuilds changes to Miru itself.
+- Folder menus offer **パスをコピー**, **フォルダ内を全て展開**,
+  **ファイルマネージャーで開く**, **トップにして表示**, **ファイルを追加**,
+  **フォルダを追加**, and **フォルダを削除** in that order where available.
+  Enter a name to create an empty file or folder. After confirmation, folder deletion
+  removes the folder and all its contents, up to 100,000 entries including the folder
+  itself. Miru protects the viewing top and folders containing Git metadata. When
+  deleting a folder, Miru removes symbolic links inside it without following them.
+- File menus offer **パスをコピー**, **ファイルマネージャーで開く**,
+  **ファイルを編集**, and **ファイルを削除**. The edit action opens supported text files
+  in Notepad on Windows/WSL or TextEdit on macOS. Save source edits in the external
+  editor. The file manager reveals files and opens folders.
 
 ## Security boundary
 
@@ -355,7 +359,7 @@ Branch pushes do not duplicate pull request checks. Local browser tests do not
 download Chromium automatically.
 
 Keep Chromium checks focused on user journeys that cross the browser and local
-filesystem (such as syncing a file after an external edit) or behavior only a real
+filesystem (such as creating and deleting a file in Explorer) or behavior only a real
 browser can verify. Exercise parsing and other input variants in unit tests and
 packaging or restart behavior in their CLI smoke tests; do not repeat those
 matrices in Chromium. Reuse the local fixture and wait for observable state,
@@ -371,7 +375,7 @@ npm run test:browser
 
 On Ubuntu WSL, run the CLI commands above and confirm Windows browser startup,
 the home directory tree and live search, `/tmp`, file/folder entry, `miru diff`,
-light/dark, both right-click actions, refresh, and
+light/dark, the Explorer context menus, and
 Ctrl+C. Run two viewers and confirm the same port and separate tab state;
 update and reload both existing tabs. Select staged/unstaged,
 untracked/deleted/rename, Japanese/space names, a partial repository subtree, and

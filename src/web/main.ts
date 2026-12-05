@@ -27,6 +27,7 @@ const filePane = createFilePane(api);
 let selected: State["selected"] = null;
 let busy = true;
 let currentState: State | null = null;
+let startupFailed = false;
 bindExplorerResize(element("explorer-resize"));
 const folderClickInterval = element<HTMLSelectElement>("folder-double-click-interval");
 const folderClickPreference = "miru.folderDoubleClickInterval";
@@ -82,7 +83,8 @@ const tree = createTree(
   },
   navigate,
   openFileAction,
-  reloadWorkspace,
+  mutateEntry,
+  () => (startupFailed ? initialize : undefined),
   tab.rememberFolder,
   () => Number(folderClickInterval.value),
   (result) => {
@@ -120,7 +122,11 @@ const tree = createTree(
 const filters = bindTreeFilterControls(() => busy, renderTree, changeFilter, tree.cancelSearch);
 bindDiffNavigation(element("diff-options"), element("content"), element("tree"), tree.changedFiles);
 
-async function renderTree(query = filters.query(), current = filters.currentQuery()) {
+async function renderTree(
+  query = filters.query(),
+  current = filters.currentQuery(),
+  revealFolder?: string,
+) {
   const view = tab.current();
   const pending = currentState?.pendingSelection;
   if (currentState && view?.filters)
@@ -132,10 +138,12 @@ async function renderTree(query = filters.query(), current = filters.currentQuer
       query,
       current,
       !selected && pending === view.context.selected ? pending : null,
+      true,
+      revealFolder,
     );
 }
 
-async function apply(state: State, keepMode = false) {
+async function apply(state: State, keepMode = false, revealFolder?: string) {
   const previousMode = displayMode(selected, tab.current()?.mode);
   const { sameFolder, keepContent } = tab.apply(state, keepMode);
   const { location: launchLocation, ...openedState } = state;
@@ -145,12 +153,12 @@ async function apply(state: State, keepMode = false) {
   if (location && availableModes(selected).includes("code")) tab.update({ mode: "code" });
   selecting = false;
   updateFileControls();
-  filters.reset(sameFolder);
+  filters.reset(sameFolder, revealFolder !== undefined);
   notify("");
   // The reader owns its own pending state. A slow preview cannot disable the tree.
   const mode = displayMode(selected, tab.current()?.mode);
   void show(keepContent && previousMode === mode, location);
-  await renderTree();
+  await renderTree(undefined, undefined, revealFolder);
 }
 function setBusy(value: boolean, selectingFile = false) {
   busy = value;
@@ -337,46 +345,33 @@ showSelectedTheme();
 element("parent").onclick = () => {
   void navigate("parent");
 };
-async function reloadWorkspace(replacement?: () => HTMLButtonElement | undefined) {
-  if (busy) return;
+async function mutateEntry(entry: Entry, change: { name: string; directory: boolean } | null) {
+  if (busy || !currentState) return;
   const trigger = document.activeElement;
-  const root = currentState?.root?.id;
-  const triggerTop = replacement ? trigger?.getBoundingClientRect().top : undefined;
-  const intent = new AbortController();
-  if (replacement) {
-    const cancel = () => intent.abort();
-    for (const event of ["pointerdown", "keydown", "wheel"])
-      document.addEventListener(event, cancel, {
-        capture: true,
-        passive: true,
-        signal: intent.signal,
-      });
-    window.addEventListener("blur", cancel, { signal: intent.signal });
-  }
-  let refreshed = false;
+  const context = tab.current()?.context;
   setBusy(true, true);
   headerSearch.clear();
+  let failure: string | undefined;
+  const success = change
+    ? `「${change.name}」を追加しました。`
+    : `「${entry.name}」を削除しました。`;
   try {
-    const state = currentState
-      ? await api("refresh", {}, tab.current()?.context)
-      : await initialState();
-    if (!currentState) await loadTheme();
-    await apply(state, true);
-    refreshed = root !== undefined && root === state.root?.id;
+    try {
+      if (change) await api("create-entry", { id: entry.id, ...change }, context);
+      else await api("delete-entry", { id: entry.id, directory: entry.directory }, context);
+    } catch (error) {
+      failure = errorMessage(error);
+      // A failed recursive deletion may already have removed some children.
+      if (change || !entry.directory) throw error;
+    }
+    const state = await api("refresh", {}, context);
+    await apply(state, true, change ? entry.path : undefined);
+    notify(failure ?? success);
   } catch (error) {
-    notify(errorMessage(error));
+    notify(failure ?? `${success}表示の更新に失敗しました。${errorMessage(error)}`);
   } finally {
     setBusy(false);
-    if (!intent.signal.aborted) {
-      const row =
-        refreshed && document.activeElement === document.body ? replacement?.() : undefined;
-      if (row?.isConnected && row.getClientRects().length && triggerTop !== undefined) {
-        row.focus({ preventScroll: true });
-        element("explorer").scrollTop += row.getBoundingClientRect().top - triggerTop;
-      }
-      restoreWorkspaceFocus(trigger);
-    }
-    intent.abort();
+    restoreWorkspaceFocus(trigger);
   }
 }
 for (const button of document.querySelectorAll<HTMLButtonElement>("[data-mode]"))
@@ -460,10 +455,12 @@ element("tree").addEventListener("tree-error", (event) =>
 );
 async function initialize() {
   setBusy(true, true);
+  startupFailed = false;
   try {
     const [state] = await Promise.all([initialState(), loadTheme()]);
     await apply(state, true);
   } catch (error) {
+    startupFailed = true;
     notify(errorMessage(error));
   } finally {
     setBusy(false);

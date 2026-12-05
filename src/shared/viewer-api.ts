@@ -91,6 +91,7 @@ export interface Entry extends SelectedFile {
   deleted: boolean;
   symlink: boolean;
   changed: boolean;
+  ignored?: boolean;
 }
 
 export type TreeGitStatus = "pending" | "ready" | "unavailable" | "error";
@@ -111,7 +112,7 @@ export interface TreeBatch extends Omit<TreeListing, "entries"> {
 }
 export type DeletedTreeEntry = Pick<Entry, "id" | "name" | "directory">;
 export type TreeGitFolder =
-  | { changedIds: string[]; deleted: DeletedTreeEntry[] }
+  | { changedIds: string[]; deleted: DeletedTreeEntry[]; ignoredIds?: string[] }
   | { error: string }
   | { limited: true };
 export interface TreeGit extends Omit<TreeListing, "entries" | "git"> {
@@ -193,6 +194,8 @@ type ViewerOperations = {
   "list-batch": Operation<{ ids: string[] } & TreeListOptions, TreeBatch>;
   "tree-git": Operation<{ ids: string[]; excludeGit: boolean }, TreeGit>;
   "tree-search": Operation<{ query: string } & TreeFilters, TreeSearch>;
+  "create-entry": Operation<Target & { name: string; directory: boolean }, Done>;
+  "delete-entry": Operation<Target & { directory: boolean }, Done>;
   read: Operation<Target, Content>;
   resource: Operation<Target & { reference: string }, Resource>;
   diff: Operation<Target & { stage: Stage }, GitDiff>;

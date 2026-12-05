@@ -55,7 +55,7 @@ def check_code_ranges(browser, url, home):
             page.goto(url)
             tree = page.locator("#tree")
             tree.get_by_text(root.name, exact=True).click(button="right")
-            page.get_by_role("menuitem", name="ここをトップにして表示").click()
+            page.get_by_role("menuitem", name="トップにして表示").click()
             tree.get_by_text("wide.txt", exact=True).click()
             pane = page.locator("#content")
             code = pane.locator("pre.code")
@@ -111,7 +111,7 @@ def check_code_ranges(browser, url, home):
             expect(tree.get_by_text("wide.txt", exact=True)).to_be_visible()
             assert len(reads) == 1
 
-            # Sync keeps the reading position, not just an old selection far away.
+            # Creating a sibling keeps the reading position and source selection.
             position = pane.evaluate("el => { el.scrollTo(85, 740); return [el.scrollLeft, el.scrollTop]; }")
             assert 0 < position[0] and 0 < position[1] < 1000
             pending = []
@@ -125,7 +125,8 @@ def check_code_ranges(browser, url, home):
             try:
                 page.locator("#folder-name").click(button="right")
                 with page.expect_request(lambda r: r.url == endpoint and r.post_data_json.get("op") == "read"):
-                    page.get_by_role("menuitem", name="最新に同期", exact=True).click()
+                    page.once("dialog", lambda dialog: dialog.accept("new-sibling.txt"))
+                    page.get_by_role("menuitem", name="ファイルを追加", exact=True).click()
                 expect(pane).to_have_attribute("aria-busy", "true")
                 expect(pane.locator(".code-range-view")).to_have_js_property("inert", True)
                 # Deliberately hold past the skeleton's delay; do not replace the old geometry.

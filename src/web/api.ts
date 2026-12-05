@@ -77,7 +77,7 @@ export async function request<K extends ViewerOperation>(
         ? reconnect
         : isRecord(result) && typeof result["error"] === "string"
           ? result["error"]
-          : "読み込みに失敗しました。フォルダを更新してください。",
+          : "読み込みに失敗しました。ページを再読み込みしてください。",
       response.status,
     );
   if (!validReply(op, result)) throw new Error("Miruから有効な応答がありませんでした。");
