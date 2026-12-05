@@ -1,6 +1,6 @@
 import { expect, it } from "vite-plus/test";
-import { createRegistry, tokenize } from "@koumatsumoto/miru-highlight";
-import { css, sql, typescript, yaml } from "@koumatsumoto/miru-highlight/languages";
+import { createRegistry, displayIntervals, tokenize } from "@koumatsumoto/miru-highlight";
+import { css, csv, sql, typescript, yaml } from "@koumatsumoto/miru-highlight/languages";
 import { markdownLanguage } from "../src/index.ts";
 it("maps tokens in a quoted code fence back across CRLF to the original source", () => {
   const source = "# Hello **world**\r\n\r\n> \x60\x60\x60ts\r\n> const g = '🐈'\r\n> \x60\x60\x60";
@@ -156,3 +156,59 @@ it.each(["\n", "\r", "\r\n"])(
     expect(result.tokens.at(-1)?.to).toBe(source.length);
   },
 );
+
+it("keeps an over-budget CSV fence plain without consuming the next TypeScript fence's colors", () => {
+  const fields = Array.from({ length: 41 }, (_, i) => `欄${i}`).join(",");
+  const source = ["**読み方🐈**", "~~~csv", fields, "~~~", "~~~ts", "const 値 = 42;", "~~~"].join(
+    "\r\n",
+  );
+  const registry = createRegistry([markdownLanguage, csv, typescript]);
+  const read = (maxTokens: number) =>
+    tokenize(registry, markdownLanguage, source, { maxTokens, maxEmbeddedDepth: 1 });
+  const full = read(500);
+  const bounded = read(24);
+  if (full.status !== "ok" || bounded.status !== "ok") throw new Error("expected rendered ranges");
+  expect(full.tokens.filter(({ kind }) => kind === "delimiter")).toHaveLength(40);
+  expect(bounded.tokens.some(({ kind }) => kind === "delimiter")).toBe(false);
+  expect(bounded.tokens).toContainEqual({
+    kind: "code",
+    from: source.indexOf(fields),
+    to: source.indexOf(fields) + fields.length + "\r\n".length,
+  });
+  expect(bounded.tokens.filter(({ kind }) => kind === "keyword")).toEqual([
+    { kind: "keyword", from: source.indexOf("const"), to: source.indexOf("const") + 5 },
+  ]);
+  const needed = displayIntervals(source, bounded.tokens);
+  expect(read(needed)).toEqual(bounded);
+  expect(read(needed - 1)).toEqual({ status: "plain", reason: "limit" });
+  expect(read(500)).toEqual(full);
+});
+
+it("applies embedded depth and language selection independently across sibling fences", () => {
+  const source = [
+    "> ~~~md",
+    "> # 文書内の例🐈",
+    "> ~~~",
+    "> ~~~unregistered",
+    "> const example = 1;",
+    "> ~~~",
+    "> ~~~TS example",
+    "> const 答え = 42;",
+    "> ~~~",
+  ].join("\r\n");
+  const registry = createRegistry([markdownLanguage, typescript]);
+  const read = (maxEmbeddedDepth: number) =>
+    tokenize(registry, markdownLanguage, source, { maxTokens: 200, maxEmbeddedDepth });
+  const noEmbedded = read(0);
+  const allowed = read(1);
+  if (noEmbedded.status !== "ok" || allowed.status !== "ok") throw new Error("expected ranges");
+  expect(noEmbedded.tokens.some(({ kind }) => kind === "keyword")).toBe(false);
+  const from = source.indexOf("const 答え");
+  expect(allowed.tokens.filter(({ kind }) => kind === "keyword")).toEqual([
+    { kind: "keyword", from, to: from + 5 },
+  ]);
+  expect(allowed.tokens.some(({ kind }) => kind === "heading")).toBe(false);
+  expect(allowed.tokens.filter(({ kind }) => kind === "marker")).toEqual(
+    noEmbedded.tokens.filter(({ kind }) => kind === "marker"),
+  );
+});
