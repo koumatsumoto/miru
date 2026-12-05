@@ -178,12 +178,13 @@ do not navigate there expecting Miru.
   makes it the top. Selecting a file result makes its containing folder the top
   and opens the file in regular mode.
 - Select **全文** in the switch above the path suggestions to search text in the same top
-  folder. Typing never reads file contents. Select a result to open its line in
-  Code. Full-text search requires Git in a worktree, but not in an ordinary folder.
+  folder. Editing the query switches back to **ファイル名**; select **全文** again
+  to search the new text. Select a result to open its line in Code. Full-text search requires Git in a worktree, but not in an ordinary folder.
   The local search skips Git-ignored untracked files, dependency folders,
   `.env` and `.dev.vars` variants (including examples), symbolic links, and binary
-  files. You can still find variable files by name and open them. Full-text search reads at
-  most 512 KiB per file and 64 MiB total, with a limit of 150 matching lines or 10,000 entries.
+  files. You can still find variable files by name and open them. Files larger than
+  512 KiB are skipped entirely, even if their first line matches. Each search reads
+  at most 64 MiB across files and stops at 150 matching lines or 10,000 entries.
   It stops starting file reads at about two seconds and waits for reads already
   in progress before responding. Partial results are labeled; no index is created.
   Header search, tree filtering, and full-text search match lowercased text and
