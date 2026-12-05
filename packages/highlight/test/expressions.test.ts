@@ -116,6 +116,51 @@ describe("JavaScript lexical context", () => {
       ],
     });
   });
+  it.each(["\n", "\r\n", "\r", "\u2028", "\u2029"])(
+    "reads a regexp after a block following a return line break %j",
+    (eol) => {
+      for (const split of [eol, " /* 改行🐈" + eol + " */ "]) {
+        const source = "function render() { return" + split + "{ ready(); }\n/光/u.test(text); }";
+        expectHighlights({
+          behavior: "the braces start a new statement rather than a return value",
+          filename: "view.js",
+          fence: "js",
+          source,
+          excerpts: [["/光/u", "regexp"]],
+        });
+      }
+    },
+  );
+
+  examples([
+    {
+      behavior: "keeps a same-line return value and a member named return before division",
+      filename: "quotient.js",
+      fence: "js",
+      source:
+        "function measure() { return { offset: 4 } /* value\n */ / divisor; }\n" +
+        "const fraction = item?.return\n/ divisor;",
+      excerpts: [
+        ["4", "number"],
+        ["/", "operator", 3],
+        ["return", "property", 2],
+        ["/", "operator", 4],
+      ],
+    },
+    {
+      behavior: "keeps return line boundaries inside a TSX expression inside a template",
+      filename: "view.tsx",
+      fence: "tsx",
+      source:
+        "`項目🐈 ${<Entry result={() => { return\n{ const n: number = 4; }\n/光/u.test(text); }} />}`",
+      excerpts: [
+        ["Entry", "tag"],
+        ["number", "type"],
+        ["/光/u", "regexp"],
+      ],
+    },
+  ]);
+
   examples([
     {
       behavior:

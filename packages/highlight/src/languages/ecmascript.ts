@@ -134,7 +134,7 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
       }
       const pendingEnd = pendingStatementEnd;
       pendingStatementEnd = undefined;
-      // A line break ends debugger, or break/continue with or without a label.
+      // A line break ends a bare return or debugger, or a jump with or without a label.
       if (pendingEnd && lineBreak) expectsValue = statement = true;
       const startsStatement = statement;
       const startsDeclaration = startsStatement || declarationLead;
@@ -242,7 +242,8 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
         if (pendingEnd === "jump" && !lineBreakBefore) pendingStatementEnd = "complete";
         else if (kind === "keyword") {
           if (word === "break" || word === "continue") pendingStatementEnd = "jump";
-          else if (word === "debugger") pendingStatementEnd = "complete";
+          else if (word === "debugger" || (word === "return" && braces.length > 0))
+            pendingStatementEnd = "complete";
         }
         // Comments and whitespace may separate a statement label from its colon.
         // Object keys are in expression context; switch arms use distinct syntax.
