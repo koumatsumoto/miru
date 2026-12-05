@@ -251,6 +251,29 @@ describe("CSS source", () => {
     );
   });
 
+  it("marks complete Unicode ranges in a font descriptor without splitting them into dimensions", () => {
+    const rule = String.raw`@F\6f NT-FACE`;
+    const descriptor = String.raw`UNICODE-\72 ANGE`;
+    const comment = "/* 範囲🐈 */";
+    const source = [
+      rule + " {",
+      '  font-family: "見本";',
+      '  src: local("見本");',
+      `  ${descriptor} ${comment}: U+26, u+4E00-9FFF, U+1F4??, U+10FFFF /* 末尾 */;`,
+      "  font-weight: 400;",
+      "}",
+      '@supports (color: #def) { .sample { --other: U+34; color: #ABC; content: "U+26" } }',
+    ].join("\r\n");
+    expectHighlighted(css, source, {
+      keyword: [rule, "@supports"],
+      property: ["font-family", "src", descriptor, "font-weight", "--other", "color", "content"],
+      literal: ["U+26", "u+4E00-9FFF", "U+1F4??", "U+10FFFF", "#ABC"],
+      comment: [comment, "/* 末尾 */"],
+      number: ["400", "+34"],
+      string: ['"見本"', '"見本"', '"U+26"'],
+    });
+  });
+
   it("keeps comment-like text and an escaped closing parenthesis inside an unquoted URL", () => {
     expectHighlighted(
       css,

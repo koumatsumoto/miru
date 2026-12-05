@@ -6,6 +6,9 @@ const name =
   /(?:[-_a-z0-9\u0080-\u{10ffff}]|\\(?:[0-9a-f]{1,6}(?:\r\n|[\t\n\f\r ])?|[^\r\n\f]))+/iuy;
 const hexEscape = /[0-9a-fA-F]{1,6}(?:\r\n|[\t\n\f\r ])?/y;
 const number = /[+-]?(?:[0-9]*\.[0-9]+|[0-9]+)(?:[eE][+-]?[0-9]+)?/y;
+// A wildcard is part of the six-place limit. Check shape, not code-point bounds.
+const fontRange =
+  /u\+(?:(?=[\da-f?]{1,6}(?![\da-f?]))[\da-f]*\?+|[\da-f]{1,6}(?:-[\da-f]{1,6})?)(?=[ \t\n\f\r,;}]|\/\*|$)/iy;
 const hexColor = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/iu;
 // CSS page-margin boxes contain declarations when directly inside @page.
 const pageMarginBox =
@@ -21,7 +24,6 @@ const fontFeatureBlocks = new Set([
 ]);
 const declarationAtRules = new Set([
   "counter-style",
-  "font-face",
   "font-palette-values",
   "position-try",
   "property",
@@ -135,10 +137,11 @@ function ruleBlockAfterColon(source: string, from: number) {
   return false;
 }
 
-type Block = "style" | "descriptors" | "page" | "font-features" | "rules";
+type Block = "style" | "descriptors" | "font-face" | "page" | "font-features" | "rules";
 
 function childBlock(parent: Block | undefined, atRule: string): Block {
   if (!atRule || (parent === "style" && nestedStyleGroupAtRules.has(atRule))) return "style";
+  if (atRule === "font-face") return "font-face";
   if (atRule === "page") return "page";
   if (atRule === "font-feature-values") return "font-features";
   if (
@@ -158,6 +161,7 @@ function scan({ source, emit }: ScanContext) {
   let value = false;
   let atRule = "";
   let propertyColon = -1;
+  let fontRangeValue = false;
   for (let i = Number(source.charCodeAt(0) === 0xfeff); i < source.length;) {
     const c = source.charAt(i);
     if (space.test(c)) {
@@ -196,6 +200,15 @@ function scan({ source, emit }: ScanContext) {
       i = wordEnd;
       continue;
     }
+    // Unicode ranges are one lexical token only in the font-face descriptor.
+    if (value && fontRangeValue && (c === "U" || c === "u")) {
+      const end = matchEnd(fontRange, source, i);
+      if (end > i) {
+        emit(i, end, "literal");
+        i = end;
+        continue;
+      }
+    }
     const numeric = matchEnd(number, source, i);
     if (numeric > i) {
       const end = source[numeric] === "%" ? numeric + 1 : identifierEnd(source, numeric);
@@ -217,6 +230,8 @@ function scan({ source, emit }: ScanContext) {
             asciiName(source.slice(i, end)).startsWith("--"))
         ) {
           propertyColon = colon;
+          fontRangeValue =
+            block === "font-face" && asciiName(source.slice(i, end)) === "unicode-range";
           emit(i, end, "property");
           i = end;
           continue;
@@ -247,7 +262,7 @@ function scan({ source, emit }: ScanContext) {
       if (c === "{") blocks.push(childBlock(blocks.at(-1), atRule));
       else if (c === "}") blocks.pop();
       head = true;
-      value = false;
+      value = fontRangeValue = false;
       atRule = "";
     }
     i++;
