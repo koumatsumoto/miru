@@ -167,6 +167,7 @@ export async function withUpstreamUpdate<T>(
               [
                 "ci",
                 "--no-global",
+                "--location=project",
                 "--prefix",
                 source,
                 "--include=dev",
