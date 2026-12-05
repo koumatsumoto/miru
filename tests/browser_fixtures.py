@@ -325,3 +325,9 @@ def build_workspace(home: Path, external: str, git_env: dict[str, str]) -> Brows
     (folder / "nested" / "deep" / "modified-leaf.txt").write_text("new untracked child")
     index_before = (folder / ".git" / "index").read_bytes()
     return BrowserFixture(folder, long_name, source_fixtures, svg_source, index_before)
+
+
+def folder_top_button(row):
+    return row.locator("..").get_by_role(
+        "button", name="このフォルダをトップにして表示する", exact=True
+    )

@@ -9,13 +9,28 @@ class ElementFixture {
   readonly children: ElementFixture[] = [];
   readonly attributes = new Map<string, string>();
   className = "";
-  textContent = "";
+  private text = "";
+  get textContent(): string {
+    return this.text + this.children.map((child) => child.textContent).join("");
+  }
+  set textContent(value: string) {
+    this.text = value;
+    this.children.length = 0;
+  }
   onclick?: () => void;
   getAttribute(key: string) {
     return this.attributes.get(key) ?? null;
   }
-  append(...nodes: ElementFixture[]) {
-    this.children.push(...nodes);
+  append(...nodes: (ElementFixture | string)[]) {
+    for (const node of nodes) {
+      if (typeof node === "string") {
+        const text = new ElementFixture();
+        text.textContent = node;
+        this.children.push(text);
+      } else {
+        this.children.push(node);
+      }
+    }
   }
   setAttribute(name: string, value: string) {
     this.attributes.set(name, value);
@@ -116,6 +131,61 @@ it("makes neighboring insertion and deletion one stop and separates changes at s
       side.children.every((row) => !row.attributes.has("data-diff-hunk")),
     ),
   ).toBe(true);
+});
+
+it("aligns matched replacement rows and keeps unchanged text around inline edits selectable", async () => {
+  vi.stubGlobal("document", { createElement: () => new ElementFixture() });
+  const before = "old only\n<line a>\n\nvalue\n";
+  const after = "<line b>\nextra\n\nvalue!\n";
+  const grid = (await renderDiff(before, after, async () => ({
+    status: "ok",
+    parts: [
+      {
+        value: before,
+        removed: true,
+        inline: [
+          { line: 1, ranges: [{ from: 6, to: 7 }] },
+          { line: 2, ranges: [] },
+          { line: 3, ranges: [] },
+        ],
+      },
+      {
+        value: after,
+        added: true,
+        inline: [
+          { line: 0, ranges: [{ from: 6, to: 7 }] },
+          { line: 2, ranges: [] },
+          { line: 3, ranges: [{ from: 5, to: 6 }] },
+        ],
+      },
+    ],
+  }))) as unknown as ElementFixture;
+  const [left, right] = grid.children.map((pane) => pane.children.slice(1));
+  const blocks = (rows: ElementFixture[]) =>
+    rows.map((row) => row.children.map((span) => span.textContent));
+  expect(blocks(left)).toEqual([
+    ["1", "old only"],
+    ["2", "<line a>"],
+    ["", " "],
+    ["3\n4", " \nvalue"],
+  ]);
+  expect(blocks(right)).toEqual([
+    ["", " "],
+    ["1", "<line b>"],
+    ["2", "extra"],
+    ["3\n4", " \nvalue!"],
+  ]);
+  const marked = (rows: ElementFixture[]) =>
+    rows.flatMap((row) =>
+      row.children[1].children
+        .filter((span) => span.className === "diff-inline")
+        .map((span) => span.textContent),
+    );
+  expect(marked(left)).toEqual(["a"]);
+  expect(marked(right)).toEqual(["b", "!"]);
+  expect([...left, ...right].map((row) => row.getAttribute("data-diff-hunk"))).toEqual(
+    Array<string>(8).fill("1"),
+  );
 });
 
 it("updates changed-file controls when shown, without scanning Explorer mutations while hidden", () => {

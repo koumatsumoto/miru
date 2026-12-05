@@ -1,4 +1,4 @@
-import { diffLines, type DiffPart } from "@koumatsumoto/miru-diff";
+import { diffLinesWithInlineChanges, type DiffPart } from "@koumatsumoto/miru-diff";
 import { displayIntervals, tokenize, type TokenResult } from "@koumatsumoto/miru-highlight";
 import {
   MarkdownLimitError,
@@ -59,7 +59,11 @@ function respond(request: Request): Reply {
     return {
       id,
       op,
-      parts: diffLines(request.before, request.after, () => performance.now() >= deadline),
+      parts: diffLinesWithInlineChanges(
+        request.before,
+        request.after,
+        () => performance.now() >= deadline,
+      ),
     };
   }
   if (op === "parse") {

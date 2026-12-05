@@ -1,5 +1,14 @@
 import { countDiffLines, maxDiffLines } from "@koumatsumoto/miru-diff";
+import type { DiffPart } from "@koumatsumoto/miru-diff";
 import { compareLines } from "./reading/worker-client";
+
+type InlineLines = NonNullable<DiffPart["inline"]>;
+
+function sourceLines(value: string) {
+  const lines = value.split(/\r?\n/u);
+  if (lines.at(-1) === "") lines.pop();
+  return lines;
+}
 
 export async function renderDiff(
   before: string,
@@ -36,7 +45,7 @@ export async function renderDiff(
   }
   let oldLine = 1,
     newLine = 1;
-  function block(pane: HTMLElement, text: string, numbers: string, kind: string) {
+  function block(pane: HTMLElement, text: string, numbers: string, kind: string, hunk?: number) {
     const line = document.createElement("div");
     line.className = `diff-line ${kind}`;
     const gutter = document.createElement("span");
@@ -45,8 +54,9 @@ export async function renderDiff(
     const code = document.createElement("span");
     code.textContent = text || " ";
     line.append(gutter, code);
+    if (hunk !== undefined) line.setAttribute("data-diff-hunk", String(hunk));
     pane.append(line);
-    return line;
+    return code;
   }
   if (countDiffLines(before) + countDiffLines(after) > maxDiffLines) {
     const message = document.createElement("p");
@@ -66,40 +76,89 @@ export async function renderDiff(
     return message;
   }
   let hunk = 0;
-  let inHunk = false;
-  for (const part of comparison.parts) {
-    const lines = part.value.split(/\r?\n/u);
-    if (lines.at(-1) === "") lines.pop();
-    if (!lines.length) continue;
-    // Keep each hunk searchable and selectable as plain text. Both panes
-    // use the same line count, including blank lines and alignment gaps.
-    const text = lines.map((line) => line || " ").join("\n");
-    const gap = " \n".repeat(lines.length - 1) + " ";
-    const beforeBlock = part.added
-      ? block(left, gap, "", "gap")
-      : block(
-          left,
-          text,
-          lines.map(() => String(oldLine++)).join("\n"),
-          part.removed ? "removed" : "",
-        );
-    const afterBlock = part.removed
-      ? block(right, gap, "", "gap")
-      : block(
-          right,
-          text,
-          lines.map(() => String(newLine++)).join("\n"),
-          part.added ? "added" : "",
-        );
-    const changed = !!(part.added || part.removed);
-    if (changed) {
-      // A replacement is one stop even though the two panes have separate
-      // removed/added blocks. Alignment gaps belong to the same stop.
-      if (!inHunk) hunk++;
-      beforeBlock.setAttribute("data-diff-hunk", String(hunk));
-      afterBlock.setAttribute("data-diff-hunk", String(hunk));
+  function changedBlock(
+    pane: HTMLElement,
+    lines: string[],
+    kind: "removed" | "added",
+    inline: InlineLines = [],
+  ) {
+    if (!lines.length) return;
+    const display = lines.map((line) => line || " ");
+    const text = display.join("\n");
+    const numbers = lines.map(() => String(kind === "removed" ? oldLine++ : newLine++)).join("\n");
+    const code = block(pane, text, numbers, kind, hunk);
+    if (!inline.some(({ ranges }) => ranges.length)) return;
+    // Contiguous text shares a text node, including newlines. Create elements only
+    // for changed ranges so large blocks keep their compact DOM and native selection.
+    code.textContent = "";
+    let start = 0;
+    let cursor = 0;
+    for (const [index, { ranges }] of inline.entries()) {
+      for (const { from, to } of ranges) {
+        if (start + from > cursor) code.append(text.slice(cursor, start + from));
+        const change = document.createElement("span");
+        change.className = "diff-inline";
+        change.textContent = text.slice(start + from, start + to);
+        code.append(change);
+        cursor = start + to;
+      }
+      start += display[index].length + 1;
     }
-    inHunk = changed;
+    if (cursor < text.length) code.append(text.slice(cursor));
+  }
+  function gap(pane: HTMLElement, count: number) {
+    if (count) block(pane, " \n".repeat(count - 1) + " ", "", "gap", hunk);
+  }
+  function changedRun(removed?: DiffPart, added?: DiffPart) {
+    hunk++;
+    const old = sourceLines(removed?.value ?? "");
+    const next = sourceLines(added?.value ?? "");
+    const oldInline = removed?.inline ?? [];
+    const newInline = added?.inline ?? [];
+    let oldStart = 0;
+    let newStart = 0;
+    function unpaired(oldEnd: number, newEnd: number) {
+      changedBlock(left, old.slice(oldStart, oldEnd), "removed");
+      gap(right, oldEnd - oldStart);
+      gap(left, newEnd - newStart);
+      changedBlock(right, next.slice(newStart, newEnd), "added");
+    }
+    // The package returns matched lines in ascending order on both sides.
+    // Keep consecutive matches together and add gaps only between groups.
+    for (let index = 0; index < oldInline.length;) {
+      const oldMatch = oldInline[index].line;
+      const newMatch = newInline[index].line;
+      unpaired(oldMatch, newMatch);
+      let end = index + 1;
+      while (
+        end < oldInline.length &&
+        oldInline[end].line === oldMatch + end - index &&
+        newInline[end].line === newMatch + end - index
+      )
+        end++;
+      oldStart = oldMatch + end - index;
+      newStart = newMatch + end - index;
+      changedBlock(left, old.slice(oldMatch, oldStart), "removed", oldInline.slice(index, end));
+      changedBlock(right, next.slice(newMatch, newStart), "added", newInline.slice(index, end));
+      index = end;
+    }
+    unpaired(old.length, next.length);
+  }
+  const { parts } = comparison;
+  for (let index = 0; index < parts.length; index++) {
+    const part = parts[index];
+    if (part.removed) {
+      const added = parts[index + 1]?.added ? parts[++index] : undefined;
+      changedRun(part, added);
+    } else if (part.added) {
+      changedRun(undefined, part);
+    } else {
+      const lines = sourceLines(part.value);
+      if (!lines.length) continue;
+      const text = lines.map((line) => line || " ").join("\n");
+      block(left, text, lines.map(() => String(oldLine++)).join("\n"), "");
+      block(right, text, lines.map(() => String(newLine++)).join("\n"), "");
+    }
   }
   if (!before && !after) {
     block(left, "（空）", "", "");

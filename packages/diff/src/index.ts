@@ -1,7 +1,24 @@
+import { annotateInlineChanges, type InlineChange } from "./intraline.ts";
+
+export type { InlineChange } from "./intraline.ts";
+
 export interface DiffPart {
   value: string;
   added?: true;
   removed?: true;
+  /** Corresponding entries in the neighboring replacement part are in the same order. */
+  inline?: InlineChange[];
+}
+
+/** Compare lines, then annotate corresponding replacements within the remaining budget. */
+export function diffLinesWithInlineChanges(
+  before: string,
+  after: string,
+  shouldStop: () => boolean = () => false,
+): DiffPart[] | undefined {
+  const parts = diffLines(before, after, shouldStop);
+  if (parts) annotateInlineChanges(parts, shouldStop);
+  return parts;
 }
 
 type Kind = "equal" | "added" | "removed";

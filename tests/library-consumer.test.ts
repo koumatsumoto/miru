@@ -71,7 +71,7 @@ it("uses the five library APIs outside the Miru application", () => {
           import { createRegistry, tokenize } from "@koumatsumoto/miru-highlight";
           import { javascript, csharp, python, yaml, gitignore, gitattributes, dotenv, toml, shell, sql, html, xml, css, csv, tsv } from "@koumatsumoto/miru-highlight/languages";
           import { markdownLanguage } from "@koumatsumoto/miru-highlight-markdown";
-          import { diffLines } from "@koumatsumoto/miru-diff";
+          import { diffLines, diffLinesWithInlineChanges } from "@koumatsumoto/miru-diff";
           import * as diagram from "@koumatsumoto/miru-diagram";
 
           assert.equal(parseMarkdown("# A", { dialect: "gfm" }).children[0]?.kind, "heading");
@@ -139,6 +139,10 @@ it("uses the five library APIs outside the Miru application", () => {
             { value: "same\n" },
             { value: "old\n", removed: true },
             { value: "new\n", added: true },
+          ]);
+          assert.deepEqual(diffLinesWithInlineChanges("表示: 👩‍🔧\n", "表示: 👨‍🔧\n"), [
+            { value: "表示: 👩‍🔧\n", removed: true, inline: [{ line: 0, ranges: [{ from: 4, to: 9 }] }] },
+            { value: "表示: 👨‍🔧\n", added: true, inline: [{ line: 0, ranges: [{ from: 4, to: 9 }] }] },
           ]);
 
           // The portable entry point parses without the browser leaf. Importing

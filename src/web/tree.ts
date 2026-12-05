@@ -36,6 +36,7 @@ const iconPaths = {
   code: "m5 5-3 3 3 3 M11 5l3 3-3 3 M9 4l-2 8",
   media: "M2.5 3.5h11v9h-11Z M2.5 11l3-3 2 2 2-2 4 4 M10.5 6h.1",
   link: "M9 5h4v4 M13 5l-5 5 M7 4H3v9h9V9",
+  top: "M3 3h10 M8 13V6m-3 3 3-3 3 3",
 } as const;
 type Icon = keyof typeof iconPaths;
 type TreeStatus = Pick<TreeListing, "filters" | "git" | "gitMessage" | "selected">;
@@ -200,7 +201,6 @@ export function createTree(
       if (action) addItem("フォルダ内を全て展開", action);
       if (!entry.deleted) {
         addItem("ファイルマネージャーで開く", () => fileAction("open-folder", entry.id));
-        if (!root) addItem("トップにして表示", () => navigate("top", entry.id));
       }
       if (!entry.deleted && !entry.symlink) {
         for (const directory of [false, true]) {
@@ -559,12 +559,29 @@ export function createTree(
         button.style.setProperty("--tree-depth", String(depth));
         if (entry.directory) button.append(treeIcon("chevron", "tree-chevron"));
         button.append(icon, name);
+        let topButton: HTMLButtonElement | undefined;
+        const row = entry.directory ? document.createElement("div") : group;
+        if (entry.directory) {
+          row.className = "tree-folder-row";
+          group.append(row);
+          topButton = document.createElement("button");
+          topButton.type = "button";
+          topButton.className = "icon-button tree-top-button";
+          topButton.title = "このフォルダをトップにして表示する";
+          topButton.setAttribute("aria-label", topButton.title);
+          topButton.append(treeIcon("top", "tree-icon"));
+          topButton.onclick = openAsTop;
+        }
+        function openAsTop() {
+          if (active() && !entry.deleted) void navigate("top", entry.id);
+        }
         let dot: HTMLElement | undefined;
         function decorate() {
           button.classList.toggle("dependency-folder", Boolean(dependency && !entry.deleted));
           button.classList.toggle("ignored-folder", Boolean(entry.ignored && !entry.deleted));
           button.classList.toggle("changed", entry.changed);
           button.classList.toggle("deleted", entry.deleted);
+          if (topButton) topButton.hidden = entry.deleted;
           button.title = [
             entry.displayPath ?? entry.name,
             entry.deleted ? "削除済み" : "",
@@ -587,7 +604,8 @@ export function createTree(
           }
         }
         decorate();
-        group.append(button);
+        row.append(button);
+        if (topButton) row.append(topButton);
         container.insertBefore(group, before);
         listing?.rows.set(entry.id, { entry, group, decorate });
         let clearFolderFailure: (() => void) | undefined;
@@ -651,6 +669,7 @@ export function createTree(
           const recursive = () => (folder.recursive ? () => expandAll([folder]) : undefined);
           button.oncontextmenu = (event) => menu(event, entry, false, recursive);
           button.onkeydown = (event) => keyboardMenu(event, entry, false, recursive);
+          topButton?.addEventListener("contextmenu", (event) => menu(event, entry, false, recursive));
         }
         function selectFile(keepDiff?: boolean) {
           if (!active()) return;
@@ -673,8 +692,7 @@ export function createTree(
               event.timeStamp - firstClickAt <= doubleClickInterval();
             firstClickAt = event.detail === 1 ? event.timeStamp : undefined;
             if (doubleClick) {
-              // A Git-deleted folder can expand within the tree, but cannot become its top.
-              if (!entry.deleted) void navigate("top", entry.id);
+              openAsTop();
               return;
             }
           }

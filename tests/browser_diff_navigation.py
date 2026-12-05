@@ -6,6 +6,8 @@ from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect
 
+from browser_fixtures import folder_top_button
+
 
 def _fixture_snapshot(git, files):
     return (
@@ -31,7 +33,7 @@ def check_diff_navigation(browser, url, home, git_env):
         second = "".join(f"second-{i}\n" for i in range(80))
         third = "".join(f"third-{i}\n" for i in range(80))
         last = "".join(f"last-{i}\n" for i in range(80))
-        primary.write_text(first + "before\n" + second + third + "remove\n\n" + last)
+        primary.write_text(first + 'const label = "<tag>";\n' + second + third + "remove\n\n" + last)
         extra_context = "".join(f"short-{i}\n" for i in range(120))
         extra_tail = "".join(f"tail-{i}\n" for i in range(80))
         extra.write_text(extra_context + "original\n" + extra_tail)
@@ -50,7 +52,10 @@ def check_diff_navigation(browser, url, home, git_env):
         git("commit", "-qm", "before")
         primary.write_text(primary.read_text() + "intentionally staged\n")
         git("add", primary.name)
-        primary.write_text(first + "after\n" + second + "insert\n" + third + "\n" + last + "intentionally staged\n")
+        primary.write_text(
+            first + 'a standalone insertion\nconst label = "<bag>";\n' + second
+            + "insert\n" + third + "\n" + last + "intentionally staged\n"
+        )
         extra.write_text(extra_context + "right side only " * 150 + "\n" + extra_tail)
         removed.unlink()
         archived.unlink()
@@ -81,15 +86,15 @@ def check_diff_navigation(browser, url, home, git_env):
 
         try:
             page.goto(url)
-            row(root.name).click(button="right")
-            page.get_by_role("menuitem", name="トップにして表示").click()
+            row(root.name).hover()
+            folder_top_button(row(root.name)).click()
             deleted_folder = row(archived.parent.name)
             expect(deleted_folder).to_have_attribute(
                 "aria-label", "retired · 削除済み · Gitの変更あり"
             )
             deleted_folder.press("Shift+F10")
             actions = page.get_by_role("menu", name="フォルダの操作", exact=True)
-            expect(actions.get_by_role("menuitem", name="トップにして表示")).to_have_count(0)
+            expect(folder_top_button(deleted_folder)).to_have_count(0)
             expect(actions.get_by_role("menuitem")).to_have_text(["パスをコピー"])
             page.keyboard.press("Escape")
             expect(deleted_folder).to_be_focused()
@@ -203,6 +208,26 @@ def check_diff_navigation(browser, url, home, git_env):
             expect(previous_change).to_be_disabled()
             expect(previous_file).to_be_disabled()
 
+            old_inline = panes.first.locator(".diff-inline")
+            new_inline = panes.last.locator(".diff-inline")
+            expect(old_inline).to_have_text("t")
+            expect(new_inline).to_have_text("b")
+            assert old_inline.evaluate("(node) => node.offsetTop") == new_inline.evaluate(
+                "(node) => node.offsetTop"
+            )
+            assert old_inline.evaluate("""node => {
+              const range = document.createRange();
+              range.selectNodeContents(node.parentElement);
+              const selection = window.getSelection();
+              selection.addRange(range);
+              const text = selection.toString();
+              selection.removeAllRanges();
+              return text;
+            }""") == 'const label = "<tag>";'
+            for edit in (old_inline, new_inline):
+                assert edit.evaluate("""node => getComputedStyle(node).backgroundColor !==
+                  getComputedStyle(node.closest(".diff-line")).backgroundColor""")
+
             # Forced colors remove the normal red/green backgrounds. Unselected
             # additions and removals must still differ without changing the text columns.
             markers = [
@@ -220,6 +245,8 @@ def check_diff_navigation(browser, url, home, git_env):
             for gutter, _ in markers:
                 expect(gutter).to_have_css("border-right-style", "none")
             page.emulate_media(forced_colors="active")
+            expect(old_inline).to_have_css("text-decoration-line", "underline")
+            expect(new_inline).to_have_css("text-decoration-line", "underline")
             for (gutter, style), original in zip(markers, normal):
                 expect(gutter).to_have_css("border-right-style", style)
                 assert gutter.evaluate(columns) == original
@@ -238,7 +265,7 @@ def check_diff_navigation(browser, url, home, git_env):
             expect(position).to_have_text("1 / 3")
             expect(next_change).to_be_focused()
             expect(panes.locator(".removed[data-current-hunk]")).to_have_count(1)
-            expect(panes.locator(".added[data-current-hunk]")).to_have_count(1)
+            expect(panes.locator(".added[data-current-hunk]")).to_have_count(2)
             assert panes.evaluate_all("(nodes) => nodes[0].scrollTop > 0 && nodes[0].scrollTop === nodes[1].scrollTop")
             assert panes.evaluate_all("(nodes) => nodes.map(node => node.scrollLeft)") == horizontal
             next_change.press("Enter")
@@ -388,8 +415,8 @@ def _check_diff_navigation_with_collapsed_selection(browser, url, home, git_env)
         page.on("request", record)
         try:
             page.goto(url)
-            row(root.name).click(button="right")
-            page.get_by_role("menuitem", name="トップにして表示").click()
+            row(root.name).hover()
+            folder_top_button(row(root.name)).click()
             # Keyboard input must target the new interactive tree, not an inert navigation frame.
             expect(page.locator("#folder-name")).to_have_text(root.name)
             expect(page.locator("body")).to_have_attribute("aria-busy", "false")

@@ -4,6 +4,8 @@ from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect
 
+from browser_fixtures import folder_top_button
+
 
 def check_edge_drag(page, pane, gutter, pitch):
     box = pane.bounding_box()
@@ -54,8 +56,8 @@ def check_code_ranges(browser, url, home):
         try:
             page.goto(url)
             tree = page.locator("#tree")
-            tree.get_by_text(root.name, exact=True).click(button="right")
-            page.get_by_role("menuitem", name="トップにして表示").click()
+            tree.get_by_text(root.name, exact=True).hover()
+            folder_top_button(tree.get_by_role("button", name=root.name, exact=True)).click()
             tree.get_by_text("wide.txt", exact=True).click()
             pane = page.locator("#content")
             code = pane.locator("pre.code")
