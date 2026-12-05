@@ -1,10 +1,10 @@
 import { missingPath, nodeErrorCode } from "./node-errors.js";
-import type { GitDiff } from "../shared/viewer-api.js";
+import { isRasterMime, type DiffStages, type GitDiff, type Stage } from "../shared/viewer-api.js";
 import { execFile } from "node:child_process";
 import path from "node:path";
 import { lstat, realpath } from "node:fs/promises";
 import { isUtf8 } from "node:buffer";
-import { externalKind, isTextContent, readRegular } from "./files.js";
+import { externalKind, isTextContent, mediaType, readRegular } from "./files.js";
 import { inside, UserError } from "./workspace.js";
 export interface GitChange {
   path: string;
@@ -503,10 +503,56 @@ export async function repositoryState(root: string, signal?: AbortSignal) {
   return { repo, changes, gitMessage, ...(incomplete ? { incomplete } : {}) };
 }
 
+function diffChange(file: string, stage: Stage, changes: GitChange[]) {
+  const staged = stage === "staged";
+  const statusAt = (item?: GitChange) => (staged ? item?.indexStatus : item?.worktreeStatus) ?? " ";
+  const hasChange = (status: string) =>
+    status !== " " && status !== "." && !(staged && status === "?");
+  // A staged removal and untracked recreation can have separate rows for one path.
+  const selectedChange = changes.find((item) => item.path === file && hasChange(statusAt(item)));
+  const change = selectedChange ?? changes.find((item) => item.path === file);
+  // Git records a rename at the destination. Its source can still be
+  // selectable, for example when the working copy was recreated.
+  const sourceRemoved =
+    !selectedChange && changes.some((item) => item.originalPath === file && statusAt(item) === "R");
+  const status = sourceRemoved ? "D" : statusAt(change);
+  return { change, status, changed: hasChange(status) };
+}
+
+export async function readDiffStages(
+  root: string,
+  file: string,
+  signal?: AbortSignal,
+): Promise<DiffStages> {
+  signal?.throwIfAborted();
+  if (externalKind(file) === "pdf" || isRasterMime(mediaType(file))) return { stages: [] };
+  const { repo, changes, gitMessage, incomplete } = await repositoryState(root, signal);
+  if (gitMessage) return { stages: [], message: gitMessage };
+  if (!repo) return { stages: [] };
+  const relevant = changes.filter((item) => item.path === file || item.originalPath === file);
+  const stages: Stage[] = [];
+  let message: string | undefined;
+  for (const stage of ["unstaged", "staged"] as const) {
+    if (!diffChange(file, stage, relevant).changed) continue;
+    try {
+      const diff = await readDiff(repo, file, stage, relevant, root, signal);
+      if (!diff.binary && !diff.message && (diff.notice || diff.before !== diff.after))
+        stages.push(stage);
+      else message ??= diff.message;
+    } catch (error) {
+      // One unreadable comparison does not prevent reading the other stage.
+      signal?.throwIfAborted();
+      message ??= error instanceof UserError ? error.message : "Gitの比較対象を読み込めません。";
+    }
+  }
+  if (incomplete) message ??= "Gitの変更を一部確認できませんでした。アクセス権を確認してください。";
+  return { stages, ...(!stages.length && message ? { message } : {}) };
+}
+
 export async function readDiff(
   repo: string,
   file: string,
-  stage: "staged" | "unstaged",
+  stage: Stage,
   changes: GitChange[],
   root?: string,
   signal?: AbortSignal,
@@ -516,12 +562,7 @@ export async function readDiff(
   const boundary = root ?? repo;
   if (!inside(boundary, file)) throw new UserError("比較対象が表示範囲外です。");
   const staged = stage === "staged";
-  const statusAt = (item?: GitChange) => (staged ? item?.indexStatus : item?.worktreeStatus) ?? " ";
-  const hasChange = (status: string) =>
-    status !== " " && status !== "." && !(staged && status === "?");
-  // A staged removal and untracked recreation can have separate rows for one path.
-  const selectedChange = changes.find((item) => item.path === file && hasChange(statusAt(item)));
-  const change = selectedChange ?? changes.find((item) => item.path === file);
+  const { change, status, changed } = diffChange(file, stage, changes);
   if (
     change &&
     (change.indexStatus === "U" ||
@@ -534,11 +575,6 @@ export async function readDiff(
       binary: false,
       message: "競合が未解決です。Miruの外で解決してください。",
     };
-  // Git records a rename at the destination. Its source can still be
-  // selectable, for example when the working copy was recreated.
-  const sourceRemoved =
-    !selectedChange && changes.some((item) => item.originalPath === file && statusAt(item) === "R");
-  const status = sourceRemoved ? "D" : statusAt(change);
   if (staged && status === "?")
     return {
       before: "",
@@ -547,7 +583,6 @@ export async function readDiff(
       message: "未追跡のファイルにはステージ済みの差分がありません。「未ステージ」で確認できます。",
     };
   const source = status === "R" || status === "C" ? (change?.originalPath ?? file) : file;
-  const changed = hasChange(status);
   if (
     externalKind(file) === "pdf" ||
     externalKind(source) === "pdf" ||

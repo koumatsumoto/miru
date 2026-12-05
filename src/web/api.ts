@@ -25,6 +25,15 @@ const navigation = {
 function validReply(op: ViewerOperation, result: unknown): boolean {
   if (Object.hasOwn(navigation, op)) return isNavigationState(result);
   if (!isRecord(result)) return false;
+  if (op === "diff-stages") {
+    const { stages, message } = result;
+    return (
+      Array.isArray(stages) &&
+      stages.length <= 2 &&
+      stages.every((stage) => stage === "unstaged" || stage === "staged") &&
+      (message === undefined || typeof message === "string")
+    );
+  }
   if (op === "set-theme" || (op === "preferences" && Object.hasOwn(result, "theme")))
     return isTheme(result["theme"]);
   return true;

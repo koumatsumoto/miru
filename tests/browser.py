@@ -21,6 +21,7 @@ from browser_code_range import check_code_ranges
 from browser_content_search import check_content_search
 from browser_dependency_folders import check_dependency_folders
 from browser_diff_navigation import check_diff_navigation
+from browser_file_modes import check_file_modes
 from browser_ignored_folders import check_ignored_folders
 from browser_fixtures import (
     build_workspace, folder_top_button, FLOW_DIAGRAM, FLOW_ALTERNATE, SEQUENCE_DIAGRAM, ER_DIAGRAM, PIE_DIAGRAM,
@@ -209,7 +210,7 @@ def check_extended_highlighting(page, choose, fixture):
                 {...localStorage}, {...sessionStorage}, location.href
             ]).includes('KEEP_IN_MEMORY')""")
         if filename == "source.htm":
-            expect(page.locator("[data-mode=preview]")).to_be_disabled()
+            expect(page.locator("[data-mode=preview]")).to_be_hidden()
             expect(page.locator("#external")).to_be_visible()
         if filename == "table.csv":
             assert code.locator(".token-delimiter").all_text_contents() == [",,", ",", ","]
@@ -220,14 +221,14 @@ def check_extended_highlighting(page, choose, fixture):
             assert tabs.first.evaluate("tab => tab.getBoundingClientRect().width > 0")
 
     choose("source.svg")
-    for mode in ("preview", "code"):
-        page.locator(f"[data-mode={mode}]").click()
-        expect(code.locator(".token-tag").first).to_be_visible()
-        assert code.text_content() == fixture.svg_source
-        expect(page.locator("#content img, #content iframe, #content svg, #content script")).to_have_count(0)
-        expect(page.locator("#external")).to_be_hidden()
+    expect(page.locator("[data-mode=preview]")).to_be_hidden()
+    expect(code.locator(".token-tag").first).to_be_visible()
+    assert code.text_content() == fixture.svg_source
+    expect(page.locator("#content img, #content iframe, #content svg, #content script")).to_have_count(0)
+    expect(page.locator("#external")).to_be_hidden()
 
     choose("extended-fences.md")
+    page.locator("[data-mode=preview]").click()
     frame = page.frame_locator("iframe.document-preview")
     blocks = frame.locator("pre.syntax-highlighted")
     expect(blocks).to_have_count(5)
@@ -1146,13 +1147,15 @@ def check_filesystem_first_tree(browser, url, folder):
             expect(row).not_to_have_attribute("aria-current", "true")
             if click_before_git:
                 row.click()
+                expect(probe.locator(".diff-side").last).to_contain_text("staged")
+                probe.locator("[data-mode=code]").click()
                 expect(probe.locator("#content")).to_contain_text("unstaged")
             pause_git = False
             held_git.pop().continue_()
             expect(row.locator(".change-dot")).to_be_visible()
             expect(row).to_have_attribute("aria-current", "true")
             if click_before_git:
-                expect(probe.locator("[data-mode=preview]")).to_have_attribute("aria-pressed", "true")
+                expect(probe.locator("[data-mode=code]")).to_have_attribute("aria-pressed", "true")
                 expect(probe.locator("#content")).to_contain_text("unstaged")
             else:
                 expect(probe.locator("[data-mode=diff]")).to_have_attribute("aria-pressed", "true")
@@ -1331,7 +1334,8 @@ def check_pending_diff(page, choose):
     # Hold only this diff's dispatch. Selection cancels an active request
     # without waiting for the Worker's normal deadline or mocking the clock.
     choose("test.txt")
-    expect(page.locator("#content")).to_contain_text("unstaged")
+    page.locator("[data-mode=code]").click()
+    expect(page.locator("#content pre.code")).to_have_text("unstaged")
     page.evaluate("""() => {
       const {postMessage, terminate} = Worker.prototype;
       const held = window.heldDiffProbe = {worker: null, terminated: false, pendingAtSwitch: false};
@@ -1710,6 +1714,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             check_dependency_folders(browser, url, home)
             check_ignored_folders(browser, url, home, env)
             check_diff_navigation(browser, url, home, env)
+            check_file_modes(browser, url)
             expect(page.locator("#tree")).to_contain_text("node_modules")
             git_row = page.locator("#tree .tree-label").filter(has_text=re.compile(r"^\.git$"))
             expect(git_row).to_have_count(0)
@@ -1900,7 +1905,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             expect(page.locator("#content pre.syntax-highlighted .token-tag").first).to_be_visible()
             expect(page.locator("#content iframe, #content img, #content script")).to_have_count(0)
             expect(page.locator("#external")).to_be_visible()
-            expect(page.locator("[data-mode=preview]")).to_be_disabled()
+            expect(page.locator("[data-mode=preview]")).to_be_hidden()
             assert any("/assets/reading-worker-" in path for path in requested_paths)
             html_reads = []
             html_opens = []
@@ -2103,17 +2108,19 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
                     check_yaml_tokens(highlighted)
             choose("sample.py")
             check_css_only_theme_change(page.locator("#content .token-keyword").first, "color")
+            choose("language-fences.md")
+            page.locator("[data-mode=preview]").click()
             page.emulate_media(forced_colors="active")
             preview_mode = page.locator("[data-mode=preview]")
             code_mode = page.locator("[data-mode=code]")
             expect(preview_mode).to_have_attribute("aria-pressed", "true")
+            page.locator("#content").focus()
             expect(preview_mode).to_have_css("outline-width", "1px")
             expect(code_mode).to_have_css("outline-style", "none")
             code_mode.press("Shift+Tab")
             expect(preview_mode).to_be_focused()
             expect(preview_mode).to_have_css("outline-width", "2px")
             page.emulate_media(forced_colors="none")
-            choose("language-fences.md")
             language_fences = page.frame_locator("iframe.document-preview")
             expect(language_fences.locator("h1")).to_have_text("Python と YAML")
             fences = language_fences.locator("pre")
@@ -2145,6 +2152,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
                 assert plain.text_content() == PYTHON_SOURCE + "\r\n"
                 expect(plain.locator("span")).to_have_count(0)
             choose("reference-index.md")
+            page.locator("[data-mode=preview]").click()
             reference_index = page.frame_locator("iframe.document-preview")
             expect(reference_index.locator("h1")).to_have_text("Reference index")
             expect(reference_index.locator("p span")).to_have_text("doc-16999")
@@ -2175,9 +2183,11 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             expect(preview.locator("img")).to_have_count(0)
             choose("empty-raster.png")
             expect(preview.locator(".message")).to_have_text("画像ファイルが空です。")
+            expect(page.locator("[data-mode=preview]")).to_be_hidden()
             expect(preview.locator("img")).to_have_count(0)
-            page.locator("[data-mode=code]").press("Enter")
-            expect(preview.locator("pre.code")).to_have_text("この画像・バイナリのソースは表示できません。")
+            expect(page.locator("[data-mode=code]")).to_be_hidden()
+            expect(page.locator("[data-mode=diff]")).to_be_disabled()
+            expect(preview.locator("pre.code")).to_have_count(0)
             expect(preview.locator(".code-range-gutter")).to_have_count(0)
             pdf_ops = []
             def intercept_pdf(route):
@@ -2191,8 +2201,8 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             choose("doc.pdf")
             expect(page.locator("#file-name")).to_have_text("doc.pdf")
             expect(page.locator("#external")).to_be_visible()
-            expect(page.locator("[data-mode=preview]")).to_be_disabled()
-            expect(page.locator("[data-mode=code]")).to_be_disabled()
+            expect(page.locator("[data-mode=preview]")).to_be_hidden()
+            expect(page.locator("[data-mode=code]")).to_be_hidden()
             expect(page.locator("#content")).to_be_empty()
             assert not any(op.get("op") in ("read", "external") for op in pdf_ops)
             page.locator("#external").press("Enter")
@@ -2307,6 +2317,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             page.emulate_media(forced_colors="none")
             expect(selected_row).to_have_css("outline-style", "none")
             page.get_by_role("button", name="差分", exact=True).click()
+            page.locator("#stage").select_option("unstaged")
             expect(page.locator(".diff-side").first).to_contain_text("staged")
             expect(page.locator(".diff-side").last).to_contain_text("unstaged")
             check_css_only_theme_change(page.locator(".diff-side").last.locator(".added").first, "background-color")
@@ -2317,6 +2328,8 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             expect(page.locator("#tree")).to_contain_text("readme.md")
             page.screenshot(path=str(ROOT / ".cache" / "miru-browser.png"))
             # A long unchanged run stays selectable with aligned numbers and blank lines.
+            page.locator("[data-mode=code]").click()
+            expect(page.locator("#content pre.code")).to_have_text("unstaged")
             unchanged = "line\r\n\r\n" * 2000
             def large_diff(route):
                 route.fulfill(json={"before": unchanged + "old", "after": unchanged + "new", "binary": False})
@@ -2605,7 +2618,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             expect(page.locator("#content")).to_contain_text("child file")
             expect(page.locator("#file-name")).to_have_text("child.txt")
             expect(page.locator("#file-name")).to_have_attribute("title", str(folder / "nested" / "child.txt"))
-            expect(page.locator("[data-mode=preview]")).to_have_attribute("aria-pressed", "true")
+            expect(page.locator("[data-mode=code]")).to_have_attribute("aria-pressed", "true")
             expect(page.locator("#results")).to_be_hidden()
             search.fill("readme.md")
             expect(page.locator("#status")).to_have_text("0件")

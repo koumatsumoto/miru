@@ -140,6 +140,7 @@ export async function startServer(options: ServerOptions = {}) {
             op === "list-batch" ||
             op === "tree-git" ||
             op === "tree-search" ||
+            op === "diff-stages" ||
             op === "diff" ||
             op === "read" ||
             op === "resource"

@@ -11,7 +11,7 @@ import { isTheme, type Theme } from "../shared/theme";
 import { openBrowserTab } from "./tab-session";
 import { element, errorMessage, notify, notifyOnCompletion } from "./dom";
 import { createTree, type NavigateArgs } from "./tree";
-import { availableModes, displayMode, externalKind } from "./file-modes";
+import { createModePreference, externalKind } from "./file-modes";
 import { createFilePane } from "./file-pane";
 import { createTabView, diffStage, readMode } from "./tab-view";
 import { bindTreeFilterControls } from "./tree-filter-controls";
@@ -24,6 +24,7 @@ const browserTab = openBrowserTab();
 const { api, initialState } = browserTab;
 const tab = createTabView(browserTab.restoredView, browserTab.rememberView);
 const filePane = createFilePane(api);
+const modePreference = createModePreference(() => localStorage);
 let selected: State["selected"] = null;
 let busy = true;
 let currentState: State | null = null;
@@ -76,7 +77,7 @@ const tree = createTree(
     selected = { ...entry };
     tab.update({
       context: { ...view.context, selected: entry.id },
-      mode: keepDiff || view.context.diffMode ? "diff" : "preview",
+      mode: keepDiff || view.context.diffMode ? "diff" : modePreference.read(),
     });
     updateFileControls();
     void show();
@@ -114,8 +115,10 @@ const tree = createTree(
   },
   (id) => {
     const file = selected;
-    if (!file || file.id !== id || file.deleted) return;
+    const view = tab.current();
+    if (!file || file.id !== id || file.deleted || !view) return;
     selected = { ...file, deleted: true, externalKind: null };
+    filePane.observeDeletion(selected, view);
     updateFileControls();
   },
 );
@@ -144,20 +147,18 @@ async function renderTree(
 }
 
 async function apply(state: State, keepMode = false, revealFolder?: string) {
-  const previousMode = displayMode(selected, tab.current()?.mode);
-  const { sameFolder, keepContent } = tab.apply(state, keepMode);
+  const { sameFolder, keepContent } = tab.apply(state, keepMode, modePreference.read);
   const { location: launchLocation, ...openedState } = state;
   currentState = openedState;
   selected = state.selected;
   const location = selected ? readLineLocation(launchLocation) : undefined;
-  if (location && availableModes(selected).includes("code")) tab.update({ mode: "code" });
+  if (location) tab.update({ mode: "code" });
   selecting = false;
   updateFileControls();
   filters.reset(sameFolder, revealFolder !== undefined);
   notify("");
   // The reader owns its own pending state. A slow preview cannot disable the tree.
-  const mode = displayMode(selected, tab.current()?.mode);
-  void show(keepContent && previousMode === mode, location);
+  void show(keepContent, location);
   await renderTree(undefined, undefined, revealFolder);
 }
 function setBusy(value: boolean, selectingFile = false) {
@@ -378,13 +379,11 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("[data-mode]")
   button.onclick = () => {
     if (busy || !selected || !currentState) return;
     const mode = readMode(button.dataset["mode"]);
-    if (!mode || !availableModes(selected).includes(mode)) return;
-    const keepCode =
-      mode === "code" &&
-      displayMode(selected, tab.current()?.mode) === mode &&
-      filePane.hasSourceGutter();
+    if (!mode || !filePane.supports(mode)) return;
+    modePreference.write(mode);
+    const keepContent = filePane.isDisplayed(mode);
     tab.update({ mode });
-    if (keepCode) return;
+    if (keepContent) return;
     updateFileControls();
     void show();
   };

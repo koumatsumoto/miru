@@ -168,6 +168,11 @@ export interface GitDiff {
   notice?: string;
 }
 
+export interface DiffStages {
+  stages: Stage[];
+  message?: string;
+}
+
 export interface Launch {
   target?: string;
   diffMode?: boolean;
@@ -200,6 +205,7 @@ type ViewerOperations = {
   "delete-entry": Operation<Target & { directory: boolean }, Done>;
   read: Operation<Target, Content>;
   resource: Operation<Target & { reference: string }, Resource>;
+  "diff-stages": Operation<Target, DiffStages>;
   diff: Operation<Target & { stage: Stage }, GitDiff>;
   preferences: Operation<Empty, { theme?: Theme }>;
   "set-theme": Operation<{ theme: Theme }, { theme: Theme }>;

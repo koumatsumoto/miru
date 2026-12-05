@@ -27,7 +27,7 @@ export function createTabView(initial: TabView | undefined, persist: (view: TabV
   return {
     current: () => current,
     expanded: (): ReadonlySet<string> => expanded,
-    apply(state: State, keepMode: boolean) {
+    apply(state: State, keepMode: boolean, preferred: () => Mode = () => "preview") {
       const previous = current;
       const context = {
         root: state.root?.displayPath ?? null,
@@ -53,7 +53,8 @@ export function createTabView(initial: TabView | undefined, persist: (view: TabV
       const leavingDiff = previous?.context.diffMode === true && !context.diffMode;
       const view = save({
         context,
-        mode: previousMode ?? (state.diffMode ? "diff" : "preview"),
+        mode:
+          previousMode ?? (state.diffMode ? "diff" : context.selected ? preferred() : "preview"),
         stage: previous?.stage ?? "unstaged",
         expanded: [],
         filters: leavingDiff ? { ...filters, changedOnly: false } : filters,
