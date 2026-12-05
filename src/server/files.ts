@@ -42,7 +42,9 @@ export function externalKind(target: string): ExternalKind | null {
   return mime === "application/pdf" ? "pdf" : mime === "text/html" ? "html" : null;
 }
 
-type Selection = { file: SelectedFile } | { missing: string; id: string; name: string; path: string };
+type Selection =
+  | { file: SelectedFile }
+  | { missing: string; id: string; name: string; path: string };
 export async function inspectSelection(
   workspace: Workspace,
   id?: string | null,
