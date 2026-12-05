@@ -17,6 +17,7 @@ import {
 } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { treeGit } from "../src/server/tree-operations.js";
 import { parseTreeQuery, searchTree as preparedSearchTree } from "../src/server/tree-search.js";
 import { createViewerOperation } from "../src/server/viewer-operations.js";
 import { listDirectory, readRegular, searchInRoot } from "../src/server/files.js";
@@ -113,6 +114,58 @@ it.skipIf(process.platform !== "linux").each(["list", "header", "filter"] as con
     await mkdir(raw("-archive"));
     await check(true);
   },
+);
+
+it.skipIf(process.platform !== "linux")(
+  "marks ignored folders without graying a tracked file whose name resembles a legacy folder",
+  async () => {
+    const { root, workspace } = await setup();
+    const name = "report-�";
+    await put(root, name, "tracked file");
+    await put(root, ".gitignore", "report-*/\n");
+    git(root, "init", "-q");
+    git(root, "add", "--", ".gitignore", name);
+    git(root, "commit", "-qm", "tracked reports");
+    await put(root, "report-cache/temporary.txt", "ignored");
+    await mkdir(Buffer.concat([Buffer.from(root + "/report-"), Buffer.from([0xff])]));
+    const id = workspace.id(root);
+    const overlay = await treeGit(workspace, { ids: [id], excludeGit: true });
+    expect(overlay.git).toBe("ready");
+    expect(overlay.folders[id]).toMatchObject({
+      changedIds: [],
+      deleted: [],
+      ignoredIds: [workspace.id(path.join(root, "report-cache"))],
+    });
+  },
+);
+
+it.skipIf(process.platform !== "linux")(
+  "keeps ignore decoration within ten thousand candidate folders even when some names cannot be displayed",
+  async () => {
+    const { root, workspace } = await setup();
+    await put(root, ".gitignore", "cache-*/\n");
+    git(root, "init", "-q");
+    git(root, "add", ".gitignore");
+    git(root, "commit", "-qm", "ignore caches");
+    const visible = path.join(root, "cache-visible");
+    await mkdir(visible);
+    const prefix = Buffer.concat([Buffer.from(root + "/cache-"), Buffer.from([0xff])]);
+    const legacy = (number: number) => Buffer.concat([prefix, Buffer.from(String(number))]);
+    for (let start = 0; start < 9999; start += 128) {
+      const count = Math.min(128, 9999 - start);
+      await Promise.all(Array.from({ length: count }, (_, index) => mkdir(legacy(start + index))));
+    }
+    const id = workspace.id(root);
+    const overlay = async () => {
+      const result = await treeGit(workspace, { ids: [id], excludeGit: true });
+      expect(result.git).toBe("ready");
+      return result.folders[id];
+    };
+    expect(await overlay()).toMatchObject({ ignoredIds: [workspace.id(visible)] });
+    await mkdir(legacy(9999));
+    expect(await overlay()).toEqual({ changedIds: [], deleted: [] });
+  },
+  30_000,
 );
 
 it("matches file names and relative paths recursively without reading content or changing scope", async () => {

@@ -149,6 +149,14 @@ describe("explicit scope and bounded files", () => {
     expect(await listDirectory(ws, top, [])).toHaveLength(10_000);
     await writeFile(path.join(top, "last.txt"), "");
     await expect(listDirectory(ws, top, [])).rejects.toThrow("1万件を超える");
+    if (process.platform === "linux") {
+      // Being unrepresentable in the viewer does not exempt a real entry from the walk budget.
+      await rename(
+        path.join(top, "last.txt"),
+        Buffer.concat([Buffer.from(top + "/"), Buffer.from([0xff])]),
+      );
+      await expect(listDirectory(ws, top, [])).rejects.toThrow("1万件を超える");
+    }
   });
   it("applies the folder limit to both live files and Git-deleted entries", async () => {
     const { ws } = await fixture();

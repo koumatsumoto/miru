@@ -337,16 +337,20 @@ async function projectIgnoredFolders(
     const timeout = AbortSignal.timeout(Math.max(0, Math.floor(deadline - performance.now())));
     const pending = signal ? AbortSignal.any([signal, timeout]) : timeout;
     const directories: string[] = [];
+    let candidates = 0;
     const changed = new Set(changedIds);
     for await (const entry of await openDirectory(folder)) {
       signal?.throwIfAborted();
       if (timeout.aborted || performance.now() >= deadline) return [];
       if (!entry.isDirectory()) continue;
       const name = directoryName(entry.name);
-      if (name === null || (excludeGit && name === ".git")) continue;
-      if (changed.has(workspace.id(path.join(folder, name)))) continue;
-      if (directories.length >= 10_000) return [];
-      directories.push(name);
+      if (
+        name !== null &&
+        ((excludeGit && name === ".git") || changed.has(workspace.id(path.join(folder, name))))
+      )
+        continue;
+      if (++candidates > 10_000) return [];
+      if (name !== null) directories.push(name);
     }
     const ignored = await ignoredNames(repo, folder, directories, new Set(directories), pending);
     return [...ignored].map((name) => workspace.id(path.join(folder, name)));
