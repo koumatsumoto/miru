@@ -806,7 +806,7 @@ def check_explorer_file_actions(browser, url, home):
         root = Path(directory)
         nested = root / "nested"
         nested.mkdir()
-        original = root / "original.txt"
+        original = root / "新しいノート.txt"
         original.write_text("still selected", encoding="utf-8")
         page = browser.new_page()
         operations = []
@@ -849,24 +849,31 @@ def check_explorer_file_actions(browser, url, home):
             folder_row = tree.get_by_role("button", name=created_folder.name, exact=True)
             expect(folder_row).to_be_visible()
             assert list(created_folder.iterdir()) == []
-            added_file = created_folder / "新しいノート.txt"
+            added_file = created_folder / original.name
             add_explorer_entry(page, folder_row, added_file.name)
-            added_row = tree.get_by_role("button", name=added_file.name, exact=True)
+            added_row = tree.locator(".tree-children .tree-file").and_(
+                tree.get_by_role("button", name=added_file.name, exact=True)
+            )
+            expect(tree.get_by_role("button", name=original.name, exact=True)).to_have_count(2)
             expect(added_row).to_be_visible()
             assert added_file.read_bytes() == b""
 
-            def remove(row, label, name, accept, recursive=False):
+            def remove(row, label, path, accept, recursive=False, pointer=False):
                 seen = []
 
                 def answer(dialog):
                     seen.append((dialog.type, dialog.message))
                     dialog.accept() if accept else dialog.dismiss()
 
-                row.press("Shift+F10")
+                if pointer:
+                    row.click(button="right")
+                else:
+                    row.press("Shift+F10")
                 page.once("dialog", answer)
-                page.get_by_role("menuitem", name=label, exact=True).press("Enter")
+                choice = page.get_by_role("menuitem", name=label, exact=True)
+                choice.click() if pointer else choice.press("Enter")
                 assert len(seen) == 1 and seen[0][0] == "confirm"
-                assert name in seen[0][1] and "元に戻せません" in seen[0][1]
+                assert f"「{path.relative_to(root)}」" in seen[0][1] and "元に戻せません" in seen[0][1]
                 if recursive:
                     assert "中身" in seen[0][1]
 
@@ -876,12 +883,15 @@ def check_explorer_file_actions(browser, url, home):
             ])
             page.keyboard.press("Escape")
             before = operations.count("delete-entry")
-            remove(root_note_row, "ファイルを削除", root_note.name, False)
+            remove(added_row, "ファイルを削除", added_file, False, pointer=True)
+            expect(added_row).to_be_focused()
+            assert added_file.is_file() and original.read_text(encoding="utf-8") == "still selected"
+            remove(root_note_row, "ファイルを削除", root_note, False)
             assert operations.count("delete-entry") == before and root_note.exists()
-            remove(root_note_row, "ファイルを削除", root_note.name, True)
+            remove(root_note_row, "ファイルを削除", root_note, True)
             expect(root_note_row).to_have_count(0)
             assert not root_note.exists()
-            remove(folder_row, "フォルダを削除", created_folder.name, True, recursive=True)
+            remove(folder_row, "フォルダを削除", created_folder, True, recursive=True)
             expect(folder_row).to_have_count(0)
             assert not created_folder.exists() and nested.is_dir()
             expect(original_row).to_have_attribute("aria-current", "true")

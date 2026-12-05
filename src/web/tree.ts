@@ -111,6 +111,7 @@ export function createTree(
   const heading = element("folder-name");
   const context = element("context-menu");
   const menuPosition = createMenuPosition(context, 0);
+  let rootPrefix = "";
   let menuTrigger: { element: HTMLElement; entry: Entry | null } | null = null;
   const close = (restoreFocus = false) => {
     if (context.hidden) return;
@@ -196,7 +197,10 @@ export function createTree(
     if (entry && !root && !entry.deleted && !entry.symlink) {
       addItem(entry.directory ? "フォルダを削除" : "ファイルを削除", async () => {
         const contents = entry.directory ? "とその中身をすべて" : "を";
-        if (window.confirm(`「${entry.name}」${contents}削除します。この操作は元に戻せません。`))
+        const target = entry.path.startsWith(rootPrefix)
+          ? entry.path.slice(rootPrefix.length)
+          : entry.path;
+        if (window.confirm(`「${target}」${contents}削除します。この操作は元に戻せません。`))
           await mutateEntry(entry, null);
       });
     }
@@ -222,6 +226,7 @@ export function createTree(
       menu(event, entry, root, expand);
   }
   function bindHeading(entry: Entry | null, expand?: ExpandAction) {
+    rootPrefix = entry ? childPath(entry.path, "") : "";
     heading.oncontextmenu = (event) => menu(event, entry, true, expand);
     heading.onkeydown = (event) => keyboardMenu(event, entry, true, expand);
   }
