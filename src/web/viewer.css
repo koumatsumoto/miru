@@ -84,8 +84,12 @@
   padding: 3px;
   border: 1px solid var(--border);
   border-radius: 7px;
+  max-inline-size: 100%;
+  flex-wrap: wrap;
 }
 .modes button {
+  flex: none;
+  max-inline-size: 100%;
   border: 0;
   background: transparent;
   font-size: var(--text-caption);
@@ -179,8 +183,13 @@
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
-select {
-  margin-left: 8px;
+#diff-options > label {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+#stage {
+  max-inline-size: calc(100% - var(--space-control));
+  margin-inline-start: var(--space-control);
   border: 1px solid var(--border);
   padding: 5px;
   background: var(--bg);
@@ -267,6 +276,7 @@ select {
 }
 #external {
   flex-shrink: 0;
+  max-inline-size: 100%;
   font-size: var(--text-caption);
 }
 @media (max-width: 700px) {

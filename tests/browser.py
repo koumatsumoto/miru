@@ -25,6 +25,7 @@ from browser_file_modes import check_file_modes
 from browser_ignored_folders import check_ignored_folders
 from browser_navigation_menus import check_navigation_menus
 from browser_settings_navigation import check_settings_during_navigation
+from browser_viewer_header_controls import check_viewer_header_controls
 from browser_viewer_scrollbars import check_viewer_scrollbars
 from browser_fixtures import (
     build_workspace, folder_top_button, FLOW_DIAGRAM, FLOW_ALTERNATE, SEQUENCE_DIAGRAM, ER_DIAGRAM, PIE_DIAGRAM,
@@ -1861,6 +1862,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             check_dependency_folders(browser, url, home)
             check_ignored_folders(browser, url, home, env)
             check_diff_navigation(browser, url, home, env)
+            check_viewer_header_controls(browser, build, home, env)
             check_viewer_scrollbars(browser, build, home, env)
             check_file_modes(browser, url)
             expect(page.locator("#tree")).to_contain_text("node_modules")
