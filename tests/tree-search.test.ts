@@ -119,6 +119,27 @@ it.skipIf(process.platform !== "linux").each(["list", "header", "filter"] as con
   },
 );
 
+it("signs only ignored folder markers when the visible folder has no Git changes", async () => {
+  const { root, workspace } = await setup();
+  await put(root, ".gitignore", "cache/\n");
+  git(root, "init", "-q");
+  git(root, "add", ".gitignore");
+  git(root, "commit", "-qm", "ignore cache");
+  await put(root, "cache/temporary.txt");
+  await Promise.all(Array.from({ length: 128 }, (_, i) => mkdir(path.join(root, `empty-${i}`))));
+  const top = workspace.id(root);
+  const cachePath = path.join(root, "cache");
+  const cache = workspace.id(cachePath);
+  const issued = vi.spyOn(workspace, "id");
+  try {
+    const result = await treeGit(workspace, { ids: [top], excludeGit: true });
+    expect(result.folders[top]).toEqual({ changedIds: [], deleted: [], ignoredIds: [cache] });
+    expect(issued.mock.calls).toEqual([[cachePath]]);
+  } finally {
+    issued.mockRestore();
+  }
+});
+
 it.skipIf(process.platform !== "linux")(
   "marks ignored folders without graying a tracked file whose name resembles a legacy folder",
   async () => {

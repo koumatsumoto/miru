@@ -371,7 +371,8 @@ async function projectIgnoredFolders(
       const name = directoryName(entry.name);
       if (
         name !== null &&
-        ((excludeGit && name === ".git") || changed.has(workspace.id(path.join(folder, name))))
+        ((excludeGit && name === ".git") ||
+          (changed.size > 0 && changed.has(workspace.id(path.join(folder, name)))))
       )
         continue;
       if (++candidates > 10_000) return [];
