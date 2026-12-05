@@ -96,6 +96,55 @@ it("reports only usable comparisons for the selected worktree path", async () =>
     message: expect.stringContaining("バイナリ"),
   });
 });
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "distinguishes a partial Git status from a confirmed unchanged comparison",
+  async () => {
+    const root = await repo();
+    const unchanged = "published.txt";
+    const changed = "draft.txt";
+    const inaccessible = path.join(root, "archive");
+    const base = "Original text\n";
+    const edited = "Updated text\n";
+    for (const file of [unchanged, changed]) await writeFile(path.join(root, file), base);
+    git(root, "add", ".");
+    git(root, "commit", "-qm", "original");
+    await writeFile(path.join(root, changed), edited);
+    await mkdir(inaccessible);
+    await writeFile(path.join(inaccessible, "archived.txt"), "Archived text\n");
+
+    const key = Buffer.alloc(32, 7);
+    const workspace = new Workspace(root, key);
+    await workspace.open(root);
+    const operation = createViewerOperation({ home: root }, key);
+    const context = { root, selected: null, diffMode: true };
+    const stages = (name: string) =>
+      operation({ op: "diff-stages", context, id: workspace.id(path.join(root, name)) });
+    const diff = (name: string, stage: "staged" | "unstaged") =>
+      operation({ op: "diff", context, id: workspace.id(path.join(root, name)), stage });
+    const quiet = { before: base, after: base, binary: false };
+    const message = "Gitの変更を一部確認できませんでした。アクセス権を確認してください。";
+    const unchecked = { before: "", after: "", binary: false, message };
+
+    await expect(diff(unchanged, "unstaged")).resolves.toEqual(quiet);
+    await chmod(inaccessible, 0o000);
+    try {
+      await expect(repositoryState(root)).resolves.toMatchObject({
+        incomplete: true,
+        gitMessage: null,
+      });
+      await expect(stages(unchanged)).resolves.toEqual({ stages: [], message });
+      await expect(stages(changed)).resolves.toEqual({ stages: ["unstaged"] });
+      await expect(diff(changed, "unstaged")).resolves.toEqual({ ...quiet, after: edited });
+      await expect(diff(unchanged, "unstaged")).resolves.toEqual(unchecked);
+      await expect(diff(changed, "staged")).resolves.toEqual(unchecked);
+    } finally {
+      await chmod(inaccessible, 0o700);
+    }
+    await expect(stages(unchanged)).resolves.toEqual({ stages: [] });
+    await expect(diff(unchanged, "unstaged")).resolves.toEqual(quiet);
+    await expect(diff(changed, "staged")).resolves.toEqual(quiet);
+  },
+);
 it.skipIf(process.platform === "win32")(
   "preserves trailing carriage returns and newlines in worktree names when reading Git changes",
   async () => {

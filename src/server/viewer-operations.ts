@@ -14,7 +14,7 @@ import {
   mediaType,
   readRegular,
 } from "./files.js";
-import { readDiff, readDiffStages, repositoryState } from "./git.js";
+import { readDiffStages, readSelectedDiff } from "./git.js";
 import { contentSearchTimeoutMs, searchContents } from "./content-search.js";
 import { localResource } from "./preview-resources.js";
 import { createEntry, deleteEntry } from "./entry-mutations.js";
@@ -280,15 +280,7 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
           message:
             "シンボリックリンク自体の差分は表示できません。リンク先は通常のファイル表示で確認できます。",
         };
-      const { repo, changes, gitMessage } = await repositoryState(workspace.root!, signal, target);
-      if (!repo || gitMessage)
-        return {
-          before: "",
-          after: "",
-          binary: false,
-          message: gitMessage ?? "表示中のフォルダはGit管理外です。",
-        };
-      return readDiff(repo, target, body.stage, changes, workspace.root!, signal);
+      return readSelectedDiff(workspace.root!, target, body.stage, signal);
     },
     edit: async ({ workspace, body }) => {
       const target = await editablePath(workspace, body.id);

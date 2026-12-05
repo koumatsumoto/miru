@@ -19,6 +19,7 @@ export interface GitChange {
 }
 const LIMIT = 2 * 1024 * 1024;
 const GIT_TIMEOUT_MS = 6000;
+const INCOMPLETE_STATUS = "Gitの変更を一部確認できませんでした。アクセス権を確認してください。";
 import { checkoutEnvironment, DISABLE_GIT_FSMONITOR } from "./git-environment.js";
 type GitBounds = { timeout?: number; signal?: AbortSignal };
 type GitOptions = GitBounds & { explicitPathspecs?: true };
@@ -672,8 +673,28 @@ export async function readDiffStages(
       message ??= error instanceof UserError ? error.message : "Gitの比較対象を読み込めません。";
     }
   }
-  if (incomplete) message ??= "Gitの変更を一部確認できませんでした。アクセス権を確認してください。";
+  if (incomplete) message ??= INCOMPLETE_STATUS;
   return { stages, ...(!stages.length && message ? { message } : {}) };
+}
+
+export async function readSelectedDiff(
+  root: string,
+  file: string,
+  stage: Stage,
+  signal?: AbortSignal,
+): Promise<GitDiff> {
+  const { repo, changes, gitMessage, incomplete } = await repositoryState(root, signal, file);
+  if (!repo || gitMessage)
+    return {
+      before: "",
+      after: "",
+      binary: false,
+      message: gitMessage ?? "表示中のフォルダはGit管理外です。",
+    };
+  // An incomplete inventory may prove a recorded change, but not the absence of one.
+  if (incomplete && !diffChange(file, stage, changes).changed)
+    return { before: "", after: "", binary: false, message: INCOMPLETE_STATUS };
+  return readDiff(repo, file, stage, changes, root, signal);
 }
 
 export async function readDiff(
