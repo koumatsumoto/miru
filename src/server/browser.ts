@@ -2,7 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import { release } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { isWindowsFileName } from "./windows-file-name.js";
+import { isWindowsFileName } from "./windows-file-name.ts";
 function run(command: string, args: string[], input?: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = execFile(
