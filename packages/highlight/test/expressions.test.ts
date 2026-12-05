@@ -132,6 +132,50 @@ describe("JavaScript lexical context", () => {
     },
   );
 
+  it.each(["\n", "\r", "\r\n", "\u2028", "\u2029"])(
+    "recognizes declarations after an expression without a semicolon %j",
+    (eol) => {
+      expectHighlights({
+        behavior: "ends the previous statement before a function or class declaration",
+        filename: "module.mjs",
+        fence: "js",
+        source:
+          "const title = '記録🐈'" +
+          eol +
+          "function snapshot() {} /報告/u.test(title);" +
+          eol +
+          "const count = [1] /* declaration boundary" +
+          eol +
+          " */ " +
+          "class Book {} /記録/u.test(title);" +
+          eol +
+          "const divisor = 2; const value =" +
+          eol +
+          "function item() {} / divisor;",
+        excerpts: [
+          ["'記録🐈'", "string"],
+          ["/報告/u", "regexp"],
+          ["/記録/u", "regexp"],
+          ["/", "operator", 7],
+        ],
+      });
+    },
+  );
+
+  it("recognizes an exported declaration after an expression without a semicolon", () => {
+    expectHighlights({
+      behavior: "recognizes an exported declaration after a closed template",
+      filename: "module.mjs",
+      fence: "js",
+      source: "const title = `案内🐈`\nexport default class Book {} /案内/u.test(title);",
+      excerpts: [
+        ["`案内🐈`", "string"],
+        ["export", "keyword"],
+        ["/案内/u", "regexp"],
+      ],
+    });
+  });
+
   examples([
     {
       behavior: "keeps a same-line return value and a member named return before division",
@@ -377,6 +421,42 @@ describe("TypeScript expressions and declarations", () => {
 });
 
 describe("JSX and TSX", () => {
+  it("ends a JSX-valued statement before a function declaration but not before a division", () => {
+    expectHighlights({
+      behavior: "scans another TSX element after the declaration without losing original ranges",
+      filename: "view.tsx",
+      fence: "tsx",
+      source:
+        'const icon = <Label text="頁🐈" />\r\n' +
+        "function render() { return <Ready />; } /頁/u.test(title);\r\n" +
+        "const scaled = <Box />\r\n / divisor;",
+      excerpts: [
+        ["Label", "tag"],
+        ['"頁🐈"', "string"],
+        ["Ready", "tag"],
+        ["/頁/u", "regexp"],
+        ["Box", "tag"],
+        ["/", "operator", 6],
+      ],
+    });
+  });
+
+  it("recovers a TSX declaration and its JSX body after an unfinished short string", () => {
+    expectHighlights({
+      behavior: "an unfinished short string does not hide code on the next physical line",
+      filename: "view.tsx",
+      fence: "tsx",
+      source:
+        'const pending = "まだ🐈\r\nfunction render() { return <Ready />; } /済/u.test(note);',
+      excerpts: [
+        ['"まだ🐈', "string"],
+        ["render", "function"],
+        ["Ready", "tag"],
+        ["/済/u", "regexp"],
+      ],
+    });
+  });
+
   it.each(["jsx", "tsx"])(
     "preserves comments and spacing inside qualified element names (%s)",
     (extension) => {

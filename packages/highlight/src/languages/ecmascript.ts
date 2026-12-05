@@ -259,7 +259,18 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
           kind === "keyword" &&
           (forOf || beforeExpression.has(word) || (word === "default" && previous === "export"));
         statement = kind === "keyword" && blockLead.has(word);
-        if (startsDeclaration && kind === "keyword") {
+        // These module/script declarations cannot extend a preceding value across a line break.
+        // Do not infer a boundary inside groups, JSX expressions, or type-argument slices.
+        const declarationAfterLineBreak =
+          lineBreakBefore &&
+          afterValue &&
+          !afterDot &&
+          !expression &&
+          !inTypeArguments &&
+          parens.length === 0 &&
+          braces.length === 0 &&
+          (word === "function" || word === "class" || word === "export");
+        if ((startsDeclaration || declarationAfterLineBreak) && kind === "keyword") {
           declarationLead = ["export", "default", "async"].includes(word);
           if (word === "function" || word === "class")
             declarations.push({
