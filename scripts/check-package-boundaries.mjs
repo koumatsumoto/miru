@@ -16,6 +16,15 @@ const manifestAt = (base) => JSON.parse(readFileSync(path.join(base, "package.js
 const relative = (file) => path.relative(root, file).split(path.sep).join("/");
 const codeFile = /\.(?:[cm]?[jt]s|[jt]sx)$/u;
 const declarationFile = /\.d\.[cm]?ts$/u;
+function isLiteralExportPath(value) {
+  // Node resolves exports as URLs. The checker must inspect the file Node will actually import.
+  if (typeof value !== "string" || !value.startsWith("./") || /[%?#\\\p{Cc}]/u.test(value))
+    return false;
+  return value
+    .slice(2)
+    .split("/")
+    .every((part) => part !== "." && part !== ".." && part.toLowerCase() !== "node_modules");
+}
 function within(parent, file) {
   const child = path.relative(parent, file);
   return child !== ".." && !child.startsWith(".." + path.sep) && !path.isAbsolute(child);
@@ -46,17 +55,11 @@ for (const entry of readdirSync(packages, { withFileTypes: true })) {
   if (!exports || !Object.hasOwn(exports, "."))
     throw new Error(name + " needs an explicit public entry");
   for (const [key, value] of Object.entries(exports)) {
-    const target = typeof value === "string" ? path.resolve(base, value) : "";
+    const target = isLiteralExportPath(value) ? path.resolve(base, value) : undefined;
     if (
       (key !== "." && !key.startsWith("./")) ||
       key.includes("*") ||
-      typeof value !== "string" ||
-      !value.startsWith("./") ||
-      // Node rejects these export segments before resolving the path.
-      value
-        .slice(2)
-        .split("/")
-        .some((part) => part === "." || part === ".." || part.toLowerCase() === "node_modules") ||
+      !target ||
       !codeFile.test(target) ||
       declarationFile.test(target) ||
       !statSync(target, { throwIfNoEntry: false })?.isFile() ||

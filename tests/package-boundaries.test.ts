@@ -162,26 +162,49 @@ it.each([
   expect(result.stderr).toContain("@example/text must export a literal source entry: .");
 });
 
+function checkTextEntry(entry: string, filename: string = entry) {
+  return run({
+    "packages/text/package.json": JSON.stringify({
+      name: "@example/text",
+      version: "0.0.0",
+      exports: { ".": entry },
+    }),
+    ["packages/text/" + path.posix.normalize(filename)]: 'export const text = "example";',
+  });
+}
+
 it.each([
   "./src/./index.ts",
   "./src/../src/index.ts",
   "./src/node_modules/index.ts",
   "./src/Node_Modules/index.ts",
-])(
-  "rejects a public entry Node cannot import even though it resolves to a real file: %s",
+  "./src/%2e/index.ts",
+  "./src/%2E%2e/index.ts",
+  "./src/%6eode_modules/index.ts",
+  "./src/percent%25.ts",
+  "./src/part#fragment.ts",
+  "./src/folder\\entry.ts",
+])("rejects a target whose URL interpretation is not a literal source path: %s", (entry) => {
+  const result = checkTextEntry(entry);
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("@example/text must export a literal source entry: .");
+});
+
+it.each(["./src/index.ts?view.ts", "./src/in\tdex.ts"])(
+  "rejects URL query and whitespace controls rather than resolving them to the existing index",
   (entry) => {
-    const result = run({
-      "packages/text/package.json": JSON.stringify({
-        name: "@example/text",
-        version: "0.0.0",
-        exports: { ".": entry },
-      }),
-      ["packages/text/" + path.posix.normalize(entry)]: 'export const text = "example";',
-    });
+    // Neither '?' nor tab is a Windows filename character.
+    const result = checkTextEntry(entry, process.platform === "win32" ? "./src/index.ts" : entry);
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("@example/text must export a literal source entry: .");
   },
 );
+
+it("accepts spaces, Unicode and a directory whose name only resembles node_modules", () => {
+  const result = checkTextEntry("./src/node_modules-tools/公開 入口.ts");
+  expect(result.stderr).toBe("");
+  expect(result.status).toBe(0);
+});
 
 it("keeps a declared browser adapter out of a pure workspace consumer", () => {
   const result = run({
