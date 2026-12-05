@@ -1,5 +1,7 @@
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";
+const mode = process.argv[2];
+if (mode !== undefined && mode !== "--check") throw new Error("Usage: licenses.mjs [--check]");
 const output = path.resolve(process.env.MIRU_BUILD_DIR ?? "dist");
 const data = "packages/markdown/src/data/";
 const [sources, unicode] = await Promise.all(
@@ -9,8 +11,12 @@ const [sources, unicode] = await Promise.all(
     return text;
   }),
 );
-await mkdir(output, { recursive: true });
-await writeFile(
-  path.join(output, "THIRD_PARTY_LICENSES.txt"),
-  "# Bundled third-party data notices\n\n" + sources + "\n" + unicode,
-);
+const notice = Buffer.from("# Bundled third-party data notices\n\n" + sources + "\n" + unicode);
+const target = path.join(output, "THIRD_PARTY_LICENSES.txt");
+if (mode === "--check") {
+  if (!(await readFile(target)).equals(notice))
+    throw new Error("Bundled third-party notices do not match their sources.");
+} else {
+  await mkdir(output, { recursive: true });
+  await writeFile(target, notice);
+}

@@ -260,6 +260,46 @@ it("keeps the previous bundled notices when either source notice is blank", () =
   }
 });
 
+it("verifies the exact installed notices without repairing a missing or stale package", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "miru-installed-notices-"));
+  const source = path.join(root, "packages/markdown/src/data");
+  const output = path.join(root, "installed/dist");
+  const target = path.join(output, "THIRD_PARTY_LICENSES.txt");
+  const producer = fileURLToPath(new URL("../scripts/licenses.mjs", import.meta.url));
+  const check = () =>
+    spawnSync(process.execPath, [producer, "--check"], {
+      cwd: root,
+      env: { ...process.env, MIRU_BUILD_DIR: output },
+      encoding: "utf8",
+    });
+  try {
+    mkdirSync(source, { recursive: true });
+    writeFileSync(path.join(source, "SOURCES.md"), "出典\n");
+    writeFileSync(path.join(source, "UNICODE-LICENSE.txt"), "Terms\n");
+    expect(check().status).not.toBe(0);
+    expect(existsSync(output)).toBe(false);
+
+    mkdirSync(output, { recursive: true });
+    const expected = "# Bundled third-party data notices\n\n出典\n\nTerms\n";
+    writeFileSync(target, expected);
+    const valid = check();
+    expect(valid.status, valid.stderr).toBe(0);
+    for (const stale of [
+      expected + "Obsolete notice\n",
+      expected.replace("出典\n\nTerms", "Terms\n\n出典"),
+      expected.replace("出典", ""),
+    ]) {
+      writeFileSync(target, stale);
+      const invalid = check();
+      expect(invalid.status).not.toBe(0);
+      expect(invalid.stderr).toContain("do not match their sources");
+      expect(readFileSync(target, "utf8")).toBe(stale);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it("bundles the referenced viewer logo without copying an unused public design asset", () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "miru-web-build-"));
   try {

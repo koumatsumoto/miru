@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { once } from "node:events";
+import { fileURLToPath } from "node:url";
 const windows = process.platform === "win32";
 const npmCli = windows ? process.env.npm_execpath : undefined;
 if (windows && (!npmCli || !path.isAbsolute(npmCli))) {
@@ -105,15 +106,11 @@ try {
       !failedLaunch.stderr.includes("ホームフォルダを開けません。")
     )
       throw new Error("Missing HOME must report an error before printing a viewer URL.");
-    const licenses = await readFile(path.join(root, "dist", "THIRD_PARTY_LICENSES.txt"), "utf8");
-    for (const filename of ["SOURCES.md", "UNICODE-LICENSE.txt"]) {
-      const license = await readFile(
-        new URL("../packages/markdown/src/data/" + filename, import.meta.url),
-        "utf8",
-      );
-      if (!license.trim() || !licenses.includes(license))
-        throw new Error("Bundled data notice missing: " + filename);
-    }
+    execFileSync(
+      process.execPath,
+      [fileURLToPath(new URL("./licenses.mjs", import.meta.url)), "--check"],
+      { env: { ...process.env, MIRU_BUILD_DIR: path.join(root, "dist") }, stdio: "inherit" },
+    );
     const removed = new Set([
       "@mermaid-js/tiny",
       "@shikijs/engine-javascript",
