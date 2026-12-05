@@ -180,7 +180,9 @@ async function changeFilter(key: keyof TreeFilters, input: HTMLInputElement) {
     notify(errorMessage(error));
   } finally {
     setBusy(false);
-    if (restoreFocus && document.activeElement === document.body) input.focus();
+    // The refreshed listing can reject a provisional Git filter as unavailable.
+    if (restoreFocus && document.activeElement === document.body)
+      (input.disabled ? element("tree-query") : input).focus({ preventScroll: true });
   }
 }
 

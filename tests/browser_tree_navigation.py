@@ -165,24 +165,25 @@ def check_tree_navigation(browser, url, home, env):
 def check_late_git_filter_focus(browser, url, root):
     """Late Git availability must not strand the keyboard or steal it from another control."""
     (root / "note.txt").touch()
-    for target in ("exclude-git", "settings", "exclude-ignored", "changed-only"):
+    for target in ("exclude-git", "settings", "exclude-ignored", "changed-only", "apply", "apply then settings"):
         page = browser.new_page()
         held = []
         try:
             def hold_git(route):
                 data = route.request.post_data_json
-                if data.get("op") == "tree-git" and data["context"]["root"] == str(root):
+                filtered = data.get("op") == "list" and data.get("changedOnly")
+                if (data.get("op") == "tree-git" or filtered) and data["context"]["root"] == str(root):
                     response = route.fetch()
                     assert response.ok and response.json()["git"] == "unavailable"
                     held.append((route, response))
-                    page.evaluate("document.body.dataset.filterGit = 'held'")
+                    page.evaluate("op => document.body.dataset.filterGit = op", data["op"])
                 else:
                     route.continue_()
 
             page.goto(url)
             page.route(url + "/api", hold_git)
             folder_top_button(page.get_by_role("button", name=root.name, exact=True)).press("Enter")
-            expect(page.locator("body")).to_have_attribute("data-filter-git", "held")
+            expect(page.locator("body")).to_have_attribute("data-filter-git", "tree-git")
             expect(page.locator("body")).to_have_attribute("aria-busy", "false")
             toggle = page.get_by_role("button", name="絞り込み", exact=True)
             toggle.press("Enter")
@@ -198,13 +199,23 @@ def check_late_git_filter_focus(browser, url, root):
                     if control == target:
                         break
                 focus = page.locator("#exclude-git") if target == "exclude-git" else query
+                if target.startswith("apply"):
+                    # The user can apply the provisional filter before Git is known.
+                    page.keyboard.press("Space")
+                    expect(page.locator("body")).to_have_attribute("data-filter-git", "list")
+                    if target == "apply then settings":
+                        page.locator("#settings-toggle").click()
+                        focus = page.locator("#settings-title")
+                    # This ordinary listing has superseded the pending Git request.
+                    old, reply = held.pop(0)
+                    old.fulfill(response=reply)
 
             route, response = held.pop()
             route.fulfill(response=response)
             expect(page.locator("#changed-only")).to_be_disabled()
             expect(page.locator("#exclude-ignored")).to_be_disabled()
             expect(focus).to_be_focused()
-            if target != "settings":
+            if target not in ("settings", "apply then settings"):
                 expect(query).to_be_visible()
                 page.keyboard.press("Escape")
                 expect(toggle).to_be_focused()
