@@ -93,6 +93,31 @@ it("reports only usable comparisons for the selected worktree path", async () =>
     message: expect.stringContaining("バイナリ"),
   });
 });
+it.skipIf(process.platform === "win32")(
+  "preserves trailing carriage returns and newlines in worktree names when reading Git changes",
+  async () => {
+    const parent = await repo();
+    for (const ending of ["\r", "\n", "\r\n"]) {
+      const root = path.join(parent, "notes" + ending);
+      const file = path.join(root, "memo.txt");
+      await mkdir(root);
+      git(root, "init", "-q");
+      await writeFile(file, "local notes\n");
+      const key = Buffer.alloc(32, 7);
+      const workspace = new Workspace(parent, key);
+      await workspace.open(root);
+      const operation = createViewerOperation({ home: parent }, key);
+      await expect(
+        operation({
+          op: "diff",
+          id: workspace.id(file),
+          stage: "unstaged",
+          context: { root, selected: null, diffMode: false },
+        }),
+      ).resolves.toMatchObject({ before: "", after: "local notes\n", binary: false });
+    }
+  },
+);
 it("keeps a disconnected linked worktree distinct from an ordinary folder, then resumes its Git view", async () => {
   const root = await repo();
   const home = await realpath(await mkdtemp(path.join(os.tmpdir(), "ev-linked-view-")));
@@ -174,9 +199,11 @@ it("reads staged/unstaged/rename/deletion/untracked/Japanese paths without chang
   git(root, "add", ".");
   git(root, "commit", "-qm", "base");
   const file = path.join(root, "sub", "両方 space.txt");
-  await writeFile(file, "staged\n");
+  const stagedText = "Cafe\u0301\n";
+  const worktreeText = "Café\n";
+  await writeFile(file, stagedText);
   git(root, "add", ".");
-  await writeFile(file, "unstaged\n");
+  await writeFile(file, worktreeText);
   await rm(path.join(root, "sub", "delete.txt"));
   await rename(path.join(root, "sub", "old.txt"), path.join(root, "sub", "new name.txt"));
   git(root, "add", "sub/old.txt", "sub/new name.txt");
@@ -191,11 +218,11 @@ it("reads staged/unstaged/rename/deletion/untracked/Japanese paths without chang
   expect(changes.some((change) => change.path.endsWith("outside.txt"))).toBe(false);
   expect(await readDiff(root, file, "staged", changes, sub)).toMatchObject({
     before: "before\n",
-    after: "staged\n",
+    after: stagedText,
   });
   expect(await readDiff(root, file, "unstaged", changes, sub)).toMatchObject({
-    before: "staged\n",
-    after: "unstaged\n",
+    before: stagedText,
+    after: worktreeText,
   });
   expect(
     await readDiff(root, path.join(sub, "delete.txt"), "unstaged", changes, sub),

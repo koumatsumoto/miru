@@ -125,11 +125,14 @@ export class GitDiscoveryUnavailable extends UserError {
 
 export async function detectRepository(top: string, signal?: AbortSignal): Promise<string | null> {
   try {
-    return (
-      await git(top, ["rev-parse", "--show-toplevel"], undefined, signal ? { signal } : undefined)
-    )
-      .toString("utf8")
-      .replace(/\r?\n$/u, "");
+    const output = await git(
+      top,
+      ["rev-parse", "--show-toplevel"],
+      undefined,
+      signal ? { signal } : undefined,
+    );
+    // On POSIX a CR before the final LF can be part of the actual directory name.
+    return output.toString("utf8").replace(process.platform === "win32" ? /\r?\n$/u : /\n$/u, "");
   } catch (error) {
     signal?.throwIfAborted();
     if (error instanceof GitDiscoveryUnavailable) throw error;
