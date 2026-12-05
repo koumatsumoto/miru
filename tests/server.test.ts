@@ -1486,6 +1486,49 @@ describe("Explorer filesystem operations", () => {
     expect(await readFile(path.join(root, "other", "secret"), "utf8")).toBe("secret");
   });
 
+  it("keeps both the renamed folder and the file at its former name when another tab confirms an old operation", async () => {
+    const { root, api: stale, newTab } = await fixture();
+    const fresh = newTab();
+    const files = path.join(root, "files");
+    const drafts = path.join(files, "drafts");
+    await mkdir(drafts);
+    await writeFile(path.join(drafts, "notes.md"), "Original notes");
+    const state: unknown = await (await stale("state")).json();
+    if (!isNavigationState(state) || !state.root) throw new Error("Missing fixture root");
+    const top = state.root.id;
+    const old = (await mutationEntries(stale, top)).get("drafts");
+    if (!old) throw new Error("Missing drafts folder");
+
+    await rename(drafts, path.join(files, "archive"));
+    await writeFile(drafts, "Moved to archive");
+    expect((await fresh("state")).status).toBe(200);
+    const current = await mutationEntries(fresh, top);
+    const archive = current.get("archive");
+    if (!archive) throw new Error("Missing renamed folder");
+    expect(await (await fresh("read", { id: current.get("drafts") })).json()).toMatchObject({
+      text: "Moved to archive",
+    });
+
+    for (const response of [
+      await stale("create-entry", { id: old, name: "new.md", directory: false }),
+      await stale("delete-entry", { id: old, directory: true }),
+    ]) {
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({
+        error: "項目が変わりました。ページを再読み込みして選び直してください。",
+      });
+    }
+    expect((await stale("refresh")).status).toBe(200);
+    expect(await mutationEntries(stale, top)).toEqual(current);
+    const inside = await mutationEntries(stale, archive);
+    expect([...inside.keys()]).toEqual(["notes.md"]);
+    expect(await (await stale("read", { id: inside.get("notes.md") })).json()).toMatchObject({
+      text: "Original notes",
+      relativePath: "archive/notes.md",
+    });
+    expect(await readFile(drafts, "utf8")).toBe("Moved to archive");
+  });
+
   it("creates and reopens ordinary names containing a device-like first word", async () => {
     const { root, api, edited } = await fixture();
     const { root: top } = await (await api("state")).json();
