@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { expect, it, vi } from "vite-plus/test";
@@ -87,6 +87,41 @@ it.each([
         text: worktreeSpelling(workingText),
       });
       expect(await readFile(index)).toEqual(beforeRead);
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(base, { recursive: true, force: true });
+    }
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "shows complete Git changes when Git is the only executable on the viewer's PATH",
+  async () => {
+    const base = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-git-only-")));
+    try {
+      const root = path.join(base, "checkout");
+      const bin = path.join(base, "bin");
+      await Promise.all([mkdir(root), mkdir(bin)]);
+      vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+      vi.stubEnv("GIT_CONFIG_GLOBAL", os.devNull);
+      git(root, "init", "-q");
+      const file = path.join(root, "notes.txt");
+      await writeFile(file, "staged text\n");
+      git(root, "add", "--", "notes.txt");
+      await writeFile(file, "working text\n");
+      const gitExecutable = execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" });
+      await symlink(gitExecutable.replace(/\n$/u, ""), path.join(bin, "git"));
+      vi.stubEnv("PATH", bin);
+      const operation = createViewerOperation({ home: base, target: file }, Buffer.alloc(32, 3));
+      const state = await operation({ op: "state" });
+      if (!("root" in state) || !state.root || !state.selected) throw new Error("Expected file");
+      const context = { root, selected: state.selected.id, diffMode: true };
+      const result = await operation({ op: "tree-git", ids: [state.root.id], context });
+      expect(result).toMatchObject({
+        git: "ready",
+        folders: { [state.root.id]: { changedIds: [state.selected.id] } },
+      });
+      expect(result).not.toHaveProperty("gitMessage");
     } finally {
       vi.unstubAllEnvs();
       await rm(base, { recursive: true, force: true });

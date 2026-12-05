@@ -6,7 +6,7 @@ import { lstat, mkdtemp, realpath, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { checkoutEnvironment } from "./git-environment.js";
+import { checkoutEnvironment, DISABLE_GIT_FSMONITOR } from "./git-environment.js";
 
 const exec = promisify(execFile);
 const official =
@@ -21,7 +21,7 @@ async function git(root: string, ...args: string[]): Promise<string> {
       "-c",
       "core.hooksPath=/dev/null",
       "-c",
-      "core.fsmonitor=false",
+      DISABLE_GIT_FSMONITOR,
       "-c",
       "submodule.recurse=false",
       "-c",

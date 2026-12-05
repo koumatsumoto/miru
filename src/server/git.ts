@@ -14,7 +14,7 @@ export interface GitChange {
 }
 const LIMIT = 2 * 1024 * 1024;
 const GIT_TIMEOUT_MS = 6000;
-import { checkoutEnvironment } from "./git-environment.js";
+import { checkoutEnvironment, DISABLE_GIT_FSMONITOR } from "./git-environment.js";
 type GitBounds = { timeout?: number; signal?: AbortSignal };
 type GitOptions = GitBounds & { explicitPathspecs?: true };
 
@@ -52,7 +52,7 @@ async function gitOutput(
         // Its caller passes ./-prefixed, NUL-delimited names via stdin instead.
         ...(checkIgnore || bounds?.explicitPathspecs ? [] : ["--literal-pathspecs"]),
         "-c",
-        "core.fsmonitor=false",
+        DISABLE_GIT_FSMONITOR,
         "-c",
         "submodule.recurse=false",
         "-c",
