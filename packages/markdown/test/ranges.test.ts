@@ -438,6 +438,33 @@ it("maps dedented and CRLF code to its original offsets", () => {
     "\x60\x60\x60",
   ]);
 });
+it("maps decoded multi-code-point text and supplementary characters to their authored emphasis", () => {
+  const first = "か\u3099&NotEqualTilde;";
+  const second = "𠮷&#x1F408;";
+  const rawCode = "`&NotEqualTilde;`";
+  const source = "\uFEFF> 例🐈: **" + first + "\r\n> " + second + "** と " + rawCode;
+  const original = ({ from, to }: { from: number; to: number }) => source.slice(from, to);
+
+  for (const dialect of ["commonmark", "gfm"] as const) {
+    const [quote] = parseMarkdown(source, { dialect }).children;
+    if (quote.kind !== "blockQuote" || quote.children[0]?.kind !== "paragraph")
+      throw new Error("quoted emphasis missing");
+    const [, strong, , code] = quote.children[0].children;
+    if (strong.kind !== "strong" || code.kind !== "codeSpan")
+      throw new Error("inline blocks missing");
+    expect(strong.children).toMatchObject([
+      { kind: "text", value: "か\u3099\u2242\u0338" },
+      { kind: "softBreak" },
+      { kind: "text", value: "𠮷🐈" },
+    ]);
+    expect(strong.children.map((node) => original(node.range))).toEqual([first, "\r\n", second]);
+    expect(strong.sourceRanges?.map(original).join("")).toBe("**" + first + "\r\n" + second + "**");
+    expect(strong.marks.map(({ range }) => original(range))).toEqual(["**", "**"]);
+    expect(code.value).toBe("&NotEqualTilde;");
+    expect(original(code.range)).toBe(rawCode);
+  }
+});
+
 it("preserves source positions beyond EOF normalization", () => {
   const code = parseMarkdown("\x60\x60\x60js\nx", { dialect: "gfm" }).children[0] as CodeBlock;
   expect(code.value).toBe("x\n");
