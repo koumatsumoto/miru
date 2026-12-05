@@ -358,3 +358,47 @@ it("leaves GFM URL suffix punctuation and an explicit link's quote prefix outsid
     ["link", '"予定" )'],
   ]);
 });
+
+it("keeps pasted brackets and entity text separate from two real fences and their source colors", () => {
+  const literal = "\\[メモ\\] / &#96;&#96;&#96;json";
+  const continuation = "&#91;次&#93; &lbrack;ok&rbrack;";
+  const source = [
+    "> - [記録&#93;](guide.md)",
+    ">   例: " + literal + " / `&lbrack;`",
+    ">   ~~~&#x6a;son snapshot",
+    '>   {"steps": ["&lbrack;", "[]", "𠮷"]}',
+    ">   ~~~~~",
+    ">   " + continuation,
+    ">   ```ts",
+    ">   const raw = '[]';",
+    ">   ```",
+  ].join("\r\n");
+  const registry = createRegistry([markdownLanguage, json, typescript]);
+  const result = tokenize(registry, markdownLanguage, source, {
+    maxTokens: 200,
+    maxEmbeddedDepth: 1,
+  });
+  if (result.status !== "ok") throw new Error(result.reason);
+  const authored = (kind: string) =>
+    result.tokens
+      .filter((token) => token.kind === kind)
+      .map(({ from, to }) => source.slice(from, to));
+  expect(validTokens(source, result.tokens)).toBe(true);
+  expect(authored("link")).toEqual(["記録&#93;", "(guide.md)"]);
+  expect(authored("property")).toEqual(['"steps"']);
+  expect(authored("string")).toEqual(['"&lbrack;"', '"[]"', '"𠮷"', "'[]'"]);
+  expect(authored("keyword")).toEqual(["const"]);
+  expect(authored("marker").filter((text) => text.length > 1)).toEqual([
+    "~~~&#x6a;son snapshot",
+    "~~~~~",
+    "```ts",
+    "```",
+  ]);
+  expect(authored("marker").filter((text) => text === ">")).toHaveLength(9);
+  for (const prose of [literal, continuation]) {
+    const from = source.indexOf(prose);
+    expect(result.tokens.some((token) => token.from < from + prose.length && token.to > from)).toBe(
+      false,
+    );
+  }
+});
