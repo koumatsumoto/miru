@@ -994,6 +994,53 @@ it("does not rebase a restored root through a replacement symlink and can recove
   expect(found.selected.name).toBe("secret");
 });
 
+it("keeps a tab's selection while its root is temporarily absent and reads current bytes when it returns", async () => {
+  const { root, newTab } = await fixture(false);
+  const tab = newTab();
+  const unaffected = newTab();
+  const folder = path.join(root, "files");
+  const moved = path.join(root, "temporarily-moved");
+  const active: unknown = await (
+    await tab("state", { target: path.join(folder, "test.md"), diffMode: true })
+  ).json();
+  const neighbor: unknown = await (
+    await unaffected("state", { target: path.join(root, "other", "secret") })
+  ).json();
+  if (!isNavigationState(active) || !active.root || !active.selected)
+    throw new Error("Missing selected launch file");
+  if (!isNavigationState(neighbor) || !neighbor.selected)
+    throw new Error("Missing other tab selection");
+  const id = active.selected.id;
+  expect(await (await tab("read", { id })).json()).toMatchObject({ text: "# Local" });
+
+  await rename(folder, moved);
+  await writeFile(path.join(moved, "test.md"), "# Updated while away");
+  for (const response of [await tab("refresh"), await tab("read", { id })]) {
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: "表示中のフォルダが変わりました。ターミナルから miru <path> で開き直してください。",
+    });
+  }
+  expect(await (await unaffected("refresh")).json()).toEqual(neighbor);
+  expect(await (await unaffected("read", { id: neighbor.selected.id })).json()).toMatchObject({
+    text: "secret",
+  });
+  expect(await readdir(moved)).toEqual(["test.md"]);
+  expect(await readFile(path.join(moved, "test.md"), "utf8")).toBe("# Updated while away");
+  await expect(readFile(path.join(root, ".miru", "settings.json"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+
+  await rename(moved, folder);
+  const recovered = await tab("refresh");
+  expect(recovered.status).toBe(200);
+  expect(await recovered.json()).toEqual(active);
+  expect(await (await tab("read", { id })).json()).toMatchObject({
+    text: "# Updated while away",
+    relativePath: "test.md",
+  });
+});
+
 it("reveals regular files and opens directories only within the current scope", async () => {
   const { root, api, opened, revealed, foldersOpened } = await fixture();
   const folder = path.join(root, "files");
