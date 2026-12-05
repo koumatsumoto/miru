@@ -1,9 +1,11 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { execFileSync } from "node:child_process";
 import {
+  chmod,
   mkdtemp,
   mkdir,
   readFile,
+  readdir,
   realpath,
   writeFile,
   rm,
@@ -1135,6 +1137,45 @@ async function mutationEntries(api: ReturnType<typeof tabClient>, id: string) {
 }
 
 describe("Explorer filesystem operations", () => {
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "reports an interrupted folder deletion, lists the actual remainder, and accepts an explicit retry",
+    async () => {
+      const { root, api } = await fixture();
+      const parent = path.join(root, "files", "drafts");
+      const child = path.join(parent, "notes");
+      await mkdir(child, { recursive: true });
+      await writeFile(path.join(child, "note.txt"), "draft");
+      const state: unknown = await (await api("state")).json();
+      if (!isNavigationState(state) || !state.root) throw new Error("Missing fixture root");
+      const top = state.root.id;
+      const drafts = (await mutationEntries(api, top)).get("drafts");
+      if (!drafts) throw new Error("Missing fixture folder");
+      const remove = () => api("delete-entry", { id: drafts, directory: true });
+      // The file in notes can be removed, but its parent cannot remove the empty notes folder.
+      await chmod(parent, 0o555);
+      try {
+        const stopped = await remove();
+        expect(stopped.status).toBe(400);
+        expect(await stopped.json()).toEqual({
+          error: "削除は途中で止まりました。残っている項目を確認してください。",
+        });
+        expect(await readdir(child)).toEqual([]);
+        const entries = await mutationEntries(api, drafts);
+        expect([...entries.keys()]).toEqual(["notes"]);
+        const notes = entries.get("notes");
+        if (!notes) throw new Error("Missing remaining folder");
+        expect((await mutationEntries(api, notes)).size).toBe(0);
+      } finally {
+        await chmod(parent, 0o755);
+      }
+      const retry = await remove();
+      expect(retry.status).toBe(200);
+      expect(await retry.json()).toEqual({ ok: true });
+      expect((await mutationEntries(api, top)).has("drafts")).toBe(false);
+      expect(await readFile(path.join(root, "files", "test.md"), "utf8")).toBe("# Local");
+    },
+  );
+
   it("creates empty files and folders exclusively and deletes entries of the confirmed kind", async () => {
     const { root, api } = await fixture();
     const { root: top } = await (await api("state")).json();
