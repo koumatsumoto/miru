@@ -313,6 +313,10 @@ aside {
   font: 500 var(--text-ui) / 1.5 var(--font-navigation);
   letter-spacing: var(--tracking-navigation);
 }
+.navigation-popover[role="menu"] {
+  max-block-size: calc(100vh - 8px);
+  overflow-y: auto;
+}
 #context-menu {
   position: fixed;
 }

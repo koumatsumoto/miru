@@ -44,6 +44,15 @@ def check_file_modes(browser, url):
         expect(first.locator("#file-name")).to_have_text("reference-index.md")
         expect(button(first, "code")).to_have_attribute("aria-pressed", "true")
 
+        # Back restores this tab's view even if the preferred mode changed while away.
+        first.goto("about:blank")
+        button(second, "preview").click()
+        expect(button(second, "preview")).to_have_attribute("aria-pressed", "true")
+        first.go_back()
+        expect(first.locator("#file-name")).to_have_text("reference-index.md")
+        expect(button(first, "code")).to_have_attribute("aria-pressed", "true")
+        select(first, "readme.md", "preview")
+
         select(first, "test.txt", "code")
         button(first, "diff").click()
         expect(first.locator(".diff-side").last).to_contain_text("unstaged")

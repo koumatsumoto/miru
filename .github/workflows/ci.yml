@@ -20,7 +20,7 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: npm
-      - run: npm ci --ignore-scripts
+      - run: npm ci --include=dev --include=optional --ignore-scripts
       - run: npm run check
       - run: npm audit --include=dev --audit-level=low
       - run: node scripts/daemon-smoke.mjs
@@ -59,10 +59,12 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24
-      - run: npm ci --ignore-scripts
+      - run: npm ci --include=dev --include=optional --ignore-scripts
       - run: npm run build
       - name: Start and read a fixture through the installed foreground CLI
         run: npm run test:pack
+      - name: Test Git diffs and search with native Windows paths
+        run: npm test -- tests/git-checkout.test.ts tests/search-checkout.test.ts
       - name: Test native Explorer filesystem operations
         run: npm test -- tests/server.test.ts -t "Explorer filesystem operations"
       - name: Check native Explorer selection bindings without opening a window

@@ -1,5 +1,5 @@
 import { readFilePrefix } from "./bounded-read.js";
-import { nodeErrorCode } from "./node-errors.js";
+import { missingPath, nodeErrorCode } from "./node-errors.js";
 import { isTheme, type Theme } from "../shared/theme.js";
 import { randomBytes } from "node:crypto";
 import { constants, type Stats } from "node:fs";
@@ -108,15 +108,15 @@ function validateSettingsFile(info: Stats) {
   if (info.size > sizeLimit) throw new UserError(oversizedMessage);
 }
 
+function absentSettings(error: unknown): undefined {
+  if (missingPath(error)) return undefined;
+  throw error;
+}
+
 async function currentSettings(file: string) {
-  try {
-    const info = await lstat(file);
-    validateSettingsFile(info);
-    return info;
-  } catch (error) {
-    if (nodeErrorCode(error) === "ENOENT") return undefined;
-    throw error;
-  }
+  const info = await lstat(file).catch(absentSettings);
+  if (info) validateSettingsFile(info);
+  return info;
 }
 
 export async function readPreferences(home: string): Promise<{ theme?: Theme }> {
@@ -125,7 +125,9 @@ export async function readPreferences(home: string): Promise<{ theme?: Theme }> 
       const file = path.join(directory, settingsFile);
       for (let attempt = 0; attempt < 2; attempt++) {
         if (!(await currentSettings(file))) return {};
-        const handle = await open(file, constants.O_RDONLY | noFollow);
+        const handle = await open(file, constants.O_RDONLY | noFollow).catch(absentSettings);
+        // Moving settings aside resets the theme, even between lstat and open.
+        if (!handle) return {};
         try {
           const info = await handle.stat();
           validateSettingsFile(info);
@@ -137,7 +139,7 @@ export async function readPreferences(home: string): Promise<{ theme?: Theme }> 
             // Reopen once rather than restoring the browser default immediately.
             if (!sameFile(current, info)) continue;
           }
-          const buffer = await readFilePrefix(handle, sizeLimit + 1);
+          const buffer = await readFilePrefix(handle, sizeLimit + 1, info.size);
           if (buffer.length > sizeLimit) throw new UserError(oversizedMessage);
           try {
             const data: unknown = JSON.parse(
@@ -165,6 +167,10 @@ export async function readPreferences(home: string): Promise<{ theme?: Theme }> 
       if (code === "EACCES" || code === "EPERM")
         throw new UserError(
           "テーマ設定を読み込めませんでした。.miru の設定を読み取れる状態か確認して、設定を開き直してください。",
+        );
+      if (code === "EIO")
+        throw new UserError(
+          "テーマ設定の読み取り中にストレージエラーが発生しました。.miru があるストレージの状態を確認し、設定を開き直してください。",
         );
       throw error;
     })) ?? {}
@@ -208,9 +214,17 @@ export async function setThemePreference(home: string, theme: unknown): Promise<
     }
   }).catch((error: unknown) => {
     const code = nodeErrorCode(error);
+    if (code === "ENOSPC" || code === "EDQUOT")
+      throw new UserError(
+        "テーマを保存できませんでした。ホームフォルダーの空き容量または使用量の上限を確認し、もう一度選んでください。",
+      );
     if (code === "EACCES" || code === "EPERM" || code === "EROFS")
       throw new UserError(
         "テーマを保存できませんでした。.miru に書き込める状態か確認して、もう一度選んでください。",
+      );
+    if (code === "EIO")
+      throw new UserError(
+        "テーマの保存を確認できませんでした。.miru があるストレージの状態を確認し、もう一度選んでください。",
       );
     throw error;
   });

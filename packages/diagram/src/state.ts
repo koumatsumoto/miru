@@ -35,17 +35,17 @@ export function stateBody() {
     return scopes.at(-1)?.id;
   }
 
-  function rememberNode(id: string, kind: StateNode["kind"]) {
+  function rememberNode(id: string, kind: StateNode["kind"], number: number) {
     const previous = nodes.get(id);
     if (previous) return previous;
     const parent = open();
     const draft: Draft = { id, kind, labels: [], ...(parent ? { parent } : {}) };
-    remember(nodes, draft, false);
+    remember(nodes, draft, false, number);
     return draft;
   }
 
   function declare(id: string, label: string | undefined, group: boolean, input: Row) {
-    const node = rememberNode(id, "state");
+    const node = rememberNode(id, "state", input.number);
     const parent = open();
     if (node.declared && node.parent !== parent)
       return input.invalid("同じ状態IDを別の区画に宣言できません");
@@ -57,9 +57,9 @@ export function stateBody() {
     if (label !== undefined) node.labels.push(label);
     if (node.kind === "compound" && node.labels.length > 1)
       return input.invalid("複合状態には見出しを一つだけ指定できます");
-    if (group && !input.take("}")) {
+    if (group) {
       if (scopes.length >= 16) return input.invalid("Mermaidの状態の入れ子は16段までです");
-      scopes.push({ id, row: input.number });
+      if (!input.take("}")) scopes.push({ id, row: input.number });
     }
   }
 
@@ -70,15 +70,20 @@ export function stateBody() {
     return value || input.invalid("状態の説明がありません");
   }
 
-  function marker(kind: "initial" | "final") {
+  function marker(kind: "initial" | "final", number: number) {
     // These generated IDs cannot collide with an accepted user state ID.
-    return rememberNode((open() ?? "") + "/[*]/" + kind, kind).id;
+    return rememberNode((open() ?? "") + "/[*]/" + kind, kind, number).id;
   }
 
   function transition(from: string | undefined, input: Row) {
-    edgeBudget(edges.length + 1);
-    const start = from === undefined ? marker("initial") : rememberNode(from, "state").id;
-    const to = input.take("[*]") ? marker("final") : rememberNode(input.name(), "state").id;
+    edgeBudget(edges.length + 1, input.number);
+    const start =
+      from === undefined
+        ? marker("initial", input.number)
+        : rememberNode(from, "state", input.number).id;
+    const to = input.take("[*]")
+      ? marker("final", input.number)
+      : rememberNode(input.name(), "state", input.number).id;
     edges.push({
       from: start,
       to,

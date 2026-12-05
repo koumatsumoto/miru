@@ -274,3 +274,61 @@ it("colors a quoted attribute macro but leaves a bare [attr] wildcard pattern a 
     ["string", '"[attr]"'],
   ]);
 });
+
+it("keeps an embedded carriage return in the same Git ignore pattern or comment", () => {
+  const source = "\ufeff# note\r!not-a-rule\r\npart\rname\nlast/\r";
+  expect(ranges(gitignore, source)).toEqual([
+    ["comment", "# note\r!not-a-rule"],
+    ["string", "part\rname"],
+    ["string", "last"],
+    ["punctuation", "/"],
+  ]);
+});
+
+it("treats a carriage return inside an attributes rule as field whitespace, not a new pattern", () => {
+  const source = "# note\rnot-a-rule text\r\n*.txt\rtext\reol=lf\n*.md -diff\r";
+  expect(ranges(gitattributes, source)).toEqual([
+    ["comment", "# note\rnot-a-rule text"],
+    ["string", "*.txt"],
+    ["attribute", "text"],
+    ["attribute", "eol"],
+    ["operator", "="],
+    ["string", "lf"],
+    ["string", "*.md"],
+    ["operator", "-"],
+    ["attribute", "diff"],
+  ]);
+});
+
+it("resumes TOML inline-table keys after a nested table and array of dates and times", () => {
+  const date = "1979-05-27 07:32:00.125-08:00";
+  const clock = "07:32:00.00001";
+  const slope = "+1_2.3_4e-5_6";
+  const label = "'1979-05-27 # 表示🐈'";
+  const source = [
+    "thresholds = [",
+    `  { target."評価🐈" = { at = ${date}, slope = ${slope} }, clocks = [${clock}], label = ${label} },`,
+    "]",
+    '[seen."機能𐐨"]',
+    "value = 1979-05-27",
+  ].join("\r\n");
+  const tokens = ranges(toml, source);
+  const of = (selected: string) =>
+    tokens.filter(([kind]) => kind === selected).map(([, raw]) => raw);
+  expect(of("property")).toEqual([
+    "thresholds",
+    "target",
+    '"評価🐈"',
+    "at",
+    "slope",
+    "clocks",
+    "label",
+    "seen",
+    '"機能𐐨"',
+    "value",
+  ]);
+  expect(of("literal")).toEqual([date, clock, "1979-05-27"]);
+  expect(of("number")).toEqual([slope]);
+  expect(of("string")).toEqual([label]);
+  expect(of("comment")).toEqual([]);
+});

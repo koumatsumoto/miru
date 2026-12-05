@@ -10,6 +10,15 @@ const hexColor = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/iu;
 // CSS page-margin boxes contain declarations when directly inside @page.
 const pageMarginBox =
   /^(?:(?:top|bottom)-(?:center|(?:left|right)(?:-corner)?)|(?:left|right)-(?:top|middle|bottom))$/u;
+const fontFeatureBlocks = new Set([
+  "stylistic",
+  "historical-forms",
+  "styleset",
+  "character-variant",
+  "swash",
+  "ornaments",
+  "annotation",
+]);
 const declarationAtRules = new Set([
   "counter-style",
   "font-face",
@@ -37,8 +46,8 @@ function identifierEnd(source: string, from: number) {
   return matchEnd(nameStart, source, from) > from ? matchEnd(name, source, from) : from;
 }
 
-// Match ASCII keywords after escaping, without changing original source ranges.
-function keywordName(value: string) {
+// Compare ASCII names and hex colors after decoding escapes, without changing source ranges.
+function asciiName(value: string) {
   if (value.includes("\\")) {
     value = value.replace(
       /\\(?:([0-9a-f]{1,6})(?:\r\n|[\t\n\f\r ])?|(.))/giu,
@@ -55,7 +64,7 @@ function keywordName(value: string) {
 // Quoted arguments use the ordinary string scanner. Unquoted URLs (including a
 // partial URL at EOF) are opaque until their first unescaped closing parenthesis.
 function unquotedUrlEnd(source: string, from: number, open: number) {
-  if (keywordName(source.slice(from, open)) !== "url") return open;
+  if (asciiName(source.slice(from, open)) !== "url") return open;
   let i = open + 1;
   while (i < source.length && space.test(source.charAt(i))) i++;
   if (source[i] === "'" || source[i] === '"') return open;
@@ -126,9 +135,25 @@ function ruleBlockAfterColon(source: string, from: number) {
   return false;
 }
 
+type Block = "style" | "descriptors" | "page" | "font-features" | "rules";
+
+function childBlock(parent: Block | undefined, atRule: string): Block {
+  if (!atRule || (parent === "style" && nestedStyleGroupAtRules.has(atRule))) return "style";
+  if (atRule === "page") return "page";
+  if (atRule === "font-feature-values") return "font-features";
+  if (
+    declarationAtRules.has(atRule) ||
+    (parent === "page" && pageMarginBox.test(atRule)) ||
+    (parent === "font-features" && fontFeatureBlocks.has(atRule))
+  )
+    return "descriptors";
+  return "rules";
+}
+
 function scan({ source, emit }: ScanContext) {
-  const blocks: ("style" | "descriptors" | "page" | "rules")[] = [];
+  const blocks: Block[] = [];
   let brackets = 0;
+  let valueBraces = 0;
   let head = true;
   let value = false;
   let atRule = "";
@@ -163,10 +188,11 @@ function scan({ source, emit }: ScanContext) {
     }
     if (wordEnd > i + 1) {
       if (c === "@") {
-        if (wasHead && !brackets) atRule = keywordName(source.slice(i + 1, wordEnd));
+        if (wasHead && !brackets) atRule = asciiName(source.slice(i + 1, wordEnd));
         emit(i, wordEnd, "keyword");
       } else if (!value && !atRule) emit(i, wordEnd, "attribute");
-      else if (value && hexColor.test(source.slice(i, wordEnd))) emit(i, wordEnd, "literal");
+      else if (value && hexColor.test(asciiName(source.slice(i, wordEnd))))
+        emit(i, wordEnd, "literal");
       i = wordEnd;
       continue;
     }
@@ -188,7 +214,7 @@ function scan({ source, emit }: ScanContext) {
           (block !== "style" ||
             source.startsWith("--", i) ||
             !ruleBlockAfterColon(source, colon + 1) ||
-            keywordName(source.slice(i, end)).startsWith("--"))
+            asciiName(source.slice(i, end)).startsWith("--"))
         ) {
           propertyColon = colon;
           emit(i, end, "property");
@@ -211,21 +237,15 @@ function scan({ source, emit }: ScanContext) {
       i = end;
       continue;
     }
+    if (/[{}:;,()[\]=>+~]/u.test(c)) emit(i, i + 1, "punctuation");
     if (c === "(" || c === "[") brackets++;
     else if ((c === ")" || c === "]") && brackets > 0) brackets--;
-    else if (!brackets && c === "{") {
-      if (!atRule || (blocks.at(-1) === "style" && nestedStyleGroupAtRules.has(atRule)))
-        blocks.push("style");
-      else if (atRule === "page") blocks.push("page");
-      else
-        blocks.push(
-          declarationAtRules.has(atRule) || (blocks.at(-1) === "page" && pageMarginBox.test(atRule))
-            ? "descriptors"
-            : "rules",
-        );
-    } else if (!brackets && c === "}") blocks.pop();
-    if (/[{}:;,()[\]=>+~]/u.test(c)) emit(i, i + 1, "punctuation");
-    if (!brackets && (c === "{" || c === "}" || c === ";")) {
+    // A declaration value can contain balanced blocks; their contents are not declarations.
+    else if (value && c === "{") valueBraces++;
+    else if (valueBraces && c === "}") valueBraces--;
+    else if (!brackets && !valueBraces && (c === "{" || c === "}" || c === ";")) {
+      if (c === "{") blocks.push(childBlock(blocks.at(-1), atRule));
+      else if (c === "}") blocks.pop();
       head = true;
       value = false;
       atRule = "";

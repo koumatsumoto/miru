@@ -8,6 +8,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { builtHtmlAssetReferences, isWebAssetPath } from "./web-asset-path.js";
 import { missingPath } from "./node-errors.js";
@@ -27,7 +28,6 @@ export interface ServerOptions extends ViewerOptions {
   ) => { target?: string; diff: boolean; location?: LineLocation } | undefined;
   webRoot?: string;
   loadedAssets?: WebAssets;
-  onActivity?: () => void;
 }
 
 const incompleteBundleNotice =
@@ -78,6 +78,9 @@ export async function startServer(options: ServerOptions = {}) {
   const index = template.replace("__EV_SESSION__", options.authToken === undefined ? token : "");
   let origin = "";
   let pending = 0;
+  let draining = false;
+  const foregroundWrites =
+    options.authToken === undefined ? new Set<Promise<unknown>>() : undefined;
   const server = createServer((request, response) => {
     const headers = {
       "Cache-Control": "no-store",
@@ -100,8 +103,14 @@ export async function startServer(options: ServerOptions = {}) {
       request.headers["sec-fetch-site"] === "cross-site"
     )
       return reject(403);
-    if (request.url === "/api" && request.method !== "POST") return reject(405);
-    if (request.url === "/api" && request.method === "POST") {
+    const route = request.url ?? "";
+    const method = route === "/api" ? "POST" : "GET";
+    if (request.method !== method) {
+      if (route !== "/api" && route !== "/" && !assets.has(route)) return reject(404);
+      response.setHeader("Allow", method);
+      return reject(405);
+    }
+    if (route === "/api") {
       const supplied = request.headers["x-ev-session"];
       if (
         request.headers.origin !== origin ||
@@ -119,6 +128,7 @@ export async function startServer(options: ServerOptions = {}) {
       void (async () => {
         try {
           const body = await readBody(request);
+          if (draining) return;
           const { op } = body;
           if (op === "connect") {
             const launch = options.authToken && options.redeemGrant?.(supplied);
@@ -132,26 +142,22 @@ export async function startServer(options: ServerOptions = {}) {
             return json(response, 200, result);
           }
           if (!authenticated) return reject(403);
-          options.onActivity?.();
-          const control =
-            op === "search" ||
-            op === "content-search" ||
-            op === "list" ||
-            op === "list-batch" ||
-            op === "tree-git" ||
-            op === "tree-search" ||
-            op === "diff-stages" ||
-            op === "diff" ||
-            op === "read" ||
-            op === "resource"
-              ? new AbortController()
-              : undefined;
-          if (control) {
-            if (response.destroyed) return;
-            response.once("close", () => control.abort());
+          const control = new AbortController();
+          const cancel = () => control.abort();
+          if (response.destroyed) cancel();
+          else response.once("close", cancel);
+          const running = operation(body, control.signal);
+          if (op === "set-theme" || op === "create-entry" || op === "delete-entry")
+            foregroundWrites?.add(running);
+          try {
+            // The transport owns the lifetime. Only handlers that use the
+            // signal can stop work; an accepted write is not interrupted.
+            const result = await running;
+            if (!response.destroyed) json(response, 200, result);
+          } finally {
+            foregroundWrites?.delete(running);
+            response.off("close", cancel);
           }
-          const result = await operation(body, control?.signal);
-          if (!response.destroyed) json(response, 200, result);
         } catch (error) {
           if (response.destroyed) return;
           if (!authenticated) return reject(403);
@@ -167,24 +173,21 @@ export async function startServer(options: ServerOptions = {}) {
       })();
       return;
     }
-    if (request.method !== "GET") return reject(405);
-    if (request.url === "/") {
-      options.onActivity?.();
+    if (route === "/") {
       response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
       response.end(index);
       return;
     }
-    const assetPath = request.url ?? "";
-    const asset = assets.get(assetPath);
+    const asset = assets.get(route);
     if (!asset) return reject(404);
     const type =
-      assetPath.endsWith(".js") || assetPath.endsWith(".mjs")
+      route.endsWith(".js") || route.endsWith(".mjs")
         ? "text/javascript"
-        : assetPath.endsWith(".css")
+        : route.endsWith(".css")
           ? "text/css"
-          : assetPath.endsWith(".wasm")
+          : route.endsWith(".wasm")
             ? "application/wasm"
-            : assetPath.endsWith(".svg")
+            : route.endsWith(".svg")
               ? "image/svg+xml"
               : "application/octet-stream";
     response.writeHead(200, { "Content-Type": type });
@@ -205,17 +208,39 @@ export async function startServer(options: ServerOptions = {}) {
   origin = `http://${options.authToken === undefined ? "localhost" : "127.0.0.1"}:${address.port}`;
   return {
     url: origin,
-    close: () =>
-      new Promise<void>((resolve, reject) => {
+    close: async (shutdown?: { writeGraceMs: number }) => {
+      if (shutdown) draining = true;
+      const disconnected = new Promise<void>((resolve, reject) => {
         server.close((error) => (error ? reject(error) : resolve()));
         server.closeAllConnections();
-      }),
+      });
+      if (!shutdown || !foregroundWrites?.size) return disconnected;
+      // The foreground CLI explicitly exits after closing its sockets. Give
+      // already accepted filesystem changes time to settle, but not tab reads.
+      const timer = new AbortController();
+      try {
+        const drained = Promise.allSettled(foregroundWrites).then((writes) =>
+          writes.every((write) => write.status === "fulfilled"),
+        );
+        const deadline = delay(shutdown.writeGraceMs, false, { signal: timer.signal });
+        const [complete] = await Promise.all([Promise.race([drained, deadline]), disconnected]);
+        if (!complete)
+          throw new Error(
+            "終了前にファイルまたは設定の変更完了を確認できませんでした。再起動して結果を確認してください。",
+          );
+      } finally {
+        timer.abort();
+      }
+    },
   };
 }
 async function readBody(request: IncomingMessage): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
   let bytes = 0;
-  for await (const chunk of request) {
+  const input: AsyncIterable<unknown> = request;
+  for await (const part of input) {
+    const chunk = typeof part === "string" ? Buffer.from(part) : part;
+    if (!Buffer.isBuffer(chunk)) throw new UserError("リクエストが不正です。");
     bytes += chunk.length;
     if (bytes > viewerRequestByteLimit) throw new UserError("リクエストが大きすぎます。");
     chunks.push(chunk);

@@ -38,6 +38,15 @@ function delimiterEnd(source: string, delimiter: string, from: number) {
   return at < 0 ? source.length : at + delimiter.length;
 }
 
+function htmlCommentEnd(source: string, from: number) {
+  // Only at the start of an HTML comment can a bare '>' or '->' close it.
+  if (source[from] === ">") return from + 1;
+  if (source.startsWith("->", from)) return from + 2;
+  const close = /--!?>/g;
+  close.lastIndex = from;
+  return close.test(source) ? close.lastIndex : source.length;
+}
+
 function instructionEnd(source: string, from: number, xml: boolean) {
   if (!source.startsWith("<?", from)) return from;
   const start = from + 2;
@@ -116,7 +125,7 @@ function scanMarkup({ source, emit }: ScanContext, xml: boolean) {
       continue;
     }
     if (source.startsWith("<!--", i)) {
-      const end = delimiterEnd(source, "-->", i + 4);
+      const end = xml ? delimiterEnd(source, "-->", i + 4) : htmlCommentEnd(source, i + 4);
       emit(i, end, "comment");
       i = end;
       continue;

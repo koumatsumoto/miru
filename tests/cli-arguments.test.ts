@@ -144,6 +144,21 @@ it("rejects malformed, reversed, outsize or nonpositive lines rather than dispat
   expect(() => parsePublicCommand(["a:42", "b:4"], "linux")).toThrow("使い方: miru");
 });
 
+it("explains how to open literal POSIX filenames that look like invalid line ranges", () => {
+  for (const platform of ["linux", "darwin"] as const) {
+    for (const target of ["決算:2026-03", "draft:2-"]) {
+      expect(() => parsePublicCommand([target], platform)).toThrow("miru -- <path>");
+      expect(parsePublicCommand(["--", target], platform)).toMatchObject({ target });
+    }
+  }
+  // The literal marker cannot make a colon legal in a native Windows filename.
+  for (const target of ["notes:2026-03", "draft:2-"]) {
+    expect(() => parsePublicCommand([target], "win32")).toThrow("行指定");
+    expect(() => parsePublicCommand([target], "win32")).not.toThrow("miru -- <path>");
+    expect(() => parsePublicCommand(["--", target], "win32")).toThrow("Windowsのファイル名");
+  }
+});
+
 it("preserves native drive and UNC separators and does not interpret other colons as Windows streams", () => {
   for (const target of [
     "C:\\code\\項目.ts",

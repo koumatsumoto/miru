@@ -1,5 +1,7 @@
 import {
   builtHtmlAssetReferences,
+  builtViewerHtmlByteLimit,
+  hasBuiltJavaScriptEntry,
   isReadingWorkerAsset,
   isWebAssetPath,
 } from "./web-asset-path.js";
@@ -62,7 +64,7 @@ async function readSmallFile(
     if (privateFile && uid !== undefined && (info.uid !== uid || (info.mode & 0o077) !== 0))
       throw new Error("The active Miru build marker is not private.");
     // A bounded read, including if another build replaces/grows the file after lstat.
-    const data = await readFilePrefix(file, limit + 1);
+    const data = await readFilePrefix(file, limit + 1, info.size);
     if (data.length > limit) throw new Error("A Miru build file exceeds its size limit.");
     return data.toString("utf8");
   } finally {
@@ -147,9 +149,11 @@ async function validateBuild(directory: string): Promise<Build> {
   const mermaid = "web/assets/mermaid.tiny.js";
   await Promise.all([requiredDirectory(web), requiredDirectory(assets)]);
   await Promise.all([ordinaryFile(cli), ordinaryFile(path.join(directory, licenses))]);
-  const html = await readSmallFile(path.join(directory, index), 512 * 1024);
+  const html = await readSmallFile(path.join(directory, index), builtViewerHtmlByteLimit);
   if (html.split("__EV_SESSION__").length !== 2)
     throw new Error("The staged viewer is missing its session marker.");
+  if (!hasBuiltJavaScriptEntry(html))
+    throw new Error("The staged viewer has no JavaScript entry script.");
   const referenced = [];
   for (const reference of builtHtmlAssetReferences(html)) {
     const file = "web" + reference;
@@ -183,10 +187,7 @@ async function validateBuild(directory: string): Promise<Build> {
     if (format === 3 && listed.has(mermaid))
       throw new Error("The staged viewer contains the obsolete Mermaid Tiny bundle.");
     const legacy = format === 2 ? [mermaid] : [];
-    if (
-      ![...legacy, entries["worker"], ...referenced].every((file) => listed.has(file)) ||
-      !referenced.some((file) => file.endsWith(".js"))
-    )
+    if (![...legacy, entries["worker"], ...referenced].every((file) => listed.has(file)))
       throw new Error("The staged viewer is missing required manifest entries.");
     if (
       format === 3 &&
@@ -288,7 +289,8 @@ async function buildInCheckout(root: string, directory: string): Promise<void> {
     stdio: "inherit",
     windowsHide: true,
   });
-  const [status] = await once(child, "exit");
+  const ended: unknown[] = await once(child, "exit");
+  const [status] = ended;
   if (status !== 0) throw new Error("Local build command failed.");
 }
 

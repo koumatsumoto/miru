@@ -23,6 +23,7 @@ const maxLinePairs = 8_192;
 const maxCharacterCells = 32_768;
 const maxWork = 1_000_000;
 const maxOutput = 2_000;
+const exactSimilarity = 1_000;
 
 function splitLines(source: string) {
   const rows = source.split(/\r?\n/u);
@@ -131,18 +132,26 @@ export function annotateInlineChanges(parts: DiffPart[], shouldStop: () => boole
     if (!spend(cells)) return;
     const totals = new Uint32Array(cells);
     const matches = new Uint16Array(cells);
-    // Pair similar rows in order, maximizing the sum of their similarity scores.
+    // Rows can differ only in their endings; pair their identical content first
+    // so a neighboring deletion or insertion does not become a false edit.
+    // One exact match outweighs all possible non-exact matches in this block.
+    const exactWeight = Math.min(before.length, after.length) * exactSimilarity;
+    const weight = (similarity: number) =>
+      similarity === exactSimilarity ? exactWeight : similarity;
+    // Among alignments with the same number of exact matches, prefer greater similarity.
     // Either side may skip a row, so an insertion does not shift subsequent pairs.
     for (let x = before.length - 1; x >= 0; x--) {
       for (let y = after.length - 1; y >= 0; y--) {
         const cell = x * width + y;
         const left = before[x];
         const right = after[y];
-        if (left && right && left.source !== right.source) {
+        if (oldRows[x] === newRows[y]) {
+          matches[cell] = exactSimilarity;
+        } else if (left && right) {
           const comparison = compareCharacters(left, right, spend);
           const longest = Math.max(left.graphemes.length, right.graphemes.length);
           if (comparison && comparison.shared * 2 >= longest) {
-            matches[cell] = Math.floor((1_000 * comparison.shared) / longest);
+            matches[cell] = Math.floor((exactSimilarity * comparison.shared) / longest);
           }
         }
         if (remainingWork <= 0 || shouldStop()) return;
@@ -150,7 +159,7 @@ export function annotateInlineChanges(parts: DiffPart[], shouldStop: () => boole
         totals[cell] = Math.max(
           totals[cell + 1] ?? 0,
           totals[cell + width] ?? 0,
-          score ? score + (totals[cell + width + 1] ?? 0) : 0,
+          score ? weight(score) + (totals[cell + width + 1] ?? 0) : 0,
         );
       }
     }
@@ -163,7 +172,13 @@ export function annotateInlineChanges(parts: DiffPart[], shouldStop: () => boole
       const score = matches[cell] ?? 0;
       const left = before[x];
       const right = after[y];
-      if (left && right && score && totals[cell] === score + (totals[cell + width + 1] ?? 0)) {
+      if (score && totals[cell] === weight(score) + (totals[cell + width + 1] ?? 0)) {
+        if (score === exactSimilarity) {
+          x++;
+          y++;
+          continue;
+        }
+        if (!left || !right) break;
         const comparison = compareCharacters(left, right, spend);
         if (!comparison) break;
         const ranges = changedRanges(left, right, comparison);

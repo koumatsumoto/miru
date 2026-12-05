@@ -7,9 +7,11 @@ import {
   type Language,
   type Token,
 } from "@koumatsumoto/miru-highlight";
-import { python, yaml } from "@koumatsumoto/miru-highlight/languages";
+import * as grammars from "@koumatsumoto/miru-highlight/languages";
 
-const registry = createRegistry([python, yaml]);
+const { python, yaml } = grammars;
+
+const registry = createRegistry(Object.values(grammars));
 const emoji = "🐈";
 const quoted = '"' + emoji + '"';
 const languages = [
@@ -49,8 +51,58 @@ function expectExactSource(source: string, tokens: readonly Token[]) {
     slices.push(source.slice(end, from), source.slice(from, to));
     end = to;
   }
-  expect(slices.join("") + source.slice(end)).toBe(source);
+  slices.push(source.slice(end));
+  expect(slices.join("")).toBe(source);
+  return slices.filter((slice) => slice.length > 0).length;
 }
+
+// One short, editable example per built-in grammar. The keys identify public exports,
+// not all the different filename and fence aliases covered by each language's tests.
+const examples = new Map(
+  Object.entries({
+    csharp: 'record 値(string X); var n = $"🐈{1}";',
+    css: ".🌿 { --theme: { paper: #fff }; color: red }",
+    csv: '件名,"🐈,\r\n葉""つぎ",3,',
+    dotenv: 'export NAME="🐈#前\r\n葉" #末',
+    gitattributes: '"日本 語🐈.txt" text eol=lf',
+    gitignore: "# メモ🐈\n!/日本 語*/\n",
+    html: '<!-- 見本 --!><p 名前="🐈 &amp;">次</p>',
+    javascript: 'function 計算(x = "🐈") { return x?.length / 5 }',
+    json: '{"🐈":"改\\n行","list":[3,true,null]}',
+    jsonc: '{/* 🐈 */"list":[7, true]}',
+    jsx: 'const e = <絵 key="🐈">{v && <b>{v}</b>}</絵>;',
+    python: '@計測\r\ndef 行(x="🐈"):\r\n  return f"{x:>{4}}"',
+    shell: 'case "$1" in (*) echo "🐈";; esac',
+    sql: "select '🐈' as 見出し, :score, .5e2;",
+    toml: '["画像"]\nvalue = """前🐈\n後"""',
+    tsv: "見出し🐈\t値\r\n次\t3",
+    tsx: 'const e = <Panel<Foo> name="🐈" value={.5} />;',
+    typescript: "const 名前 = (v: {n: number}) => v.n ?? 0; // 🐈",
+    xml: '<額 率="🐈 &amp;"><![CDATA[<note/>]]></額>',
+    yaml: 'rows: [true, "🐈"]\r\nnote: |\r\n  # 値',
+  } satisfies Record<keyof typeof grammars, string>),
+);
+
+it.each(Object.entries(grammars))(
+  "%s preserves the original source at every editing boundary and falls back without partial colors",
+  (name, language) => {
+    const example = examples.get(name);
+    if (example === undefined) throw new Error("Missing source example for " + name);
+    let source = "";
+    for (const step of ["", ...example]) {
+      source += step;
+      const tokens = colored(language, source);
+      const intervals = expectExactSource(source, tokens);
+      expect(displayIntervals(source, tokens)).toBe(intervals);
+      expect(colored(language, source, intervals)).toEqual(tokens);
+      if (intervals > 0)
+        expect(tokenizeWith(language, source, intervals - 1)).toEqual({
+          status: "plain",
+          reason: "limit",
+        });
+    }
+  },
+);
 
 it.each(languages)(
   "$name uses the public definition for filenames and fences",
@@ -130,3 +182,36 @@ it.each(languages)(
     expect(tokenizeWith(definition, source, 8)).toEqual({ status: "plain", reason: "limit" });
   },
 );
+
+it("counts the trailing plain span at the display ceiling without charging CRLF or emoji units separately", () => {
+  const source = Array.from({ length: 15 }, () => "葉,".repeat(400)).join("\r\n");
+  const budget = 12_000;
+  const tokens = colored(grammars.csv, source, budget);
+  expect(tokens).toHaveLength(6_000);
+  expect(expectExactSource(source, tokens)).toBe(budget);
+  expect(displayIntervals(source, tokens)).toBe(budget);
+  expect(tokenizeWith(grammars.csv, source + "🐈", budget)).toEqual({
+    status: "plain",
+    reason: "limit",
+  });
+  expect(tokenizeWith(grammars.csv, source + "🐈", budget + 1)).toEqual({ status: "ok", tokens });
+});
+
+it.each([
+  { from: 1, to: 2, reason: "overlaps the first token" },
+  { from: 2, to: 3, reason: "splits a surrogate pair" },
+])("does not expose earlier colors when a later range $reason", ({ from, to }) => {
+  const definition: Language = {
+    id: "invalid-range",
+    extensions: [],
+    aliases: [],
+    scan({ emit }) {
+      emit(0, 2, "string");
+      emit(from, to, "comment");
+    },
+  };
+  expect(tokenizeWith(definition, "葉次🐈")).toEqual({
+    status: "plain",
+    reason: "invalid-tokens",
+  });
+});

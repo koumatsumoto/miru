@@ -1,0 +1,390 @@
+"""Desktop navigation preserves the latest keyboard action and its focus."""
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+
+from playwright.sync_api import expect
+
+from browser_fixtures import folder_top_button
+from browser_foreground import foreground
+
+
+def check_navigation_menus(browser, build, home, env):
+    with TemporaryDirectory(prefix="navigation-menu-", dir=home) as directory:
+        root = Path(directory)
+        name = "resize.txt"
+        (root / "folder").mkdir()
+        (root / "folder" / "child").mkdir()
+        (root / "folder" / "child" / "entry.txt").touch()
+        (root / "another.txt").touch()
+        (root / name).write_text("one row\n" * 100, encoding="utf-8")
+        with foreground(build, env, root, name) as url:
+            page = browser.new_page(viewport={"width": 1050, "height": 720})
+            try:
+                page.goto(url)
+                tree_file = page.locator("#tree").get_by_role("button", name=name, exact=True)
+                _check_path_copy_after_permission_change(page, url, root, tree_file)
+                _check_independent_file_actions(page, url, tree_file)
+                _collapse_while_children_restore(page, url)
+                tree_file.press("Shift+F10")
+                file_menu = page.get_by_role("menu", name="ファイルの操作")
+                _resize_with_focus(page, file_menu, tree_file, "ファイルを削除")
+
+                gutter = page.get_by_role("group", name="コードの行番号")
+                box = gutter.bounding_box()
+                pane = page.locator("#content").bounding_box()
+                page.mouse.click(box["x"] + box["width"] / 2, pane["y"] + pane["height"] - 50, button="right")
+                line_menu = page.get_by_role("menu", name="行の操作")
+                status = gutter.locator(".code-range-status")
+                selected = status.text_content()
+                assert selected.endswith("行を選択")
+                _resize_with_focus(page, line_menu, gutter, "行の内容をコピー")
+                expect(status).to_have_text(selected)
+
+                # With DevTools docked below the page the entire folder menu may
+                # be taller than the viewport. Keep its commands reachable.
+                folder = page.locator("#tree").get_by_role("button", name="folder", exact=True)
+                folder.press("Shift+F10")
+                folder_menu = page.get_by_role("menu", name="フォルダの操作")
+                last = folder_menu.get_by_role("menuitem", name="フォルダを削除", exact=True)
+                page.keyboard.press("End")
+                expect(last).to_be_focused()
+                page.set_viewport_size({"width": 1050, "height": 160})
+                expect(folder_menu).to_be_in_viewport(ratio=1)
+                expect(last).to_be_in_viewport(ratio=1)
+                page.keyboard.press("Home")
+                first = folder_menu.get_by_role("menuitem", name="パスをコピー", exact=True)
+                expect(first).to_be_focused()
+                expect(first).to_be_in_viewport(ratio=1)
+                page.keyboard.press("Escape")
+                expect(folder).to_be_focused()
+
+                page.set_viewport_size({"width": 1050, "height": 720})
+                page.mouse.move(0, 0)
+                page.emulate_media(forced_colors="active")
+                shortcut = folder_top_button(folder)
+                page.keyboard.press("Tab")
+                expect(shortcut).to_be_focused()
+                expect(shortcut).to_have_css("opacity", "1")
+                for key in ("Shift+F10", "ContextMenu"):
+                    page.keyboard.press(key)
+                    expect(first).to_be_focused()
+                    expect(first).to_have_css("outline-style", "solid")
+                    expect(first).to_have_css("outline-width", "1px")
+                    page.keyboard.press("Escape")
+                    expect(folder_menu).to_be_hidden()
+                    expect(shortcut).to_be_focused()
+                shortcut.click(button="right")
+                expect(first).to_be_focused()
+                expect(first).to_have_css("outline-style", "none")
+                page.keyboard.press("Escape")
+                expect(shortcut).to_be_focused()
+                page.keyboard.press("Enter")
+                heading = page.locator("#folder-name")
+                expect(heading).to_have_text("folder")
+                expect(heading).to_have_accessible_description(str(root / "folder"))
+                expect(heading).to_be_focused()
+            finally:
+                page.close()
+    _check_menu_anchor_when_scrolling(browser, build, home, env)
+    _check_focus_when_git_removes_folder_shortcut(browser, build, home, env)
+
+
+def _check_menu_anchor_when_scrolling(browser, build, home, env):
+    with TemporaryDirectory(prefix="menu-scroll-", dir=home) as directory:
+        root = Path(directory)
+        name = "00-first.txt"
+        (root / name).write_text("long file\n" * 140, encoding="utf-8")
+        for index in range(1, 55):
+            (root / f"{index:02d}-next.txt").touch()
+        with foreground(build, env, root, name) as url:
+            page = browser.new_page(viewport={"width": 1050, "height": 720})
+            try:
+                page.goto(url)
+                expect(page.locator("body")).to_have_attribute("aria-busy", "false")
+                row = page.locator("#tree").get_by_role("button", name=name, exact=True)
+                pane = page.locator("#content")
+                expect(pane.locator("pre.code")).to_contain_text("long file")
+                explorer = page.locator("#explorer")
+                row.press("Shift+F10")
+                menu = page.get_by_role("menu", name="ファイルの操作", exact=True)
+                first = menu.get_by_role("menuitem", name="パスをコピー", exact=True)
+                expect(first).to_be_focused()
+                # Scrolling the reader doesn't move the Explorer row or its menu.
+                for scroller in (pane, explorer):
+                    box = scroller.bounding_box()
+                    page.mouse.move(box["x"] + box["width"] - 12, box["y"] + box["height"] - 36)
+                    page.mouse.wheel(0, 440)
+                    page.wait_for_function("node => node.scrollTop >= 300", arg=scroller.element_handle())
+                    if scroller == pane:
+                        expect(menu).to_be_visible()
+                        expect(first).to_be_focused()
+                expect(row).not_to_be_in_viewport()
+                expect(menu).to_be_hidden()
+                expect(row).to_be_focused()
+                assert explorer.evaluate("node => node.scrollTop") >= 300
+                expect(row).to_have_attribute("aria-current", "true")
+                expect(pane.locator("pre.code")).to_contain_text("long file")
+            finally:
+                page.close()
+
+
+def _check_focus_when_git_removes_folder_shortcut(browser, build, home, env):
+    for owner in ("shortcut", "menu", "unrelated control"):
+        with TemporaryDirectory(prefix="git-folder-focus-", dir=home) as directory:
+            root = Path(directory)
+            folder = root / "tracked-folder"
+            folder.mkdir()
+            file = folder / "entry.txt"
+            file.write_text("preserved in Git\n", encoding="utf-8")
+
+            def git(*args):
+                subprocess.run(
+                    ["git", "-C", str(root), "-c", "user.name=Miru", "-c",
+                     "user.email=miru@example.test", *args],
+                    env=env, check=True, capture_output=True,
+                )
+
+            git("init", "-q")
+            git("add", str(file.relative_to(root)))
+            git("commit", "-qm", "initial")
+            with foreground(build, env, root, ".") as url:
+                page = browser.new_page()
+                endpoint = url + "/api"
+                held = []
+
+                def is_git(request):
+                    return request.url == endpoint and (request.post_data_json or {}).get("op") == "tree-git"
+
+                def hold_first_git(route):
+                    if is_git(route.request):
+                        held.append(route)
+                    else:
+                        route.continue_()
+
+                try:
+                    page.route(endpoint, hold_first_git)
+                    with page.expect_request(is_git):
+                        page.goto(url)
+                    expect(page.locator("body")).to_have_attribute("aria-busy", "false")
+                    row = page.locator("#tree").locator(".tree-entry").filter(
+                        has=page.get_by_text(folder.name, exact=True)
+                    )
+                    shortcut = folder_top_button(row)
+                    settings = page.get_by_role("button", name="設定", exact=True)
+                    menu = page.get_by_role("menu", name="フォルダの操作", exact=True)
+                    row.focus()
+                    page.keyboard.press("Tab")
+                    expect(shortcut).to_be_focused()
+                    if owner == "menu":
+                        page.keyboard.press("Shift+F10")
+                        expect(menu.get_by_role("menuitem", name="パスをコピー")).to_be_focused()
+                    elif owner == "unrelated control":
+                        settings.focus()
+
+                    file.unlink()
+                    folder.rmdir()
+                    assert len(held) == 1
+                    with page.expect_response(lambda response: is_git(response.request)) as git_result:
+                        held.pop().continue_()
+                    assert git_result.value.status == 200
+                    expect(row).to_have_attribute("aria-label", folder.name + " · 削除済み · Gitの変更あり")
+                    expect(shortcut).to_be_hidden()
+                    expect(menu).to_be_hidden()
+                    expect(settings if owner == "unrelated control" else row).to_be_focused()
+                    expect(page.locator("#folder-name")).to_have_text(root.name)
+                    if owner != "unrelated control":
+                        page.keyboard.press("Enter")
+                        expect(row).to_have_attribute("aria-expanded", "true")
+                        retained = page.get_by_text(file.name, exact=True)
+                        expect(retained).to_be_visible()
+                finally:
+                    page.close()
+
+
+def _resize_with_focus(page, menu, trigger, last_label):
+    before = menu.bounding_box()
+    viewport = page.viewport_size
+    # The original menu would be clipped, but the new viewport can still fit it whole.
+    height = int(before["y"] + before["height"] - 30)
+    assert before["height"] + 8 <= height < viewport["height"]
+    page.keyboard.press("End")
+    last = menu.get_by_role("menuitem", name=last_label, exact=True)
+    expect(last).to_be_focused()
+    page.set_viewport_size({**viewport, "height": height})
+    expect(menu).to_be_in_viewport(ratio=1)
+    expect(last).to_be_focused()
+    page.set_viewport_size(viewport)
+    page.wait_for_function(
+        "([menu, y]) => Math.abs(menu.getBoundingClientRect().top - y) < 1",
+        arg=[menu.element_handle(), before["y"]],
+    )
+    page.keyboard.press("Escape")
+    expect(menu).to_be_hidden()
+    expect(trigger).to_be_focused()
+
+
+def _check_path_copy_after_permission_change(page, url, root, row):
+    """A denied clipboard write can be retried from the same row without a reload."""
+    other = root / "another.txt"
+    heading = page.locator("#folder-name")
+    pane = page.locator("#content")
+    menu = page.get_by_role("menu", name="ファイルの操作", exact=True)
+    copy_path = menu.get_by_role("menuitem", name="パスをコピー", exact=True)
+    status = page.locator("#status")
+    menu_trigger = page.locator("#tree").get_by_role("button", name=other.name, exact=True)
+    expect(row).to_have_attribute("aria-current", "true")
+    expect(pane).to_contain_text("one row")
+    expect(heading).to_have_text(root.name)
+    old_clipboard = "clipboard before Explorer copy"
+
+    cdp = page.context.new_cdp_session(page)
+    target = cdp.send("Target.getTargetInfo")["targetInfo"]
+
+    def set_write_permission(setting):
+        # Override the browser's permission for writeText without replacing the clipboard API.
+        cdp.send("Browser.setPermission", {
+            "browserContextId": target["browserContextId"],
+            "origin": url,
+            "permission": {"name": "clipboard-write", "allowWithoutSanitization": False},
+            "setting": setting,
+        })
+        assert page.evaluate(
+            "async () => (await navigator.permissions.query({name: 'clipboard-write'})).state"
+        ) == setting
+
+    try:
+        page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=url)
+        page.evaluate("(text) => navigator.clipboard.writeText(text)", old_clipboard)
+        set_write_permission("denied")
+
+        menu_trigger.focus()
+        page.keyboard.press("Shift+F10")
+        expect(copy_path).to_be_focused()
+        page.keyboard.press("Enter")
+        expect(menu).to_be_hidden()
+        expect(menu_trigger).to_be_focused()
+        expect(status).to_have_text(
+            "パスをコピーできませんでした。ブラウザーのクリップボード設定を確認してください。"
+        )
+        assert page.evaluate("navigator.clipboard.readText()") == old_clipboard
+        expect(row).to_have_attribute("aria-current", "true")
+        expect(pane).to_contain_text("one row")
+
+        set_write_permission("granted")
+        page.keyboard.press("Shift+F10")
+        expect(copy_path).to_be_focused()
+        page.keyboard.press("Enter")
+        expect(menu).to_be_hidden()
+        expect(menu_trigger).to_be_focused()
+        expect(status).to_have_text("パスをコピーしました。")
+        assert page.evaluate("navigator.clipboard.readText()") == str(other.resolve())
+        expect(row).to_have_attribute("aria-current", "true")
+        expect(pane).to_contain_text("one row")
+    finally:
+        page.context.clear_permissions()
+        cdp.detach()
+
+
+def _check_independent_file_actions(page, url, tree_file):
+    # Only desktop handoffs are intercepted; do not launch the OS file manager or editor.
+    pending = []
+    seen = []
+
+    def hold_desktop(route):
+        op = route.request.post_data_json.get("op")
+        if op in ("reveal", "edit", "open-folder"):
+            seen.append(op)
+            pending.append(route)
+        else:
+            route.continue_()
+
+    def choose(trigger, name):
+        trigger.press("Shift+F10")
+        page.get_by_role("menuitem", name=name, exact=True).press("Enter")
+
+    api = url + "/api"
+    manager = "ファイルマネージャーで開く"
+    page.route(api, hold_desktop)
+    try:
+        with page.expect_request(lambda r: r.url == api and r.post_data_json.get("op") == "reveal"):
+            choose(tree_file, manager)
+        choose(tree_file, manager)  # Same handoff pending: never open a duplicate.
+        with page.expect_request(lambda r: r.url == api and r.post_data_json.get("op") == "edit"):
+            choose(tree_file, "ファイルを編集")
+        other = page.locator("#tree").get_by_role("button", name="another.txt", exact=True)
+        with page.expect_request(lambda r: r.url == api and r.post_data_json.get("op") == "reveal"):
+            choose(other, manager)
+        folder = page.locator("#tree").get_by_role("button", name="folder", exact=True)
+        with page.expect_request(lambda r: r.url == api and r.post_data_json.get("op") == "open-folder"):
+            choose(folder, manager)
+        assert seen == ["reveal", "edit", "reveal", "open-folder"]
+        pending.pop().fulfill(status=200, json={"ok": True})
+        status = page.locator("#status")
+        expect(status).to_have_text("ファイルマネージャーでフォルダを表示しました。")
+        while pending:
+            route = pending.pop()
+            with page.expect_event("requestfinished", predicate=lambda r: r == route.request):
+                route.fulfill(status=422, json={"error": "older handoff failed"})
+        page.evaluate("() => new Promise(requestAnimationFrame)")
+        expect(status).to_have_text("ファイルマネージャーでフォルダを表示しました。")
+        expect(folder).to_be_focused()
+        # HTTP success alone is not confirmation that the handoff completed.
+        with page.expect_request(lambda r: r.url == api and r.post_data_json.get("op") == "reveal"):
+            choose(tree_file, manager)
+        pending.pop().fulfill(status=200, json={"ok": False})
+        expect(status).to_have_text("Miruから有効な応答がありませんでした。")
+        expect(tree_file).to_be_focused()
+    finally:
+        for route in pending:
+            route.abort()
+        page.unroute(api, hold_desktop)
+
+
+def _collapse_while_children_restore(page, url):
+    tree = page.locator("#tree")
+    folder = tree.get_by_role("button", name="folder", exact=True)
+    child = tree.get_by_role("button", name="child", exact=True)
+    file = tree.get_by_role("button", name="entry.txt", exact=True)
+    folder.press("Enter")
+    child.press("Enter")
+    expect(file).to_be_visible()
+    child_id = child.get_attribute("aria-controls").removeprefix("children-")
+    folder.press("Enter")
+    expect(folder).to_have_attribute("aria-expanded", "false")
+    page.reload()
+    expect(folder).to_have_attribute("aria-expanded", "false")
+
+    api = url + "/api"
+    pending = []
+
+    def is_child(request):
+        return request.url == api and request.post_data_json.get("op") == "list" and request.post_data_json.get("id") == child_id
+
+    def hold_child(route):
+        if is_child(route.request):
+            pending.append(route)
+        else:
+            route.continue_()
+
+    page.route(api, hold_child)
+    try:
+        with page.expect_request(is_child):
+            folder.press("Enter")
+        expect(folder).to_have_attribute("aria-expanded", "true")
+        folder.press("Enter")
+        expect(folder).to_have_attribute("aria-expanded", "false", timeout=5000)
+        expect(folder).to_be_focused()
+        # Reopening before the same child read finishes must not duplicate it or lose the latest choice.
+        folder.press("Enter")
+        expect(folder).to_have_attribute("aria-expanded", "true")
+        assert len(pending) == 1
+        pending.pop().continue_()
+        expect(file).to_be_visible()
+        expect(folder).to_be_focused()
+        folder.press("Enter")
+        expect(folder).to_have_attribute("aria-expanded", "false")
+    finally:
+        for route in pending:
+            route.continue_()
+        page.unroute(api, hold_child)

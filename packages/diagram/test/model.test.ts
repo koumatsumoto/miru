@@ -255,3 +255,60 @@ it.each([
 ])("reports the original physical row after a %s header and leading comments", (...body) => {
   expect(() => parseDiagram(["%% reading", "", ...body].join("\r\n"))).toThrow("5行目");
 });
+
+it.each([
+  ["flowchart LR", "A --> B"],
+  ["sequenceDiagram", "A->>B: 報告"],
+  ["erDiagram", "A ||--o{ B : contains"],
+  ["classDiagram", "class A"],
+  ["stateDiagram-v2", "A --> B"],
+  ["pie", '"既存": 1'],
+  ["timeline", "今日 : 記録"],
+])("reports the physical line of an unsupported initialization in %s", (header, statement) => {
+  const start = "\uFEFF%% コメント\r\n" + header + "\r" + statement + "\n";
+  expect(() => parseDiagram(start + "  %% {init: {}}%%\r\n")).toThrow(/初期化指示.*4行目/u);
+  expect(parseDiagram(start + "  %% 普通のコメント\r\n")).toEqual(parseDiagram(start));
+});
+
+it("reports where a document starts an unsupported frontmatter block", () => {
+  expect(() => parseDiagram('\uFEFF%% 注釈\r\n\r---\ntitle: 内訳\n---\rpie\n"既存": 1')).toThrow(
+    /frontmatter.*3行目/u,
+  );
+});
+
+it.each([
+  ["flowchart LR", "N", ";", "", "N200"],
+  ["sequenceDiagram", "participant N", ";", "", "participant N200"],
+  ["stateDiagram-v2", "N", ";", "", "N200"],
+  ["erDiagram", "N", "\n", " ||--o{ M", "N200"],
+  ["classDiagram", "N", "\n", " --> M", "N200 --> M0"],
+])(
+  "identifies the physical row that adds a new item beyond capacity in %s",
+  (header, prefix, separator, second, extra) => {
+    const filled = Array.from(
+      { length: second ? 100 : 200 },
+      (_, i) =>
+        prefix + i + (second ? second + i + (header === "erDiagram" ? " : contains" : "") : ""),
+    );
+    const source = "\uFEFF%% コメント\r\n" + header + "\r" + filled.join(separator);
+    expect(() => parseDiagram(source)).not.toThrow();
+    expect(() => parseDiagram(source + "\r\n" + extra)).toThrow(
+      new RegExp("200件.*" + (second ? 103 : 4) + "行目", "u"),
+    );
+  },
+);
+
+it.each([
+  ["flowchart LR", "A --> B", ";"],
+  ["sequenceDiagram", "A->>B: 通知", ";"],
+  ["stateDiagram-v2", "A --> B", ";"],
+  ["erDiagram", "A ||--o{ B : contains", "\n"],
+  ["classDiagram", "A --> B", "\n"],
+])("identifies the row of the first surplus connection in %s", (header, link, separator) => {
+  const source = "\uFEFF%% コメント\r\n" + header + "\r" + Array(150).fill(link).join(separator);
+  const expected = parseDiagram(source);
+  expect(() => parseDiagram(source + "\r\n" + link)).toThrow(
+    new RegExp("150件.*" + (separator === ";" ? 4 : 153) + "行目", "u"),
+  );
+  expect(parseDiagram(source)).toEqual(expected);
+});

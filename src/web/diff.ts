@@ -1,4 +1,4 @@
-import { countDiffLines, maxDiffLines } from "@koumatsumoto/miru-diff";
+import { exceedsDiffLineLimit } from "@koumatsumoto/miru-diff";
 import type { DiffPart } from "@koumatsumoto/miru-diff";
 import { compareLines } from "./reading/worker-client";
 
@@ -58,7 +58,7 @@ export async function renderDiff(
     pane.append(line);
     return code;
   }
-  if (countDiffLines(before) + countDiffLines(after) > maxDiffLines) {
+  if (exceedsDiffLineLimit(before, after)) {
     const message = document.createElement("p");
     message.className = "message";
     message.textContent =
@@ -66,13 +66,14 @@ export async function renderDiff(
     return message;
   }
   const comparison = await compare(before, after);
-  if (comparison.status !== "ok") {
+  // A worker failure is retryable, not a completed view like a documented limit.
+  if (comparison.status === "unavailable")
+    throw new Error("差分を計算できませんでした。「差分」を選び直してください。");
+  if (comparison.status === "limit") {
     const message = document.createElement("p");
     message.className = "message";
     message.textContent =
-      comparison.status === "limit"
-        ? "この差分は複雑すぎるため表示できません。専用の差分ツールを使ってください。"
-        : "差分を計算できませんでした。ファイルを開き直してください。";
+      "この差分は複雑すぎるため表示できません。専用の差分ツールを使ってください。";
     return message;
   }
   let hunk = 0;

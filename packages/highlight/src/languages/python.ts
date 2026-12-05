@@ -209,7 +209,7 @@ export const python: Language = {
         return declare > next + 3 && Boolean(word(declare));
       }
       if (at(next) !== "=" || at(next + 1) === "=") return false;
-      const value = at(spaces(next + 1));
+      const value = at(logicalSpaces(next + 1));
       // A debug '=' followed by the closing, conversion or format marker is
       // valid in a replacement. Guess only on a separate assignment with a value.
       return value !== "" && !newline(value) && !"!:#}".includes(value);

@@ -1,6 +1,6 @@
 import { expect, it } from "vite-plus/test";
 import { createRegistry, tokenize, validTokens } from "@koumatsumoto/miru-highlight";
-import { shell } from "../src/languages/shell.ts";
+import { shell } from "@koumatsumoto/miru-highlight/languages";
 
 const registry = createRegistry([shell]);
 const scan = (source: string, maxTokens = 2_000) =>
@@ -12,12 +12,6 @@ function ranges(source: string) {
   expect(validTokens(source, result.tokens)).toBe(true);
   return result.tokens.map(({ from, to, kind }) => [kind, source.slice(from, to)]);
 }
-
-it("uses the same language for Bash files and Shell fences", () => {
-  expect(registry.forFilename("scripts/INPUT.SH")).toBe(shell);
-  expect(registry.forFilename("profile.bash")).toBe(shell);
-  for (const language of ["bash", "sh", "shell"]) expect(registry.forFence(language)).toBe(shell);
-});
 
 it("marks only the reserved in between a for/case subject and its list or patterns", () => {
   for (const annotated of [
@@ -206,6 +200,8 @@ it("marks each leading environment assignment, but not subsequent command argume
     'FRONT=1 "$program" FIRST=argument; AFTER=ok runner',
     "FRONT=1 inline\\",
     "continued=ordinary; READY=always GOOD+=yes runner",
+    "FRONT=1 inline\\",
+    "continued IGNORE=no",
   ].join("\r\n");
   expect(ranges(source).filter(([kind]) => kind === "property")).toEqual([
     ["property", "FIRST"],
@@ -217,8 +213,10 @@ it("marks each leading environment assignment, but not subsequent command argume
     ["property", "$program"],
     ["property", "AFTER"],
     ["property", "FRONT"],
+    ["property", "inline\\\r\ncontinued"],
     ["property", "READY"],
     ["property", "GOOD"],
+    ["property", "FRONT"],
   ]);
 });
 
@@ -360,3 +358,119 @@ it("does not search for heredoc bodies after arithmetic shifts or a here-string 
     ["property", "$outside"],
   ]);
 });
+
+it("treats an arithmetic opening split by a line join as one operator without queuing a heredoc", () => {
+  for (const eol of ["\n", "\r\n", "\r"]) {
+    const opening = "(\\" + eol + "(";
+    const arithmetic = opening + " value = 2 << 1 ))";
+    expect(ranges(arithmetic + eol + 'printf "$outside"')).toEqual([
+      ["operator", opening],
+      ["operator", "))"],
+      ["string", '"'],
+      ["property", "$outside"],
+      ["string", '"'],
+    ]);
+    const substitution = '"$( ' + arithmetic + eol + 'printf "$inside")"';
+    expect(ranges("printf " + substitution + " $outside")).toEqual([
+      ["string", substitution],
+      ["property", "$outside"],
+    ]);
+  }
+});
+
+it.each([
+  ["an empty list", 'case "$name" in esac'],
+  ["ordinary, optional and alternative patterns", "case x in a|x) : ;; (esac) : ;; *) :; esac"],
+  [
+    "reserved-looking pattern and subject words",
+    'case case in in) : case esac ;; "esac") : ;; esac',
+  ],
+  ["a quoted and escaped right parenthesis", String.raw`case "$name" in ")"|\)) : ;; esac`],
+  ["an independently nested command pattern", "case x in $(printf x)) : ;; esac"],
+  ["a Bash function with no empty parentheses", "function choice { case x in x) : ;; esac; }"],
+  ["a nested case after a pipeline", "case x in x) : | case y in y) : ;; esac ;; esac"],
+  ["a loop without an explicit word list", 'for item\ndo case "$item" in value) : ;; esac; done'],
+  [
+    "an ordered here-document in a grouped command",
+    "case x in x) (cat <<'DOC')\n ) $hidden\nDOC\n;; esac",
+  ],
+  [
+    "Bash fallthrough and extended patterns",
+    "case x in @(x|y)) : ;& (+(p|q)) : ;;& (end) : ;; esac",
+  ],
+  ["line-continued keywords and operators", "ca\\\nse x i\\\nn x) : ;\\\n; es\\\nac"],
+  ["ordinary arguments that look like a case header", 'printf case in esac; : >case; : "case"'],
+])(
+  "keeps the whole command substitution opaque for %s and resumes on the exact outer character",
+  (_title, body) => {
+    const sub = "$(" + body + '\nprintf "%s" "$inside"\n)';
+    for (const value of [sub, '"' + sub + '"', '$(printf "%s" ' + sub + ")"]) {
+      const source = "printf 🐈 " + value + ' "$outside" # after';
+      expect(ranges(source)).toEqual([
+        ["string", value],
+        ["string", '"'],
+        ["property", "$outside"],
+        ["string", '"'],
+        ["comment", "# after"],
+      ]);
+    }
+  },
+);
+
+it("marks case keywords only in their own phase, including the last arm without a double semicolon", () => {
+  const source = 'case in in (case|esac) : case esac ;; (in) case "$item" in *) :; esac; esac';
+  expect(
+    ranges(source)
+      .filter(([kind]) => kind === "keyword")
+      .map(([, word]) => word),
+  ).toEqual(["case", "in", "case", "in", "esac", "esac"]);
+});
+
+it.each(["[[ ok && case == x ]]", "[[ ok && case ]]"])(
+  "does not let a case-like operand in %s capture subsequent commands",
+  (condition) => {
+    const source = condition + "; if check; then echo; fi";
+    const result = scan(source);
+    if (result.status !== "ok") throw new Error(result.reason);
+    expect(
+      result.tokens
+        .filter(({ kind, from }) => kind === "keyword" && from >= condition.length)
+        .map(({ from, to }) => source.slice(from, to)),
+    ).toEqual(["if", "then", "fi"]);
+  },
+);
+
+it.each(["\n", "\r\n", "\r"])(
+  "locates shell expansions across escaped physical lines without changing their original ranges (%j)",
+  (eol) => {
+    const join = "\\" + eol;
+    const name = "$" + join + "value" + join + join + "_2";
+    const special = "$" + join + "?";
+    const braced = "$" + join + "{label:-default}";
+    const command = "$" + join + '(printf "%s" "$inside")';
+    const nested = '$(printf "%s" "' + command + '")';
+    expect(
+      ranges(
+        ["printf", name, '"' + special + " " + braced + '"', command, nested, "$after"].join(" "),
+      ),
+    ).toEqual([
+      ["property", name],
+      ["string", '"'],
+      ["property", special],
+      ["string", " "],
+      ["property", braced],
+      ["string", '"'],
+      ["string", command],
+      ["string", nested],
+      ["property", "$after"],
+    ]);
+    expect(ranges('printf "$value' + join + ' end"')).toEqual([
+      ["string", '"'],
+      ["property", "$value"],
+      ["string", join + ' end"'],
+    ]);
+    expect(ranges("printf '" + name + "' " + "\\$" + join + "no")).toEqual([
+      ["string", "'" + name + "'"],
+    ]);
+  },
+);

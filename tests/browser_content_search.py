@@ -4,6 +4,7 @@ from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect
 
+from browser_fixtures import folder_top_button
 from browser_foreground import foreground
 
 
@@ -19,6 +20,7 @@ def check_content_search(browser, build, home, env):
         (root / "outside.md").write_text(marker, encoding="utf-8")
         (scope / ".env").write_text(marker, encoding="utf-8")
         with foreground(build, env, root, "scope") as origin:
+            check_search_during_initial_listing(browser, origin, name, marker)
             context = browser.new_context(viewport={"width": 960, "height": 700})
             try:
                 page = context.new_page()
@@ -28,6 +30,58 @@ def check_content_search(browser, build, home, env):
                 query = page.locator("#query")
                 results = page.locator("#results")
                 button = page.get_by_role("button", name="全文", exact=True)
+                # Interacting with the viewer must not reset an already closed search panel.
+                page.wait_for_selector("#query:enabled")
+                assert page.evaluate("""() => {
+                  const observer = new MutationObserver(() => {});
+                  observer.observe(document.querySelector('#search-panel'), { attributes: true, childList: true, subtree: true });
+                  document.querySelector('.brand').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+                  const writes = observer.takeRecords().length;
+                  observer.disconnect();
+                  return writes;
+                }""") == 0
+                # ArrowDown while filename matches are still being fetched means
+                # "select a match", not "switch to full-text search".
+                endpoint = origin + "/api"
+                held = []
+
+                def hold_filename(route):
+                    body = route.request.post_data_json or {}
+                    if body.get("op") == "search" and body.get("query") == "日本":
+                        held.append(route)
+                    else:
+                        route.continue_()
+
+                page.route(endpoint, hold_filename)
+                try:
+                    for move_away in (False, True):
+                        with page.expect_request(
+                            lambda r: r.url == endpoint
+                            and (r.post_data_json or {}).get("query") == "日本"
+                        ):
+                            query.fill("日本")
+                        query.press("ArrowDown")
+                        expect(query).to_be_focused()
+                        if move_away:
+                            page.keyboard.press("Tab")
+                            next_control = page.get_by_role("button", name="ファイル名", exact=True)
+                            expect(next_control).to_be_focused()
+                        else:
+                            page.keyboard.press("Enter")
+                        assert len(held) == 1
+                        held.pop().continue_()
+                        hit = results.get_by_role("button", name=f"· {name}")
+                        expect(hit).to_be_visible()
+                        if move_away:
+                            expect(next_control).to_be_focused()
+                        else:
+                            expect(hit).to_be_focused()
+                        page.keyboard.press("Escape")
+                    assert not any(r["op"] == "content-search" for r in observed)
+                finally:
+                    for route in held:
+                        route.continue_()
+                    page.unroute(endpoint, hold_filename)
                 query.fill(marker)
                 expect(page.locator("#status")).to_have_text("0件")
                 expect(results).to_be_hidden()
@@ -220,3 +274,456 @@ def check_content_search(browser, build, home, env):
                 expect(page.locator(".code-range-status")).to_have_text("2行を選択")
             finally:
                 context.close()
+            check_search_after_changing_top(browser, origin, scope)
+            check_repeated_matches(browser, origin, scope)
+            check_keyboard_retry(browser, origin, name)
+            check_same_folder_names_in_one_tab(browser, origin, scope)
+    check_content_search_dismissed_by_file_selection(browser, build, home, env)
+
+
+
+def check_search_during_initial_listing(browser, origin, filename, marker):
+    """Search only becomes available after the first real Explorer listing."""
+    endpoint = origin + "/api"
+    script_url = origin + "/assets/index-*.js"
+    held_script = []
+    held_api = []
+    operations = []
+
+    def is_operation(request, op):
+        return request.url == endpoint and (request.post_data_json or {}).get("op") == op
+
+    def gate(route):
+        op = (route.request.post_data_json or {}).get("op")
+        operations.append(op)
+        if op in ("list", "content-search"):
+            held_api.append(route)
+        else:
+            route.continue_()
+
+    with browser.new_context() as context:
+        page = context.new_page()
+        page.route(script_url, lambda route: held_script.append(route), times=1)
+        page.route(endpoint, gate)
+        try:
+            with page.expect_request(script_url):
+                page.goto(origin, wait_until="commit")
+            query = page.get_by_role("searchbox", name="ファイルを検索")
+            body = page.locator("body")
+            form = page.get_by_role("search", name="表示中のフォルダ内を検索")
+            panel = page.locator("#search-panel")
+            summary = page.locator("#search-summary")
+            results = page.locator("#results")
+            status = page.locator("#status")
+            expect(query).to_be_disabled()
+            expect(body).to_have_attribute("aria-busy", "true")
+            expect(panel).to_be_hidden()
+            expect(status).to_be_empty()
+
+            assert len(held_script) == 1
+            with page.expect_request(lambda request: is_operation(request, "list")):
+                held_script.pop().continue_()
+            expect(body).to_have_attribute("aria-busy", "true")
+            expect(query).to_be_disabled()
+            expect(panel).to_be_hidden()
+            expect(status).to_be_empty()
+            assert "search" not in operations and "content-search" not in operations
+            assert len(held_api) == 1
+            held_api.pop().continue_()
+
+            expect(body).to_have_attribute("aria-busy", "false")
+            expect(query).to_be_enabled()
+            expect(page.get_by_role("navigation", name="ファイルツリー")).to_contain_text(filename)
+            for term, count in ((marker, 1), ("StartupNoSuchResult", 0)):
+                query.fill(term)
+                expect(status).to_have_text("0件")
+                query.press("ArrowDown")
+                full_text = page.get_by_role("button", name="全文", exact=True)
+                expect(full_text).to_be_focused()
+                with page.expect_request(lambda request: is_operation(request, "content-search")):
+                    page.keyboard.press("Enter")
+                expect(form).to_have_attribute("aria-busy", "true")
+                expect(summary).to_have_text("検索中…")
+                expect(page.locator("#search-loading")).to_be_visible()
+                expect(results).to_be_hidden()
+                expect(status).to_be_empty()
+                assert len(held_api) == 1
+                held_api.pop().continue_()
+                expect(summary).to_have_text(f"{count}行")
+                expect(status).to_have_text(f"全文検索 {count}件")
+                expect(form).not_to_have_attribute("aria-busy", "true")
+                expect(page.locator("#search-loading")).to_be_hidden()
+                if count:
+                    expect(results.get_by_role("button", name=f"{filename}:3", exact=False)).to_be_visible()
+                else:
+                    expect(results).to_be_hidden()
+                    expect(results).to_be_empty()
+            assert operations.count("search") == operations.count("content-search") == 2
+        finally:
+            for route in [*held_script, *held_api]:
+                route.abort()
+
+
+
+def check_search_after_changing_top(browser, origin, scope):
+    marker = "ChangeTopMarker"
+    old_name = "旧トップ.txt"
+    new_name = "新しい資料.md"
+    child = scope / "資料室"
+    child.mkdir()
+    (scope / old_name).write_text(marker, encoding="utf-8")
+    (child / new_name).write_text(f"heading\n\n{marker}\n", encoding="utf-8")
+    with browser.new_context(viewport={"width": 960, "height": 700}, has_touch=True) as context:
+        page = context.new_page()
+        requests = []
+
+        def record_content_search(request):
+            if request.url != origin + "/api":
+                return
+            body = request.post_data_json
+            if body["op"] == "content-search":
+                requests.append(body["context"]["root"])
+
+        page.on("request", record_content_search)
+        page.goto(origin)
+        query = page.locator("#query")
+        expect(query).to_be_enabled()
+        mode = page.get_by_role("button", name="全文", exact=True)
+        panel = page.locator("#search-panel")
+        results = page.locator("#results")
+        # Let the server complete the first search and postpone delivery to the
+        # controller, even if the browser view has already canceled its signal.
+        page.evaluate("""() => {
+          const fetchNormally = window.fetch;
+          window.fetch = async (url, options) => {
+            if (url !== "/api" || JSON.parse(options.body).op !== "content-search")
+              return fetchNormally(url, options);
+            window.fetch = fetchNormally;
+            options.signal.addEventListener("abort", () => document.body.dataset.oldSearchAborted = "yes");
+            const response = await fetchNormally(url, options);
+            const result = await response.clone().json();
+            document.body.dataset.oldSearchCount = String(result.results.length);
+            await new Promise(resolve => { window.releaseOldSearch = resolve; });
+            return response;
+          };
+        }""")
+        query.fill(marker)
+        mode.tap()
+        expect(page.locator("body")).to_have_attribute("data-old-search-count", "2")
+        expect(page.locator("#search-summary")).to_have_text("検索中…")
+
+        folder = page.locator("#tree").get_by_role("button", name=child.name, exact=True)
+        folder.focus()
+        page.keyboard.press("Tab")
+        expect(folder_top_button(folder)).to_be_focused()
+        page.keyboard.press("Enter")
+        expect(page.locator("#folder-name")).to_have_text(child.name)
+        expect(page.locator("body")).to_have_attribute("data-old-search-aborted", "yes")
+        expect(panel).to_be_hidden()
+        expect(query).to_have_value("")
+        expect(query).to_be_enabled()
+
+        query.fill(marker)
+        page.evaluate("window.releaseOldSearch()")
+        expect(page.locator("#status")).to_have_text("0件")
+        expect(results.locator(".result")).to_have_count(0)
+        expect(mode).to_have_attribute("aria-pressed", "false")
+        mode.tap()
+        hit = results.get_by_role("button", name=f"{new_name}:3", exact=False)
+        expect(hit).to_be_visible()
+        expect(results.locator(".result")).to_have_count(1)
+        assert len(requests) == 2 and requests[0] != requests[1]
+        hit.tap()
+        expect(page.locator("#file-name")).to_have_text(new_name)
+        expect(page.locator("#folder-name")).to_have_text(child.name)
+        expect(page.locator(".code-range-status")).to_have_text("3行を選択")
+        expect(panel).to_be_hidden()
+
+
+def check_repeated_matches(browser, origin, scope):
+    marker = "RepeatedExact"
+    name = "同じ名前 𠮷.md"
+    folders = [scope / "第1分室", scope / "第2分室"]
+    sources = {}
+    expected = {}
+    for folder in folders:
+        folder.mkdir()
+        file = folder / name
+        lines = [folder.name, f"{marker} {marker}", "", "本文", marker]
+        source = "\r\n".join(lines) + "\r\n"
+        file.write_bytes(source.encode())
+        sources[file] = source
+        for n in (2, 5):
+            expected[f"{folder.name}/{name}:{n}"] = lines[n - 1]
+
+    with browser.new_context(viewport={"width": 960, "height": 700}) as context:
+        for folder, line in zip(folders, (5, 2), strict=True):
+            # Each tab starts with the common top, then opens the selected result's folder.
+            page = context.new_page()
+            try:
+                page.goto(origin)
+                query = page.locator("#query")
+                expect(query).to_be_enabled()
+                query.fill(marker)
+                expect(page.locator("#status")).to_have_text("0件")
+                query.press("ArrowDown")
+                mode = page.get_by_role("button", name="全文", exact=True)
+                expect(mode).to_be_focused()
+                page.keyboard.press("Enter")
+
+                expect(page.locator("#search-summary")).to_have_text("4行")
+                rows = page.locator("#results .result")
+                actual = rows.evaluate_all("""rows => rows.map(row => [
+                  row.firstChild.textContent, row.querySelector('.content-snippet').textContent,
+                ])""")
+                assert len(actual) == len(expected) and dict(actual) == expected
+                label = f"{folder.name}/{name}:{line}"
+                index = [path for path, _ in actual].index(label)
+                query.press("ArrowDown")
+                for _ in range(index):
+                    page.keyboard.press("Tab")
+                expect(rows.nth(index)).to_be_focused()
+                page.keyboard.press("Enter")
+
+                file = folder / name
+                expect(page.locator("#file-name")).to_have_attribute("title", str(file.resolve()))
+                expect(page.locator("#folder-name")).to_have_text(folder.name)
+                expect(page.locator(".code-range-status")).to_have_text(f"{line}行を選択")
+                expect(page.locator("#content")).to_be_focused()
+                assert page.locator("#content .code").text_content() == sources[file]
+            finally:
+                page.close()
+
+
+def check_keyboard_retry(browser, origin, name):
+    error = "ファイル名を検索できませんでした。少し待って再試行してください。"
+    endpoint = origin + "/api"
+    with browser.new_context() as context:
+        page = context.new_page()
+        page.goto(origin)
+        query = page.locator("#query")
+        expect(query).to_be_enabled()
+        searches = []
+        blocked = []
+
+        def handle(route):
+            data = route.request.post_data_json
+            if data["op"] in ("search", "content-search"):
+                searches.append(data["op"])
+            if searches == ["search"] and data["op"] == "search":
+                blocked.append(route)
+            else:
+                route.continue_()
+
+        page.route(endpoint, handle)
+        try:
+            with page.expect_request(
+                lambda r: r.url == endpoint and r.post_data_json.get("op") == "search"
+            ):
+                query.fill("日本")
+            expect(page.locator("#search-form")).to_have_attribute("aria-busy", "true")
+            query.press("ArrowDown")
+            expect(query).to_be_focused()
+            assert len(blocked) == 1
+            blocked.pop().fulfill(status=422, json={"error": error})
+
+            expect(page.locator("#status")).to_have_text(error)
+            filename = page.get_by_role("button", name="ファイル名", exact=True)
+            expect(filename).to_be_focused()
+            expect(filename).to_have_attribute("aria-pressed", "true")
+            page.keyboard.press("Enter")
+            expect(page.locator("#status")).to_have_text("1件")
+            expect(page.locator("#results .result")).to_have_text(f"· {name}")
+            expect(filename).to_be_focused()
+            assert searches == ["search", "search"]
+        finally:
+            for route in blocked:
+                route.continue_()
+            page.unroute(endpoint, handle)
+
+
+
+def check_same_folder_names_in_one_tab(browser, origin, scope):
+    directory = "同名閲覧室"
+    filename = "本文.txt"
+    marker = "VerifiedReadingLine"
+    fixtures = [
+        ("東分室", f"東の原文\r\n{marker}\r\n", 2),
+        ("西分室", f"西の原文\n追記\n{marker}\n", 3),
+    ]
+    for branch, source, _ in fixtures:
+        folder = scope / branch / directory
+        folder.mkdir(parents=True)
+        (folder / filename).write_bytes(source.encode())
+
+    with browser.new_context(viewport={"width": 800, "height": 620}) as context:
+        page = context.new_page()
+        page.goto(origin)
+        query = page.get_by_role("searchbox", name="ファイルを検索")
+        heading = page.locator("#folder-name")
+        tree = page.get_by_role("navigation", name="ファイルツリー")
+        content = page.get_by_role("region", name="ファイルの内容")
+        results = page.locator("#results .result")
+        parent = page.get_by_role("button", name="親を一段表示", exact=True)
+
+        def focus_visible(control):
+            expect(control).to_be_focused()
+            expect(control).to_be_in_viewport()
+            assert control.evaluate("el => el.matches(':focus-visible')")
+            expect(control).to_have_css("outline-style", "solid")
+
+        for branch, source, line in fixtures:
+            folder = scope / branch / directory
+            query.fill(directory)
+            path = f"▸ {branch}/{directory}"
+            expect(results.filter(has_text=path)).to_have_count(1)
+            query.press("ArrowDown")
+            focus_visible(results.first)
+            for _ in range(results.all_text_contents().index(path)):
+                page.keyboard.press("Tab")
+            focus_visible(results.filter(has_text=path))
+            page.keyboard.press("Enter")
+            expect(heading).to_have_attribute("title", str(folder.resolve()))
+            focus_visible(heading)
+            expect(tree.locator("[aria-current]")).to_have_count(0)
+            expect(content).to_be_empty()
+
+            # Starting from the new top heading reaches its own Explorer row,
+            # not a selected row from the last directory with the same name.
+            page.keyboard.press("Tab")
+            focus_visible(page.get_by_role("button", name="絞り込み", exact=True))
+            page.keyboard.press("Tab")
+            row = tree.get_by_role("button", name=filename, exact=True)
+            focus_visible(row)
+            page.keyboard.press("Enter")
+            focus_visible(row)
+            expect(row).to_have_attribute("aria-current", "true")
+            expect(content.locator("pre.code")).to_be_visible()
+            assert content.locator("pre.code").text_content() == source
+
+            query.fill(marker)
+            expect(page.locator("#search-summary")).to_have_text("0件")
+            query.press("ArrowDown")
+            focus_visible(page.get_by_role("button", name="全文", exact=True))
+            page.keyboard.press("Enter")
+            expect(results).to_have_count(1)
+            query.press("ArrowDown")
+            focus_visible(results.first)
+            expect(results.first).to_contain_text(f"{filename}:{line}")
+            page.keyboard.press("Enter")
+            focus_visible(content)
+            expect(content.locator(".code-range-status")).to_have_text(f"{line}行を選択")
+            expect(tree.locator("[aria-current]")).to_have_count(1)
+            expect(row).to_have_attribute("aria-current", "true")
+            assert content.locator("pre.code").text_content() == source
+            page.keyboard.press("Tab")
+            focus_visible(page.get_by_role("group", name="コードの行番号"))
+
+            for expected in (folder.parent, scope):
+                parent.press("Enter")
+                expect(heading).to_have_attribute("title", str(expected.resolve()))
+                focus_visible(heading)
+                expect(tree.locator("[aria-current]")).to_have_count(0)
+                expect(content).to_be_empty()
+
+
+
+def check_content_search_dismissed_by_file_selection(browser, build, home, env):
+    """A completed search cannot take back the reader after the user has left its popup."""
+    with TemporaryDirectory(prefix="leave-search-for-file-", dir=home) as fixture:
+        root = Path(fixture)
+        (root / "reference.txt").write_text("one\nPreservedSearchTerm\n", encoding="utf-8")
+        cases = [("pointer.txt", "pointer chosen"), ("keyboard.txt", "keyboard chosen")]
+        for name, text in cases:
+            (root / name).write_text(text, encoding="utf-8")
+
+        with foreground(build, env, target=str(root)) as origin:
+            page = browser.new_page(viewport={"width": 1060, "height": 740})
+            try:
+                page.goto(origin)
+                query = page.get_by_role("searchbox", name="ファイルを検索")
+                modes = page.get_by_role("group", name="検索対象")
+                full_text = modes.get_by_role("button", name="全文", exact=True)
+                tree = page.get_by_role("navigation", name="ファイルツリー")
+                content = page.get_by_role("region", name="ファイルの内容")
+                results = page.locator("#results")
+                panel = page.locator("#search-panel")
+                status = page.locator("#status")
+
+                def open_search():
+                    query.fill("PreservedSearchTerm")
+                    expect(status).to_have_text("0件")
+                    query.press("ArrowDown")
+                    expect(full_text).to_be_focused()
+                    page.keyboard.press("Enter")
+
+                for index, (name, source) in enumerate(cases):
+                    # Delay delivering a real completed result, even if fetch is aborted.
+                    page.evaluate("""() => {
+                      const original = window.fetch;
+                      window.fetch = async (url, init) => {
+                        if (url !== "/api" || JSON.parse(init.body).op !== "content-search")
+                          return original(url, init);
+                        window.fetch = original;
+                        const response = await original(url, init);
+                        const value = await response.clone().json();
+                        if (!response.ok || value.results[0]?.displayPath !== "reference.txt")
+                          throw new Error("Expected a real completed content match");
+                        return new Promise(resolve => {
+                          document.body.dataset.dismissedSearch = "held";
+                          init.signal.addEventListener("abort", () => {
+                            document.body.dataset.dismissedSearch = "cancelled";
+                          }, {once:true});
+                          window.releaseDismissedSearch = () => resolve(response);
+                        });
+                      };
+                    }""")
+                    open_search()
+                    expect(page.locator("body")).to_have_attribute("data-dismissed-search", "held")
+                    expect(page.locator("#search-summary")).to_have_text("検索中…")
+
+                    row = tree.get_by_role("button", name=name, exact=True)
+                    if not index:
+                        row.click()
+                    else:
+                        # Tab out of the empty search results while the reply is held.
+                        page.keyboard.press("Tab")
+                        expect(page.get_by_role("button", name="親を一段表示", exact=True)).to_be_focused()
+                        for control in (
+                            page.locator("#folder-name"),
+                            page.get_by_role("button", name="絞り込み", exact=True),
+                            row,
+                        ):
+                            page.keyboard.press("Tab")
+                            expect(control).to_be_focused()
+                        page.keyboard.press("Enter")
+                    expect(page.locator("body")).to_have_attribute("data-dismissed-search", "cancelled")
+                    expect(content.locator("pre.code")).to_have_text(source)
+                    expect(row).to_have_attribute("aria-current", "true")
+                    expect(row).to_be_focused()
+                    expect(panel).to_be_hidden()
+                    page.evaluate("""async () => {
+                      window.releaseDismissedSearch();
+                      await new Promise(requestAnimationFrame);
+                      await new Promise(requestAnimationFrame);
+                    }""")
+                    expect(panel).to_be_hidden()
+                    expect(results).to_be_empty()
+                    expect(status).to_be_empty()
+                    expect(row).to_be_focused()
+                    expect(content.locator("pre.code")).to_have_text(source)
+                    expect(query).to_have_value("PreservedSearchTerm")
+
+                    # Returning to the same query offers the filename mode again.
+                    query.focus()
+                    expect(status).to_have_text("0件")
+                    expect(modes.get_by_role("button", name="ファイル名")).to_have_attribute("aria-pressed", "true")
+                    expect(results).to_be_empty()
+                    full_text.press("Enter")
+                    expect(results.get_by_role("button", name="reference.txt:2", exact=False)).to_be_visible()
+                    expect(row).to_have_attribute("aria-current", "true")
+                    page.keyboard.press("Escape")
+                    expect(query).to_be_focused()
+                    expect(query).to_have_value("")
+            finally:
+                page.close()

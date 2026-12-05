@@ -230,3 +230,54 @@ describe("readable routes into nested subgraphs", () => {
     },
   );
 });
+
+it.each(["LR", "RL", "TB", "BT"])(
+  "keeps all labelled routes into a group readable when a parallel edge takes an outside rail (%s)",
+  (direction) => {
+    const parsed = parseDiagram(
+      [
+        "flowchart " + direction,
+        "subgraph Check [社内の確認待ちの処理]",
+        "A[依頼受付] -->|差分確認| B[一次審査]",
+        "B[一次審査] -->|修正依頼| C[内容更新]",
+        "C[内容更新] -->|確定連絡を待つ| D[処理完了]",
+        "end",
+        "Y[相談受付] -->|追加審査が必要なら初めから調べ直す| A",
+        "Z[承認履歴] -->|承認されるまで担当者が保管する| D",
+        "Y -->|追加審査が必要| A",
+      ].join("\n"),
+    );
+    if (parsed.kind !== "flow") throw new Error("Expected a flowchart");
+    const result = layoutDiagram(parsed, (text) => [...text].length * 14);
+    expect(result.paths.map(({ caption }) => caption?.label.lines.join(""))).toEqual(
+      parsed.edges.map(({ label }) => label),
+    );
+    const strokes = result.paths.flatMap(({ points }) =>
+      points.slice(1).map((to, i) => {
+        const from = points[i];
+        return {
+          x: (from.x + to.x) / 2,
+          y: (from.y + to.y) / 2,
+          width: Math.abs(from.x - to.x) + 2,
+          height: Math.abs(from.y - to.y) + 2,
+        };
+      }),
+    );
+    const labels = result.paths.map(({ caption }) => {
+      if (!caption) throw new Error("Expected a route caption");
+      const { x, y, label } = caption;
+      return { x, y, width: label.width + 8, height: label.height };
+    });
+    for (const [i, label] of labels.entries()) {
+      expect(label.x - label.width / 2).toBeGreaterThan(0);
+      expect(label.x + label.width / 2).toBeLessThan(result.width);
+      expect(label.y - label.height / 2).toBeGreaterThan(0);
+      expect(label.y + label.height / 2).toBeLessThan(result.height);
+      for (const other of [...result.boxes, ...strokes, ...labels.slice(0, i)])
+        expect(
+          Math.abs(label.x - other.x) >= (label.width + other.width) / 2 ||
+            Math.abs(label.y - other.y) >= (label.height + other.height) / 2,
+        ).toBe(true);
+    }
+  },
+);

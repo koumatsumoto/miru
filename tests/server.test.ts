@@ -1,9 +1,11 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { execFileSync } from "node:child_process";
 import {
+  chmod,
   mkdtemp,
   mkdir,
   readFile,
+  readdir,
   realpath,
   writeFile,
   rm,
@@ -13,11 +15,16 @@ import {
 import os from "node:os";
 import { request } from "node:http";
 import path from "node:path";
+import { checkoutEnvironment } from "../src/server/git-environment";
 import { loadWebAssets, startServer } from "../src/server/server";
 import { randomBytes } from "node:crypto";
-import { isNavigationState } from "../src/shared/viewer-api";
+import { isNavigationState, type ViewerOutput } from "../src/shared/viewer-api";
 
 const fileOpen = vi.hoisted(() => ({
+  afterOpen: undefined as ((target: string) => Promise<void>) | undefined,
+}));
+
+const directoryOpen = vi.hoisted(() => ({
   afterOpen: undefined as ((target: string) => Promise<void>) | undefined,
 }));
 
@@ -37,10 +44,29 @@ vi.mock("node:fs/promises", async (importOriginal) => {
         throw error;
       }
     },
+    opendir: async (...args: Parameters<typeof actual.opendir>) => {
+      const handle = await actual.opendir(...args);
+      const afterOpen = directoryOpen.afterOpen;
+      if (!afterOpen || typeof args[0] !== "string") return handle;
+      try {
+        await afterOpen(args[0]);
+        return handle;
+      } catch (error) {
+        await handle.close();
+        throw error;
+      }
+    },
   };
 });
 
-// The fixture setup and Miru's Git subprocesses must see the same plain configuration.
+// Test repositories and Miru see the same basic file-based Git configuration.
+function fixtureGit(directory: string, ...args: string[]) {
+  return execFileSync("git", ["-C", directory, ...args], {
+    env: { ...checkoutEnvironment(), GIT_CONFIG_COUNT: "0" },
+    encoding: "utf8",
+  });
+}
+
 beforeAll(() => {
   vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
   vi.stubEnv("GIT_CONFIG_GLOBAL", os.devNull);
@@ -264,10 +290,97 @@ it("starts with an ordinary HOME directory tree and issues IDs bound to the sele
   expect((await api("read", { id: selected.selected.id })).status).toBe(400);
 });
 
+it.skipIf(process.platform !== "linux")(
+  "distinguishes an absent target from a regular file used as a parent folder",
+  async () => {
+    const { root, api } = await fixture();
+    const top = path.join(root, "files");
+    const existing = path.join(top, "test.md");
+    const opened: unknown = await (await api("state", { target: existing })).json();
+    if (!isNavigationState(opened) || !opened.selected) throw new Error("Expected a selected file");
+
+    const missing = await api("state", { target: path.join(top, "missing.txt") });
+    expect(missing.status).toBe(400);
+    expect(await missing.json()).toEqual({
+      error: "指定されたファイル・フォルダが見つかりません。パスを確認してください。",
+    });
+    const notDirectory = await api("state", { target: path.join(existing, "child.txt") });
+    expect(notDirectory.status).toBe(400);
+    expect(await notDirectory.json()).toEqual({
+      error: "指定したパスにフォルダではない項目があります。パスを確認してください。",
+    });
+    expect(await (await api("refresh")).json()).toEqual(opened);
+    expect(await (await api("read", { id: opened.selected.id })).json()).toMatchObject({
+      text: "# Local",
+    });
+  },
+);
+
+it.skipIf(process.platform !== "linux")(
+  "reports a filename exceeding the filesystem byte limit without losing the tab’s previous selection",
+  async () => {
+    const { root, api } = await fixture();
+    const files = path.join(root, "files");
+    const readable = path.join(files, "長".repeat(42) + ".md");
+    await writeFile(readable, "# Local");
+    const opened: unknown = await (await api("state", { target: readable })).json();
+    if (!isNavigationState(opened) || !opened.selected) throw new Error("Expected a selected file");
+    const response = await api("state", { target: path.join(files, "長".repeat(100) + ".md") });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: "名前またはパスが長すぎます。短い名前または浅いフォルダを選んでください。",
+    });
+    expect(await (await api("refresh")).json()).toEqual(opened);
+    expect(await (await api("read", { id: opened.selected.id })).json()).toMatchObject({
+      text: "# Local",
+    });
+  },
+);
+
+it("reads an explicitly opened ignored file without changing another tab’s filtered results", async () => {
+  const { root, api, newTab } = await fixture();
+  const folder = path.join(root, "files");
+  const generated = path.join(folder, "generated");
+  await mkdir(generated);
+  const name = "test.md";
+  const target = path.join(generated, name);
+  await writeFile(target, "# Generated copy");
+  await writeFile(path.join(folder, ".gitignore"), "/generated/\n");
+  fixtureGit(folder, "init", "-q", "--template=");
+  await api("state");
+  const search = async () => {
+    const response = await api("tree-search", {
+      query: name,
+      excludeGit: true,
+      excludeIgnored: true,
+      changedOnly: false,
+    });
+    expect(response.status).toBe(200);
+    return (await response.json()) as ViewerOutput<"tree-search">;
+  };
+  const before = await search();
+  expect(before.git).toBe("ready");
+  expect(before.entries.map(({ displayPath }) => displayPath)).toEqual([name]);
+  const peer = newTab();
+  const opened: unknown = await (await peer("state", { target })).json();
+  if (!isNavigationState(opened) || !opened.selected) throw new Error("Expected a selected file");
+  expect(opened.root?.displayPath).toBe(generated);
+  expect(await (await peer("read", { id: opened.selected.id })).json()).toMatchObject({
+    text: "# Generated copy",
+    relativePath: name,
+  });
+  expect(await (await peer("refresh")).json()).toEqual(opened);
+  expect(await search()).toEqual(before);
+  expect(await (await api("read", { id: before.entries[0]!.id })).json()).toMatchObject({
+    text: "# Local",
+    relativePath: name,
+  });
+});
+
 it("excludes only Git-ignored entries on request, retaining changed or deleted rows and scoped IDs", async () => {
   const { root, api } = await fixture();
   const directory = path.join(root, "files");
-  const git = (...args: string[]) => execFileSync("git", ["-C", directory, ...args]);
+  const git = (...args: string[]) => fixtureGit(directory, ...args);
   await writeFile(
     path.join(directory, ".gitignore"),
     "*.log\ngone/\nignored-contents/*\nignored-deep/**\nmixed/*\n!mixed/keep.txt\n",
@@ -358,6 +471,161 @@ it("excludes only Git-ignored entries on request, retaining changed or deleted r
   expect(fallbackSearch.filters).toEqual(fallback.filters);
   expect(fallbackSearch.entries).toMatchObject([{ name: "test.md", changed: false }]);
 });
+it("keeps same-named files distinct across plain expansion, full listing and tree filtering", async () => {
+  const { root, api } = await fixture();
+  const top = path.join(root, "files");
+  const names = ["drafts", "empty", "shared"] as const;
+  const filename = "作業メモ.txt";
+  for (const folder of names) await mkdir(path.join(top, folder));
+  await writeFile(path.join(top, "drafts", filename), "下書き");
+  await writeFile(path.join(top, "shared", filename), "共有版");
+
+  const start: unknown = await (await api("state")).json();
+  if (!isNavigationState(start) || !start.root) throw new Error("Expected an Explorer root");
+  const topId = start.root.id;
+  const flags = { excludeGit: true, excludeIgnored: false, changedOnly: false };
+  const getListing = async (phase?: "plain") => {
+    const response = await api("list", { id: topId, ...flags, phase });
+    expect(response.status).toBe(200);
+    return (await response.json()) as ViewerOutput<"list">;
+  };
+  const plain = await getListing("plain");
+  const full = await getListing();
+  expect(plain).toMatchObject({ git: "pending", filters: { applied: flags } });
+  expect(full).toMatchObject({ git: "unavailable", filters: { applied: flags } });
+  expect(full.entries).toEqual(plain.entries);
+  expect(plain.entries.map(({ name }) => name)).toEqual([...names, "test.md"]);
+  const entry = (name: string) => {
+    const found = plain.entries.find((item) => item.name === name);
+    if (!found) throw new Error(`Explorer did not list ${name}`);
+    return found.id;
+  };
+
+  const drafts = entry("drafts");
+  const empty = entry("empty");
+  const shared = entry("shared");
+  const file = entry("test.md");
+  const batched = await api("list-batch", {
+    ids: [drafts, file, empty, shared, drafts],
+    phase: "plain",
+    ...flags,
+  });
+  expect(batched.status).toBe(200);
+  const batch = (await batched.json()) as ViewerOutput<"list-batch">;
+  expect(batch.git).toBe("pending");
+  expect(new Set(Object.keys(batch.folders))).toEqual(new Set([drafts, file, empty, shared]));
+  expect(batch.folders[file]).toEqual({ error: "表示できるフォルダを選んでください。" });
+  expect(batch.folders[empty]).toEqual({ entries: [] });
+  const draftsEntry = batch.folders[drafts];
+  const sharedEntry = batch.folders[shared];
+  if (!draftsEntry || !("entries" in draftsEntry) || !sharedEntry || !("entries" in sharedEntry))
+    throw new Error("Expected both ordinary folder listings");
+  const ids = [draftsEntry, sharedEntry].map(({ entries }) => {
+    expect(entries).toMatchObject([{ name: filename, directory: false }]);
+    return entries[0]!.id;
+  });
+  expect(ids[0]).not.toBe(ids[1]);
+
+  const filtered = await api("tree-search", { query: filename, ...flags });
+  expect(filtered.status).toBe(200);
+  const result = (await filtered.json()) as ViewerOutput<"tree-search">;
+  expect(result).toMatchObject({ git: "unavailable", truncated: false });
+  expect(result.entries.map(({ id, displayPath }) => [id, displayPath])).toEqual([
+    [ids[0], `drafts/${filename}`],
+    [ids[1], `shared/${filename}`],
+  ]);
+  for (const [index, text] of ["下書き", "共有版"].entries()) {
+    const read = await api("read", { id: ids[index] });
+    expect(read.status).toBe(200);
+    expect(await read.json()).toMatchObject({
+      text,
+      relativePath: result.entries[index]!.displayPath,
+    });
+  }
+  expect(await (await api("refresh")).json()).toEqual(start);
+});
+
+it("opens the intended same-named file through either search without changing a peer's view", async () => {
+  const { root, newTab } = await fixture();
+  const top = path.join(root, "files");
+  const draft = path.join(top, "draft");
+  const shared = path.join(top, "shared");
+  const filename = "作業メモ.txt";
+  await mkdir(draft);
+  await mkdir(shared);
+  await writeFile(path.join(draft, filename), "まだレビューしていない。");
+  const reviewed = "1行目：見出し\n確認済みの共有メモ。\n";
+  await writeFile(path.join(shared, filename), reviewed);
+  const a = newTab();
+  const b = newTab();
+  for (const tab of [a, b]) {
+    const response = await tab("state", { target: top, diffMode: true });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      root: { displayPath: top },
+      selected: null,
+      diffMode: true,
+    });
+  }
+  const flags = { excludeGit: true, excludeIgnored: false, changedOnly: false };
+  const sidebar = await a("tree-search", { query: `draft/${filename}`, ...flags });
+  expect(sidebar.status).toBe(200);
+  const tree = (await sidebar.json()) as ViewerOutput<"tree-search">;
+  expect(tree.entries).toMatchObject([{ displayPath: `draft/${filename}` }]);
+  const target = await a("openEntry", { id: tree.entries[0]!.id });
+  expect(target.status).toBe(200);
+  const draftState: unknown = await target.json();
+  if (!isNavigationState(draftState) || !draftState.selected)
+    throw new Error("Expected the draft to open");
+  expect(draftState).toMatchObject({
+    root: { displayPath: draft },
+    selected: { name: filename },
+    diffMode: true,
+  });
+
+  const header = await b("content-search", { query: "確認済みの共有メモ" });
+  expect(header.status).toBe(200);
+  const search = (await header.json()) as ViewerOutput<"content-search">;
+  expect(search.results).toMatchObject([{ displayPath: `shared/${filename}`, line: 2 }]);
+  const hit = search.results[0]!;
+  const selected = await b("openSearch", {
+    id: hit.id,
+    location: { from: hit.line, to: hit.line },
+  });
+  expect(selected.status).toBe(200);
+  const sharedState: unknown = await selected.json();
+  if (!isNavigationState(sharedState) || !sharedState.selected)
+    throw new Error("Expected the shared file to open");
+  expect(sharedState).toMatchObject({
+    root: { displayPath: shared },
+    selected: { name: filename },
+    diffMode: false,
+    location: { from: 2, to: 2 },
+  });
+  expect(sharedState.selected.id).not.toBe(draftState.selected.id);
+  expect(await (await b("read", { id: sharedState.selected.id })).json()).toMatchObject({
+    text: reviewed,
+    relativePath: filename,
+  });
+  expect(await (await a("refresh")).json()).toEqual(draftState);
+  expect(await (await a("read", { id: draftState.selected.id })).json()).toMatchObject({
+    text: "まだレビューしていない。",
+    relativePath: filename,
+  });
+
+  expect(await (await b("parent")).json()).toMatchObject({
+    root: { displayPath: top },
+    selected: null,
+    diffMode: false,
+  });
+  const reopened = await b("openSearch", { id: hit.id });
+  expect(reopened.status).toBe(200);
+  const reopenedState: unknown = await reopened.json();
+  if (!isNavigationState(reopenedState)) throw new Error("Expected to reopen after going up");
+  expect(reopenedState.selected).toEqual(sharedState.selected);
+  expect(reopenedState.location).toBeUndefined();
+});
+
 it("searches under the current top, revalidates results and refuses symlink escapes", async () => {
   const { root, api } = await fixture();
   await api("state");
@@ -481,6 +749,66 @@ it("recovers the same selection across two refreshes when a file disappears and 
   expect(await (await api("refresh")).json()).toMatchObject({ selected: opened.selected });
 });
 
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "remembers a selected file across reloads without treating a temporary permission failure as a deletion",
+  async () => {
+    const { root, api, newTab } = await fixture();
+    const top = path.join(root, "files");
+    const folder = path.join(top, "drafts");
+    const target = path.join(folder, "notes.txt");
+    await mkdir(folder);
+    await writeFile(target, "First draft");
+    fixtureGit(top, "init", "-q", "--template=");
+    fixtureGit(top, "add", "--", "drafts/notes.txt");
+
+    const opened: unknown = await (await api("state")).json();
+    if (!isNavigationState(opened) || !opened.root) throw new Error("Missing root");
+    const rootId = opened.root.id;
+    const folderId = (await mutationEntries(api, rootId)).get("drafts");
+    if (!folderId) throw new Error("Missing folder");
+    const id = (await mutationEntries(api, folderId)).get("notes.txt");
+    if (!id) throw new Error("Missing file");
+    const context = { root: top, selected: id, diffMode: false };
+    const initial: unknown = await (await api("state", { context })).json();
+    expect(initial).toMatchObject({ selected: { id } });
+
+    const peer = newTab();
+    const other: unknown = await (
+      await peer("state", { target: path.join(top, "test.md") })
+    ).json();
+    if (!isNavigationState(other) || !other.selected) throw new Error("Missing peer file");
+
+    await chmod(folder, 0);
+    try {
+      for (const op of ["refresh", "state"]) {
+        const result = await api(op);
+        expect(result.status).toBe(200);
+        expect(await result.json()).toMatchObject({ selected: null, pendingSelection: id });
+      }
+      const listed = await api("tree-git", { ids: [rootId] });
+      expect(listed.status).toBe(200);
+      const overlay: unknown = await listed.json();
+      expect(overlay).toMatchObject({ git: "ready" });
+      expect(overlay).not.toHaveProperty("selected");
+      const denied = await api("read", { id });
+      expect(denied.ok).toBe(false);
+      expect(await (await peer("refresh")).json()).toEqual(other);
+      expect(await (await peer("read", { id: other.selected.id })).json()).toMatchObject({
+        text: "# Local",
+      });
+    } finally {
+      await chmod(folder, 0o700);
+    }
+
+    await writeFile(target, "Revised");
+    expect(await (await api("state")).json()).toEqual(initial);
+    expect(await (await api("read", { id })).json()).toMatchObject({
+      text: "Revised",
+      relativePath: "drafts/notes.txt",
+    });
+  },
+);
+
 it("reports a stale selected file consistently if its former parent is now a file", async () => {
   const { root, api } = await fixture();
   const current = path.join(root, "files");
@@ -517,6 +845,90 @@ it("reports a stale selected file consistently if its former parent is now a fil
 });
 
 it.skipIf(process.platform !== "linux").each([
+  { kind: "reading top", moveTop: true },
+  { kind: "selected file’s parent folder", moveTop: false },
+])(
+  "reports a file moved when the $kind is renamed during an ordinary read",
+  async ({ moveTop }) => {
+    const { root, newTab } = await fixture(false);
+    const top = path.join(root, "files");
+    const parent = moveTop ? top : path.join(top, "notes");
+    const destination = path.join(moveTop ? root : top, "archive");
+    const neighbor = path.join(root, "other");
+    const name = "作業メモ.md";
+    if (!moveTop) await mkdir(parent);
+    const target = path.join(parent, name);
+    const original = "# 下書き";
+    await writeFile(target, original);
+    await writeFile(path.join(neighbor, name), "# 共有メモ");
+
+    const active = newTab();
+    const peer = newTab();
+    const opened: unknown = await (await active("state", { target: top })).json();
+    if (!isNavigationState(opened) || !opened.root) throw new Error("Expected the viewing top");
+    const parentId =
+      parent === top
+        ? opened.root.id
+        : (await mutationEntries(active, opened.root.id)).get("notes");
+    if (!parentId) throw new Error("Expected the selected file’s folder");
+    const entryId = (await mutationEntries(active, parentId)).get(name);
+    if (!entryId) throw new Error("Expected the selected file");
+    const state: unknown = await (
+      await active("state", { context: { root: top, selected: entryId, diffMode: false } })
+    ).json();
+    const other: unknown = await (
+      await peer("state", { target: path.join(neighbor, name) })
+    ).json();
+    if (!isNavigationState(state) || !state.selected) throw new Error("Expected a selected file");
+    if (!isNavigationState(other) || !other.selected) throw new Error("Expected a peer file");
+    expect(state.root?.displayPath).toBe(top);
+    expect(await (await active("read", { id: state.selected.id })).json()).toMatchObject({
+      text: original,
+    });
+
+    try {
+      fileOpen.afterOpen = async (openedPath) => {
+        if (openedPath !== target) return;
+        fileOpen.afterOpen = undefined;
+        await rename(parent, destination);
+        if (!moveTop) await writeFile(parent, "Notes moved into archive");
+      };
+      const moved = await active("read", { id: state.selected.id });
+      expect(moved.status).toBe(400);
+      expect(await moved.json()).toEqual({
+        error: "ファイルが変わりました。更新して再度選んでください。",
+      });
+    } finally {
+      fileOpen.afterOpen = undefined;
+    }
+    expect(await (await peer("refresh")).json()).toEqual(other);
+    expect(await (await peer("read", { id: other.selected.id })).json()).toMatchObject({
+      text: "# 共有メモ",
+    });
+
+    if (moveTop) {
+      const refresh = await active("refresh");
+      expect(refresh.status).toBe(400);
+      expect(await refresh.json()).toEqual({
+        error: "表示中のフォルダが変わりました。ターミナルから miru <path> で開き直してください。",
+      });
+    } else {
+      expect(await (await active("refresh")).json()).toMatchObject({
+        selected: null,
+        pendingSelection: state.selected.id,
+      });
+      await rm(parent);
+    }
+    await rename(destination, parent);
+    expect(await (await active("refresh")).json()).toEqual(state);
+    expect(await (await active("read", { id: state.selected.id })).json()).toMatchObject({
+      text: original,
+      relativePath: moveTop ? name : `notes/${name}`,
+    });
+  },
+);
+
+it.skipIf(process.platform !== "linux").each([
   { style: "atomic replacement", keepBackup: false },
   { style: "rename to backup", keepBackup: true },
 ])(
@@ -526,7 +938,7 @@ it.skipIf(process.platform !== "linux").each([
     const directory = path.join(root, "files");
     const file = path.join(directory, "test.md");
     const replacement = path.join(directory, "test-next.md");
-    const git = (...args: string[]) => execFileSync("git", args, { cwd: directory });
+    const git = (...args: string[]) => fixtureGit(directory, ...args);
     git("init", "-q", "--template=");
     git("add", "--", "test.md");
     git(
@@ -586,7 +998,7 @@ it.skipIf(process.platform === "win32")(
     const { root, api } = await fixture();
     const top = path.join(root, "files");
     const link = path.join(top, "latest.txt");
-    const git = (...args: string[]) => execFileSync("git", args, { cwd: top, encoding: "utf8" });
+    const git = (...args: string[]) => fixtureGit(top, ...args);
     await writeFile(path.join(top, "before.txt"), "First draft\n");
     await writeFile(path.join(top, "after.txt"), "Next draft\n");
     await symlink("before.txt", link);
@@ -739,6 +1151,72 @@ it("rejects missing or incorrect API credentials before changing scope or invoki
   expect(opened).toEqual([]);
 });
 
+it("opens neither the document nor its image until an authorized POST requests the bytes", async () => {
+  const { root, server, headers, api } = await fixture();
+  const title = "表紙 1.png";
+  const bytes = Buffer.from([0, 1, 2, 255]);
+  const image = path.join(root, "files", title);
+  const document = path.join(root, "files", "test.md");
+  await writeFile(image, bytes);
+
+  const state: unknown = await (await api("state")).json();
+  if (!isNavigationState(state) || !state.root) throw new Error("Missing fixture state");
+  const listed = (await (await api("list", { id: state.root.id, phase: "plain" })).json()) as {
+    entries: { name: string; id: string }[];
+  };
+  const entry = listed.entries.find(({ name }) => name === "test.md");
+  if (!entry) throw new Error("Missing fixture document");
+  const id = entry.id;
+  const context = { root: state.root.displayPath, selected: id, diffMode: false };
+  const reference = encodeURIComponent(title) + "?v=2#caption";
+  const denied = new Headers(headers);
+  denied.delete("X-EV-Session");
+  const opened: string[] = [];
+  fileOpen.afterOpen = async (file) => {
+    if (file === document || file === image) opened.push(file);
+  };
+  try {
+    const wrongMethod = await fetch(server.url + "/api", { headers });
+    expect(wrongMethod.status).toBe(405);
+    expect(wrongMethod.headers.get("Allow")).toBe("POST");
+    await wrongMethod.text();
+    for (const body of [
+      { op: "read", id, context },
+      { op: "resource", id, context, reference },
+    ]) {
+      const response = await fetch(server.url + "/api", {
+        method: "POST",
+        headers: denied,
+        body: JSON.stringify(body),
+      });
+      expect(response.status).toBe(403);
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+      expect(await response.text()).toBe("このリクエストは拒否されました。");
+    }
+    expect(opened).toEqual([]);
+
+    const read = await api("read", { id });
+    const resource = await api("resource", { id, reference });
+    for (const response of [read, resource]) {
+      expect(response.status).toBe(200);
+      expect(response.headers.get("Content-Type")).toBe("application/json; charset=utf-8");
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+      expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    }
+    expect(await read.json()).toEqual({
+      mime: "text/markdown",
+      binary: false,
+      text: "# Local",
+      data: "",
+      relativePath: "test.md",
+    });
+    expect(await resource.json()).toEqual({ mime: "image/png", data: bytes.toString("base64") });
+    expect(opened).toEqual([document, image]);
+  } finally {
+    fileOpen.afterOpen = undefined;
+  }
+});
+
 it("rejects malformed and oversized API bodies without breaking subsequent authorized reads", async () => {
   const { server, headers, api } = await fixture();
   const initial = await (await api("state")).json();
@@ -822,6 +1300,31 @@ it("serves each bundled asset with its MIME and exact bytes, including empty fil
   expect(await missing.text()).toBe("このリクエストは拒否されました。");
 });
 
+it("tells local clients which method each known route accepts without advertising missing routes", async () => {
+  const server = await startServer({
+    loadedAssets: {
+      index: "__EV_SESSION__",
+      assets: new Map([["/assets/view.js", Buffer.alloc(0)]]),
+    },
+  });
+  cleanup.push(() => server.close());
+  for (const [route, method, expected] of [
+    ["/", "POST", "GET"],
+    ["/assets/view.js", "POST", "GET"],
+    ["/api", "GET", "POST"],
+  ]) {
+    const response = await fetch(server.url + route, { method });
+    expect(response.status).toBe(405);
+    expect(response.headers.get("Allow")).toBe(expected);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    await response.text();
+  }
+  const missing = await fetch(server.url + "/absent", { method: "POST" });
+  expect(missing.status).toBe(404);
+  expect(missing.headers.get("Allow")).toBeNull();
+  await missing.text();
+});
+
 it("does not serve the retired renderer or asset and keeps the main page policy", async () => {
   const { server } = await fixture();
   for (const path of ["/renderer/mermaid", "/assets/mermaid.tiny.js"]) {
@@ -892,6 +1395,186 @@ it("does not rebase a restored root through a replacement symlink and can recove
   const found = await (await b("openSearch", { id: matches.results[0].id })).json();
   expect(found.selected.name).toBe("secret");
 });
+
+it("keeps a tab's selection while its root is temporarily absent and reads current bytes when it returns", async () => {
+  const { root, newTab } = await fixture(false);
+  const tab = newTab();
+  const unaffected = newTab();
+  const folder = path.join(root, "files");
+  const moved = path.join(root, "temporarily-moved");
+  const active: unknown = await (
+    await tab("state", { target: path.join(folder, "test.md"), diffMode: true })
+  ).json();
+  const neighbor: unknown = await (
+    await unaffected("state", { target: path.join(root, "other", "secret") })
+  ).json();
+  if (!isNavigationState(active) || !active.root || !active.selected)
+    throw new Error("Missing selected launch file");
+  if (!isNavigationState(neighbor) || !neighbor.selected)
+    throw new Error("Missing other tab selection");
+  const id = active.selected.id;
+  expect(await (await tab("read", { id })).json()).toMatchObject({ text: "# Local" });
+
+  await rename(folder, moved);
+  await writeFile(path.join(moved, "test.md"), "# Updated while away");
+  for (const response of [await tab("refresh"), await tab("read", { id })]) {
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: "表示中のフォルダが変わりました。ターミナルから miru <path> で開き直してください。",
+    });
+  }
+  expect(await (await unaffected("refresh")).json()).toEqual(neighbor);
+  expect(await (await unaffected("read", { id: neighbor.selected.id })).json()).toMatchObject({
+    text: "secret",
+  });
+  expect(await readdir(moved)).toEqual(["test.md"]);
+  expect(await readFile(path.join(moved, "test.md"), "utf8")).toBe("# Updated while away");
+  await expect(readFile(path.join(root, ".miru", "settings.json"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+
+  await rename(moved, folder);
+  const recovered = await tab("refresh");
+  expect(recovered.status).toBe(200);
+  expect(await recovered.json()).toEqual(active);
+  expect(await (await tab("read", { id })).json()).toMatchObject({
+    text: "# Updated while away",
+    relativePath: "test.md",
+  });
+});
+
+it.skipIf(process.platform !== "linux")(
+  "does not publish the old listing at the path of a folder that replaced it while it was open",
+  async () => {
+    const { root, api, newTab } = await fixture();
+    const top = path.join(root, "files");
+    const current = path.join(top, "Release");
+    const archive = path.join(top, "backup");
+    const incoming = path.join(top, "incoming");
+    const other = path.join(top, "release");
+    const sharedName = "plan.txt";
+    await Promise.all([mkdir(current), mkdir(incoming), mkdir(other)]);
+    await Promise.all([
+      writeFile(path.join(current, "old-only.txt"), "Old only"),
+      writeFile(path.join(current, sharedName), "Old at the same name"),
+      writeFile(path.join(incoming, "new-only.txt"), "New only"),
+      writeFile(path.join(incoming, sharedName), "New at the same name"),
+      writeFile(path.join(other, sharedName), "Independent case-sensitive sibling"),
+    ]);
+    const state: unknown = await (await api("state")).json();
+    if (!isNavigationState(state) || !state.root) throw new Error("Missing root");
+    const entries = await mutationEntries(api, state.root.id);
+    const currentId = entries.get("Release");
+    const otherId = entries.get("release");
+    if (!currentId || !otherId) throw new Error("Missing case-sensitive fixture folders");
+    const peer = newTab();
+    const neighbor: unknown = await (
+      await peer("state", { target: path.join(other, sharedName) })
+    ).json();
+    if (!isNavigationState(neighbor) || !neighbor.selected) throw new Error("Missing peer file");
+    try {
+      directoryOpen.afterOpen = async (target) => {
+        if (target !== current) return;
+        directoryOpen.afterOpen = undefined;
+        await rename(current, archive);
+        await rename(incoming, current);
+      };
+      const listing = () => api("list-batch", { ids: [currentId, otherId], phase: "plain" });
+      const response = await listing();
+      expect(response.status).toBe(200);
+      const batch: unknown = await response.json();
+      expect(batch).toMatchObject({
+        git: "pending",
+        folders: {
+          [currentId]: { error: "フォルダが変わりました。ページを再読み込みしてください。" },
+          [otherId]: { entries: [{ name: sharedName, path: path.join(other, sharedName) }] },
+        },
+      });
+      expect(batch).not.toHaveProperty(["folders", currentId, "entries"]);
+      expect(await (await peer("refresh")).json()).toEqual(neighbor);
+      expect(await (await peer("read", { id: neighbor.selected.id })).json()).toMatchObject({
+        text: "Independent case-sensitive sibling",
+      });
+
+      const retry = await mutationEntries(api, currentId);
+      expect([...retry.keys()]).toEqual(["new-only.txt", sharedName]);
+      expect(await (await api("read", { id: retry.get(sharedName) })).json()).toMatchObject({
+        text: "New at the same name",
+        relativePath: "Release/plan.txt",
+      });
+      expect(await readFile(path.join(archive, "old-only.txt"), "utf8")).toBe("Old only");
+    } finally {
+      directoryOpen.afterOpen = undefined;
+    }
+  },
+);
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "returns a folder-specific error without losing empty and readable folders, then retries when the directory becomes readable",
+  async () => {
+    const { root, api, newTab } = await fixture();
+    const topDirectory = path.join(root, "files");
+    const restricted = path.join(topDirectory, "restricted");
+    const available = path.join(topDirectory, "available");
+    const empty = path.join(topDirectory, "empty");
+    await Promise.all([mkdir(restricted), mkdir(available), mkdir(empty)]);
+    await Promise.all([
+      writeFile(path.join(restricted, "retry.md"), "# Retry"),
+      writeFile(path.join(available, "visible.md"), "# Visible"),
+    ]);
+
+    const state: unknown = await (await api("state")).json();
+    if (!isNavigationState(state) || !state.root) throw new Error("Missing root");
+    const listed = await mutationEntries(api, state.root.id);
+    const restrictedId = listed.get("restricted");
+    const availableId = listed.get("available");
+    const emptyId = listed.get("empty");
+    if (!restrictedId || !availableId || !emptyId) throw new Error("Missing fixture folders");
+
+    const other = newTab();
+    const selection: unknown = await (
+      await other("state", { target: path.join(available, "visible.md") })
+    ).json();
+    if (!isNavigationState(selection) || !selection.selected)
+      throw new Error("Missing peer tab file");
+    const visibleId = selection.selected.id;
+    const batch = () =>
+      api("list-batch", { ids: [restrictedId, emptyId, availableId], phase: "plain" });
+    await chmod(restricted, 0);
+    try {
+      const [listed, peerRead] = await Promise.all([batch(), other("read", { id: visibleId })]);
+      expect(listed.status).toBe(200);
+      expect(await listed.json()).toMatchObject({
+        git: "pending",
+        folders: {
+          [restrictedId]: { error: "フォルダを読み込めません。アクセス権を確認してください。" },
+          [emptyId]: { entries: [] },
+          [availableId]: { entries: [{ name: "visible.md" }] },
+        },
+      });
+      expect(peerRead.status).toBe(200);
+      expect(await peerRead.json()).toMatchObject({ text: "# Visible" });
+      expect(await (await other("refresh")).json()).toEqual(selection);
+
+      // An explicit retry needs read and traversal permission, not write permission.
+      await chmod(restricted, 0o500);
+      const retried = await batch();
+      expect(retried.status).toBe(200);
+      expect(await retried.json()).toMatchObject({
+        git: "pending",
+        folders: {
+          [restrictedId]: { entries: [{ name: "retry.md" }] },
+          [emptyId]: { entries: [] },
+          [availableId]: { entries: [{ name: "visible.md" }] },
+        },
+      });
+      expect(await readFile(path.join(restricted, "retry.md"), "utf8")).toBe("# Retry");
+      expect(await readdir(restricted)).toEqual(["retry.md"]);
+    } finally {
+      await chmod(restricted, 0o700);
+    }
+  },
+);
 
 it("reveals regular files and opens directories only within the current scope", async () => {
   const { root, api, opened, revealed, foldersOpened } = await fixture();
@@ -1110,6 +1793,45 @@ async function mutationEntries(api: ReturnType<typeof tabClient>, id: string) {
 }
 
 describe("Explorer filesystem operations", () => {
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "reports an interrupted folder deletion, lists the actual remainder, and accepts an explicit retry",
+    async () => {
+      const { root, api } = await fixture();
+      const parent = path.join(root, "files", "drafts");
+      const child = path.join(parent, "notes");
+      await mkdir(child, { recursive: true });
+      await writeFile(path.join(child, "note.txt"), "draft");
+      const state: unknown = await (await api("state")).json();
+      if (!isNavigationState(state) || !state.root) throw new Error("Missing fixture root");
+      const top = state.root.id;
+      const drafts = (await mutationEntries(api, top)).get("drafts");
+      if (!drafts) throw new Error("Missing fixture folder");
+      const remove = () => api("delete-entry", { id: drafts, directory: true });
+      // The file in notes can be removed, but its parent cannot remove the empty notes folder.
+      await chmod(parent, 0o555);
+      try {
+        const stopped = await remove();
+        expect(stopped.status).toBe(400);
+        expect(await stopped.json()).toEqual({
+          error: "削除は途中で止まりました。残っている項目を確認してください。",
+        });
+        expect(await readdir(child)).toEqual([]);
+        const entries = await mutationEntries(api, drafts);
+        expect([...entries.keys()]).toEqual(["notes"]);
+        const notes = entries.get("notes");
+        if (!notes) throw new Error("Missing remaining folder");
+        expect((await mutationEntries(api, notes)).size).toBe(0);
+      } finally {
+        await chmod(parent, 0o755);
+      }
+      const retry = await remove();
+      expect(retry.status).toBe(200);
+      expect(await retry.json()).toEqual({ ok: true });
+      expect((await mutationEntries(api, top)).has("drafts")).toBe(false);
+      expect(await readFile(path.join(root, "files", "test.md"), "utf8")).toBe("# Local");
+    },
+  );
+
   it("creates empty files and folders exclusively and deletes entries of the confirmed kind", async () => {
     const { root, api } = await fixture();
     const { root: top } = await (await api("state")).json();
@@ -1141,6 +1863,331 @@ describe("Explorer filesystem operations", () => {
       new Map([["test.md", entries.get("test.md")]]),
     );
   });
+
+  it.each([false, true])(
+    "does not replace an Explorer item when two tabs create it with the same name (directory: %s)",
+    async (directory) => {
+      const { root, api: first, newTab } = await fixture();
+      const second = newTab();
+      const activeFirst: unknown = await (await first("state")).json();
+      const activeSecond: unknown = await (await second("state")).json();
+      if (!isNavigationState(activeFirst) || !activeFirst.root)
+        throw new Error("Missing first tab root");
+      if (!isNavigationState(activeSecond) || !activeSecond.root)
+        throw new Error("Missing second tab root");
+      const name = directory ? "調査メモ" : "調査メモ.md";
+      const create = (tab: typeof first, id: string) =>
+        tab("create-entry", { id, name, directory });
+      const attempts = await Promise.all([
+        create(first, activeFirst.root.id),
+        create(second, activeSecond.root.id),
+      ]);
+      const results = await Promise.all(
+        attempts.map(async (response) => ({
+          status: response.status,
+          body: (await response.json()) as unknown,
+        })),
+      );
+      expect(results.sort((a, b) => a.status - b.status)).toEqual([
+        { status: 200, body: { ok: true } },
+        { status: 400, body: { error: "同じ名前の項目がすでにあります。" } },
+      ]);
+
+      const files = path.join(root, "files");
+      expect((await readdir(files)).sort()).toEqual(["test.md", name].sort());
+      expect(await readFile(path.join(files, "test.md"), "utf8")).toBe("# Local");
+      for (const [tab, top] of [
+        [first, activeFirst.root],
+        [second, activeSecond.root],
+      ] as const) {
+        const refresh = await tab("refresh");
+        expect(refresh.status).toBe(200);
+        expect((await mutationEntries(tab, top.id)).get(name)).toBeDefined();
+      }
+      if (directory) expect(await readdir(path.join(files, name))).toEqual([]);
+      else expect(await readFile(path.join(files, name), "utf8")).toBe("");
+    },
+  );
+
+  it("reports an already removed folder to both tabs, then lets them refresh and continue without touching siblings", async () => {
+    const { root, api: first, newTab } = await fixture();
+    const second = newTab();
+    const files = path.join(root, "files");
+    const removed = path.join(files, "drafts");
+    await mkdir(removed);
+    await writeFile(path.join(removed, "unused.md"), "# Not retained");
+    const state: unknown = await (await first("state")).json();
+    if (!isNavigationState(state) || !state.root) throw new Error("Missing first tab root");
+    const top = state.root.id;
+    const initial = await mutationEntries(first, top);
+    const drafts = initial.get("drafts");
+    const retained = initial.get("test.md");
+    if (!drafts || !retained) throw new Error("Missing fixture entries");
+    expect((await second("state")).status).toBe(200);
+    expect((await mutationEntries(second, top)).get("drafts")).toBe(drafts);
+    expect((await second("openEntry", { id: retained })).status).toBe(200);
+
+    // The OS removes the folder before either confirmation reaches the server.
+    await rm(removed, { recursive: true });
+    const stale = await Promise.all([
+      first("create-entry", { id: drafts, name: "today.md", directory: false }),
+      second("delete-entry", { id: drafts, directory: true }),
+    ]);
+    for (const response of stale) {
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({
+        error: "項目が変わりました。ページを再読み込みして選び直してください。",
+      });
+    }
+    for (const tab of [first, second]) {
+      expect((await tab("refresh")).status).toBe(200);
+      expect(await mutationEntries(tab, top)).toEqual(new Map([["test.md", retained]]));
+    }
+    expect(await (await second("read", { id: retained })).json()).toMatchObject({
+      text: "# Local",
+    });
+    const created = await first("create-entry", { id: top, name: "today.md", directory: false });
+    expect(created.status).toBe(200);
+    expect(await created.json()).toEqual({ ok: true });
+    expect((await mutationEntries(second, top)).has("today.md")).toBe(true);
+    expect((await readdir(files)).sort()).toEqual(["test.md", "today.md"]);
+    expect(await readFile(path.join(root, "other", "secret"), "utf8")).toBe("secret");
+  });
+
+  it("keeps both the renamed folder and the file at its former name when another tab confirms an old operation", async () => {
+    const { root, api: stale, newTab } = await fixture();
+    const fresh = newTab();
+    const files = path.join(root, "files");
+    const drafts = path.join(files, "drafts");
+    await mkdir(drafts);
+    await writeFile(path.join(drafts, "notes.md"), "Original notes");
+    const state: unknown = await (await stale("state")).json();
+    if (!isNavigationState(state) || !state.root) throw new Error("Missing fixture root");
+    const top = state.root.id;
+    const old = (await mutationEntries(stale, top)).get("drafts");
+    if (!old) throw new Error("Missing drafts folder");
+
+    await rename(drafts, path.join(files, "archive"));
+    await writeFile(drafts, "Moved to archive");
+    expect((await fresh("state")).status).toBe(200);
+    const current = await mutationEntries(fresh, top);
+    const archive = current.get("archive");
+    if (!archive) throw new Error("Missing renamed folder");
+    expect(await (await fresh("read", { id: current.get("drafts") })).json()).toMatchObject({
+      text: "Moved to archive",
+    });
+
+    for (const response of [
+      await stale("create-entry", { id: old, name: "new.md", directory: false }),
+      await stale("delete-entry", { id: old, directory: true }),
+    ]) {
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({
+        error: "項目が変わりました。ページを再読み込みして選び直してください。",
+      });
+    }
+    expect((await stale("refresh")).status).toBe(200);
+    expect(await mutationEntries(stale, top)).toEqual(current);
+    const inside = await mutationEntries(stale, archive);
+    expect([...inside.keys()]).toEqual(["notes.md"]);
+    expect(await (await stale("read", { id: inside.get("notes.md") })).json()).toMatchObject({
+      text: "Original notes",
+      relativePath: "archive/notes.md",
+    });
+    expect(await readFile(drafts, "utf8")).toBe("Moved to archive");
+  });
+
+  it.skipIf(process.platform === "win32").each([false, true])(
+    "preserves trailing spaces and dots in ordinary Unicode POSIX names (directory: %s)",
+    async (directory) => {
+      const { root, api } = await fixture();
+      const state: unknown = await (await api("state")).json();
+      if (!isNavigationState(state) || !state.root) throw new Error("Missing fixture root");
+      const top = state.root.id;
+      const files = path.join(root, "files");
+      const names = ["記録", "記録 ", "記録."];
+      const contentPath = (name: string) => (directory ? `${name}/確認.txt` : name);
+      for (const [index, name] of names.entries()) {
+        const created = await api("create-entry", { id: top, name, directory });
+        expect(created.status).toBe(200);
+        expect(await created.json()).toEqual({ ok: true });
+        const actual = path.join(files, name);
+        if (directory) expect(await readdir(actual)).toEqual([]);
+        else expect(await readFile(actual, "utf8")).toBe("");
+        await writeFile(path.join(files, contentPath(name)), `内容 ${index + 1}`);
+      }
+
+      const entries = await mutationEntries(api, top);
+      expect([...entries.keys()].sort()).toEqual(["test.md", ...names].sort());
+      expect(new Set(entries.values()).size).toBe(entries.size);
+      for (const [index, name] of names.entries()) {
+        const id = entries.get(name);
+        if (!id) throw new Error("Missing created entry");
+        const readId = directory ? (await mutationEntries(api, id)).get("確認.txt") : id;
+        const response = await api("read", { id: readId });
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({
+          text: `内容 ${index + 1}`,
+          relativePath: contentPath(name),
+        });
+      }
+
+      const remaining = new Set(names);
+      for (const name of names.slice(1)) {
+        const deleted = await api("delete-entry", { id: entries.get(name), directory });
+        expect(deleted.status).toBe(200);
+        expect(await deleted.json()).toEqual({ ok: true });
+        remaining.delete(name);
+        expect((await readdir(files)).sort()).toEqual(["test.md", ...remaining].sort());
+        for (const [index, survivor] of names.entries()) {
+          if (remaining.has(survivor))
+            expect(await readFile(path.join(files, contentPath(survivor)), "utf8")).toBe(
+              `内容 ${index + 1}`,
+            );
+        }
+      }
+    },
+  );
+
+  it("creates and reopens ordinary names containing a device-like first word", async () => {
+    const { root, api, edited } = await fixture();
+    const { root: top } = await (await api("state")).json();
+    const name = "COM1 measurements.txt";
+    const creation = await api("create-entry", { id: top.id, name, directory: false });
+    expect(creation.status).toBe(200);
+    expect(await readFile(path.join(root, "files", name), "utf8")).toBe("");
+    const id = (await mutationEntries(api, top.id)).get(name);
+    expect(id).toBeDefined();
+    expect((await api("edit", { id })).status).toBe(200);
+    expect(edited).toEqual([path.join(root, "files", name)]);
+  });
+
+  it("creates and reads a file in an explicitly expanded Node package without changing its installed file", async () => {
+    const { root, api } = await fixture();
+    const module = path.join(root, "files", "node_modules", "sample");
+    await mkdir(module, { recursive: true });
+    await writeFile(path.join(module, "index.js"), "export const value = 1;\n");
+    const state: unknown = await (await api("state")).json();
+    if (!isNavigationState(state) || !state.root) throw new Error("Missing fixture root");
+    const top = state.root;
+    const parent = (await mutationEntries(api, top.id)).get("node_modules");
+    if (!parent) throw new Error("Missing dependency folder");
+    const sample = (await mutationEntries(api, parent)).get("sample");
+    if (!sample) throw new Error("Missing package folder");
+    const before = await mutationEntries(api, sample);
+    expect([...before.keys()]).toEqual(["index.js"]);
+
+    const created = await api("create-entry", { id: sample, name: "notes.txt", directory: false });
+    expect(created.status).toBe(200);
+    expect(await created.json()).toEqual({ ok: true });
+    const after = await mutationEntries(api, sample);
+    const notes = after.get("notes.txt");
+    expect([...after.keys()].sort()).toEqual(["index.js", "notes.txt"]);
+    expect(after.get("index.js")).toBe(before.get("index.js"));
+    expect(notes).toBeDefined();
+    const read = await api("read", { id: notes });
+    expect(read.status).toBe(200);
+    expect(await read.json()).toMatchObject({
+      text: "",
+      relativePath: "node_modules/sample/notes.txt",
+    });
+    expect(await readFile(path.join(module, "notes.txt"), "utf8")).toBe("");
+    expect(await readFile(path.join(module, "index.js"), "utf8")).toBe("export const value = 1;\n");
+  });
+
+  it("updates an explicitly expanded Python dependency listing after deleting only its selected subfolder", async () => {
+    const { root, api } = await fixture();
+    const files = path.join(root, "files");
+    const venv = path.join(files, ".venv");
+    await mkdir(path.join(venv, "review"), { recursive: true });
+    await writeFile(path.join(venv, "review", "notes.txt"), "local test input");
+    await writeFile(path.join(venv, "pyvenv.cfg"), "include-system-site-packages = false");
+    await mkdir(path.join(files, "review"));
+    await writeFile(path.join(files, "review", "notes.txt"), "project copy");
+
+    const state: unknown = await (await api("state")).json();
+    if (!isNavigationState(state) || !state.root) throw new Error("Missing fixture root");
+    const parents = await mutationEntries(api, state.root.id);
+    const environment = parents.get(".venv");
+    const projectReview = parents.get("review");
+    if (!environment || !projectReview) throw new Error("Missing fixture folders");
+    const expanded = await mutationEntries(api, environment);
+    const localReview = expanded.get("review");
+    if (!localReview) throw new Error("Missing local review folder");
+    expect(localReview).not.toBe(projectReview);
+    const deleted = await api("delete-entry", { id: localReview, directory: true });
+    expect(deleted.status).toBe(200);
+    expect(await deleted.json()).toEqual({ ok: true });
+
+    const batch = await api("list-batch", { ids: [environment, projectReview], phase: "plain" });
+    expect(batch.status).toBe(200);
+    expect(await batch.json()).toMatchObject({
+      folders: {
+        [environment]: { entries: [{ name: "pyvenv.cfg", id: expanded.get("pyvenv.cfg") }] },
+        [projectReview]: { entries: [{ name: "notes.txt" }] },
+      },
+    });
+    expect(await readdir(venv)).toEqual(["pyvenv.cfg"]);
+    expect(await readFile(path.join(venv, "pyvenv.cfg"), "utf8")).toBe(
+      "include-system-site-packages = false",
+    );
+    expect(await readFile(path.join(files, "review", "notes.txt"), "utf8")).toBe("project copy");
+  });
+
+  it("uses the explicitly focused NuGet folder for new items without moving a peer tab", async () => {
+    const { root, api, newTab } = await fixture();
+    const files = path.join(root, "files");
+    const packages = path.join(files, ".nuget", "packages");
+    await mkdir(path.join(packages, "sample"), { recursive: true });
+    const other = newTab();
+    const previous = await (await other("state", { target: path.join(files, "test.md") })).json();
+    expect(previous).toMatchObject({ root: { displayPath: files }, selected: { name: "test.md" } });
+    const state: unknown = await (await api("state")).json();
+    if (!isNavigationState(state) || !state.root) throw new Error("Missing fixture root");
+    const nuget = (await mutationEntries(api, state.root.id)).get(".nuget");
+    if (!nuget) throw new Error("Missing NuGet folder");
+    const dependency = (await mutationEntries(api, nuget)).get("packages");
+    if (!dependency) throw new Error("Missing packages folder");
+    const focused: unknown = await (await api("top", { id: dependency })).json();
+    if (!isNavigationState(focused) || !focused.root) throw new Error("Missing focused root");
+    expect(focused.root.displayPath).toBe(packages);
+    expect([...(await mutationEntries(api, focused.root.id)).keys()]).toEqual(["sample"]);
+
+    const created = await api("create-entry", {
+      id: focused.root.id,
+      name: "review",
+      directory: true,
+    });
+    expect(created.status).toBe(200);
+    expect(await created.json()).toEqual({ ok: true });
+    expect([...(await mutationEntries(api, focused.root.id)).keys()]).toEqual(["review", "sample"]);
+    expect(await readdir(path.join(packages, "review"))).toEqual([]);
+    expect(await (await other("refresh")).json()).toEqual(previous);
+    expect(await readdir(files)).not.toContain("review");
+  });
+
+  it.skipIf(process.platform !== "linux")(
+    "explains an overlong component and lets the same tab create a shorter UTF-8 name",
+    async () => {
+      const { api } = await fixture();
+      const { root: top } = await (await api("state")).json();
+      const long = "長".repeat(256);
+      for (const directory of [false, true]) {
+        const failed = await api("create-entry", { id: top.id, name: long, directory });
+        expect(failed.status).toBe(400);
+        expect(await failed.json()).toEqual({
+          error: "名前またはパスが長すぎます。短い名前または浅いフォルダを選んでください。",
+        });
+        const name = directory ? "短いフォルダ" : "短いファイル";
+        expect(await (await api("create-entry", { id: top.id, name, directory })).json()).toEqual({
+          ok: true,
+        });
+        const entries = await mutationEntries(api, top.id);
+        expect(entries.has(name)).toBe(true);
+        expect(entries.has(long)).toBe(false);
+      }
+    },
+  );
 
   it("rejects unsafe names, missing entry kinds, and IDs issued for another root", async () => {
     const { root, api, newTab } = await fixture();

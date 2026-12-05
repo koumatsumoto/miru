@@ -1,15 +1,32 @@
 import { execFileSync } from "node:child_process";
-import { chmod, mkdtemp, open, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import {
+  appendFile,
+  chmod,
+  link,
+  mkdir,
+  mkdtemp,
+  open,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { expect, it, vi } from "vite-plus/test";
+import { readRegular } from "../src/server/files";
 import { readFilePrefix } from "../src/server/bounded-read";
 import { readPublishedDaemon } from "../src/server/daemon-protocol";
 import { checkoutEnvironment } from "../src/server/git-environment";
 import { createViewerOperation } from "../src/server/viewer-operations";
 import { Workspace } from "../src/server/workspace";
 
-const readObserver = vi.hoisted(() => ({ afterRead: undefined as (() => void) | undefined }));
+const readObserver = vi.hoisted(() => ({
+  afterRead: undefined as
+    | ((file: Parameters<typeof open>[0], bytes: number) => void | Promise<void>)
+    | undefined,
+  maxChunk: 3,
+}));
 
 // Apply a short-read condition to real, test-owned files. Node callers must
 // accept a positive read smaller than the request even before EOF.
@@ -24,8 +41,13 @@ vi.mock("node:fs/promises", async (load) => {
         stat: () => file.stat(),
         close: () => file.close(),
         read: async (buffer: Buffer, offset: number, length: number, position: number | null) => {
-          const result = await file.read(buffer, offset, Math.min(length, 3), position);
-          readObserver.afterRead?.();
+          const result = await file.read(
+            buffer,
+            offset,
+            Math.min(length, readObserver.maxChunk),
+            position,
+          );
+          await readObserver.afterRead?.(args[0], result.bytesRead);
           return result;
         },
       };
@@ -49,6 +71,154 @@ it("stops at EOF or the prefix capacity, retaining the extra byte used to detect
     }
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("reads identical source across byte boundaries without confusing empty text and UTF-16", async () => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-source-encoding-")));
+  try {
+    const name = "notes.md";
+    const target = path.join(root, name);
+    const key = Buffer.alloc(32);
+    const workspace = new Workspace(root, key);
+    await workspace.open(root);
+    const operation = createViewerOperation({ home: root }, key);
+    const read = () =>
+      operation({
+        op: "read",
+        id: workspace.id(target),
+        context: { root, selected: null, diffMode: false },
+      });
+    const report = "\uFEFF# café 日本語 🐈 �\r\n次の行\rLast line\n";
+    const specimens = [
+      [Buffer.from(report), report],
+      [Buffer.from("\uFEFF"), "\uFEFF"],
+      [Buffer.alloc(0), ""],
+      [Buffer.from(report, "utf16le"), undefined],
+      [Buffer.from(report, "utf16le").swap16(), undefined],
+    ] as const;
+    for (const [bytes, source] of specimens) {
+      await writeFile(target, bytes);
+      const expected = {
+        mime: "text/markdown",
+        text: source ?? "",
+        binary: source === undefined,
+        data: "",
+        ...(source !== undefined && { relativePath: name }),
+      };
+      readObserver.maxChunk = Infinity;
+      expect(await read()).toEqual(expected);
+      // 1- and 2-byte reads split the BOM; varying the widths also splits
+      // both smaller characters and the four-byte character in different places.
+      for (const width of [1, 2, 3, 7]) {
+        readObserver.maxChunk = width;
+        expect(await read()).toEqual(expected);
+      }
+    }
+  } finally {
+    readObserver.maxChunk = 3;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("retains a small buffer when a file grows slightly during a preview read", async () => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-growing-preview-")));
+  try {
+    const target = path.join(root, "draft.md");
+    await writeFile(target, "a");
+    readObserver.afterRead = async () => {
+      readObserver.afterRead = undefined;
+      await appendFile(target, "b".repeat(64));
+    };
+    const bytes = await readRegular(target, undefined, root);
+    expect(bytes.toString()).toBe("a" + "b".repeat(64));
+    expect(bytes.buffer.byteLength).toBeLessThanOrEqual(8192);
+  } finally {
+    readObserver.afterRead = undefined;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("detects growth without reading a sentinel beyond the last available bytes", async () => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-search-last-bytes-")));
+  try {
+    const target = path.join(root, "last.txt");
+    await writeFile(target, "boundary");
+    let read = 0;
+    readObserver.afterRead = async (_file, length) => {
+      read += length;
+      if (read === 3) await appendFile(target, "!");
+    };
+    const account = vi.fn();
+    await expect(
+      readRegular(target, 8, root, true, undefined, { allowOverflowByte: false, onRead: account }),
+    ).rejects.toThrow("上限サイズ");
+    expect(read).toBe(8);
+    expect(account.mock.calls.map(([bytes]) => bytes)).toEqual([3, 3, 2]);
+  } finally {
+    readObserver.afterRead = undefined;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("charges a growing file to the full-text budget and returns the final line that still fits", async () => {
+  const home = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-search-budget-")));
+  const root = path.join(home, "scope");
+  const fileLimit = 512 * 1024;
+  const budget = 64 * 1024 * 1024;
+  // Timeouts have separate coverage. Isolate the byte limit from machine speed.
+  const clock = vi
+    .spyOn(AbortSignal, "timeout")
+    .mockImplementation(() => new AbortController().signal);
+  try {
+    await mkdir(root);
+    const env = {
+      ...checkoutEnvironment(),
+      GIT_CONFIG_COUNT: "0",
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: os.devNull,
+    };
+    execFileSync("git", ["init", "-q", "--template=", root], { env });
+    execFileSync("git", ["-C", root, "config", "--local", "core.excludesFile", os.devNull], {
+      env,
+    });
+    const growing = path.join(root, "000.log");
+    const filler = path.join(home, "filler");
+    await writeFile(growing, Buffer.alloc(fileLimit));
+    await writeFile(filler, Buffer.alloc(fileLimit));
+    // Git lists these in name order. The links each count as a separate search path
+    // without requiring 63 MiB of distinct fixture data on disk.
+    for (let i = 1; i <= 126; i++) await link(filler, path.join(root, String(i).padStart(3, "0")));
+    const tail = "\nSearchMarker";
+    await writeFile(path.join(root, "127.txt"), "x".repeat(fileLimit - 1 - tail.length) + tail);
+    await writeFile(path.join(root, "128.txt"), "SearchMarker");
+    let totalRead = 0;
+    let appended = false;
+    readObserver.maxChunk = Infinity;
+    readObserver.afterRead = async (file, count) => {
+      totalRead += count;
+      if (file === growing && !appended && count > 0) {
+        appended = true;
+        await appendFile(growing, "x");
+      }
+    };
+    const operation = createViewerOperation({ home }, Buffer.alloc(32));
+    const result = await operation({
+      op: "content-search",
+      context: { root, selected: null, diffMode: false },
+      query: "SearchMarker",
+    });
+    expect(appended).toBe(true);
+    expect(totalRead).toBe(budget);
+    expect(result).toMatchObject({
+      truncated: true,
+      results: [{ displayPath: "127.txt", line: 2, snippet: "SearchMarker" }],
+    });
+  } finally {
+    clock.mockRestore();
+    readObserver.maxChunk = 3;
+    readObserver.afterRead = undefined;
+    await rm(home, { recursive: true, force: true });
   }
 });
 

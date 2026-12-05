@@ -1,5 +1,6 @@
 """Right-pane scrollbars stay slim and scrollable in their own scroll containers."""
 
+from base64 import b64decode
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
@@ -12,6 +13,12 @@ from browser_foreground import foreground
 def check_viewer_scrollbars(browser, build, home, env):
     with TemporaryDirectory(prefix="viewer-scrollbars-", dir=home) as directory:
         root = Path(directory)
+        portrait = root / "portrait.png"
+        portrait.write_bytes(b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAASwAAASwAQAAAABpmkpHAAAARElEQVR4nO3BMQEAAADCoPVPbQsvoA"
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHgYttAAAdHeXWsAAAAA"
+            "SUVORK5CYII="
+        ))
         markdown = root / "scrollbars.md"
         source = "# Scrollbar example\n\n```\n" + "long source " * 100 + "\n```\n\n"
         source += "".join(f"Paragraph {index}\n\n" for index in range(100))
@@ -36,6 +43,31 @@ def check_viewer_scrollbars(browser, build, home, env):
                 try:
                     page.goto(url)
                     explorer = page.locator("#tree")
+                    explorer.get_by_text(portrait.name, exact=True).click()
+                    image = page.locator(".image-preview img")
+                    expect(image).to_be_visible()
+                    for height in (400, 1100):
+                        page.set_viewport_size({"width": 1000, "height": height})
+                        box = image.evaluate("""async image => {
+                            await image.decode();
+                            const pane = image.closest("#content");
+                            const rect = image.getBoundingClientRect();
+                            const bounds = pane.getBoundingClientRect();
+                            const style = getComputedStyle(image.parentElement);
+                            const room = pane.clientHeight -
+                                parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+                            return {
+                                expected: Math.min(innerHeight * 0.75, room),
+                                fits: pane.scrollHeight === pane.clientHeight &&
+                                    pane.scrollWidth === pane.clientWidth &&
+                                    rect.top >= bounds.top && rect.bottom <= bounds.bottom,
+                                width: rect.width, height: rect.height,
+                            };
+                        }""")
+                        assert box["fits"], (height, box)
+                        assert abs(box["height"] - box["expected"]) < 1
+                        assert abs(box["width"] - box["height"] / 4) < 1
+                    page.set_viewport_size({"width": 1000, "height": 720})
                     explorer.get_by_text(markdown.name, exact=True).click()
                     preview = page.frame_locator("iframe.document-preview")
                     expect(preview.locator("html")).to_have_attribute("data-theme", theme)
@@ -46,6 +78,14 @@ def check_viewer_scrollbars(browser, build, home, env):
                     thumb_colors.add(thumb)
                     _check_scroll(fence, "Left", "Width")
                     _check_scroll(preview_root, "Top", "Height")
+
+                    # End should reveal the end of the document, not the bottom of a
+                    # taller, clipped iframe that requires a second scrollbar.
+                    page.set_viewport_size({"width": 1000, "height": 400})
+                    preview.get_by_text("Paragraph 0", exact=True).click()
+                    page.keyboard.press("Control+End")
+                    expect(preview.get_by_text("Paragraph 99", exact=True)).to_be_in_viewport(ratio=1)
+                    page.set_viewport_size({"width": 1000, "height": 720})
                     expect(page.locator("#explorer")).to_have_css("scrollbar-width", "none")
 
                     page.locator("[data-mode=code]").click()

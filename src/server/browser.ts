@@ -2,6 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import { release } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { isWindowsFileName } from "./windows-file-name.ts";
 function run(command: string, args: string[], input?: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = execFile(
@@ -232,17 +233,6 @@ $editor.Dispose()`;
 
 export class EditorError extends Error {}
 
-function windowsName(part: string) {
-  // Win32 normalizes trailing dots/spaces and gives devices special meanings.
-  return (
-    !!part &&
-    !/[<>:"/\\|?*]/u.test(part) &&
-    !Array.from(part).some((character) => character.charCodeAt(0) < 32) &&
-    !/[. ]$/u.test(part) &&
-    !/^(?:aux|con|nul|prn|com[1-9¹²³]|lpt[1-9¹²³])(?:[ .]|$)/iu.test(part)
-  );
-}
-
 export async function editFile(
   target: string,
   env: BrowserEnvironment = systemEnvironment(),
@@ -254,7 +244,10 @@ export async function editFile(
         new EditorError("Windowsで扱えないファイル名のため、メモ帳に渡せません。");
       // A literal backslash (or other Win32-reserved character) in a Linux
       // component must not turn into a different Windows path or data stream.
-      if (wsl && (!path.posix.isAbsolute(target) || !target.slice(1).split("/").every(windowsName)))
+      if (
+        wsl &&
+        (!path.posix.isAbsolute(target) || !target.slice(1).split("/").every(isWindowsFileName))
+      )
         throw invalid();
       const filename = wsl ? await windowsPathForWsl(target, env) : target;
       const drive = /^[a-z]:\\/iu.exec(filename);
@@ -267,10 +260,10 @@ export async function editFile(
         (unc &&
           (!host ||
             !share ||
-            !windowsName(host) ||
-            !windowsName(share) ||
+            !isWindowsFileName(host) ||
+            !isWindowsFileName(share) ||
             (wsl && !/^(?:wsl\.localhost|wsl\$)$/iu.test(host)))) ||
-        !filename.slice(prefix[0].length).split("\\").every(windowsName)
+        !filename.slice(prefix[0].length).split("\\").every(isWindowsFileName)
       )
         throw invalid();
       await env.run(

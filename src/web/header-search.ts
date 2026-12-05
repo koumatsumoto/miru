@@ -47,6 +47,7 @@ export function bindHeaderSearch({
   let pending: Search | undefined;
   let activeRequest: AbortController | undefined;
   let searchFailed = false;
+  let resultFocus: "waiting" | "requested" | "ready" = "waiting";
   let clearNotice: (() => void) | undefined;
   let modeOnScreen: Search["mode"] = "path";
 
@@ -72,6 +73,7 @@ export function bindHeaderSearch({
     pending = undefined;
     activeRequest?.abort();
     searchFailed = false;
+    resultFocus = "waiting";
     if (close) {
       panel.hidden = true;
       setMode("path");
@@ -116,6 +118,12 @@ export function bindHeaderSearch({
     }
     button.onclick = () => void open(id, line);
     results.append(button);
+  }
+
+  function focusFirstResult() {
+    // A failed filename search offers a retry, not an implicit mode switch.
+    const fallback = searchFailed && modeOnScreen === "path" ? paths : contents;
+    (results.querySelector("button") ?? fallback).focus();
   }
 
   async function showSearch(next: Search) {
@@ -170,7 +178,12 @@ export function bindHeaderSearch({
     } finally {
       clearTimeout(loadingTimer);
       activeRequest = undefined;
-      if (current === generation) hideLoading();
+      if (current === generation) {
+        hideLoading();
+        const requested = resultFocus === "requested";
+        resultFocus = "ready";
+        if (requested && document.activeElement === query) focusFirstResult();
+      }
       activeGeneration = undefined;
       const waiting = pending;
       pending = undefined;
@@ -200,6 +213,7 @@ export function bindHeaderSearch({
     if (
       !composing &&
       results.hidden &&
+      resultFocus !== "requested" &&
       modeOnScreen === "path" &&
       activeGeneration !== generation &&
       pending?.generation !== generation
@@ -210,17 +224,18 @@ export function bindHeaderSearch({
     if (panel.hidden && !composing && hasTwoSearchCharacters(query.value.trim()))
       queueSearch("path");
   });
-  document.addEventListener("pointerdown", (event) => {
-    if (event.target instanceof Node && !form.contains(event.target)) dismissResults();
+  query.addEventListener("blur", () => {
+    if (resultFocus === "requested") resultFocus = "waiting";
   });
-  form.addEventListener("focusout", (event) => {
-    if (event.relatedTarget instanceof Node && !form.contains(event.relatedTarget))
-      dismissResults();
-  });
+  function dismissOutside(target: EventTarget | null) {
+    if (!panel.hidden && target instanceof Node && !form.contains(target)) dismissResults();
+  }
+  document.addEventListener("pointerdown", (event) => dismissOutside(event.target));
+  form.addEventListener("focusout", (event) => dismissOutside(event.relatedTarget));
   document.defaultView?.addEventListener("blur", () => {
+    if (panel.hidden) return;
     const focused = document.activeElement;
-    if (form.contains(focused) || (!panel.hidden && focused?.matches("iframe.document-preview")))
-      dismissResults();
+    if (form.contains(focused) || focused?.matches("iframe.document-preview")) dismissResults();
   });
   form.addEventListener("keydown", (event) => {
     if (composing || event.isComposing) return;
@@ -230,7 +245,8 @@ export function bindHeaderSearch({
       query.focus();
     } else if (event.key === "ArrowDown" && event.target === query && !panel.hidden) {
       event.preventDefault();
-      (results.querySelector("button") ?? contents).focus();
+      if (resultFocus === "ready") focusFirstResult();
+      else resultFocus = "requested";
     }
   });
 

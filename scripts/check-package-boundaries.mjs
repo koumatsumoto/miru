@@ -1,8 +1,9 @@
-import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseSync } from "vite";
+import { checkDependencyFields } from "./dependency-fields.mjs";
 
 const root = realpathSync(process.argv[2] ?? fileURLToPath(new URL("../", import.meta.url)));
 const appDependencies = {
@@ -11,15 +12,19 @@ const appDependencies = {
   web: ["web", "shared"],
   shared: ["shared"],
 };
-const extraDependencies = [
-  "optionalDependencies",
-  "peerDependencies",
-  "bundleDependencies",
-  "bundledDependencies",
-];
 const manifestAt = (base) => JSON.parse(readFileSync(path.join(base, "package.json"), "utf8"));
 const relative = (file) => path.relative(root, file).split(path.sep).join("/");
 const codeFile = /\.(?:[cm]?[jt]s|[jt]sx)$/u;
+const declarationFile = /\.d\.[cm]?ts$/u;
+function isLiteralExportPath(value) {
+  // Node resolves exports as URLs. The checker must inspect the file Node will actually import.
+  if (typeof value !== "string" || !value.startsWith("./") || /[%?#\\\p{Cc}]/u.test(value))
+    return false;
+  return value
+    .slice(2)
+    .split("/")
+    .every((part) => part !== "." && part !== ".." && part.toLowerCase() !== "node_modules");
+}
 function within(parent, file) {
   const child = path.relative(parent, file);
   return child !== ".." && !child.startsWith(".." + path.sep) && !path.isAbsolute(child);
@@ -34,15 +39,8 @@ function appLayer(file) {
       : undefined;
 }
 
-function rejectExtras(manifest, fields) {
-  for (const field of fields) {
-    const declaration = manifest[field];
-    if (declaration === true || Object.keys(declaration ?? {}).length)
-      throw new Error(manifest.name + " cannot declare " + field);
-  }
-}
 const appManifest = manifestAt(root);
-rejectExtras(appManifest, ["dependencies", ...extraDependencies]);
+checkDependencyFields(appManifest);
 
 const workspaces = new Map();
 const packages = path.join(root, "packages");
@@ -57,19 +55,19 @@ for (const entry of readdirSync(packages, { withFileTypes: true })) {
   if (!exports || !Object.hasOwn(exports, "."))
     throw new Error(name + " needs an explicit public entry");
   for (const [key, value] of Object.entries(exports)) {
-    const target = typeof value === "string" ? path.resolve(base, value) : "";
+    const target = isLiteralExportPath(value) ? path.resolve(base, value) : undefined;
     if (
       (key !== "." && !key.startsWith("./")) ||
       key.includes("*") ||
-      typeof value !== "string" ||
-      !value.startsWith("./") ||
+      !target ||
       !codeFile.test(target) ||
-      !existsSync(target) ||
+      declarationFile.test(target) ||
+      !statSync(target, { throwIfNoEntry: false })?.isFile() ||
       !within(source, realpathSync(target))
     )
       throw new Error(name + " must export a literal source entry: " + key);
   }
-  rejectExtras(manifest, extraDependencies);
+  checkDependencyFields(manifest, { workspace: true });
   workspaces.set(name, { name, version: manifest.version, source, exports, dependencies });
 }
 

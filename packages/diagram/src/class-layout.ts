@@ -1,8 +1,10 @@
 import type { ClassDiagram, ClassNode } from "./class.ts";
 import {
+  cardAxes,
   cardHeaderHeight,
   cardInset,
   cardOrder,
+  cardTrack,
   cardSectionHeight,
   endpoints,
   orientCardLayout,
@@ -50,12 +52,8 @@ export function layoutClass(diagram: ClassDiagram, measure: Measure): Layout {
   const indexes = new Map(order.map((node, i) => [node, i]));
   const boxes = order.map((index) => card(diagram.classes[index], measure));
 
-  const horizontal = diagram.direction === "LR" || diagram.direction === "RL";
-  const reverse = diagram.direction === "RL" || diagram.direction === "BT";
-  const along = ({ width, height }: { width: number; height: number }) =>
-    horizontal ? width : height;
-  const across = ({ width, height }: { width: number; height: number }) =>
-    horizontal ? height : width;
+  const axis = cardAxes(diagram.direction);
+  const { horizontal, along, across } = axis;
   const gaps = boxes.map(() => cardGap);
   const usedPorts = boxes.map(() => 0);
   const directGaps = new Set<number>();
@@ -107,13 +105,7 @@ export function layoutClass(diagram: ClassDiagram, measure: Measure): Layout {
     else box.height = Math.max(box.height, required);
   }
 
-  let length = 0;
-  const starts = boxes.map((box, i) => {
-    const start = length;
-    length += along(box) + (i < boxes.length - 1 ? gaps[i] : 0);
-    return start;
-  });
-  const gapCenter = (i: number) => starts[i] + along(boxes[i]) + gaps[i] / 2;
+  const { starts, length, gapCenter } = cardTrack(boxes, gaps, along);
   const cardHalf = Math.max(0, ...boxes.map((box) => across(box) / 2));
   let near = -cardHalf;
   let far = cardHalf;
@@ -182,5 +174,5 @@ export function layoutClass(diagram: ClassDiagram, measure: Measure): Layout {
     };
   });
 
-  return orientCardLayout(boxes, paths, starts, { horizontal, reverse, length, near, far });
+  return orientCardLayout(boxes, paths, starts, { ...axis, length, near, far });
 }

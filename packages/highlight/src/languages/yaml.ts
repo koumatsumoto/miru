@@ -166,11 +166,13 @@ function scan({ source, emit }: ScanContext) {
       i += 3;
     } else if (
       line.first === line.start &&
-      ((source.startsWith("%YAML", i) && separated(source, i + 5, line.end)) ||
-        (source.startsWith("%TAG", i) && separated(source, i + 4, line.end)))
+      source[i] === "%" &&
+      !separated(source, i + 1, line.end)
     ) {
-      const yamlVersion = source[i + 1] === "Y";
-      const end = i + (yamlVersion ? 5 : 4);
+      // Reserved directives have opaque parameters, not nodes in the document.
+      let end = i + 1;
+      while (end < line.end && !space(source[end])) end++;
+      const yamlVersion = source.slice(i, end) === "%YAML";
       emit(i, end, "keyword");
       const value = skipSpace(source, end, line.end);
       let next = value;
@@ -190,11 +192,13 @@ function scan({ source, emit }: ScanContext) {
       flow.length = 0;
     }
 
-    // Block keys can start with properties before the scalar itself.
-    let propertyColumn: number | undefined;
+    // A block key can start with node properties, or be an alias followed by a separated colon.
+    let keyColumn: number | undefined;
+    // An implicit collection key in a block must start and finish on the same line.
+    let flowKeyColumn: number | undefined;
     while ((i = skipSpace(source, i, line.end)) < line.end) {
-      const column = propertyColumn ?? i - line.start;
-      propertyColumn = undefined;
+      const column = keyColumn ?? i - line.start;
+      keyColumn = undefined;
       const c = source[i];
       const collection = flow.at(-1);
       const inFlow = collection !== undefined;
@@ -204,7 +208,10 @@ function scan({ source, emit }: ScanContext) {
       }
       atDocumentStart = false;
       if (c === "[" || c === "{") {
-        if (!inFlow) flowFloor = nodeFloor;
+        if (!inFlow) {
+          flowFloor = nodeFloor;
+          flowKeyColumn = column;
+        }
         flow.push({ close: c === "[" ? "]" : "}", key: c === "{" });
         explicitKey = tagged = false;
         pending = undefined;
@@ -221,6 +228,10 @@ function scan({ source, emit }: ScanContext) {
         if (c !== "," && colon(source, next, line.end, true, true)) {
           const parent = flow.at(-1);
           if (parent) parent.key = false;
+          else if (flowKeyColumn !== undefined) {
+            nodeFloor = flowKeyColumn;
+            pending = { floor: nodeFloor, tagged: false };
+          }
           emit(next, next + 1, "punctuation");
           i = next + 1;
         }
@@ -233,7 +244,7 @@ function scan({ source, emit }: ScanContext) {
       ) {
         explicitKey = c === "?";
         if (collection && c === ":") collection.key = false;
-        const floor = inFlow ? flowFloor : (nodeFloor = i - line.start);
+        const floor = inFlow ? flowFloor : (nodeFloor = column);
         pending = inFlow && !explicitKey ? undefined : { floor, tagged: false, explicitKey };
         tagged = false;
         emit(i, ++i, "punctuation");
@@ -244,7 +255,7 @@ function scan({ source, emit }: ScanContext) {
         if (end > i + 1 || c === "!") {
           emit(i, end, c === "!" ? "tag" : "attribute");
           if (c === "!") tagged = true;
-          if (!inFlow && c !== "*") propertyColumn = column;
+          if (!inFlow) keyColumn = column;
           // Properties can occupy separate physical lines before their actual value.
           pending =
             c === "*" ? undefined : { floor: inFlow ? flowFloor : nodeFloor, tagged, explicitKey };

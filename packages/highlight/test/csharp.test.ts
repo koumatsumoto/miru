@@ -5,8 +5,8 @@ import {
   tokenize,
   validTokens,
   type TokenKind,
-} from "../src/index.ts";
-import { csharp } from "../src/languages/index.ts";
+} from "@koumatsumoto/miru-highlight";
+import { csharp } from "@koumatsumoto/miru-highlight/languages";
 
 const registry = createRegistry([csharp]);
 const read = (source: string, maxTokens = 4_000) =>
@@ -450,6 +450,27 @@ describe("C# text and interpolation", () => {
       ["42", "number"],
       ["tail", "string"],
       ["return", "keyword"],
+    ]);
+  });
+
+  it("keeps the outer braces literal when they touch a raw interpolation on both sides", () => {
+    const source = '$$$"""猫🐈{{{{{(false ? 41 : 42),5:D3}}}}}後"""; return 7;';
+    expectSpans(source, [
+      ['$$$"""猫🐈{{', "string"],
+      ["{{{(", "punctuation"],
+      ["false", "literal"],
+      ["?", "operator"],
+      ["41", "number"],
+      [":", "punctuation"],
+      ["42", "number"],
+      ["),", "punctuation"],
+      ["5", "number"],
+      [":", "punctuation"],
+      ["D3", "string"],
+      ["}}}", "punctuation"],
+      ['}}後"""', "string"],
+      ["return", "keyword"],
+      ["7", "number"],
     ]);
   });
 

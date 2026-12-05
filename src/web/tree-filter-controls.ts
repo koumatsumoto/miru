@@ -12,7 +12,6 @@ export function bindTreeFilterControls(
   const treeQuery = element<HTMLInputElement>("tree-query");
   let filterTimer: ReturnType<typeof setTimeout> | undefined;
   let treeQueryGeneration = 0;
-  let runningTreeQuery: number | undefined;
   let pendingTreeQuery: number | undefined;
   function setFilterPanel(open: boolean, restoreFocus = false) {
     filterPanel.hidden = !open;
@@ -93,20 +92,15 @@ export function bindTreeFilterControls(
   }
   async function runTreeQuery(current: number) {
     if (current !== treeQueryGeneration) return;
-    if (isBusy() || runningTreeQuery !== undefined) {
+    if (isBusy()) {
       pendingTreeQuery = current;
       return;
     }
-    runningTreeQuery = current;
+    // A new render cancels the previous listing and Git reads. Only workspace operations must settle first.
     try {
       await render(treeQuery.value, () => current === treeQueryGeneration);
     } catch (error) {
       if (current === treeQueryGeneration) notify(errorMessage(error));
-    } finally {
-      if (runningTreeQuery === current) {
-        runningTreeQuery = undefined;
-        resumePendingQuery();
-      }
     }
   }
   function refreshTreeQuery() {
@@ -139,10 +133,6 @@ export function bindTreeFilterControls(
     reset(sameFolder: boolean, clearQuery: boolean) {
       invalidate();
       status = undefined;
-      if (!sameFolder) {
-        // A request from the previous top must not hold the new top's filter.
-        runningTreeQuery = undefined;
-      }
       if (!sameFolder || clearQuery) treeQuery.value = "";
     },
     invalidate,

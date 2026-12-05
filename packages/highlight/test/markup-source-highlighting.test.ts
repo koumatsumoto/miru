@@ -66,6 +66,25 @@ describe("HTML source", () => {
     );
   });
 
+  it.each(["<!-->", "<!--->", "<!-- 🐈 --!>", "<!-- ordinary -->"])(
+    "resumes coloring tags and attributes after the HTML comment %s",
+    (comment) => {
+      expectHighlighted(html, comment + '<p title="&amp;">次</p>', {
+        comment: [comment],
+        tag: ["p", "p"],
+        attribute: ["title"],
+        literal: ["&amp;"],
+      });
+    },
+  );
+
+  it("does not shorten an unfinished comment at a lookalike delimiter in its body", () => {
+    const comment = "<!-- 🐈 > -> -!> --!!> <note> &amp;\r\n-->";
+    expectHighlighted(html, comment + "<p/>", { comment: [comment], tag: ["p"], literal: [] });
+    const unfinished = "<!-- 🐈 -> <p/>";
+    expectHighlighted(html, unfinished, { comment: [unfinished], tag: [] });
+  });
+
   it("marks ASCII-shaped references in attributes and text", () => {
     expectHighlighted(html, "<p title='&amp; &見本;'> &part.label; &#X41; &lt; </p>", {
       literal: ["&amp;", "&#X41;", "&lt;"],
@@ -94,6 +113,22 @@ describe("HTML source", () => {
     });
   });
 
+  it("distinguishes the real closing tag from longer names in raw text and RCDATA", () => {
+    expectHighlighted(
+      html,
+      "<title>概要🐈 </title-note> &amp;</TiTlE>\r\n" +
+        '<script type="application/json">{"note":"</script-note> <label> &amp;"}</ScRiPt>' +
+        '<style>.label::before { content: "虫 </stylesheet> &amp;"; }</STYLE>' +
+        '<p title="後続 &lt; 🐈">本文</p>',
+      {
+        tag: ["title", "TiTlE", "script", "ScRiPt", "style", "STYLE", "p", "p"],
+        attribute: ["type", "title"],
+        literal: ["&amp;", "&lt;"],
+        string: ['"application/json"', '"後続 ', ' 🐈"'],
+      },
+    );
+  });
+
   it("reads the slash in a non-void tag as written instead of repairing it like a browser", () => {
     expectHighlighted(html, "<textarea/><sample>文字</sample>", {
       tag: ["textarea", "sample", "sample"],
@@ -114,12 +149,41 @@ describe("XML source", () => {
     );
   });
 
+  it("keeps XML comments opaque until their XML closing delimiter, even in edited text", () => {
+    for (const short of ["<!-->", "<!--->", "<!-- 🐈 --!>"]) {
+      const comment = short + "<note/> &amp; -->";
+      expectHighlighted(xml, comment + "<next/>", {
+        comment: [comment],
+        tag: ["next"],
+        literal: [],
+      });
+    }
+  });
+
   it("keeps bare angle brackets inside an XML processing instruction", () => {
     const instruction = "<?note 閾値 > 4 &amp; ?>";
     expectHighlighted(xml, instruction + '<item label="𐐨 &amp;" />', {
       keyword: [instruction],
       tag: ["item"],
       literal: ["&amp;"],
+    });
+  });
+
+  it("does not close an XML internal subset at brackets inside its quoted or opaque parts", () => {
+    const subset =
+      "<!DOCTYPE note [\r\n" +
+      '<!ENTITY label "猫🐈 ]> &amp;">\r\n' +
+      "<!-- ]> <heading/> -->\r\n" +
+      "<?memo ]> <heading/> ?>\r\n" +
+      "<!ELEMENT note (#PCDATA)>\r\n" +
+      "]>";
+    expectHighlighted(xml, subset + '<note label="𐐨 &label;">&label;</note>', {
+      keyword: [subset],
+      tag: ["note", "note"],
+      attribute: ["label"],
+      literal: ["&label;", "&label;"],
+      string: ['"𐐨 ', '"'],
+      comment: [],
     });
   });
 
@@ -138,6 +202,26 @@ describe("XML source", () => {
 });
 
 describe("CSS source", () => {
+  it("recognizes escaped hex colors by value but keeps the spelling of colors and ID selectors", () => {
+    const colors = [
+      String.raw`#\66 00`,
+      String.raw`#\000041bCd`,
+      String.raw`#12\33 456`,
+      String.raw`#010203\66 f`,
+    ];
+    const selector = colors[0];
+    const source =
+      selector +
+      " { color: " +
+      colors.join("; color: ") +
+      String.raw`; --not-colors: #\ff 00 #\g00 #\66 0000; content: "#\66 00"; }`;
+    expectHighlighted(css, source, {
+      literal: colors,
+      attribute: [selector],
+      string: [String.raw`"#\66 00"`],
+    });
+  });
+
   it("distinguishes descriptors, properties, dimensions, and colors from selectors", () => {
     expectHighlighted(
       css,
@@ -205,6 +289,30 @@ describe("CSS source", () => {
       expect(of("tag")).toEqual(["p", "hover", "strong"]);
     },
   );
+
+  it("keeps braces and semicolons in custom property values out of the surrounding rule list", () => {
+    const source =
+      '.theme { --tokens: { main: #abc; next: { shade: #def; label: "}; 🐈" } } tail; ' +
+      "color: var(--tokens); & .child { padding: 1px; } }";
+    expectHighlighted(css, source, {
+      property: ["--tokens", "color", "padding"],
+      attribute: [".theme", ".child"],
+      literal: ["#abc", "#def"],
+      string: ['"}; 🐈"'],
+      tag: [],
+    });
+  });
+
+  it("keeps a partly written custom value in value context through EOF", () => {
+    const source = String.raw`.theme { \2d -tokens: prefix { label: fn([#abc]); /* } */ nested: { raw: #def`;
+    expectHighlighted(css, source, {
+      property: [String.raw`\2d -tokens`],
+      literal: ["#abc", "#def"],
+      function: ["fn"],
+      comment: ["/* } */"],
+      tag: [],
+    });
+  });
 
   it("retains ordinary declarations through quoted braces and incomplete strings", () => {
     const source =

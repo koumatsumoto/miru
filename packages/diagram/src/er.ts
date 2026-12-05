@@ -1,5 +1,5 @@
 import { diagramLimits } from "./limits.ts";
-import { edgeBudget, noConfiguration, remember } from "./syntax.ts";
+import { diagramComment, edgeBudget, remember } from "./syntax.ts";
 
 export type ErCardinality = "one" | "zero-or-one" | "one-or-many" | "zero-or-many";
 export type ErKey = "PK" | "FK" | "UK";
@@ -84,10 +84,7 @@ function erRow(text: string, line: number) {
     return match(pattern) ?? invalid(line);
   }
   function end() {
-    if (!peek()) return true;
-    if (!text.startsWith("%%", at)) return false;
-    if (/^%%[ \t]*\{/u.test(text.slice(at))) throw new Error(noConfiguration);
-    return true;
+    return !peek() || diagramComment(text, at, line);
   }
   function quoted() {
     if (!take('"')) return invalid(line);
@@ -149,11 +146,11 @@ export function erBody() {
   const entities = new Map<string, DraftEntity>();
   const relationships: ErRelationship[] = [];
 
-  function entity(id: string, alias?: string) {
+  function entity(id: string, number: number, alias?: string) {
     let value = entities.get(id);
     if (!value) {
       value = { id, attributes: [] };
-      remember(entities, value, false);
+      remember(entities, value, false, number);
     }
     // A declaration can add an alias after an earlier relationship.
     if (alias !== undefined) value.alias ??= alias;
@@ -193,7 +190,7 @@ export function erBody() {
 
     const fromCardinality = cardinality(input, leftMarks);
     if (fromCardinality) {
-      edgeBudget(relationships.length + 1);
+      edgeBudget(relationships.length + 1, number);
       const identifying = input.take("--");
       if (!identifying && !input.take("..")) return invalid(number);
       const toCardinality = cardinality(input, rightMarks);
@@ -202,8 +199,8 @@ export function erBody() {
       if (!input.take(":")) return invalid(number);
       const label = input.label();
       if (!input.end()) return invalid(number);
-      entity(from);
-      entity(to);
+      entity(from, number);
+      entity(to, number);
       relationships.push({ from, to, fromCardinality, toCardinality, identifying, label });
       return;
     }
@@ -214,11 +211,11 @@ export function erBody() {
       if (!input.take("]")) return invalid(number);
     }
     if (input.take("{")) {
-      block = { entity: entity(from, alias), line: number };
+      block = { entity: entity(from, number, alias), line: number };
       return attributes(input, number);
     }
     if (!input.end()) return invalid(number);
-    entity(from, alias);
+    entity(from, number, alias);
   }
 
   function diagram(): Er | undefined {

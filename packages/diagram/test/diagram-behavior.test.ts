@@ -348,19 +348,44 @@ describe("parseDiagram", () => {
 });
 
 describe("renderDiagramPng", () => {
+  it("renders a wide sequence without stretching unrelated participants for one long message", () => {
+    const { boxes, labels } = canvasSurface();
+    const participants = Array.from({ length: 72 }, (_, i) => "participant P" + i);
+    const caption = "confirm each individual item before dispatch";
+    const source = ["sequenceDiagram", ...participants, "P34->>P35: " + caption].join("\n");
+    expect(renderDiagramPng(source, palette)).toEqual({ kind: "sequence", png: mockPng });
+    expect(boxes).toHaveLength(participants.length);
+    expect(labels).toContain("P71");
+    expect(labels.filter((part) => !/^P\d+$/u.test(part)).join("")).toBe(caption);
+    expect(boxes[35] - boxes[34]).toBeGreaterThan(boxes[2] - boxes[1]);
+    expect(boxes[71] - boxes[70]).toBe(boxes[2] - boxes[1]);
+  });
+
   describe("pie charts", () => {
     it.each([
       ["more categories than colors", [1, 2, 3, 4, 5, 6, 7, 8]],
       ["only two positive categories with zeros between", [1, 0, 0, 0, 0, 0, 0, 1]],
     ])("distinguishes touching wedges with %s and matches their legend colors", (_name, values) => {
-      const { fills, rectangleFills } = canvasSurface();
+      const { fills, rectangleFills, frames } = canvasSurface();
       const rows = values.map((value, index) => '"Category ' + (index + 1) + '": ' + value);
       expect(renderDiagramPng(["pie", ...rows].join("\n"), palette).kind).toBe("pie");
       const swatches = rectangleFills.slice(1);
-      expect(swatches).toHaveLength(values.length);
-      expect(fills).toEqual(swatches.filter((_, index) => values[index] !== 0));
+      expect(frames).toHaveLength(values.filter((value) => value === 0).length);
+      expect(fills).toEqual(swatches);
       for (const [index, color] of fills.entries())
         expect(color).not.toBe(fills[(index + 1) % fills.length]);
+    });
+
+    it("uses an unfilled legend square only for zeros, not for a very small positive share", () => {
+      const { fills, rectangleFills, frames, labels } = canvasSurface();
+      const source = 'pie\n"未割当": 0\n"少量": 0.01\n"契約済": 200\n"取消": 0';
+      expect(renderDiagramPng(source, palette)).toEqual({ kind: "pie", png: mockPng });
+      expect(fills).toHaveLength(2);
+      expect(rectangleFills.slice(1)).toEqual(fills);
+      expect(frames).toHaveLength(2);
+      expect(frames[0][0]).toBe(frames[1][0]);
+      expect(frames[0][1]).toBeLessThan(frames[1][1]);
+      expect(labels).toEqual(["未割当 · 0%", "少量 · <0.01%", "契約済 · >99.99%", "取消 · 0%"]);
     });
 
     it("gives equally sized visible wedges distinct colors even with empty categories", () => {
@@ -371,7 +396,7 @@ describe("renderDiagramPng", () => {
       );
       expect(renderDiagramPng(["pie", ...rows].join("\n"), palette).kind).toBe("pie");
       expect(new Set(fills).size).toBe(4);
-      expect(fills).toEqual(rectangleFills.slice(1).filter((_, index) => values[index] > 0));
+      expect(fills).toEqual(rectangleFills.slice(1));
       expect(labels.filter((label) => label.endsWith("· 25%"))).toHaveLength(4);
     });
   });
@@ -652,13 +677,69 @@ describe("renderDiagramPng", () => {
       expect(canvas.toDataURL).toHaveBeenCalledWith("image/png");
     });
 
-    it("stops before encoding when diagram dimensions cannot fit", () => {
-      const longFlow = "graph LR\n" + Array.from({ length: 151 }, (_, i) => "N" + i).join(" --> ");
+    it.each([
+      ["flow", "graph LR\n" + Array.from({ length: 151 }, (_, i) => "N" + i).join(" --> ")],
+      [
+        "sequence",
+        "sequenceDiagram;" + Array.from({ length: 150 }, (_, i) => "participant P" + i).join(";"),
+      ],
+    ])("stops before encoding when the %s diagram cannot fit", (_kind, source) => {
       const tooWide = canvasSurface();
-      expect(() => renderDiagramPng(longFlow, palette)).toThrow("寸法");
+      expect(() => renderDiagramPng(source, palette)).toThrow("寸法");
       expect([tooWide.canvas.width, tooWide.canvas.height]).toEqual([1, 1]);
       expect(tooWide.canvas.toDataURL).not.toHaveBeenCalled();
     });
+
+    it.each([
+      ["flow", 15, 20],
+      ["state", 25, 40],
+    ] as const)(
+      "distinguishes a long, valid %s heading from a diagram that cannot be rasterized",
+      (kind, fittingGroups, oversizedGroups) => {
+        const heading =
+          "各地域の出荷手順と担当者ごとの確認事項" +
+          "第三区画の進捗が確定したら共同倉庫と配送担当に一覧を共有する。".repeat(4);
+        const caption = "返品と代替品の確定後に管理者へ通知";
+        function source(count: number) {
+          const flow = kind === "flow";
+          const diagrams = Array.from({ length: count }, (_, i) => [
+            flow ? `subgraph Group${i}[${heading}]` : `state "${heading}" as Group${i} {`,
+            flow
+              ? `Recv${i}[受付] -->|${caption}| Ship${i}[出荷]`
+              : `Recv${i} --> Ship${i}: ${caption}`,
+            flow ? "end" : "}",
+          ]).flat();
+          const links = Array.from({ length: count - 1 }, (_, i) =>
+            flow
+              ? `Group${i} -->|${caption}| Group${i + 1}`
+              : `Group${i} --> Group${i + 1}: ${caption}`,
+          );
+          return [flow ? "flowchart LR" : "stateDiagram-v2", ...diagrams, ...links].join("\n");
+        }
+
+        const { canvas, frames, labels } = canvasSurface();
+        expect(renderDiagramPng(source(fittingGroups), palette)).toEqual({ kind, png: mockPng });
+        expect(frames).toHaveLength(fittingGroups);
+        const firstCaption = labels.indexOf(caption);
+        expect(labels.slice(0, firstCaption).join("")).toBe(heading.repeat(fittingGroups));
+        expect(labels.filter((line) => line === caption)).toHaveLength(2 * fittingGroups - 1);
+        expect(Math.max(canvas.width, canvas.height)).toBeLessThanOrEqual(4_096);
+
+        const tooLarge = source(oversizedGroups);
+        expect(parseDiagram(tooLarge).kind).toBe(kind);
+        const limited = canvasSurface();
+        expect(() => renderDiagramPng(tooLarge, palette)).toThrow("図の寸法");
+        expect([limited.canvas.width, limited.canvas.height]).toEqual([1, 1]);
+        expect(limited.canvas.toDataURL).not.toHaveBeenCalled();
+
+        const comment = tooLarge + "\n%% ";
+        const atSourceLimit = comment + "追".repeat(12_000 - comment.length);
+        expect(parseDiagram(atSourceLimit).kind).toBe(kind);
+        const rejected = canvasSurface();
+        expect(() => renderDiagramPng(atSourceLimit + "追", palette)).toThrow("12,000文字");
+        expect(rejected.createElement).not.toHaveBeenCalled();
+      },
+    );
 
     const input = "graph LR\nA --> B";
     const largestPng = () => pngPrefix + "A".repeat(2 * 1024 ** 2 - pngPrefix.length);

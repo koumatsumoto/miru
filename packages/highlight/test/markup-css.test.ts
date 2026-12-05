@@ -1,5 +1,11 @@
 import { expect, it } from "vite-plus/test";
-import { createRegistry, tokenize, validTokens, type Language } from "../src/index.ts";
+import {
+  createRegistry,
+  tokenize,
+  validTokens,
+  type Language,
+  type TokenKind,
+} from "../src/index.ts";
 import { css } from "../src/languages/css.ts";
 import { html, xml } from "../src/languages/markup.ts";
 
@@ -295,4 +301,54 @@ it("classifies descriptors of declaration-only CSS at-rules as properties, not s
   ]);
   expect(tokens.filter((t) => t.kind === "literal").map((t) => t.text)).toEqual(["#0bf", "#abd"]);
   expect(tokens.filter((t) => t.kind === "tag").map((t) => t.text)).toContain("article");
+});
+
+it("preserves escaped CSS grouping names and Unicode declarations across a nested selector", () => {
+  const source = String.raw`.通知𐐨 { @\6d edia (width > 1e1px) {
+    --\1F408 /**/: var(--source, "}; <>");
+    &:is(.応答🐈, [aria-label="}"]) { width: calc(1e2px + .25rem); color: #affe; }
+    opacity: 2.5e-1;
+  } }`;
+  const tokens = marked(source, css);
+  const of = (kind: TokenKind) =>
+    tokens.filter((token) => token.kind === kind).map(({ text }) => text);
+  expect(of("keyword")).toEqual([String.raw`@\6d edia`]);
+  expect(of("property")).toEqual([String.raw`--\1F408 `, "width", "color", "opacity"]);
+  expect(of("number")).toEqual(["1e1px", "1e2px", ".25rem", "2.5e-1"]);
+  expect(of("literal")).toEqual(["#affe"]);
+  expect(of("string")).toEqual(['"}; <>"', '"}"']);
+});
+
+it("reads font feature names as declarations only in their containing feature blocks", () => {
+  const source = [
+    '@FONT-feature-values "明朝🐈" {',
+    "  font-display: swap;",
+    "  @stylistic { Formal: 1; formal: 2 }",
+    "  @historical-forms { old: 1 }",
+    String.raw`  @\73 tyleset { 角𐐨/**/: 1 2 }`,
+    "  @character-variant { narrow: 3 2 }",
+    "  @swash { flowing: 3 }",
+    "  @ornaments { leaf: 1 }",
+    "  @annotation { circled: 2 }",
+    "  @unknown { untouched: 9 }",
+    "}",
+    "@styleset { outside: 4 }",
+    ".sample { font-variant-alternates: styleset(角𐐨) }",
+  ].join("\r\n");
+  const tokens = marked(source, css);
+  expect(tokens.filter(({ kind }) => kind === "property").map(({ text }) => text)).toEqual([
+    "font-display",
+    "Formal",
+    "formal",
+    "old",
+    "角𐐨",
+    "narrow",
+    "flowing",
+    "leaf",
+    "circled",
+    "font-variant-alternates",
+  ]);
+  expect(tokens.filter(({ kind }) => kind === "function").map(({ text }) => text)).toEqual([
+    "styleset",
+  ]);
 });

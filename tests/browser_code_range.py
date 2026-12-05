@@ -384,3 +384,103 @@ def check_code_ranges(browser, url, home):
             check_first_code_line(page, code)
         finally:
             context.close()
+    _check_read_position_on_same_file_retry(browser, url, home)
+
+
+def _check_read_position_on_same_file_retry(browser, url, home):
+    with TemporaryDirectory(prefix="retry-source-range-", dir=home) as directory:
+        root = Path(directory)
+        target = root / "source.txt"
+        alternate = root / "alternate.txt"
+        source = "wide " * 400 + "\n" + "".join(f"line {n}\n" for n in range(2, 112))
+        for file in (target, alternate):
+            file.write_text(source, encoding="utf-8")
+        page = browser.new_page(viewport={"width": 1024, "height": 720})
+        endpoint = url + "/api"
+        body = page.locator("body")
+        pane = page.locator("#content")
+        code = pane.locator("pre.code")
+        gutter = page.get_by_role("group", name="コードの行番号")
+        selection = gutter.locator(".code-range-status")
+        top = page.locator("#folder-name")
+        tree = page.locator("#tree")
+
+        def open_source(file):
+            tree.get_by_role("button", name=file.name, exact=True).press("Enter")
+            expect(page.locator("#file-name")).to_have_text(file.name)
+            expect(pane).not_to_have_attribute("aria-busy", "true")
+            assert code.text_content() == source
+
+        def is_read(request):
+            return request.url == endpoint and (request.post_data_json or {}).get("op") == "read"
+
+        def create_sibling(name):
+            top.press("Shift+F10")
+            page.once("dialog", lambda dialog: dialog.accept(name))
+            with page.expect_request(is_read):
+                page.get_by_role("menuitem", name="ファイルを追加", exact=True).press("Enter")
+
+        def scroll():
+            return pane.evaluate("el => [el.scrollLeft, el.scrollTop]")
+
+        try:
+            page.goto(url)
+            expect(body).to_have_attribute("aria-busy", "false")
+            folder = tree.get_by_role("button", name=root.name, exact=True)
+            folder.focus()
+            folder_top_button(folder).press("Enter")
+            expect(top).to_have_text(root.name)
+            expect(body).to_have_attribute("aria-busy", "false")
+
+            for select_another_file in (False, True):
+                open_source(target)
+                gutter.press("End")
+                gutter.press("Shift+ArrowUp")
+                expect(selection).to_have_text("111〜112行を選択")
+                position = pane.evaluate("el => { el.scrollTo(45, 731); return [el.scrollLeft, el.scrollTop]; }")
+                assert position == [45, 731]
+                held = []
+
+                def hold_read(route):
+                    if is_read(route.request):
+                        held.append(route)
+                    else:
+                        route.continue_()
+
+                page.route(endpoint, hold_read)
+                moved = target.with_name("temporarily-moved.txt")
+                try:
+                    create_sibling(f"created-{select_another_file}.txt")
+                    expect(body).to_have_attribute("aria-busy", "false")
+                    expect(pane.locator(".code-range-view")).to_have_js_property("inert", True)
+                    assert scroll() == position
+                    target.rename(moved)
+                    assert len(held) == 1
+                    with page.expect_response(lambda response: is_read(response.request)) as failed:
+                        held.pop().continue_()
+                    assert failed.value.status == 400
+                    expect(pane.locator(".message")).to_have_text(failed.value.json()["error"])
+                finally:
+                    if moved.exists():
+                        moved.rename(target)
+                    page.unroute(endpoint, hold_read)
+
+                if select_another_file:
+                    open_source(alternate)
+                    expect(selection).to_be_empty()
+                    assert scroll() == [0, 0]
+                    open_source(target)
+                    expect(selection).to_be_empty()
+                    assert scroll() == [0, 0]
+                else:
+                    create_sibling("retry.txt")
+                    expect(body).to_have_attribute("aria-busy", "false")
+                    expect(pane).not_to_have_attribute("aria-busy", "true")
+                    assert code.text_content() == source
+                    expect(selection).to_have_text("111〜112行を選択")
+                    assert scroll() == position
+                    expect(top).to_be_focused()
+                    gutter.press("Shift+ArrowUp")
+                    expect(selection).to_have_text("110〜112行を選択")
+        finally:
+            page.close()

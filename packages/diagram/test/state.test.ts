@@ -189,15 +189,24 @@ it("rejects an initialization directive even after plain state labels", () => {
   expect(() => parseState("A --> B: 繰り返す %%{init: {}}%%")).toThrow("初期化指示");
 });
 
-it("sets independent state, transition and nesting limits on semicolon-separated bodies", () => {
+it("sets independent state and transition limits on semicolon-separated bodies", () => {
   const nodes = (count: number) => Array.from({ length: count }, (_, i) => "State" + i).join(";");
   expect(parseState(nodes(200)).nodes).toHaveLength(200);
   expect(() => parseState(nodes(201))).toThrow("200件");
   expect(parseState("A --> B;".repeat(150)).edges).toHaveLength(150);
   expect(() => parseState("A --> B;".repeat(151))).toThrow("150件");
-  const nested = (depth: number) =>
-    Array.from({ length: depth }, (_, i) => "state Scope" + i + " {;").join("") +
-    "};".repeat(depth);
-  expect(parseState(nested(16)).nodes).toHaveLength(16);
-  expect(() => parseState(nested(17))).toThrow(/16段.*2行目/u);
 });
+
+it.each(["{}", "{ }", "{; }", "{\n}"])(
+  "counts the innermost empty state in the nesting limit regardless of brace spacing: %s",
+  (emptyBody) => {
+    const nested = (depth: number) =>
+      Array.from({ length: depth - 1 }, (_, i) => "state Scope" + i + " {;").join("") +
+      "state Leaf " +
+      emptyBody +
+      ";" +
+      "};".repeat(depth - 1);
+    expect(parseState(nested(16)).nodes).toHaveLength(16);
+    expect(() => parseState(nested(17))).toThrow(/16段.*2行目/u);
+  },
+);

@@ -1,4 +1,5 @@
 import type { Language, ScanContext, TokenKind } from "../index.ts";
+import { lineTerminator, skipTrivia } from "./ecmascript-trivia.ts";
 import { jsxOpening, scanJsx } from "./jsx.ts";
 
 const words = (text: string, extra?: ReadonlySet<string>) =>
@@ -22,8 +23,9 @@ const beforeExpression = words(
 );
 const control = words("if while for with catch switch");
 const blockLead = words("catch do else finally try");
+// A bare name immediately after one of these cannot end the constraint of a conditional type.
+const valueChoiceStarts = words("= ( [ , return throw yield");
 const nestingLimit = 128;
-const lineTerminator = /[\r\n\u2028\u2029]/u;
 const operator =
   />>>=|===|!==|\*\*=|>>>|>>=|<<=|\?\?=|&&=|\|\|=|=>|\.\.\.|\?\.(?![0-9])|==|!=|<=|>=|\+\+|--|\*\*|&&|\|\||\?\?|<<|>>|[-+*/%&|^]=|[=+*/%!~<>?:&|^-]/y;
 
@@ -101,6 +103,9 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
     let possibleLabel = false;
     let previous = "";
     let typeHint = false;
+    let nextChoiceArm = expression && !inTypeArguments ? skipTrivia(source, start) : -1;
+    let pendingChoices = 0;
+    let valueColon = -1;
     let declarationLead = false;
     let lineBreak = false;
     let pendingStatementEnd: "jump" | "complete" | undefined;
@@ -134,7 +139,7 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
       }
       const pendingEnd = pendingStatementEnd;
       pendingStatementEnd = undefined;
-      // A line break ends debugger, or break/continue with or without a label.
+      // A line break ends a bare return or debugger, or a jump with or without a label.
       if (pendingEnd && lineBreak) expectsValue = statement = true;
       const startsStatement = statement;
       const startsDeclaration = startsStatement || declarationLead;
@@ -208,7 +213,21 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
       if (id) {
         const word = id[0];
         i = identifier.lastIndex;
-        const following = /^[ \t]*([:(])/u.exec(source.slice(i, i + 512))?.[1];
+        const after = skipTrivia(source, i);
+        const following = source[after];
+        // Trace only named operands connected by ? and :. Exact source positions
+        // break the chain on any other syntax (notably a typed arrow parameter).
+        if (!inTypeArguments) {
+          const inChoice = at === nextChoiceArm;
+          if (following === "?" && (inChoice || !typed || valueChoiceStarts.has(previous))) {
+            pendingChoices = (inChoice ? pendingChoices : 0) + 1;
+            nextChoiceArm = skipTrivia(source, after + 1);
+          } else if (inChoice && pendingChoices > 0 && following === ":") {
+            valueColon = after;
+            pendingChoices--;
+            nextChoiceArm = skipTrivia(source, after + 1);
+          }
+        }
         const forOf: boolean =
           word === "of" &&
           parens.at(-1) === "for" &&
@@ -217,12 +236,19 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
           !["const", "let", "var", "using"].includes(previous);
         let kind: TokenKind | undefined;
         // A bare value immediately after a conditional ? is not the owner of its colon.
-        if (afterDot || (following === ":" && previous !== "?" && !keywords.has(word) && !typeHint))
+        if (
+          afterDot ||
+          (following === ":" &&
+            after !== valueColon &&
+            previous !== "?" &&
+            !keywords.has(word) &&
+            !typeHint)
+        )
           kind = "property";
         else if (literals.has(word)) kind = "literal";
         else if (
           previous === "function" &&
-          following === "(" &&
+          (following === "(" || (typed && following === "<")) &&
           (contextualKeywords.has(word) || (!keywords.has(word) && !reservedTypeWords.has(word)))
         )
           kind = "function";
@@ -242,7 +268,8 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
         if (pendingEnd === "jump" && !lineBreakBefore) pendingStatementEnd = "complete";
         else if (kind === "keyword") {
           if (word === "break" || word === "continue") pendingStatementEnd = "jump";
-          else if (word === "debugger") pendingStatementEnd = "complete";
+          else if (word === "debugger" || (word === "return" && braces.length > 0))
+            pendingStatementEnd = "complete";
         }
         // Comments and whitespace may separate a statement label from its colon.
         // Object keys are in expression context; switch arms use distinct syntax.
@@ -258,9 +285,32 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
           kind === "keyword" &&
           (forOf || beforeExpression.has(word) || (word === "default" && previous === "export"));
         statement = kind === "keyword" && blockLead.has(word);
-        if (startsDeclaration && kind === "keyword") {
+        // An interface needs its name on the same line. In a script a bare
+        // identifier named interface can instead end a statement at a line break.
+        let interfaceHead = false;
+        if (typed && word === "interface" && !lineTerminator.test(source.slice(i, after))) {
+          identifier.lastIndex = after;
+          interfaceHead = identifier.test(source);
+        }
+        // These heads cannot extend a preceding value across a line break.
+        // An async head only leads into a declaration if the next tokens form one.
+        // Do not infer a boundary inside groups, JSX expressions, or type-argument slices.
+        const declarationAfterLineBreak =
+          lineBreakBefore &&
+          afterValue &&
+          !afterDot &&
+          !expression &&
+          !inTypeArguments &&
+          parens.length === 0 &&
+          braces.length === 0 &&
+          (word === "function" ||
+            word === "class" ||
+            word === "export" ||
+            word === "async" ||
+            interfaceHead);
+        if ((startsDeclaration || declarationAfterLineBreak) && kind === "keyword") {
           declarationLead = ["export", "default", "async"].includes(word);
-          if (word === "function" || word === "class")
+          if (word === "function" || word === "class" || interfaceHead)
             declarations.push({
               parenDepth: parens.length,
               braceDepth: braces.length,
@@ -313,7 +363,7 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
           (op[0] === "++" || op[0] === "--" || (typed && op[0] === "!"))
         )
           expectsValue = false;
-        typeHint = typed && char === ":";
+        typeHint = typed && char === ":" && at !== valueColon;
       } else {
         if (/[()[\]{},;.]/u.test(char)) emit(at, i, "punctuation");
         afterDot = char === ".";
@@ -324,7 +374,8 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
         if (!parens.length) statement = true;
         if (currentDeclaration()) declarations.pop();
       }
-      previous = op?.[0] ?? char;
+      // A generator star is part of the function head, not the owner of its name.
+      if (previous !== "function" || op?.[0] !== "*") previous = op?.[0] ?? char;
     }
     return i;
   }

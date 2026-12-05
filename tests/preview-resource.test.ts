@@ -16,6 +16,7 @@ import { localResource } from "../src/server/preview-resources";
 import { UserError, Workspace } from "../src/server/workspace";
 
 const dirs: string[] = [];
+const onePixelGif = "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 async function fixture() {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-resource-")));
   dirs.push(root);
@@ -85,6 +86,53 @@ it("returns only raster MIME and bytes for literal names, local parent reference
   await symlink(path.join(visible, name), path.join(visible, "linked.png"));
   expect(await localResource(workspace, id, "linked.png")).toEqual(raster);
 });
+
+it("serves a mixed-case GIF with the same bytes whether selected or newly available in Markdown", async () => {
+  const { visible, workspace, id } = await fixture();
+  const filename = "figure.GiF";
+  const picture = path.join(visible, filename);
+  await expect(localResource(workspace, id, filename)).rejects.toThrow();
+  await writeFile(picture, "");
+  expect(await localResource(workspace, id, filename)).toEqual({ mime: "image/gif", data: "" });
+  expect(await readContent(picture, visible)).toEqual({
+    mime: "image/gif",
+    data: "",
+    text: "",
+    binary: false,
+  });
+
+  await writeFile(picture, Buffer.from(onePixelGif, "base64"));
+  expect(await localResource(workspace, id, filename)).toEqual({
+    mime: "image/gif",
+    data: onePixelGif,
+  });
+  expect(await readContent(picture, visible)).toEqual({
+    mime: "image/gif",
+    data: onePixelGif,
+    text: "",
+    binary: false,
+  });
+});
+
+it.skipIf(process.platform === "win32")(
+  "uses the resolved image's MIME for an alias, not the link's suffix",
+  async () => {
+    const { visible, workspace, id } = await fixture();
+    const gif = path.join(visible, "actual.GiF");
+    const alias = path.join(visible, "alias.png");
+    await writeFile(gif, Buffer.from(onePixelGif, "base64"));
+    await symlink(gif, alias);
+    const actual = await workspace.resolve(workspace.id(alias));
+    expect(await localResource(workspace, id, "alias.png")).toEqual({
+      mime: "image/gif",
+      data: onePixelGif,
+    });
+    expect(await readContent(actual, visible)).toMatchObject({
+      mime: "image/gif",
+      data: onePixelGif,
+    });
+  },
+);
 
 it("accepts the full 2 MiB for a direct file and a Markdown image, but not one more byte", async () => {
   const { visible, workspace, id } = await fixture();

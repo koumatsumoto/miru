@@ -56,9 +56,10 @@ node .\dist\cli.mjs --foreground 'C:\Projects\My notes\README.md'
 The foreground viewer runs until Ctrl+C.
 The resident commands below are for WSL, Linux, and macOS.
 
-On Linux (including WSL), register the short command once with `npm link`. This uses the
-checkout you are already working in; it does not install a system service.
-Without a global link, use `node dist/cli.mjs` in place of `miru`.
+On WSL, Linux, and macOS, run `npm link` from the built Miru checkout to register
+the `miru` and `ev` commands. It links that checkout without installing a system
+service. Without a link, run `node /path/to/miru/dist/cli.mjs` instead of `miru`,
+using the actual path to your build.
 
 ```sh
 npm link
@@ -149,12 +150,13 @@ do not navigate there expecting Miru.
 
 ## Viewing
 
-- With no argument, Miru opens the home directory in the regular file tree.
-  An explicit path opens that file or folder. A nonexistent path produces an
-  error; there is no ambiguous or single-match filename fallback.
+- `miru` opens your home directory; `miru .` opens the current directory.
+  Relative paths are resolved from the current directory, not from your home or
+  the linked checkout. Miru reports missing paths instead of guessing a match.
 - Regular browsing is not limited to changed paths and offers per-file Git comparison.
   Launch `miru diff` from the folder you want to inspect. It keeps that folder as
   the viewing top, shows only changed paths, and opens diffs by default.
+  If Git status is unavailable, Miru shows the regular file tree instead.
   Detecting a parent repository never widens the visible top.
 - Light and dark GitHub-style colors follow the browser preference initially, with
   a manual choice saved in `~/.miru/settings.json`. Document, code and diff colors change together.
@@ -177,12 +179,13 @@ do not navigate there expecting Miru.
   makes it the top. Selecting a file result makes its containing folder the top
   and opens the file in regular mode.
 - Select **全文** in the switch above the path suggestions to search text in the same top
-  folder. Typing never reads file contents. Select a result to open its line in
-  Code. Full-text search requires Git in a worktree, but not in an ordinary folder.
+  folder. Editing the query switches back to **ファイル名**; select **全文** again
+  to search the new text. Select a result to open its line in Code. Full-text search requires Git in a worktree, but not in an ordinary folder.
   The local search skips Git-ignored untracked files, dependency folders,
   `.env` and `.dev.vars` variants (including examples), symbolic links, and binary
-  files. You can still find variable files by name and open them. Full-text search reads at
-  most 512 KiB per file and 64 MiB total, with a limit of 150 matching lines or 10,000 entries.
+  files. You can still find variable files by name and open them. Files larger than
+  512 KiB are skipped entirely, even if their first line matches. Each search reads
+  at most 64 MiB across files and stops at 150 matching lines or 10,000 entries.
   It stops starting file reads at about two seconds and waits for reads already
   in progress before responding. Partial results are labeled; no index is created.
   Header search, tree filtering, and full-text search match lowercased text and
@@ -267,9 +270,9 @@ do not navigate there expecting Miru.
   without reading the document. The open action also works above the text
   limit. The OS chooses the associated app and window.
 - Git changes, new files, deleted paths, and containing folders share one accent
-  color. `miru diff` filters the same tree to changed paths. A top inside a repository detects the
-  parent repository, but marks only paths below the visible top. Selecting a
-  Git-deleted file opens Diff instead of trying to show its missing source. The
+  color. A top inside a repository detects the parent repository, but marks only
+  paths below the visible top. Selecting a Git-deleted file opens Diff instead
+  of trying to show its missing source. The
   selected comparison stage carries over when available. Explorer dims Git-ignored folders
   and identifies them in the accessible row name.
 - Diff shows **unstaged: index → working tree** or **staged: HEAD → index**, with
@@ -277,8 +280,10 @@ do not navigate there expecting Miru.
   when the selected stage has no readable change. Untracked files are empty → current
   on the unstaged side.
   Deleted files, rename sources, unborn HEAD, binary content,
-  and unmerged files are handled explicitly. A rename source outside the visible top
-  is never read; it is displayed as an addition if that source is reported by Git. The viewer never stages,
+  and unmerged files are handled explicitly. Diff compares the selected path,
+  not commit history. For a Git-reported move from outside the visible top,
+  Miru omits the source path and contents and shows a readable destination
+  as an addition. The viewer never stages,
   commits, or updates the Git index. The displayed diff compares stored
   text without applying Git filters or normalizing line endings. When Git reports
   a change, the comparison can show CRLF in the working file against LF in the index.
@@ -298,7 +303,9 @@ do not navigate there expecting Miru.
 - File menus offer **パスをコピー**, **ファイルマネージャーで開く**,
   **ファイルを編集**, and **ファイルを削除**. The edit action opens supported text files
   in Notepad on Windows/WSL or TextEdit on macOS. Save source edits in the external
-  editor. The file manager reveals files and opens folders.
+  editor. The file manager reveals files. On macOS, Finder also reveals folders
+  in their parent instead of opening them, so selecting an app bundle does not launch it.
+  On Windows, WSL, and Linux, the file manager opens the selected folder.
 
 ## Security boundary
 
@@ -346,12 +353,11 @@ npm test
 npm run build
 npm run check                 # all the above
 npm audit --include=dev --audit-level=low
-node scripts/pack-smoke.mjs   # pack, install into temp dir, start packaged CLI
+npm run test:pack             # verify offline install, startup and uninstall
 npm pack                     # distributable tarball, builds via prepack
 ```
 
-On native Windows, use `npm run test:pack` after building to run the package smoke
-through npm's JavaScript entry point instead of launching `npm.cmd` directly.
+To rebuild on source or build-config changes, run `npm run dev`. It rebuilds the CLI and viewer without starting the server.
 
 Browser acceptance uses Python 3.12+, Playwright **1.62.0**, and Chromium. Install
 those separately in a test environment, then run `npm run build && npm run test:browser`.
@@ -363,9 +369,11 @@ receiver to check that previews send no requests, and saves screenshots under
 On pull requests and pushes to `main`, CI installs the locked tools without running
 dependency lifecycle scripts. It then runs static checks, unit tests, builds,
 the npm audit, offline package installation, resident-service and local-upstream
-checks, and Chromium acceptance on Linux with Node 24 and 26. A separate Node 24
-job starts the packaged foreground viewer on native Windows, reads a fixture,
-and checks Explorer selection bindings without opening a window.
+checks, and Chromium acceptance on Linux with Node 24 and 26.
+On the Linux Node 24 job, CI builds with the current 24.x release, then switches
+to Node 24.11.0 only to test the already-built package. A separate Node 24
+job starts the packaged foreground viewer on native Windows, checks a line range
+through its local API, and tests Explorer selection bindings without opening windows.
 Branch pushes do not duplicate pull request checks. Local browser tests do not
 download Chromium automatically.
 
@@ -420,12 +428,15 @@ sequenceDiagram
 ````
 
 Unrecognized syntax stays readable as source rather than rendering a partial
-diagram. The [diagram tests](https://github.com/koumatsumoto/miru/tree/main/packages/diagram/test)
+diagram. Only the first eight Mermaid fences in each document are eligible to
+render, and fences with errors also count toward that limit. The [diagram tests](https://github.com/koumatsumoto/miru/tree/main/packages/diagram/test)
 show the accepted syntax and resource limits.
 
 ## Distribution
 
-If your npm configuration disables lifecycle scripts (`ignore-scripts=true`), run `npm run prepack` explicitly before `npm pack` so the tarball contains the current build.
+`npm pack` normally rebuilds via `prepack`. If your npm configuration disables
+lifecycle scripts (`ignore-scripts=true`), use `npm run prepack && npm pack`
+so a failed build is never packaged.
 
 Install the tarball printed by `npm pack` (use the actual filename):
 

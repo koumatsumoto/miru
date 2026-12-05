@@ -6,8 +6,10 @@ import {
   lstat,
   mkdtemp,
   mkdir,
+  opendir,
   readdir,
   realpath,
+  rename,
   rm,
   symlink,
   unlink,
@@ -18,12 +20,18 @@ import path from "node:path";
 import { parseTreeQuery, searchTree as preparedSearchTree } from "../src/server/tree-search.js";
 import { createViewerOperation } from "../src/server/viewer-operations.js";
 import { Workspace } from "../src/server/workspace.js";
+import { startServer } from "../src/server/server.js";
 import type {
   ViewContext,
   ViewerInput,
   ViewerOperation,
   ViewerOutput,
 } from "../src/shared/viewer-api.js";
+
+vi.mock("node:fs/promises", async (load) => {
+  const fs = await load<typeof import("node:fs/promises")>();
+  return { ...fs, opendir: vi.fn(fs.opendir) };
+});
 
 // The fixture setup and Miru's Git subprocesses must see the same plain configuration.
 beforeAll(() => {
@@ -109,6 +117,116 @@ it("matches file names and relative paths recursively without reading content or
   await expect(searchTree(workspace, "x".repeat(257), defaultOptions)).rejects.toThrow("長すぎ");
 });
 
+it("does not report an empty completed filter if the displayed top moves before enumeration", async () => {
+  const { home, root } = await setup();
+  await put(root, "release-note.md");
+  const archived = path.join(home, "archived");
+  const handle = createViewerOperation({ home, target: root }, Buffer.alloc(32));
+  const search = () =>
+    handle({
+      op: "tree-search",
+      context: { root, selected: null, diffMode: false },
+      query: "note",
+      excludeGit: true,
+      excludeIgnored: false,
+      changedOnly: false,
+    });
+  const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  const baseline = await search();
+  expect(baseline).toMatchObject({ entries: [{ name: "release-note.md" }], truncated: false });
+
+  vi.mocked(opendir).mockImplementationOnce(async (...args) => {
+    expect(args[0]).toBe(root);
+    // The request already restored its root, but the folder moved before the first listing.
+    await rename(root, archived);
+    return fs.opendir(...args);
+  });
+  const interrupted = await search();
+  expect(interrupted).toMatchObject({ entries: [], truncated: true });
+  await rename(archived, root);
+  expect(await search()).toEqual(baseline);
+});
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0).each([
+  ["loses read permission", "EACCES", true],
+  ["is moved away", "ENOENT", false],
+] as const)(
+  "keeps ordinary filename results and reports completeness when a queued folder %s",
+  async (scenario, expectedError, truncated) => {
+    const { home, root } = await setup();
+    const denied = path.join(root, "archive");
+    const moved = path.join(home, "moved-archive");
+    await put(root, "archive/private-note.txt", "Stored notes");
+    await put(root, "sibling/reports/open-note.txt", "Shared notes");
+    await put(root, "top-note.txt", "Top notes");
+    const server = await startServer({
+      home,
+      target: root,
+      loadedAssets: { index: "__EV_SESSION__", assets: new Map() },
+    });
+    const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    let changed = false;
+    try {
+      const session = await (await fetch(server.url)).text();
+      const search = async (query: string) => {
+        const response = await fetch(`${server.url}/api`, {
+          method: "POST",
+          headers: {
+            Origin: server.url,
+            "X-EV-Session": session,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            op: "tree-search",
+            query,
+            context: { root, selected: null, diffMode: false },
+            excludeGit: true,
+            excludeIgnored: false,
+            changedOnly: false,
+          }),
+        });
+        expect(response.status).toBe(200);
+        return (await response.json()) as ViewerOutput<"tree-search">;
+      };
+      const baseline = await search("note");
+      expect(baseline.truncated).toBe(false);
+      expect(baseline.entries.map((entry) => entry.displayPath)).toEqual([
+        "archive/private-note.txt",
+        "sibling/reports/open-note.txt",
+        "top-note.txt",
+      ]);
+
+      vi.mocked(opendir).mockImplementation(async (...args) => {
+        if (args[0] === denied && !changed) {
+          // The parent listed the folder and the walk resolved it before this call.
+          if (scenario === "loses read permission") await chmod(denied, 0o100);
+          else await rename(denied, moved);
+          changed = true;
+        }
+        return fs.opendir(...args);
+      });
+      const remaining = await search("note");
+      expect(changed).toBe(true);
+      await expect(fs.opendir(denied)).rejects.toMatchObject({ code: expectedError });
+      expect(remaining.entries).toEqual(baseline.entries.slice(1));
+      expect(remaining.truncated).toBe(truncated);
+      expect(await search("private-note")).toMatchObject({ entries: [], truncated });
+
+      if (scenario === "loses read permission") await chmod(denied, 0o500);
+      else await rename(moved, denied);
+      vi.mocked(opendir).mockReset();
+      expect(await search("note")).toEqual(baseline);
+    } finally {
+      vi.mocked(opendir).mockReset();
+      try {
+        await server.close();
+      } finally {
+        if (scenario === "loses read permission") await chmod(denied, 0o700);
+      }
+    }
+  },
+);
+
 it.skipIf(process.platform === "win32")(
   "does not visit symlinks or expose changed paths outside the scope",
   async () => {
@@ -145,6 +263,29 @@ it.skipIf(process.platform === "win32")(
     }
   },
 );
+
+it("can find a Git-deleted file beneath a former directory that is now a regular file", async () => {
+  const { root, workspace } = await setup();
+  const target = path.join(root, "module", "previous", "note.txt");
+  await put(root, "module", "replaced the directory");
+  const status = (file: string, code: string) => ({
+    path: file,
+    indexStatus: " ",
+    worktreeStatus: code,
+  });
+  const changes = [
+    status(target, "D"),
+    status(path.join(root, "module", "missing-note.txt"), "M"),
+    status(path.join(root, "module", "added-note.txt"), "A"),
+  ];
+  for (const changedOnly of [false, true]) {
+    const result = await searchTree(workspace, "note", { ...defaultOptions, changes, changedOnly });
+    expect(result.truncated).toBe(false);
+    expect(result.entries).toMatchObject([
+      { id: workspace.id(target), displayPath: "module/previous/note.txt", deleted: true },
+    ]);
+  }
+});
 
 it("composes ignore and changed-only filters, preserving tracked files and removed paths", async () => {
   const { home, root, workspace } = await setup();
@@ -437,6 +578,32 @@ it.each([false, true])(
     ).toEqual(["one.txt", "two.txt"]);
   },
 );
+
+it("allows another request to cancel a changed-only filter even when none of the paths match", async () => {
+  const { root, workspace } = await setup();
+  const changes = Array.from({ length: 8_192 }, (_, i) => ({
+    path: path.join(root, "src", String(i), "index.ts"),
+    worktreeStatus: "M",
+    indexStatus: " ",
+  }));
+  const options = { ...defaultOptions, changes, changedOnly: true };
+  const query = parseTreeQuery("not-present");
+  const control = new AbortController();
+  const turn = setImmediate(() => control.abort());
+  try {
+    await expect(
+      preparedSearchTree(workspace, query, options, control.signal),
+    ).rejects.toMatchObject({
+      name: "AbortError",
+    });
+  } finally {
+    clearImmediate(turn);
+  }
+  expect(await preparedSearchTree(workspace, query, options)).toEqual({
+    entries: [],
+    truncated: false,
+  });
+});
 
 it("marks ignored directories only after Git is available and preserves tracked descendants", async () => {
   const { home, root } = await setup();

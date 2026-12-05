@@ -54,6 +54,30 @@ it("pairs successive modified rows across neighboring insertions and deletions",
 });
 
 it.each([
+  ["\r\n", "\n"],
+  ["\n", "\r\n"],
+])(
+  "uses equal text with changed endings to avoid highlighting unrelated adjacent rows",
+  (oldEnd, newEnd) => {
+    const before = ["id = 1", "id = 2", "port = 8000", "name = test", ""].join(oldEnd);
+    const after = ["id = 2", "id = 3", "port = 8001", "name = test", ""].join(newEnd);
+    expect(diffLinesWithInlineChanges(before, after)).toEqual([
+      { value: before, removed: true, inline: [{ line: 2, ranges: [{ from: 10, to: 11 }] }] },
+      { value: after, added: true, inline: [{ line: 2, ranges: [{ from: 10, to: 11 }] }] },
+    ]);
+  },
+);
+
+it("keeps line-ending-only matches uncolored when repeated row text moves", () => {
+  const before = "id = 1\r\nid = 2\r\nid = 1\r\n";
+  const after = "id = 2\nid = 1\nid = 3\n";
+  expect(diffLinesWithInlineChanges(before, after)).toEqual([
+    { value: before, removed: true },
+    { value: after, added: true },
+  ]);
+});
+
+it.each([
   ["same\nremoved\n", "same\n"],
   ["same\n", "same\nadded\n"],
   ["same\r\n", "same\n"],

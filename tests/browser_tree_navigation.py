@@ -1,0 +1,331 @@
+"""The ordinary Explorer and its late Git updates remain scoped to the displayed top."""
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+from playwright.sync_api import expect
+
+from browser_fixtures import folder_top_button
+
+
+def check_tree_navigation(browser, url, home, env):
+    endpoint = url + "/api"
+    with tempfile.TemporaryDirectory(prefix="tree-navigation-", dir=home) as fixture:
+        old_top = Path(fixture)
+        new_top = old_top / "new-top"
+        new_top.mkdir()
+        (old_top / "old-note.txt").write_text("old base", encoding="utf-8")
+        (new_top / "new-note.txt").write_text("new base", encoding="utf-8")
+        for args in (
+            ["init", "--quiet"],
+            ["add", "--", "old-note.txt", "new-top/new-note.txt"],
+            ["-c", "user.name=Miru Browser", "-c", "user.email=fixture@localhost",
+             "commit", "--quiet", "-m", "base"],
+        ):
+            subprocess.run(["git", "-C", os.fspath(old_top), *args], env=env, check=True)
+        (old_top / "old-note.txt").write_text("old tree content", encoding="utf-8")
+        (new_top / "new-note.txt").write_text("new tree content", encoding="utf-8")
+
+        page = browser.new_page(viewport={"width": 1440, "height": 1000})
+        failed = []
+        fail_next = True
+
+        def fail_once(route):
+            nonlocal fail_next
+            request = route.request.post_data_json
+            if (
+                request.get("op") == "list"
+                and request.get("context", {}).get("root") == str(new_top)
+                and fail_next
+            ):
+                fail_next = False
+                failed.append(request)
+                route.fulfill(status=503, json={"error": "new top listing unavailable"})
+            else:
+                route.continue_()
+
+        try:
+            page.goto(url)
+            heading = page.locator("#folder-name")
+            tree = page.locator("#tree")
+            folder_top_button(page.get_by_role("button", name=old_top.name, exact=True)).press("Enter")
+            expect(heading).to_have_attribute("title", str(old_top))
+            expect(page.get_by_role("button", name=re.compile(r"^old-note\.txt"))
+                   .locator(".change-dot")).to_be_visible()
+            # Store the genuine responses, but deliver them after navigation even though
+            # their browser AbortSignals have fired. No server state is synthesized.
+            page.evaluate("""() => {
+              const original = window.fetch;
+              window.fetch = async (url, init) => {
+                if (url !== "/api") return original(url, init);
+                const { op, context } = JSON.parse(init.body);
+                if (context?.root !== document.querySelector("#folder-name").title ||
+                    !["tree-git", "search"].includes(op))
+                  return original(url, init);
+                const key = op === "tree-git" ? "oldBadges" : "oldPaths";
+                if (document.body.dataset[key]) return original(url, init);
+                document.body.dataset[key] = "capturing";
+                const response = await original(url, init);
+                const value = await response.json();
+                const expected = op === "tree-git"
+                  ? value.git === "ready" && Object.values(value.folders).some(folder => folder.changedIds.length)
+                  : value.results.some(entry => entry.displayPath === "old-note.txt");
+                if (!response.ok || !expected) throw new Error("Missing the real result from the old top");
+                init.signal.addEventListener("abort", () => document.body.dataset[key] = "aborted", {once: true});
+                document.body.dataset[key] = "held";
+                return new Promise(resolve => window[key] = () => resolve(Response.json(value)));
+              };
+            }""")
+            page.get_by_role("button", name="絞り込み", exact=True).click()
+            page.locator("#exclude-git").uncheck()
+            expect(page.locator("body")).to_have_attribute("data-old-badges", "held")
+            page.locator("#query").fill("old-note")
+            expect(page.locator("body")).to_have_attribute("data-old-paths", "held")
+            # The target state succeeds, but its first ordinary listing is unavailable.
+            # A retry must remain in the new top and must not repeat navigation.
+            page.route(endpoint, fail_once)
+            folder_top_button(page.get_by_role("button", name="new-top", exact=True)).press("Enter")
+            expect(heading).to_have_attribute("title", str(new_top))
+            expect(page.locator("body")).to_have_attribute("aria-busy", "false")
+            expect(page.locator("#status")).to_have_text("new top listing unavailable")
+            expect(page.locator("body")).to_have_attribute("data-old-paths", "aborted")
+            expect(page.locator("body")).to_have_attribute("data-old-badges", "aborted")
+            page.evaluate("""async () => {
+              window.oldPaths();
+              window.oldBadges();
+              await new Promise(requestAnimationFrame);
+              await new Promise(requestAnimationFrame);
+            }""")
+            expect(page.locator("#status")).to_have_text("new top listing unavailable")
+            expect(page.locator("#search-panel")).to_be_hidden()
+            expect(page.locator("#results")).to_be_empty()
+            expect(page.locator("#query")).to_have_value("")
+            expect(tree).not_to_contain_text("old-note.txt")
+            expect(heading).to_be_focused()
+            heading.press("Shift+F10")
+            retry = page.get_by_role("menuitem", name="再試行", exact=True)
+            expect(retry).to_be_visible()
+            recovery_requests = []
+
+            def track_recovery(request):
+                if request.url == endpoint:
+                    recovery_requests.append(request.post_data_json)
+
+            page.on("request", track_recovery)
+            with page.expect_request(lambda request: request.url == endpoint
+                                     and request.post_data_json.get("op") == "list") as listing:
+                retry.press("Enter")
+            request = listing.value.post_data_json
+            assert request["id"] == failed[0]["id"]
+            assert request["context"]["root"] == str(new_top)
+            assert request["phase"] == "plain"
+            expect(page.locator("#status")).to_be_empty()
+            expect(heading).to_be_focused()
+            row = page.get_by_role("button", name=re.compile(r"^new-note\.txt"))
+            expect(row.locator(".change-dot")).to_be_visible()
+            page.remove_listener("request", track_recovery)
+            assert [item["op"] for item in recovery_requests] == ["list", "tree-git"]
+            assert all(item["context"]["root"] == str(new_top) for item in recovery_requests)
+            expect(tree).not_to_contain_text("old-note.txt")
+            row.press("Enter")
+            expect(row).to_be_focused()
+            expect(page.locator("#content")).to_contain_text("new tree content")
+            page.locator("#query").fill("new-note")
+            expect(page.locator("#results")).to_contain_text("new-note.txt")
+            expect(page.locator("#results")).not_to_contain_text("old-note.txt")
+
+            # A successful open from header search commits the new top too. Restoring
+            # the old query would show a suggestion that belonged to the previous scope.
+            page.locator("#parent").press("Enter")
+            expect(heading).to_have_attribute("title", str(old_top))
+            page.locator("#query").fill("new-top")
+            result = page.locator("#results").get_by_role("button", name="▸ new-top", exact=True)
+            expect(result).to_be_visible()
+            fail_next = True
+            result.press("Enter")
+            expect(heading).to_have_attribute("title", str(new_top))
+            expect(page.locator("#status")).to_have_text("new top listing unavailable")
+            expect(heading).to_be_focused()
+            expect(page.locator("#query")).to_have_value("")
+            expect(page.locator("#search-panel")).to_be_hidden()
+            assert len(failed) == 2
+        finally:
+            page.close()
+
+        check_moved_folder_retry_focus(browser, url, old_top)
+        check_saved_selection_during_folder_restoration(browser, url, old_top)
+
+
+def check_moved_folder_retry_focus(browser, url, root):
+    """A retry after a moved folder restores focus, unless the user has moved it."""
+    page = browser.new_page(viewport={"width": 1440, "height": 1000})
+    heading = page.locator("#folder-name")
+    settings = page.locator("#settings-toggle")
+    busy = page.locator("body")
+    status = page.locator("#status")
+    moved = root.with_name(root.name + "-moved")
+    warning = "表示中のフォルダが変わりました。ターミナルから miru <path> で開き直してください。"
+
+    def request_state(reply):
+        return reply.url == url + "/api" and reply.request.post_data_json.get("op") == "state"
+
+    try:
+        page.goto(url)
+        folder_top_button(page.get_by_role("button", name=root.name, exact=True)).press("Enter")
+        expect(heading).to_have_attribute("title", str(root))
+        expect(busy).to_have_attribute("aria-busy", "false")
+
+        for keep_other_focus in (False, True):
+            root.rename(moved)
+            try:
+                with page.expect_response(request_state) as failed:
+                    page.reload(wait_until="domcontentloaded")
+                assert failed.value.status == 400
+                expect(status).to_have_text(warning)
+                expect(busy).to_have_attribute("aria-busy", "false")
+            finally:
+                moved.rename(root)
+
+            # Hold a real successful response until the earlier focus is gone.
+            page.evaluate("""() => {
+              const actual = window.fetch;
+              window.fetch = async (input, init) => {
+                const response = await actual(input, init);
+                if (input !== "/api" || JSON.parse(init.body).op !== "state") return response;
+                if (!response.ok) throw new Error("The original folder is available again");
+                document.body.dataset.retry = "held";
+                return new Promise(resolve => window.releaseState = () => resolve(response));
+              };
+            }""")
+            heading.press("Shift+F10")
+            page.get_by_role("menuitem", name="再試行", exact=True).press("Enter")
+            expect(busy).to_have_attribute("data-retry", "held")
+            expect(busy).to_have_attribute("aria-busy", "true")
+            expect(heading).not_to_be_focused()
+            if keep_other_focus:
+                settings.focus()
+                expect(settings).to_be_focused()
+            page.evaluate("window.releaseState()")
+            expect(busy).to_have_attribute("aria-busy", "false")
+            expect(status).to_be_empty()
+            expect(heading).to_have_attribute("title", str(root))
+            expect(settings if keep_other_focus else heading).to_be_focused()
+    finally:
+        page.close()
+
+
+def check_saved_selection_during_folder_restoration(browser, url, root):
+    """An unrelated saved expansion does not prevent reopening a deleted file's diff."""
+    endpoint = url + "/api"
+    page = browser.new_page(viewport={"width": 1440, "height": 1000})
+    held = []
+    requests = []
+
+    def git_batches():
+        return [item["ids"] for item in requests if item.get("op") == "tree-git"]
+
+    def reload_with_child_held():
+        requests.clear()
+        with page.expect_request(lambda request: request.url == endpoint
+                                 and request.post_data_json.get("op") == "list"
+                                 and request.post_data_json.get("id") == child_id):
+            page.reload(wait_until="domcontentloaded")
+        listed = [item["id"] for item in requests if item.get("op") == "list"]
+        assert len(listed) == 2 and listed[1] == child_id and listed[0] != child_id
+        return listed[0]
+
+
+    def still_restoring(route):
+        request = route.request.post_data_json
+        if request.get("op") == "list" and request.get("id") == child_id:
+            held.append(route)
+        else:
+            route.continue_()
+
+    try:
+        page.goto(url)
+        heading = page.locator("#folder-name")
+        folder_top_button(page.get_by_role("button", name=root.name, exact=True)).press("Enter")
+        expect(heading).to_have_attribute("title", str(root))
+        folder = page.get_by_role("button", name=re.compile(r"^new-top(?: ·|$)"))
+        with page.expect_request(lambda request: request.url == endpoint
+                                 and request.post_data_json.get("op") == "list") as child:
+            folder.press("Enter")
+        child_id = child.value.post_data_json["id"]
+        expect(page.get_by_role("button", name=re.compile(r"^new-note\.txt"))).to_be_visible()
+        old_file = page.get_by_role("button", name=re.compile(r"^old-note\.txt"))
+        old_file.press("Enter")
+        expect(page.locator("#content")).to_contain_text("old tree content")
+        page.route(endpoint, still_restoring)
+        page.on("request", lambda request: requests.append(request.post_data_json)
+                if request.url == endpoint else None)
+
+        # An existing file already has its contents. Its badges can still be
+        # fetched in one batch together with the restored folder's badges.
+        root_id = reload_with_child_held()
+        expect(page.locator("#content")).to_contain_text("old tree content")
+        expect(old_file).to_have_attribute("aria-current", "true")
+        assert git_batches() == [] and len(held) == 1
+        held.pop().continue_()
+        child_file = page.get_by_role("button", name=re.compile(r"^new-note\.txt"))
+        expect(child_file.locator(".change-dot")).to_be_visible()
+        assert git_batches() == [[root_id, child_id]]
+
+        (root / "old-note.txt").unlink()
+        assert reload_with_child_held() == root_id
+        # Before receiving the unrelated child list, root Git must restore the actual saved
+        # file from its verified deletion and allow reading the tracked text.
+        expect(page.locator("#file-name")).to_have_text("old-note.txt")
+        expect(old_file).to_have_attribute("aria-current", "true")
+        expect(old_file).to_have_attribute("aria-label", re.compile("削除済み"))
+        expect(page.locator(".diff-side .removed")).to_contain_text("old base")
+        expect(folder).to_have_attribute("aria-expanded", "false")
+        assert git_batches() == [[root_id]] and len(held) == 1
+        with page.expect_request(lambda request: request.url == endpoint
+                                 and request.post_data_json.get("op") == "tree-git"
+                                 and request.post_data_json["ids"] == [child_id]):
+            held.pop().continue_()
+        expect(folder).to_have_attribute("aria-expanded", "true")
+        expect(child_file.locator(".change-dot")).to_be_visible()
+        expect(old_file).to_have_attribute("aria-current", "true")
+        assert git_batches() == [[root_id], [child_id]]
+
+        # Even a genuine, late Git confirmation cannot reopen a deleted
+        # selection after the user has switched to another top.
+        page.unroute(endpoint, still_restoring)
+        page.add_init_script("""(() => {
+          const fetchOriginal = window.fetch;
+          window.fetch = async (url, init) => {
+            const response = await fetchOriginal(url, init);
+            if (url !== "/api" || document.body.dataset.pendingGit) return response;
+            const { op, context } = JSON.parse(init.body);
+            if (op !== "tree-git" || !context.selected) return response;
+            const value = await response.clone().json();
+            if (value.git !== "ready" || !value.selected?.deleted ||
+                value.selected.id !== context.selected) return response;
+            document.body.dataset.pendingGit = "held";
+            init.signal.addEventListener("abort", () => document.body.dataset.pendingGit = "aborted",
+                                         { once: true });
+            return new Promise(resolve => window.releasePendingGit = () => resolve(response));
+          };
+        })()""")
+        page.reload(wait_until="domcontentloaded")
+        expect(page.locator("body")).to_have_attribute("data-pending-git", "held")
+        expect(page.locator("#file-name")).to_be_empty()
+        folder_top_button(folder).press("Enter")
+        expect(heading).to_have_attribute("title", str(root / "new-top"))
+        expect(page.locator("body")).to_have_attribute("data-pending-git", "aborted")
+        child_file.press("Enter")
+        expect(page.locator("#content")).to_contain_text("new tree content")
+        page.evaluate("""async () => {
+          window.releasePendingGit();
+          await new Promise(requestAnimationFrame);
+          await new Promise(requestAnimationFrame);
+        }""")
+        expect(page.locator("#file-name")).to_have_text("new-note.txt")
+        expect(child_file).to_have_attribute("aria-current", "true")
+        expect(old_file).to_have_count(0)
+    finally:
+        page.close()

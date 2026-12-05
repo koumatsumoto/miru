@@ -6,7 +6,7 @@ import { lstat, mkdtemp, realpath, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { checkoutEnvironment } from "./git-environment.js";
+import { checkoutEnvironment, DISABLE_GIT_FSMONITOR } from "./git-environment.js";
 
 const exec = promisify(execFile);
 const official =
@@ -21,7 +21,7 @@ async function git(root: string, ...args: string[]): Promise<string> {
       "-c",
       "core.hooksPath=/dev/null",
       "-c",
-      "core.fsmonitor=false",
+      DISABLE_GIT_FSMONITOR,
       "-c",
       "submodule.recurse=false",
       "-c",
@@ -42,7 +42,8 @@ async function git(root: string, ...args: string[]): Promise<string> {
       timeout: 120_000,
     },
   );
-  return stdout.replace(/\r?\n$/u, "");
+  // Self-update runs on POSIX. Keep a trailing CR if it is part of a checkout path.
+  return stdout.replace(/\n$/u, "");
 }
 
 function refused(reason: string): never {
@@ -165,7 +166,8 @@ export async function withUpstreamUpdate<T>(
                 stdio: "inherit",
               },
             );
-            const [code] = await once(npm, "exit");
+            const ended: unknown[] = await once(npm, "exit");
+            const [code] = ended;
             if (code !== 0) throw new Error("npm ci failed for the fetched revision.");
             await task(source);
           } finally {

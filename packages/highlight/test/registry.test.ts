@@ -73,6 +73,21 @@ it("keeps a literal backslash in a known basename instead of treating it as a di
   expect(registry.forFilename("prefix\\.gitignore")).toBe(ignore);
 });
 
+it("folds ASCII case without turning Unicode lookalikes into registered names", () => {
+  const exact = language("lockfile", { aliases: ["lock"], filenames: ["uv.lock"] });
+  const family = language("settings", { filenamePrefixes: ["settings."] });
+  const fallback = language("fallback", { extensions: [".cfg"] });
+  const registry = createRegistry([exact, family, fallback]);
+
+  expect(registry.forFilename("path/UV.LOCK")).toBe(exact);
+  expect(registry.forFilename("path/uv.loc\u212A")).toBeUndefined();
+  expect(registry.forFence("LOCK title")).toBe(exact);
+  expect(registry.forFence("loc\u212A title")).toBeUndefined();
+
+  expect(registry.forFilename("path/SETTINGS.\u212A.CFG")).toBe(family);
+  expect(registry.forFilename("path/\u017Fettings.\u212A.CFG")).toBe(fallback);
+});
+
 it.each([
   [{ aliases: ["Env"] }, { aliases: ["env"] }, "Duplicate language registration"],
   [{ extensions: [".Case"] }, { extensions: [".case"] }, "Duplicate language registration"],

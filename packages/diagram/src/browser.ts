@@ -242,8 +242,17 @@ function drawPie(ctx: CanvasRenderingContext2D, pie: PieDrawing, colors: Diagram
   ctx.textAlign = "left";
   const size = pie.swatchSize;
   for (const { index, swatch, caption } of pie.legend) {
-    ctx.fillStyle = swatches.get(index) ?? defaultPieColor(index);
-    ctx.fillRect(swatch.x - size / 2, swatch.y - size / 2, size, size);
+    const color = swatches.get(index);
+    const left = swatch.x - size / 2;
+    const top = swatch.y - size / 2;
+    if (color) {
+      ctx.fillStyle = color;
+      ctx.fillRect(left, top, size, size);
+    } else {
+      // A zero-valued row has no wedge and must not borrow a visible wedge's color.
+      ctx.strokeStyle = colors.muted;
+      ctx.strokeRect(left, top, size, size);
+    }
     ctx.fillStyle = colors.fg;
     drawLabel(ctx, caption);
   }

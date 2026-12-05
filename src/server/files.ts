@@ -14,6 +14,7 @@ import { lstat, opendir, open, realpath } from "node:fs/promises";
 import path from "node:path";
 import { constants } from "node:fs";
 import { isUtf8 } from "node:buffer";
+import { readFilePrefix } from "./bounded-read.js";
 import { foldSearchText } from "./search-case.js";
 import { inside, UserError, type Workspace } from "./workspace.js";
 import type { GitChange } from "./git.js";
@@ -44,6 +45,7 @@ export function externalKind(target: string): ExternalKind | null {
 
 type Selection =
   | { file: SelectedFile }
+  | { inaccessible: true; id: string }
   | { missing: string; id: string; name: string; path: string };
 export async function inspectSelection(
   workspace: Workspace,
@@ -51,16 +53,22 @@ export async function inspectSelection(
 ): Promise<Selection | null> {
   if (!id) return null;
   try {
-    const target = await workspace.resolve(id, true);
+    const target = await workspace.resolveGitFile(id);
     const entryPath = workspace.entryPath(id);
     const selection = { id, name: path.basename(entryPath), path: entryPath };
     try {
       if (!(await lstat(target)).isFile()) return null;
       return { file: { ...selection, externalKind: externalKind(target) } };
     } catch (error) {
-      return missingPath(error) ? { ...selection, missing: target } : null;
+      if (missingPath(error) || nodeErrorCode(error) === "ENOTDIR")
+        return { ...selection, missing: target };
+      throw error;
     }
-  } catch {
+  } catch (error) {
+    // The ID is authenticated against this root before filesystem access. Keep only the ID while
+    // permissions prevent inspection, not a path, readable file, or Git deletion.
+    const code = nodeErrorCode(error);
+    if (code === "EACCES" || code === "EPERM") return { inaccessible: true, id };
     // Malformed, stale, or escaping selections do not prevent the rest of the tab from opening.
     return null;
   }
@@ -72,6 +80,7 @@ export async function readRegular(
   root?: string,
   exactPath = false,
   signal?: AbortSignal,
+  budget?: { allowOverflowByte: boolean; onRead: (bytes: number) => void },
 ): Promise<Buffer> {
   signal?.throwIfAborted();
   const handle = await open(
@@ -92,35 +101,33 @@ export async function readRegular(
         const actual = await realpath(
           process.platform === "linux" ? `/proc/self/fd/${handle.fd}` : target,
         );
-        if (!inside(root, actual) || (exactPath && path.relative(target, actual) !== ""))
-          throw new UserError("ファイルが表示範囲外です。");
-        // An editor may have kept the opened inode alive under a backup name.
-        // Compare with the selected pathname, not the descriptor's new name.
+        // A save or folder move can keep the opened inode alive at another path.
+        // Recheck the selected pathname after resolving the descriptor: a mismatch is a change,
+        // even when the moved descriptor also no longer lies within the reading top.
         const current = await lstat(target);
         if (current.ino !== info.ino || current.dev !== info.dev) throw changed();
+        if (!inside(root, actual) || (exactPath && path.relative(target, actual) !== ""))
+          throw new UserError("ファイルが表示範囲外です。");
       } catch (error) {
         // The name can be replaced after open. This is not a missing file at open.
-        if (missingPath(error)) throw changed();
+        if (missingPath(error) || nodeErrorCode(error) === "ENOTDIR") throw changed();
         throw error;
       }
     }
-    signal?.throwIfAborted();
-    let bytes = Buffer.alloc(info.size + 1);
-    let length = 0;
-    while (length < bytes.length) {
-      const result = await handle.read(bytes, length, bytes.length - length, null);
-      signal?.throwIfAborted();
-      if (!result.bytesRead) break;
-      length += result.bytesRead;
-      // Reserve the full bound only when a file grew after the initial stat.
-      if (length === bytes.length && length <= limit) {
-        const grown = Buffer.alloc(limit + 1);
-        bytes.copy(grown);
-        bytes = grown;
-      }
-    }
-    if (length > limit) throw new UserError("読み込み中にファイルが上限サイズを超えました。");
-    return bytes.subarray(0, length);
+    const capacity = budget?.allowOverflowByte === false ? limit : limit + 1;
+    const bytes = await readFilePrefix(handle, capacity, info.size, {
+      signal,
+      position: "current",
+      onRead: budget?.onRead,
+    });
+    // A batch that has exactly enough bytes left cannot spend an extra byte probing EOF.
+    // In that case recheck size on this same open file, not its potentially changed path.
+    if (
+      bytes.length > limit ||
+      (capacity === limit && bytes.length === limit && (await handle.stat()).size > limit)
+    )
+      throw new UserError("読み込み中にファイルが上限サイズを超えました。");
+    return bytes;
   } finally {
     await handle.close();
   }
@@ -193,8 +200,12 @@ export async function listDirectory(
       );
   }
   let missingDirectory = false;
+  const changed = () => new UserError("フォルダが変わりました。ページを再読み込みしてください。");
+  let openedDirectory: Awaited<ReturnType<typeof lstat>> | undefined;
   try {
     signal?.throwIfAborted();
+    openedDirectory = await lstat(target);
+    if (!openedDirectory.isDirectory()) throw changed();
     for await (const entry of await opendir(target)) {
       signal?.throwIfAborted();
       const item = {
@@ -219,7 +230,19 @@ export async function listDirectory(
         }
       }
     }
+    signal?.throwIfAborted();
+    // The open iterator can still enumerate a folder after it was moved.
+    // Do not issue child IDs under a pathname that now denotes another folder.
+    const current = await lstat(target);
+    if (
+      !current.isDirectory() ||
+      current.dev !== openedDirectory.dev ||
+      current.ino !== openedDirectory.ino
+    )
+      throw changed();
   } catch (error) {
+    if (openedDirectory && (missingPath(error) || nodeErrorCode(error) === "ENOTDIR"))
+      throw changed();
     if (!allowMissing || !missingPath(error)) throw error;
     missingDirectory = true;
   }
@@ -227,8 +250,12 @@ export async function listDirectory(
   for (const { name, directory, removed } of changedChildren(target, changes)) {
     const child = key(name);
     const item = entries.get(child);
-    if (item) item.changed = true;
-    else if (removed)
+    if (item) {
+      item.changed = true;
+      // A staged file/directory replacement can leave both the name and its children deleted.
+      // Keep those children reachable, but never change the kind of a live filesystem entry.
+      if (item.deleted && removed && directory) item.directory = true;
+    } else if (removed)
       addEntry({
         name,
         directory,
@@ -257,7 +284,7 @@ export async function searchInRoot(
   if (value.length > 256) throw new UserError("検索文字列が長すぎます。");
   const needle = foldSearchText(value);
   const portableNeedle = needle.replaceAll("\\", "/");
-  const pending = [root];
+  const pending = [{ directory: root, prefix: "" }];
   const results: HeaderSearch["results"] = [];
   const deadline = performance.now() + 1800;
   let visited = 0;
@@ -265,7 +292,7 @@ export async function searchInRoot(
   const budgetReached = () =>
     signal?.aborted || performance.now() >= deadline || visited >= 30000 || results.length >= 100;
   while (pending.length && !budgetReached()) {
-    const directory = pending.shift()!;
+    const { directory, prefix } = pending.shift()!;
     try {
       // A directory discovered on an earlier iteration may have since become a symlink.
       if (path.relative(directory, await realpath(directory)) !== "") continue;
@@ -276,30 +303,29 @@ export async function searchInRoot(
       for await (const entry of await opendir(directory)) {
         if (signal?.aborted) break;
         visited++;
-        const target = path.join(directory, entry.name);
         const isDirectory = entry.isDirectory();
-        if (entry.name === ".git" || entry.isSymbolicLink() || (!isDirectory && !entry.isFile())) {
-          if (budgetReached()) {
-            interrupted = true;
-            break;
+        if (entry.name !== ".git" && !entry.isSymbolicLink() && (isDirectory || entry.isFile())) {
+          // The queued prefix is already relative to the search root. Unmatched
+          // files never need an absolute path or a second path normalization.
+          const relative = prefix + entry.name;
+          const folded = foldSearchText(relative);
+          const value = path.sep === "/" ? folded : folded.replaceAll(path.sep, "/");
+          const matches =
+            value.includes(needle) || (portableNeedle !== needle && value.includes(portableNeedle));
+          if (isDirectory || matches) {
+            const target = path.join(directory, entry.name);
+            if (matches) {
+              results.push({
+                id: workspace.searchId(root, target),
+                name: entry.name,
+                displayPath: relative,
+                directory: isDirectory,
+              });
+            }
+            if (isDirectory && !dependencyFolderKind(target))
+              pending.push({ directory: target, prefix: relative + path.sep });
           }
-          continue;
         }
-        const relative = path.relative(root, target);
-        const value = foldSearchText(relative).split(path.sep).join("/");
-        if (
-          value.includes(needle) ||
-          (portableNeedle !== needle && value.includes(portableNeedle))
-        ) {
-          const id = workspace.searchId(root, target);
-          results.push({
-            id,
-            name: entry.name,
-            displayPath: relative,
-            directory: isDirectory,
-          });
-        }
-        if (isDirectory && !dependencyFolderKind(target)) pending.push(target);
         if (budgetReached()) {
           interrupted = true;
           break;

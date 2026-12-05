@@ -3,9 +3,47 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promi
 import os from "node:os";
 import path from "node:path";
 import { expect, it, vi } from "vite-plus/test";
+import { checkoutEnvironment } from "../src/server/git-environment";
 import { preferredEntry, updateLocalBuild } from "../src/server/local-update";
 import { fixturePackage, linkedLauncher, writeUpdateSources } from "./fixtures/update-source";
 import { withUpstreamUpdate } from "../src/server/upstream-update";
+
+it.skipIf(process.platform === "win32")(
+  "recognizes a checkout ending in a carriage return without relaxing the root or origin guard",
+  async () => {
+    const base = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-upstream-path-")));
+    try {
+      const root = path.join(base, "local checkout\r");
+      const nested = path.join(root, "nested");
+      await mkdir(nested, { recursive: true });
+      vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+      vi.stubEnv("GIT_CONFIG_GLOBAL", os.devNull);
+      const git = (...args: string[]) =>
+        execFileSync("git", ["-C", root, ...args], {
+          env: { ...checkoutEnvironment(), GIT_CONFIG_COUNT: "0" },
+        });
+      git("init", "-q", "-b", "main");
+      git(
+        "-c",
+        "user.name=Miru fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "Initial revision",
+      );
+      git("remote", "add", "origin", path.join(base, "not-an-upstream"));
+      const update = vi.fn();
+      await expect(withUpstreamUpdate(nested, update)).rejects.toThrow("must be the root");
+      await expect(withUpstreamUpdate(root, update)).rejects.toThrow("origin must point directly");
+      expect(update).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(base, { recursive: true, force: true });
+    }
+  },
+);
 
 it.skipIf(process.platform === "win32")(
   "pins official main, installs new locked dependencies off-tree, and refuses a changed checkout",
@@ -33,7 +71,11 @@ it.skipIf(process.platform === "win32")(
             cwd,
             ...args,
           ],
-          { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+          {
+            env: { ...checkoutEnvironment(), GIT_CONFIG_COUNT: "0" },
+            encoding: "utf8",
+            stdio: ["ignore", "pipe", "pipe"],
+          },
         ).trim();
       const commit = (cwd: string, message: string) => {
         git(cwd, "add", ".");

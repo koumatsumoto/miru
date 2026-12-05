@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { stat } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parsePublicCommand } from "./cli/arguments.js";
+import { literalLinePathHint, parsePublicCommand } from "./cli/arguments.js";
 import { startServer } from "./server/server.js";
+import { missingPath } from "./server/node-errors.js";
 import { explicitTargetError } from "./server/workspace.js";
 import { openBrowser } from "./server/browser.js";
 import { serveDaemon } from "./server/daemon.js";
@@ -59,6 +60,20 @@ async function show(url: string) {
   }
 }
 
+async function inspectLaunchPath(requested: string) {
+  // On POSIX a trailing slash or dot requires a directory. Parent components
+  // follow the preceding directory (or symlink) before stepping back.
+  const needsNativeResolution =
+    process.platform !== "win32" &&
+    (requested.endsWith("/") ||
+      requested.endsWith("/.") ||
+      /(?:^|\/)\.\.(?:\/|$)/u.test(requested));
+  const absoluteTarget = needsNativeResolution
+    ? await realpath(requested)
+    : path.resolve(requested);
+  return { absoluteTarget, info: await stat(absoluteTarget) };
+}
+
 async function main() {
   if (raw[0] === "--internal-server") {
     const [, socketPath, mode, pidText] = raw;
@@ -93,7 +108,8 @@ async function main() {
       for (const signal of foregroundStopSignals) process.on(signal, terminate);
     }
     try {
-      const [code] = await once(activeCli, "exit");
+      const exit: unknown[] = await once(activeCli, "exit");
+      const [code] = exit;
       process.exitCode = typeof code === "number" ? code : 1;
     } finally {
       if (forwardTermination) {
@@ -165,19 +181,22 @@ Resident server and self-update: WSL/Linux/macOS. Native Windows uses foreground
 
   const { target, diff, foreground, location } = command;
   const requested = target ?? homedir();
-  const absoluteTarget = path.resolve(requested);
-  const info = requested
-    ? await stat(absoluteTarget).catch((error: unknown) => {
+  const launchPath = requested
+    ? await inspectLaunchPath(requested).catch((error: unknown) => {
         const pathError = target === undefined ? undefined : explicitTargetError(error);
-        if (pathError) throw pathError;
+        if (pathError) {
+          const hint = location && missingPath(error) ? literalLinePathHint() : "";
+          throw hint ? new Error(pathError.message + hint) : pathError;
+        }
         return undefined;
       })
     : undefined;
-  if (target === undefined && !info?.isDirectory())
+  if (target === undefined && !launchPath?.info.isDirectory())
     throw new Error(
       "ホームフォルダを開けません。閲覧するパスを指定するか、ホームフォルダの設定を確認してください。",
     );
-  if (!info) throw new Error("指定されたファイル・フォルダを開けません。");
+  if (!launchPath) throw new Error("指定されたファイル・フォルダを開けません。");
+  const { info, absoluteTarget } = launchPath;
   if (location && !info.isFile())
     throw new Error("行を指定する場合はテキストファイルを1つ指定してください。");
   if (!info.isFile() && !info.isDirectory())
@@ -195,7 +214,15 @@ Resident server and self-update: WSL/Linux/macOS. Native Windows uses foreground
     // Terminal Ctrl+C and a linked launcher's forwarded stop can both arrive.
     if (stopping) return;
     stopping = true;
-    void server.close().finally(() => process.exit(0));
+    void server.close({ writeGraceMs: 1500 }).then(
+      () => process.exit(0),
+      (error: unknown) => {
+        console.error(
+          `Miru: ${error instanceof Error ? error.message : "正常に終了できませんでした。"}`,
+        );
+        process.exit(1);
+      },
+    );
   };
   for (const signal of foregroundStopSignals) process.on(signal, shutdown);
   await show(server.url);
