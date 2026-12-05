@@ -88,6 +88,7 @@ def check_navigation_menus(browser, build, home, env):
                 page.close()
     _check_menu_anchor_when_scrolling(browser, build, home, env)
     _check_focus_when_git_removes_folder_shortcut(browser, build, home, env)
+    _check_git_keeps_the_retained_entry_kind(browser, build, home, env)
 
 
 def _check_menu_anchor_when_scrolling(browser, build, home, env):
@@ -446,3 +447,85 @@ def _collapse_while_children_restore(page, url):
         for route in pending:
             route.continue_()
         page.unroute(api, hold_child)
+
+
+def _check_git_keeps_the_retained_entry_kind(browser, build, home, env):
+    """An entry from Git has the historical type, not the type of a vanished replacement."""
+    with TemporaryDirectory(prefix="git-retained-kind-", dir=home) as directory:
+        root = Path(directory)
+        folder = root / "z-folder"
+        folder.mkdir()
+        tracked = folder / "tracked.txt"
+        tracked.write_text("saved child\n", encoding="utf-8")
+        file = root / "a-file"
+        file.write_text("saved file\n", encoding="utf-8")
+        (root / "m-directory").mkdir()
+        (root / "b-file").touch()
+
+        def git(*args):
+            subprocess.run(["git", "-C", directory, "-c", "user.name=Miru", "-c",
+                            "user.email=miru@example.test", *args], env=env, check=True, capture_output=True)
+
+        git("init", "-q")
+        git("add", "--", folder.name, file.name)
+        git("commit", "-qm", "initial")
+        tracked.unlink()
+        folder.rmdir()
+        folder.touch()
+        file.unlink()
+        file.mkdir()
+        transient = file / "transient.txt"
+        transient.touch()
+        with foreground(build, env, root, ".") as url:
+            page = browser.new_page()
+            hold = []
+
+            def hold_initial_git(route):
+                if not hold and route.request.post_data_json.get("op") == "tree-git":
+                    hold.append(route)
+                else:
+                    route.continue_()
+
+            try:
+                page.route(url + "/api", hold_initial_git)
+                page.goto(url)
+                tree = page.locator("#tree")
+
+                def entry(name):
+                    return tree.locator(".tree-entry").filter(has=page.get_by_text(name, exact=True))
+
+                rows = tree.locator(":scope > .tree-group > .tree-entry .tree-label, "
+                                    ":scope > .tree-group > .tree-folder-row .tree-label")
+                expect(rows).to_have_text([file.name, "m-directory", "b-file", folder.name])
+                entry(file.name).press("Enter")
+                entry(transient.name).press("Shift+F10")
+                expect(page.get_by_role("menuitem", name="パスをコピー")).to_be_focused()
+                folder.unlink()
+                transient.unlink()
+                file.rmdir()
+                assert len(hold) == 1
+                with page.expect_response(lambda r: r.request == hold[0].request) as response:
+                    hold[0].continue_()
+                deleted = next(iter(response.value.json()["folders"].values()))["deleted"]
+                assert {(e["name"], e["directory"]) for e in deleted} == {(file.name, False), (folder.name, True)}
+                expect(rows).to_have_text(["m-directory", folder.name, file.name, "b-file"])
+                expect(page.get_by_role("menu")).to_be_hidden()
+                expect(entry(file.name)).to_be_focused()
+                assert entry(file.name).get_attribute("aria-expanded") is None
+                expect(entry(folder.name)).to_have_attribute("aria-expanded", "false")
+                entry(file.name).press("Enter")
+                expect(page.locator(".diff-side .removed")).to_contain_text("saved file")
+                entry(folder.name).press("Enter")
+                entry(tracked.name).press("Enter")
+                expect(page.locator(".diff-side .removed")).to_contain_text("saved child")
+                expect(entry(transient.name)).to_have_count(0)
+
+                git("restore", "--", file.name, folder.name)
+                page.reload()
+                expect(entry(folder.name)).to_have_attribute("aria-label", folder.name)
+                expect(entry(tracked.name)).to_have_attribute("aria-label", tracked.name)
+                expect(entry(file.name)).to_have_attribute("aria-label", file.name)
+                expect(entry(transient.name)).to_have_count(0)
+                expect(rows).to_have_text(["m-directory", folder.name, file.name, "b-file"])
+            finally:
+                page.close()

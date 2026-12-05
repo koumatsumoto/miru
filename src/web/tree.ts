@@ -764,37 +764,40 @@ export function createTree(
     ) {
       const changed = new Set(delta.changedIds);
       const ignored = new Set(delta.ignoredIds);
-      const deleted = new Set(delta.deleted.map(({ id }) => id));
-      let replacedFolder = false;
+      const deleted = new Map(delta.deleted.map((entry) => [entry.id, entry]));
+      let removedSubtree = false;
+      let restoreFocusTo: string | undefined;
       for (const row of listing.rows.values()) {
         const isIgnored = row.entry.directory && !row.entry.symlink && ignored.has(row.entry.id);
-        const isDeleted = deleted.has(row.entry.id);
+        const retained = deleted.get(row.entry.id);
+        const isDeleted = Boolean(retained);
         if (
           row.entry.changed === (changed.has(row.entry.id) || isDeleted) &&
           row.entry.deleted === isDeleted &&
           Boolean(row.entry.ignored) === isIgnored
         )
           continue;
-        // A live directory listing (including one in flight) is not a listing
-        // of Git's retained children. Retire that subtree rather than exposing
-        // stale untracked files; reopening the folder reads the Git-backed list.
-        if (isDeleted && !row.entry.deleted && row.folder && !row.folder.needsListing()) {
+        // A vanished working-tree replacement may differ in kind from Git's
+        // retained entry. Its controls, children and sort position belong to
+        // the old row, not to the entry that will be inserted below.
+        if (
+          retained &&
+          !row.entry.deleted &&
+          (row.entry.directory !== retained.directory ||
+            row.entry.symlink ||
+            (row.folder && !row.folder.needsListing()))
+        ) {
           const ownedMenu = menuTrigger && row.group.contains(menuTrigger.element);
-          const restoreFocus =
+          if (
             row.group.contains(document.activeElement) ||
-            (ownedMenu && context.contains(document.activeElement));
+            (ownedMenu && context.contains(document.activeElement))
+          )
+            restoreFocusTo = row.entry.id;
           if (ownedMenu) close();
           row.entry.deleted = true;
-          draw(
-            [{ ...row.entry, changed: true, ignored: false, externalKind: null }],
-            listing.container,
-            listing.depth,
-            listing,
-            row.group,
-          );
           row.group.remove();
-          replacedFolder = true;
-          if (restoreFocus) listing.rows.get(row.entry.id)?.button.focus({ preventScroll: true });
+          listing.rows.delete(row.entry.id);
+          removedSubtree ||= Boolean(row.folder);
           continue;
         }
         const menuChanged = row.entry.deleted !== isDeleted && menuTrigger?.entry === row.entry;
@@ -806,7 +809,7 @@ export function createTree(
         if (menuChanged)
           close(context.contains(document.activeElement) ? row.button : undefined, true);
       }
-      if (replacedFolder) {
+      if (removedSubtree) {
         for (const [id, child] of listings) {
           if (child.container.isConnected) continue;
           queued.delete(id);
@@ -834,6 +837,7 @@ export function createTree(
           sibling = siblings.next().value;
         draw([added], listing.container, listing.depth, listing, sibling?.group ?? null);
       }
+      if (restoreFocusTo) listing.rows.get(restoreFocusTo)?.button.focus({ preventScroll: true });
     }
 
     async function applyMetadata() {
