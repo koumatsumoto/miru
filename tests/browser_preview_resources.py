@@ -85,6 +85,34 @@ def check_preview_status(page, url, entry):
     expect(pane).not_to_have_attribute("aria-busy", "true")
 
 
+def check_optional_fence_highlighting(page, entry):
+    # Parsing succeeds in the real Worker; lose only the optional decoration reply.
+    page.evaluate("""() => {
+        const post = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function(message, ...args) {
+            if (message.op !== 'highlight') return post.call(this, message, ...args);
+            Worker.prototype.postMessage = post;
+            queueMicrotask(() => this.dispatchEvent(new Event('messageerror')));
+        };
+    }""")
+    entry("fences.md").click()
+    frame = page.frame_locator("iframe.document-preview")
+    heading = frame.get_by_role("heading", name="資料", exact=True)
+    expect(heading).to_be_visible()
+    blocks = frame.locator("pre > code")
+    expected = ['const city = "東京🐈";\r\n', "select 1;\r\n"]
+    assert blocks.all_text_contents() == expected
+    expect(blocks.locator("span")).to_have_count(0)
+    expect(frame.get_by_role("heading", name="末尾", exact=True)).to_be_visible()
+
+    entry("retry.md").click()
+    expect(frame.get_by_role("heading", name="Recovered", exact=True)).to_be_visible()
+    entry("fences.md").click()
+    expect(heading).to_be_visible()
+    expect(frame.locator("pre.syntax-highlighted")).to_have_count(2)
+    assert blocks.all_text_contents() == expected
+
+
 def check_preview_scroll_after_deletion(browser, build, home, env):
     with TemporaryDirectory(prefix="preview-deletion-", dir=home) as temporary:
         root = Path(temporary)
@@ -173,6 +201,10 @@ def check_preview_resources(browser, build, home, env):
         (root / "large.png").write_bytes(pixel((0, 255, 0), MAX_FILE_BYTES + 1))
         (root / "empty.png").touch()
         (root / "empty.md").touch()
+        (root / "fences.md").write_bytes((
+            '# 資料\r\n\r\n~~~js\r\nconst city = "東京🐈";\r\n~~~\r\n'
+            '\r\n~~~sql\r\nselect 1;\r\n~~~\r\n\r\n## 末尾\r\n'
+        ).encode("utf-8"))
         (root / "retry.md").write_text("# Recovered\n", encoding="utf-8")
         (root / "utf16.md").write_bytes("# not UTF-8".encode("utf-16"))
         (root / "exact.txt").write_bytes(b"x" * MAX_FILE_BYTES)
@@ -239,6 +271,7 @@ def check_preview_resources(browser, build, home, env):
                 entry("exact.txt").click()
                 expect(page.locator("#content pre")).to_have_count(1)
                 assert page.locator("#content pre").text_content().count("x") == MAX_FILE_BYTES
+                check_optional_fence_highlighting(page, entry)
                 check_preview_status(page, url, entry)
                 assert not remote, remote
             finally:
