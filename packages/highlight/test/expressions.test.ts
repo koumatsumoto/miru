@@ -162,6 +162,28 @@ describe("JavaScript lexical context", () => {
     },
   );
 
+  it.each(["", "*"])(
+    "recognizes an async function%s declaration after a semicolonless statement, not an assigned expression",
+    (star) => {
+      const source = [
+        "const name = '受付🐈'",
+        `async /* local */ function${star} load() {} /受付/u.test(name);`,
+        "const ratio =",
+        `async function${star} named() {} / 2;`,
+        "const async = (n) => n; const seen = 1",
+        "async(4) / 2;",
+      ].join("\r\n");
+      const result = tokenize(registry, javascript, source, options);
+      if (result.status !== "ok") throw Error(result.reason);
+      expect(
+        result.tokens.filter((t) => t.kind === "regexp").map((t) => source.slice(t.from, t.to)),
+      ).toEqual(["/受付/u"]);
+      expect(
+        result.tokens.filter((t) => t.kind === "operator" && source.slice(t.from, t.to) === "/"),
+      ).toHaveLength(2);
+    },
+  );
+
   it("recognizes an exported declaration after an expression without a semicolon", () => {
     expectHighlights({
       behavior: "recognizes an exported declaration after a closed template",

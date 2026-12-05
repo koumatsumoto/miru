@@ -259,7 +259,8 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
           kind === "keyword" &&
           (forOf || beforeExpression.has(word) || (word === "default" && previous === "export"));
         statement = kind === "keyword" && blockLead.has(word);
-        // These module/script declarations cannot extend a preceding value across a line break.
+        // These heads cannot extend a preceding value across a line break.
+        // An async head only leads into a declaration if the next tokens form one.
         // Do not infer a boundary inside groups, JSX expressions, or type-argument slices.
         const declarationAfterLineBreak =
           lineBreakBefore &&
@@ -269,7 +270,7 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
           !inTypeArguments &&
           parens.length === 0 &&
           braces.length === 0 &&
-          (word === "function" || word === "class" || word === "export");
+          (word === "function" || word === "class" || word === "export" || word === "async");
         if ((startsDeclaration || declarationAfterLineBreak) && kind === "keyword") {
           declarationLead = ["export", "default", "async"].includes(word);
           if (word === "function" || word === "class")
