@@ -1,5 +1,10 @@
 import { expect, it } from "vite-plus/test";
-import { createRegistry, displayIntervals, tokenize } from "@koumatsumoto/miru-highlight";
+import {
+  createRegistry,
+  displayIntervals,
+  tokenize,
+  validTokens,
+} from "@koumatsumoto/miru-highlight";
 import { css, csv, sql, typescript, yaml } from "@koumatsumoto/miru-highlight/languages";
 import { markdownLanguage } from "../src/index.ts";
 it("maps tokens in a quoted code fence back across CRLF to the original source", () => {
@@ -41,6 +46,45 @@ it("maps plain YAML folding inside a quoted fence without coloring the quote mar
   expect(spans("string").join("")).toBe("false\r\n\r\n  published 🐈");
   expect(spans("marker").filter((text) => text === ">")).toHaveLength(6);
 });
+
+it.each(["\n", "\r", "\r\n"])(
+  "maps nested YAML quotes and block values back to the original tab and UTF-16 text (%j)",
+  (eol) => {
+    const quotedTail = '\t本文𐐨 # inside"';
+    const blockText = "test: false # also inside";
+    const source = [
+      "\uFEFF> 1. ~~~yml",
+      '>    message: "予定🐈',
+      ">",
+      ">   " + quotedTail + " # outside",
+      ">    block: |-",
+      ">      " + blockText,
+      ">    ready: true",
+      ">    ~~~",
+      "",
+      "# 結果",
+    ].join(eol);
+    const result = tokenize(createRegistry([yaml, markdownLanguage]), markdownLanguage, source, {
+      maxTokens: 200,
+      maxEmbeddedDepth: 1,
+    });
+    if (result.status !== "ok") throw new Error(result.reason);
+    expect(validTokens(source, result.tokens)).toBe(true);
+    const text = (kind: string) =>
+      result.tokens
+        .filter((token) => token.kind === kind)
+        .map(({ from, to }) => source.slice(from, to));
+
+    expect(text("property")).toEqual(["message", "block", "ready"]);
+    expect(text("string")).toEqual(['"予定🐈' + eol, eol, quotedTail, blockText]);
+    expect(text("comment")).toEqual(["# outside"]);
+    expect(text("literal")).toEqual(["true"]);
+    expect(text("marker").filter((token) => token === ">")).toHaveLength(8);
+    expect(text("heading")).toEqual([" 結果"]);
+    const from = source.indexOf(quotedTail);
+    expect(result.tokens).toContainEqual({ from, to: from + quotedTail.length, kind: "string" });
+  },
+);
 
 it("uses SQLite's original newline semantics when mapping fenced SQL onto Markdown", () => {
   const source = "> ~~~sql\r\n> -- note 🐈\r> SELECT 4;\n> SELECT 7;\r\n> ~~~";
