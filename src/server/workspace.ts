@@ -8,8 +8,12 @@ export class UserError extends Error {}
 export const pathTooLongMessage =
   "名前またはパスが長すぎます。短い名前または浅いフォルダを選んでください。";
 
+const unresolvedLinkMessage =
+  "シンボリックリンクを解決できません。リンクの循環や段数を確認してください。";
+
 export function explicitTargetError(reason: unknown): UserError | undefined {
   const code = nodeErrorCode(reason);
+  if (code === "ELOOP") return new UserError(unresolvedLinkMessage);
   if (code === "ENAMETOOLONG") return new UserError(pathTooLongMessage);
   if (code === "ENOTDIR")
     return new UserError("指定したパスにフォルダではない項目があります。パスを確認してください。");
@@ -140,6 +144,7 @@ export class Workspace {
         );
       return actual;
     } catch (error) {
+      if (nodeErrorCode(error) === "ELOOP") throw new UserError(unresolvedLinkMessage);
       if (mode !== "required" && absent(error)) {
         let blocked = nodeErrorCode(error) === "ENOTDIR";
         // A broken link is still an entry, not a Git-deleted file.

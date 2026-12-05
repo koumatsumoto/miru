@@ -316,6 +316,40 @@ it.skipIf(process.platform !== "linux")(
   },
 );
 
+it.skipIf(process.platform === "win32")(
+  "identifies a circular local link both in the file tree and when opened by path",
+  async () => {
+    const { root, api } = await fixture();
+    const folder = path.join(root, "files");
+    const link = path.join(folder, "draft.md");
+    await symlink("draft.md", link);
+    const opened: unknown = await (
+      await api("state", { target: path.join(folder, "test.md") })
+    ).json();
+    if (!isNavigationState(opened) || !opened.root || !opened.selected)
+      throw new Error("Expected a selected file");
+    const list: ViewerOutput<"list"> = await (
+      await api("list", { id: opened.root.id, phase: "plain" })
+    ).json();
+    const entry = list.entries.find(({ name }) => name === "draft.md");
+    if (!entry?.symlink) throw new Error("Expected a visible symlink");
+    for (const response of [
+      await api("state", { target: link }),
+      await api("openEntry", { id: entry.id }),
+    ]) {
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({
+        error: "シンボリックリンクを解決できません。リンクの循環や段数を確認してください。",
+      });
+    }
+    expect(await (await api("refresh")).json()).toEqual(opened);
+    await rm(link);
+    await symlink("test.md", link);
+    expect(await (await api("openEntry", { id: entry.id })).json()).toMatchObject({
+      selected: { id: opened.selected.id },
+    });
+  },
+);
 it.skipIf(process.platform !== "linux")(
   "reports a filename exceeding the filesystem byte limit without losing the tab’s previous selection",
   async () => {
