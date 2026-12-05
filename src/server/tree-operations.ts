@@ -1,3 +1,4 @@
+import { compareTreeEntries } from "../shared/tree-order.js";
 import { missingPath, nodeErrorCode } from "./node-errors.js";
 import {
   treeBatchLimit,
@@ -16,7 +17,13 @@ import {
 import { directoryName, openDirectory } from "./directory-names.js";
 import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
-import { changedChildren, inspectSelection, isGitDeletion, listDirectory } from "./files.js";
+import {
+  changedChildren,
+  inspectSelection,
+  isGitDeletion,
+  listDirectory,
+  type DirectoryEntry,
+} from "./files.js";
 import { type GitChange, ignoredNames, repositoryState } from "./git.js";
 import { parseTreeQuery, searchTree } from "./tree-search.js";
 import { UserError, type Workspace } from "./workspace.js";
@@ -174,6 +181,14 @@ async function settleSelection(
   return snapshot.incomplete ? {} : { selected: null };
 }
 
+// Only sort and sign the rows admitted to a viewer response, not a filtered or over-budget folder.
+function viewerEntries(workspace: Workspace, folder: string, entries: DirectoryEntry[]) {
+  return entries.sort(compareTreeEntries).map((entry) => {
+    const target = path.join(folder, entry.name);
+    return { ...entry, id: workspace.id(target), path: target };
+  });
+}
+
 export async function listTree(
   workspace: Workspace,
   body: ReceivedInput<"list">,
@@ -186,16 +201,21 @@ export async function listTree(
   const target = await resolveFolder(workspace, body.id, !plain);
   if (plain)
     return {
-      entries: await filteredEntries(workspace, target, null, [], requested, false, signal),
+      entries: viewerEntries(
+        workspace,
+        target,
+        await filteredEntries(workspace, target, null, [], requested, false, signal),
+      ),
       filters: { applied: requested, unavailable: {} },
       git: "pending",
     };
 
   const snapshot = await treeSnapshot(workspace.root!, signal);
   const meta = gitMetadata(requested, snapshot);
+  const current = await resolveFolder(workspace, body.id);
   const entries = await filteredEntries(
     workspace,
-    await resolveFolder(workspace, body.id),
+    current,
     snapshot.repo,
     snapshot.changes,
     meta.filters.applied,
@@ -203,7 +223,11 @@ export async function listTree(
     signal,
   );
   signal?.throwIfAborted();
-  return { entries, ...meta, ...(await settleSelection(workspace, selected, snapshot)) };
+  return {
+    entries: viewerEntries(workspace, current, entries),
+    ...meta,
+    ...(await settleSelection(workspace, selected, snapshot)),
+  };
 }
 
 export async function listBatch(
@@ -246,9 +270,10 @@ export async function listBatch(
       continue;
     }
     try {
+      const target = await resolveFolder(workspace, id, !plain);
       const entries = await filteredEntries(
         workspace,
-        await resolveFolder(workspace, id, !plain),
+        target,
         snapshot?.repo ?? null,
         snapshot?.changes ?? [],
         meta.filters.applied,
@@ -257,7 +282,7 @@ export async function listBatch(
       );
       if (entries.length > remaining) folders[id] = { limited: true };
       else {
-        folders[id] = { entries };
+        folders[id] = { entries: viewerEntries(workspace, target, entries) };
         remaining -= entries.length;
       }
     } catch (error) {

@@ -1,4 +1,3 @@
-import { compareTreeEntries } from "../shared/tree-order.js";
 import { missingPath, nodeErrorCode } from "./node-errors.js";
 import {
   hasTwoSearchCharacters,
@@ -183,14 +182,15 @@ export function* changedChildren(folder: string, changes: readonly GitChange[]) 
   }
 }
 
+export type DirectoryEntry = Omit<Entry, "id" | "path">;
+
 export async function listDirectory(
   workspace: Workspace,
   target: string,
   changes: readonly GitChange[],
   allowMissing = false,
   signal?: AbortSignal,
-): Promise<Entry[]> {
-  type DirectoryEntry = Omit<Entry, "id" | "path">;
+): Promise<DirectoryEntry[]> {
   const entries = new Map<string, DirectoryEntry>();
   const key = (name: string) => (process.platform === "win32" ? name.toLowerCase() : name);
   let skipped = 0;
@@ -278,10 +278,7 @@ export async function listDirectory(
   }
   if (missingDirectory && !entries.size)
     throw new UserError("このフォルダは見つかりません。ページを再読み込みしてください。");
-  return [...entries.values()].sort(compareTreeEntries).map((entry) => {
-    const entryPath = path.join(target, entry.name);
-    return { ...entry, id: workspace.id(entryPath), path: entryPath };
-  });
+  return [...entries.values()];
 }
 export async function searchInRoot(
   workspace: Workspace,

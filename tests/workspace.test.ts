@@ -17,7 +17,7 @@ import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { Workspace } from "../src/server/workspace";
-import { listBatch } from "../src/server/tree-operations";
+import { listBatch, listTree } from "../src/server/tree-operations";
 import { listDirectory, openSearchResult, readRegular, searchInRoot } from "../src/server/files";
 import { localResource } from "../src/server/preview-resources";
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -136,7 +136,7 @@ describe("explicit scope and bounded files", () => {
       folders: { [id]: { entries: [{ name: "file.md" }, { name: "next.md" }] } },
     });
   });
-  it("lists exactly ten thousand entries but refuses a larger directory", async () => {
+  it("lists ten thousand entries individually without issuing discarded batch row IDs, and refuses a larger directory", async () => {
     const { ws } = await fixture();
     const top = ws.root!;
     // file.md already exists in the fixture; keep concurrent open files bounded.
@@ -146,7 +146,16 @@ describe("explicit scope and bounded files", () => {
         Array.from({ length: count }, (_, i) => writeFile(path.join(top, `file-${start + i}`), "")),
       );
     }
-    expect(await listDirectory(ws, top, [])).toHaveLength(10_000);
+    const id = ws.id(top);
+    expect((await listTree(ws, { id, phase: "plain" })).entries).toHaveLength(10_000);
+    const issued = vi.spyOn(ws, "id");
+    try {
+      const batch = await listBatch(ws, { ids: [id], phase: "plain" });
+      expect(batch.folders[id]).toEqual({ limited: true });
+      expect(issued.mock.calls.length).toBe(0);
+    } finally {
+      issued.mockRestore();
+    }
     await writeFile(path.join(top, "last.txt"), "");
     await expect(listDirectory(ws, top, [])).rejects.toThrow("1万件を超える");
     if (process.platform === "linux") {

@@ -17,10 +17,10 @@ import {
 } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { treeGit } from "../src/server/tree-operations.js";
+import { listTree, treeGit } from "../src/server/tree-operations.js";
 import { parseTreeQuery, searchTree as preparedSearchTree } from "../src/server/tree-search.js";
 import { createViewerOperation } from "../src/server/viewer-operations.js";
-import { listDirectory, readRegular, searchInRoot } from "../src/server/files.js";
+import { readRegular, searchInRoot } from "../src/server/files.js";
 import { Workspace } from "../src/server/workspace.js";
 import { startServer } from "../src/server/server.js";
 import type {
@@ -92,7 +92,10 @@ it.skipIf(process.platform !== "linux").each(["list", "header", "filter"] as con
     await put(root, name, "readable note");
     const check = async (partial: boolean) => {
       if (view === "list") {
-        const rows = await listDirectory(workspace, root, []);
+        const { entries: rows } = await listTree(workspace, {
+          id: workspace.id(root),
+          phase: "plain",
+        });
         expect(rows.map(({ name, directory }) => [name, directory])).toEqual([[name, false]]);
         expect(await readRegular(await workspace.resolve(rows[0].id))).toEqual(
           Buffer.from("readable note"),
