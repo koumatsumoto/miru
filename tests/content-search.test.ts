@@ -279,6 +279,36 @@ it("requires two original Unicode code points for both name and full-text search
   }
 });
 
+it("folds case without composing mixed Japanese and accented names or whole-line excerpts", async () => {
+  const { root, workspace } = await fixture();
+  const decomposed = "Cafe\u0301 日本語";
+  const composed = "Café 日本語";
+  const filename = decomposed + ".txt";
+  const shortLine = "  " + composed + "  ";
+  await put(
+    root,
+    filename,
+    "冒頭\r\n" + "前".repeat(80) + decomposed + "後".repeat(200) + "\r" + shortLine + "\n末尾",
+  );
+  const opts = { repo: null, changes: [], excludeIgnored: false, changedOnly: false };
+  const completeExcerpt =
+    "…" + "前".repeat(36) + decomposed + "後".repeat(124 - decomposed.length) + "…";
+  for (const [query, expectedNames, line, snippet] of [
+    ["CAFE\u0301 日本語", [filename], 2, completeExcerpt],
+    ["CAFÉ 日本語", [], 3, shortLine],
+  ] as const) {
+    const names = await searchInRoot(workspace, query);
+    const tree = await searchTree(workspace, parseTreeQuery(query), opts);
+    const body = await searchContents(workspace, query);
+    expect([names.truncated, tree.truncated, body.truncated]).toEqual([false, false, false]);
+    expect(names.results.map(({ displayPath }) => displayPath)).toEqual(expectedNames);
+    expect(tree.entries.map(({ displayPath }) => displayPath)).toEqual(expectedNames);
+    expect(
+      body.results.map(({ displayPath, line, snippet }) => [displayPath, line, snippet]),
+    ).toEqual([[filename, line, snippet]]);
+  }
+});
+
 it("limits the original search text, not its expanded case-folded spelling", async () => {
   const { root, workspace } = await fixture();
   // Both filesystem components stay short; each dotted capital I folds to two UTF-16 units.
