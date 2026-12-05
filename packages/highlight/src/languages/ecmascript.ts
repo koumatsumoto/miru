@@ -1,12 +1,17 @@
 import type { Language, ScanContext, TokenKind } from "../index.ts";
 import { jsxOpening, scanJsx } from "./jsx.ts";
 
-const words = (text: string) => new Set(text.split(" "));
+const words = (text: string, extra?: ReadonlySet<string>) =>
+  new Set([...text.split(" "), ...(extra ?? [])]);
+const contextualKeywords = words("as async from get set using");
+const reservedTypeWords = words("enum implements interface private protected public");
 const keywords = words(
-  "as async await break case catch class const continue debugger default delete do else export extends finally for from function get if import in instanceof let new return set static super switch throw try typeof using var void while with yield",
+  "await break case catch class const continue debugger default delete do else export extends finally for function if import in instanceof let new return static super switch throw try typeof var void while with yield",
+  contextualKeywords,
 );
 const types = words(
-  "abstract accessor asserts declare enum implements infer interface is keyof namespace out override private protected public readonly satisfies type unique",
+  "abstract accessor asserts declare infer is keyof namespace out override readonly satisfies type unique",
+  reservedTypeWords,
 );
 const builtinTypes = words(
   "any bigint boolean never number object string symbol undefined unknown",
@@ -215,6 +220,12 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
         if (afterDot || (following === ":" && previous !== "?" && !keywords.has(word) && !typeHint))
           kind = "property";
         else if (literals.has(word)) kind = "literal";
+        else if (
+          previous === "function" &&
+          following === "(" &&
+          (contextualKeywords.has(word) || (!keywords.has(word) && !reservedTypeWords.has(word)))
+        )
+          kind = "function";
         else if (forOf || keywords.has(word) || (typed && types.has(word))) kind = "keyword";
         else if (
           typed &&

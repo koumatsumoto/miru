@@ -188,6 +188,38 @@ describe("JavaScript lexical context", () => {
   ]);
 });
 
+describe("Function names that resemble language words", () => {
+  examples([
+    {
+      behavior: "distinguishes a named function from an accessor and import alias",
+      filename: "reader.mjs",
+      fence: "js",
+      source:
+        "import { function as helper } from './helper.js'; async function get() {} const view = { get count() { return 1; } }; const seq = function* rows() {};",
+      excerpts: [
+        ["as", "keyword"],
+        ["get", "function"],
+        ["get", "keyword", 2],
+        ["rows", "function"],
+      ],
+    },
+    {
+      behavior: "keeps type and declaration words in their ordinary roles outside function names",
+      filename: "reader.ts",
+      fence: "ts",
+      source:
+        "function declare() {} function string(value: string) { return value; } declare let label: string;",
+      excerpts: [
+        ["declare", "function"],
+        ["string", "function"],
+        ["string", "type", 2],
+        ["declare", "keyword", 2],
+        ["string", "type", 3],
+      ],
+    },
+  ]);
+});
+
 describe("TypeScript expressions and declarations", () => {
   examples([
     {
