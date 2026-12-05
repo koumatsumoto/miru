@@ -4,6 +4,7 @@ from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect
 
+from browser_fixtures import folder_top_button
 from browser_foreground import foreground
 
 
@@ -272,3 +273,79 @@ def check_content_search(browser, build, home, env):
                 expect(page.locator(".code-range-status")).to_have_text("2行を選択")
             finally:
                 context.close()
+            check_search_after_changing_top(browser, origin, scope)
+
+
+def check_search_after_changing_top(browser, origin, scope):
+    marker = "ChangeTopMarker"
+    old_name = "旧トップ.txt"
+    new_name = "新しい資料.md"
+    child = scope / "資料室"
+    child.mkdir()
+    (scope / old_name).write_text(marker, encoding="utf-8")
+    (child / new_name).write_text(f"heading\n\n{marker}\n", encoding="utf-8")
+    with browser.new_context(viewport={"width": 960, "height": 700}, has_touch=True) as context:
+        page = context.new_page()
+        requests = []
+
+        def record_content_search(request):
+            if request.url != origin + "/api":
+                return
+            body = request.post_data_json
+            if body["op"] == "content-search":
+                requests.append(body["context"]["root"])
+
+        page.on("request", record_content_search)
+        page.goto(origin)
+        query = page.locator("#query")
+        expect(query).to_be_enabled()
+        mode = page.get_by_role("button", name="全文", exact=True)
+        panel = page.locator("#search-panel")
+        results = page.locator("#results")
+        # Let the server complete the first search and postpone delivery to the
+        # controller, even if the browser view has already canceled its signal.
+        page.evaluate("""() => {
+          const fetchNormally = window.fetch;
+          window.fetch = async (url, options) => {
+            if (url !== "/api" || JSON.parse(options.body).op !== "content-search")
+              return fetchNormally(url, options);
+            window.fetch = fetchNormally;
+            options.signal.addEventListener("abort", () => document.body.dataset.oldSearchAborted = "yes");
+            const response = await fetchNormally(url, options);
+            const result = await response.clone().json();
+            document.body.dataset.oldSearchCount = String(result.results.length);
+            await new Promise(resolve => { window.releaseOldSearch = resolve; });
+            return response;
+          };
+        }""")
+        query.fill(marker)
+        mode.tap()
+        expect(page.locator("body")).to_have_attribute("data-old-search-count", "2")
+        expect(page.locator("#search-summary")).to_have_text("検索中…")
+
+        folder = page.locator("#tree").get_by_role("button", name=child.name, exact=True)
+        folder.focus()
+        page.keyboard.press("Tab")
+        expect(folder_top_button(folder)).to_be_focused()
+        page.keyboard.press("Enter")
+        expect(page.locator("#folder-name")).to_have_text(child.name)
+        expect(page.locator("body")).to_have_attribute("data-old-search-aborted", "yes")
+        expect(panel).to_be_hidden()
+        expect(query).to_have_value("")
+        expect(query).to_be_enabled()
+
+        query.fill(marker)
+        page.evaluate("window.releaseOldSearch()")
+        expect(page.locator("#status")).to_have_text("0件")
+        expect(results.locator(".result")).to_have_count(0)
+        expect(mode).to_have_attribute("aria-pressed", "false")
+        mode.tap()
+        hit = results.get_by_role("button", name=f"{new_name}:3", exact=False)
+        expect(hit).to_be_visible()
+        expect(results.locator(".result")).to_have_count(1)
+        assert len(requests) == 2 and requests[0] != requests[1]
+        hit.tap()
+        expect(page.locator("#file-name")).to_have_text(new_name)
+        expect(page.locator("#folder-name")).to_have_text(child.name)
+        expect(page.locator(".code-range-status")).to_have_text("3行を選択")
+        expect(panel).to_be_hidden()
