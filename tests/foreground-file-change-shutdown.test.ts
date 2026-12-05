@@ -129,6 +129,55 @@ for (const action of ["create", "delete"] as const)
     }
   });
 
+it("finishes an independent folder creation when a peer tab's creation collides during shutdown", async () => {
+  const { folder, folderId, viewer, portClosed, send } = await fixture();
+  const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  const names = ["notes", "drawings"] as const;
+  const entered = new Map<string, ReturnType<typeof gate>>(names.map((name) => [name, gate()]));
+  const allowed = gate();
+  vi.mocked(mkdir).mockImplementation(async (target, options) => {
+    if (typeof target === "string") {
+      const pending = entered.get(path.basename(target));
+      if (pending) {
+        pending.release();
+        await allowed.reached;
+      }
+    }
+    return fs.mkdir(target, options);
+  });
+  let closing: Promise<void> | undefined;
+  try {
+    const responses = Promise.all(
+      names.map((name) =>
+        send("create-entry", { id: folderId, name, directory: true }).then(
+          (response) => response.status,
+          () => "disconnected",
+        ),
+      ),
+    );
+    await Promise.all(Array.from(entered.values(), (entry) => entry.reached));
+    // A different application created this folder since the Explorer last listed it.
+    const existing = path.join(folder, names[0]);
+    const marker = path.join(existing, "preserved.txt");
+    await fs.mkdir(existing);
+    await writeFile(marker, "untouched");
+
+    const disconnected = portClosed();
+    closing = viewer.close({ writeGraceMs: 3000 });
+    const outcome = expect(closing).rejects.toThrow("変更完了を確認できませんでした");
+    await disconnected;
+    expect(await responses).toEqual(["disconnected", "disconnected"]);
+    allowed.release();
+    await outcome;
+    expect(await fs.readFile(marker, "utf8")).toBe("untouched");
+    expect((await lstat(path.join(folder, names[1]))).isDirectory()).toBe(true);
+  } finally {
+    allowed.release();
+    if (closing) await closing.catch(() => {});
+    else await viewer.close();
+  }
+});
+
 it("closes without waiting for an already requested file-manager action", async () => {
   const entered = gate();
   const allowed = gate();
