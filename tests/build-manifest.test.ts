@@ -180,6 +180,23 @@ it.each(outputs)("does not certify an empty build artifact: %s", (empty) => {
   expect(result.manifest).toBe("last build");
 });
 
+it("certifies 512 KiB of built HTML but keeps the previous manifest when it grows by one byte", () => {
+  const prefix = builtHtml + "<!--";
+  const suffix = "-->";
+  const bytes = 512 * 1024 - Buffer.byteLength(prefix + suffix);
+  const html = prefix + "界".repeat(Math.floor(bytes / 3)) + " ".repeat(bytes % 3) + suffix;
+  expect(Buffer.byteLength(html)).toBe(512 * 1024);
+  const valid = generate({ html });
+  expect(valid.status, valid.error).toBe(0);
+  const previous = valid.manifest ?? "";
+  expect(previous).toContain("web/index.html");
+
+  const oversized = generate({ html: html + " ", previous });
+  expect(oversized.status).not.toBe(0);
+  expect(oversized.error).toContain("Built HTML exceeds the 524288-byte limit: web/index.html");
+  expect(oversized.manifest).toBe(previous);
+});
+
 it.each([
   ["missing", builtHtml.replace(sessionMarker, "")],
   ["duplicate", builtHtml + sessionMarker],

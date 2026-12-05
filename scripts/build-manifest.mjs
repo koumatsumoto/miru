@@ -1,5 +1,6 @@
 import {
   builtHtmlAssetReferences,
+  builtViewerHtmlByteLimit,
   hasBuiltJavaScriptEntry,
   isReadingWorkerAsset,
   isWebAssetPath,
@@ -14,6 +15,14 @@ const entries = {
   index: "web/index.html",
   licenses: "THIRD_PARTY_LICENSES.txt",
 };
+
+function checkHtmlSize(size) {
+  if (size > builtViewerHtmlByteLimit)
+    throw new Error(
+      `Built HTML exceeds the ${builtViewerHtmlByteLimit}-byte limit: ${entries.index}`,
+    );
+}
+
 const webAssets = (await readdir(path.join(root, assets), { recursive: true, withFileTypes: true }))
   .filter((entry) => entry.isFile())
   .map((entry) =>
@@ -48,8 +57,11 @@ for (const file of [...Object.values(entries), ...webAssets]) {
   const info = await lstat(path.join(root, file));
   if (!info.isFile() || info.size === 0)
     throw new Error("Build artifact is not a nonempty regular file: " + file);
+  if (file === entries.index) checkHtmlSize(info.size);
 }
-const html = await readFile(path.join(root, entries.index), "utf8");
+const htmlBytes = await readFile(path.join(root, entries.index));
+checkHtmlSize(htmlBytes.byteLength);
+const html = htmlBytes.toString("utf8");
 if (html.split("__EV_SESSION__").length !== 2)
   throw new Error("Built HTML must contain exactly one session marker.");
 const listed = new Set(webAssets);
