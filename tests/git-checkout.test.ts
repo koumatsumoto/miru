@@ -2,15 +2,8 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, expect, it, vi } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { createViewerOperation } from "../src/server/viewer-operations";
-
-beforeAll(() => {
-  // The fixture controls checkout line endings and does not need user/system filters.
-  vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
-  vi.stubEnv("GIT_CONFIG_GLOBAL", os.devNull);
-});
-afterAll(() => vi.unstubAllEnvs());
 
 function git(cwd: string, ...args: string[]) {
   return execFileSync("git", ["-C", cwd, ...args], {
@@ -26,6 +19,11 @@ it.each([
   async ({ autocrlf, ending }) => {
     const base = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-git-checkout-")));
     try {
+      // Use a real empty file: Git for Windows cannot open Node's os.devNull here.
+      const config = path.join(base, "gitconfig");
+      await writeFile(config, "");
+      vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+      vi.stubEnv("GIT_CONFIG_GLOBAL", config);
       const source = path.join(base, "元のリポジトリ");
       const checkout = path.join(base, "日本語 checkout");
       const name = "四半期 日報.txt";
@@ -89,6 +87,7 @@ it.each([
       });
       expect(await readFile(index)).toEqual(beforeRead);
     } finally {
+      vi.unstubAllEnvs();
       await rm(base, { recursive: true, force: true });
     }
   },
