@@ -270,6 +270,20 @@ it("only resynchronizes an unfinished single-quoted field at a distinguishable a
   expect(texts(valid, "string")).toEqual([`f"`, `"`, `f"`, ">", `"`, `f"`, `"`]);
 });
 
+it.each(["\n", "\r\n", "\r"])(
+  "keeps a debug expression inside a short f-string across explicit line joins %j",
+  (eol) => {
+    const source = ['f"🐈{', "  値 = \\", "   \\", '  !r:>{幅}} 完了"', "ready = True"].join(eol);
+    expect(texts(source, "string")).toEqual(['f"🐈', ">", ' 完了"']);
+    expect(texts(source, "operator")).toEqual(["=", "!r", "="]);
+    expect(texts(source, "literal")).toEqual(["True"]);
+
+    const edited = ['f"{partial', "next_value = \\", '  "完成"', "@記録"].join(eol);
+    expect(texts(edited, "string")).toEqual(['f"', '"完成"']);
+    expect(texts(edited, "attribute")).toEqual(["@記録"]);
+  },
+);
+
 it.each([
   ["def 記録():", "function"],
   ["class 記録:", "type"],
