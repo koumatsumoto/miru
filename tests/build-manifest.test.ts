@@ -317,6 +317,38 @@ it("does not overwrite the previous manifest when the next build is incomplete",
   expect(result.manifest).toBe(previous);
 });
 
+it.each(["missing", "directory"] as const)(
+  "keeps the previous build and reports the dependency repair command when the Vite+ entry is %s",
+  (entry) => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "miru-build-dependency-"));
+    try {
+      const scripts = path.join(root, "scripts");
+      const dist = path.join(root, "dist");
+      mkdirSync(scripts, { recursive: true });
+      mkdirSync(dist, { recursive: true });
+      writeFileSync(
+        path.join(scripts, "build.mjs"),
+        readFileSync(new URL("../scripts/build.mjs", import.meta.url)),
+      );
+      const previous = "previous valid build\n";
+      const manifest = path.join(dist, "build-manifest.json");
+      writeFileSync(manifest, previous);
+      if (entry === "directory")
+        mkdirSync(path.join(root, "node_modules/vite-plus/bin/vp"), { recursive: true });
+      const result = spawnSync(process.execPath, ["scripts/build.mjs", "--package"], {
+        cwd: root,
+        encoding: "utf8",
+      });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("npm ci --include=dev --include=optional --ignore-scripts");
+      expect(result.stderr).not.toContain("Miru build step failed");
+      expect(readFileSync(manifest, "utf8")).toBe(previous);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
 it("builds the tarball separately from staged updates and certifies only completed output", () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "miru-package-build-"));
   const staged = path.join(root, "staged 日本語");

@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { access, rm } from "node:fs/promises";
+import { constants } from "node:fs";
+import { access, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -11,13 +12,15 @@ const env =
   process.argv[2] === "--package"
     ? { ...process.env, MIRU_BUILD_DIR: path.join(root, "dist") }
     : process.env;
-try {
-  await access(vp);
-} catch {
+const viteEntry = await stat(vp).catch((error) => {
+  if (error.code === "ENOENT" || error.code === "ENOTDIR") return undefined;
+  throw error;
+});
+if (!viteEntry?.isFile())
   throw new Error(
-    "Vite+ is not installed in this checkout. Run npm ci --include=dev --include=optional --ignore-scripts first.",
+    "Vite+ is missing or incomplete in this checkout. Run npm ci --include=dev --include=optional --ignore-scripts first.",
   );
-}
+await access(vp, constants.R_OK);
 
 // Once an in-place build starts to write, the previous manifest can no longer
 // certify these files, even when their names stay the same.
