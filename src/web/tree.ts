@@ -386,58 +386,48 @@ export function createTree(
 
     async function list(
       id: string,
-      opening?: () => boolean,
-      walking = false,
+      restoreSelection: boolean,
       batch?: TreeBatch,
       deleted = false,
-    ) {
+    ): Promise<TreeListing> {
       const folder = batch?.folders[id];
       if (folder && "error" in folder) throw new Error(folder.error);
       if (folder && "limited" in folder) throw new ExpansionLimit();
-      const result =
-        batch && folder
-          ? {
-              entries: folder.entries,
-              filters: batch.filters,
-              ...(batch.gitMessage !== undefined && { gitMessage: batch.gitMessage }),
-            }
-          : await api(
-              "list",
-              { id, ...filters, ...(!deleted ? phase : {}) },
-              treeContext(!opening),
-              listingSignal(),
-            );
-      if (!active()) return [];
-      if (!opening) {
-        rootFilters = result.filters;
-        rootGitWarning = Boolean(result.gitMessage);
-        showStatus(result);
-      } else if (
+      return batch && folder
+        ? { entries: folder.entries, filters: batch.filters }
+        : api(
+            "list",
+            { id, ...filters, ...(!deleted ? phase : {}) },
+            treeContext(restoreSelection),
+            listingSignal(),
+          );
+    }
+    function filtersDiffer(next: TreeFilterState) {
+      return (
         !plain &&
         treeFilterKeys.some(
           (key) =>
-            result.filters.applied[key] !== rootFilters.applied[key] ||
-            result.filters.unavailable[key] !== rootFilters.unavailable[key],
+            next.applied[key] !== rootFilters.applied[key] ||
+            next.unavailable[key] !== rootFilters.unavailable[key],
         )
-      ) {
-        // A directory can gain or lose Git support between two listings. Keep
-        // the entire tree on one set of filters, using the original preferences.
-        if (opening()) expansionChanged(id, true);
-        // The old rows will be replaced. Keep keyboard users in the Explorer,
-        // without moving focus from Settings or another independent control.
-        if (tree.contains(document.activeElement) || context.contains(document.activeElement))
-          heading.focus({ preventScroll: true });
-        const nextGeneration = generation + 1;
-        try {
-          // The ordinary listing owner also supplies recovery if this reload fails.
-          // A mismatch during automatic expansion must not restart the same walk.
-          await refreshFilters(!walking);
-        } catch (error) {
-          if (generation === nextGeneration && currentQuery()) report(error);
-        }
-        return [];
+      );
+    }
+    async function reloadForChangedFilters(id: string, walking: boolean) {
+      // A directory can gain or lose Git support between two listings. Keep
+      // the entire tree on one set of filters, using the original preferences.
+      expansionChanged(id, true);
+      // The old rows will be replaced. Keep keyboard users in the Explorer,
+      // without moving focus from Settings or another independent control.
+      if (tree.contains(document.activeElement) || context.contains(document.activeElement))
+        heading.focus({ preventScroll: true });
+      const nextGeneration = generation + 1;
+      try {
+        // The ordinary listing owner also supplies recovery if this reload fails.
+        // A mismatch during automatic expansion must not restart the same walk.
+        await refreshFilters(!walking);
+      } catch (error) {
+        if (generation === nextGeneration && currentQuery()) report(error);
       }
-      return result.entries;
     }
     async function walk(folders: Folder[], wanted: () => boolean, all = false, target?: string) {
       const shouldReveal = (folder: Folder) =>
@@ -645,7 +635,7 @@ export function createTree(
           button.setAttribute("aria-controls", nested.id);
           group.append(nested);
           let listed: Folder[] | undefined;
-          let pending: Promise<Entry[]> | undefined;
+          let pending: Promise<TreeListing> | undefined;
           function setExpanded(open: boolean) {
             const checkMenu = checkMenuAfterLayout();
             nested.hidden = !open;
@@ -673,19 +663,23 @@ export function createTree(
             async open(wanted, budget, batch) {
               if (!active() || !button.isConnected || !wanted()) return [];
               if (!listed) {
-                pending ??= list(entry.id, wanted, Boolean(budget), batch, entry.deleted).finally(
-                  () => {
-                    pending = undefined;
-                  },
-                );
+                // Share the listing, not the decision to update the tree. A manual
+                // open may supersede the saved walk while both await this request.
+                pending ??= list(entry.id, false, batch, entry.deleted).finally(() => {
+                  pending = undefined;
+                });
                 const next = await pending;
                 if (!active() || !button.isConnected || !wanted()) return [];
+                if (filtersDiffer(next.filters)) {
+                  await reloadForChangedFilters(entry.id, Boolean(budget));
+                  return [];
+                }
                 if (!listed) {
                   if (budget) {
-                    if (next.length > budget.rows) throw new ExpansionLimit();
-                    budget.rows -= next.length;
+                    if (next.entries.length > budget.rows) throw new ExpansionLimit();
+                    budget.rows -= next.entries.length;
                   }
-                  listed = drawListing(entry, next, nested, depth + 1);
+                  listed = drawListing(entry, next.entries, nested, depth + 1);
                 }
               }
               setExpanded(true);
@@ -998,12 +992,15 @@ export function createTree(
         if (result.truncated) report(new Error("すべての検索結果を確認できませんでした。"));
         return;
       }
-      const entries = await list(rootEntry.id).catch((error: unknown) => {
+      const result = await list(rootEntry.id, true).catch((error: unknown) => {
         if (active()) throw error;
-        return [];
+        return;
       });
-      if (!active()) return;
-      const folders = drawListing(rootEntry, entries, tree, 0);
+      if (!active() || !result) return;
+      rootFilters = result.filters;
+      rootGitWarning = Boolean(result.gitMessage);
+      showStatus(result);
+      const folders = drawListing(rootEntry, result.entries, tree, 0);
       bindHeading(rootEntry, () =>
         folders.some((folder) => folder.recursive) ? () => expandAll(folders) : undefined,
       );

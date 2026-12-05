@@ -158,6 +158,8 @@ def check_tree_navigation(browser, url, home, env):
             check_late_git_filter_focus(browser, url, Path(plain))
 
         check_moved_folder_retry_focus(browser, url, old_top)
+        for change_git, manual in ((False, True), (True, False), (True, True)):
+            check_manual_expansion_takes_over_restoration(browser, url, old_top, change_git, manual)
         check_saved_selection_during_folder_restoration(browser, url, old_top)
         check_filter_scope_recovery(browser, url, old_top)
 
@@ -475,3 +477,68 @@ def check_filter_scope_recovery(browser, url, root):
             if saved_git.exists():
                 saved_git.rename(git_path)
             page.close()
+
+def check_manual_expansion_takes_over_restoration(browser, url, root, change_git, manual):
+    """A manual expansion joining a saved request still owns the choice after Git changes."""
+    page = browser.new_page()
+    endpoint = url + "/api"
+    saved_git = root.with_name(root.name + "-git")
+    git_path = root / ".git"
+    held = []
+    try:
+        page.goto(url)
+        folder_top_button(page.get_by_role("button", name=root.name, exact=True)).press("Enter")
+        expect(page.locator("#folder-name")).to_have_attribute("title", str(root))
+        expect(page.locator("body")).to_have_attribute("aria-busy", "false")
+        toggle = page.get_by_role("button", name="絞り込み", exact=True)
+        toggle.press("Enter")
+        changed = page.locator("#changed-only")
+        expect(changed).to_be_enabled()
+        changed.check()
+        expect(page.locator("body")).to_have_attribute("aria-busy", "false")
+        expect(changed).to_be_checked()
+        page.locator("#tree-query").press("Escape")
+        folder = page.locator("#tree").get_by_role("button", name=re.compile(r"^new-top(?: ·|$)"))
+        note = page.get_by_role("button", name=re.compile(r"^new-note\.txt(?: ·|$)"))
+        folder.press("Enter")
+        expect(note).to_be_visible()
+        child_id = folder.get_attribute("aria-controls").removeprefix("children-")
+
+        def hold_restoration(route):
+            request = route.request.post_data_json
+            if request.get("op") == "list" and request.get("id") == child_id and not held:
+                held.append(route)
+                page.evaluate("document.body.dataset.restoreListing = 'held'")
+            else:
+                route.continue_()
+
+        page.route(endpoint, hold_restoration)
+        page.reload()
+        expect(page.locator("body")).to_have_attribute("data-restore-listing", "held")
+        expect(page.locator("body")).to_have_attribute("aria-busy", "false")
+        expect(folder).to_have_attribute("aria-expanded", "false")
+        expect(note).to_have_count(0)
+        if manual:
+            folder.press("Enter")
+            expect(folder).to_be_focused()
+        if change_git:
+            git_path.rename(saved_git)
+        reply = held[0].fetch()
+        assert reply.ok and reply.json()["git"] == ("unavailable" if change_git else "ready")
+        held[0].fulfill(response=reply)
+        if change_git:
+            expect(changed).to_be_disabled()
+            expect(folder).to_have_attribute("aria-label", "new-top")
+        else:
+            expect(changed).to_be_checked()
+
+        # Only an explicit request should reopen the folder in the new listing.
+        expect(folder).to_have_attribute("aria-expanded", str(manual).lower())
+        if manual:
+            expect(note).to_be_visible()
+        else:
+            expect(note).to_have_count(0)
+    finally:
+        if saved_git.exists():
+            saved_git.rename(git_path)
+        page.close()
