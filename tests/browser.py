@@ -943,7 +943,7 @@ def check_explorer_file_actions(browser, url, home):
 def check_folder_retry_notice(browser, url, home):
     with tempfile.TemporaryDirectory(dir=home) as directory:
         root = Path(directory)
-        for name in ("first", "other", "healthy", "pending"):
+        for name in ("first", "other", "healthy", "pending", "moved"):
             (root / name).mkdir()
             (root / name / f"{name}.txt").write_text(name, encoding="utf-8")
         page = browser.new_page()
@@ -991,6 +991,21 @@ def check_folder_retry_notice(browser, url, home):
             held.pop().continue_()
             expect(tree.get_by_role("button", name="first.txt", exact=True)).to_be_visible()
             expect(status).to_have_text(error)
+            # A slow failure from a folder moved outside Miru must not replace the
+            # newer sibling's diagnostic, or prevent its successful retry clearing it.
+            decisions.append("hold")
+            moved = tree.get_by_role("button", name="moved", exact=True)
+            with page.expect_request(lambda q: q.url == url + "/api" and q.post_data_json.get("op") == "list"):
+                moved.press("Enter")
+            deny(other)
+            (root / "moved").rename(root / "renamed")
+            stale = held.pop()
+            with page.expect_response(lambda response: response.request == stale.request) as failure:
+                stale.continue_()
+            assert failure.value.status == 400
+            assert failure.value.json()["error"] != error
+            expect(status).to_have_text(error)
+
             other.press("Enter")
             expect(tree.get_by_role("button", name="other.txt", exact=True)).to_be_visible()
             expect(status).to_be_empty()

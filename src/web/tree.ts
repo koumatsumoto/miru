@@ -19,7 +19,7 @@ import {
   type ViewerOutput,
 } from "../shared/viewer-api";
 import type { ViewerClient } from "./api";
-import { element, errorMessage, notify, notifyOnCompletion } from "./dom";
+import { element, errorMessage, notify, notifyIfUnchanged, notifyOnCompletion } from "./dom";
 
 export type NavigateArgs = ["parent"] | ["top", string] | ["openSearch", string, LineLocation?];
 const dependencyLabels = {
@@ -687,10 +687,11 @@ export function createTree(
         let folderChoice = 0;
         button.onclick = async () => {
           if (!active() || opening) return;
+          const folderAction = folder ? ++expansion : undefined;
+          const showFailure = notifyIfUnchanged();
           try {
             if (folder) {
               const choice = ++folderChoice;
-              cancelExpansion();
               if (folder.expanded) {
                 folder.collapse();
                 expansionChanged(entry.id, false);
@@ -711,8 +712,9 @@ export function createTree(
           } catch (error) {
             if (active()) {
               // Only a successful retry of this folder may clear its own diagnostic.
-              if (folder) clearFolderFailure = notify(errorMessage(error));
-              else report(error);
+              if (!folder) report(error);
+              else if (folderAction === expansion)
+                clearFolderFailure = showFailure(errorMessage(error));
             }
           }
         };
