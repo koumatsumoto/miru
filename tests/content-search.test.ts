@@ -157,6 +157,48 @@ it("stops a cancelled filename walk without checking the remaining matches", asy
   expect(fresh.results).toHaveLength(3);
 });
 
+it("finds name and portable path matches without reading file bodies or descending into dependencies", async () => {
+  const { root, workspace } = await fixture();
+  await put(root, "Area/Module/計画.txt", "only text marker");
+  await put(root, "Area/Module/nested.txt", "only text marker");
+  await put(root, "Area/node_modules/pkg/計画.txt", "only text marker");
+  await put(root, "unrelated/file.txt", "Area/Module/計画.txt");
+  vi.mocked(open).mockClear();
+
+  for (const query of ["計画", "AREA/Module/計画", "AREA\\Module\\計画"]) {
+    const result = await searchInRoot(workspace, query);
+    expect(result.truncated).toBe(false);
+    expect(
+      result.results.map(({ displayPath, id, directory }) => [
+        displayPath,
+        workspace.searchPath(root, id),
+        directory,
+      ]),
+    ).toEqual([
+      [
+        path.join("Area", "Module", "計画.txt"),
+        path.join(root, "Area", "Module", "計画.txt"),
+        false,
+      ],
+    ]);
+  }
+  const dependencies = await searchInRoot(workspace, "node_modules");
+  expect(dependencies.results.map(({ name, directory }) => [name, directory])).toEqual([
+    ["node_modules", true],
+  ]);
+  expect(open).not.toHaveBeenCalled();
+});
+
+it("stops signing file name results at the display limit and marks the list as partial", async () => {
+  const { root, workspace } = await fixture();
+  for (let i = 0; i <= 100; i++) await put(root, `match-${i}.txt`, "");
+  const issued = vi.spyOn(workspace, "searchId");
+  const { results, truncated } = await searchInRoot(workspace, "match");
+  expect(truncated).toBe(true);
+  expect(new Set(results.map(({ id }) => id)).size).toBe(100);
+  expect(issued).toHaveBeenCalledTimes(100);
+});
+
 it("matches all Greek sigma forms in names and text without rewriting the source", async () => {
   const { root, workspace } = await fixture();
   const first = "ΛΟΓΟΣ 2026.txt";

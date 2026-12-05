@@ -259,7 +259,7 @@ export async function searchInRoot(
   if (value.length > 256) throw new UserError("検索文字列が長すぎます。");
   const needle = foldSearchText(value);
   const portableNeedle = needle.replaceAll("\\", "/");
-  const pending = [root];
+  const pending = [{ directory: root, prefix: "" }];
   const results: HeaderSearch["results"] = [];
   const deadline = performance.now() + 1800;
   let visited = 0;
@@ -267,7 +267,7 @@ export async function searchInRoot(
   const budgetReached = () =>
     signal?.aborted || performance.now() >= deadline || visited >= 30000 || results.length >= 100;
   while (pending.length && !budgetReached()) {
-    const directory = pending.shift()!;
+    const { directory, prefix } = pending.shift()!;
     try {
       // A directory discovered on an earlier iteration may have since become a symlink.
       if (path.relative(directory, await realpath(directory)) !== "") continue;
@@ -278,30 +278,29 @@ export async function searchInRoot(
       for await (const entry of await opendir(directory)) {
         if (signal?.aborted) break;
         visited++;
-        const target = path.join(directory, entry.name);
         const isDirectory = entry.isDirectory();
-        if (entry.name === ".git" || entry.isSymbolicLink() || (!isDirectory && !entry.isFile())) {
-          if (budgetReached()) {
-            interrupted = true;
-            break;
+        if (entry.name !== ".git" && !entry.isSymbolicLink() && (isDirectory || entry.isFile())) {
+          // The queued prefix is already relative to the search root. Unmatched
+          // files never need an absolute path or a second path normalization.
+          const relative = prefix + entry.name;
+          const folded = foldSearchText(relative);
+          const value = path.sep === "/" ? folded : folded.replaceAll(path.sep, "/");
+          const matches =
+            value.includes(needle) || (portableNeedle !== needle && value.includes(portableNeedle));
+          if (isDirectory || matches) {
+            const target = path.join(directory, entry.name);
+            if (matches) {
+              results.push({
+                id: workspace.searchId(root, target),
+                name: entry.name,
+                displayPath: relative,
+                directory: isDirectory,
+              });
+            }
+            if (isDirectory && !dependencyFolderKind(target))
+              pending.push({ directory: target, prefix: relative + path.sep });
           }
-          continue;
         }
-        const relative = path.relative(root, target);
-        const value = foldSearchText(relative).split(path.sep).join("/");
-        if (
-          value.includes(needle) ||
-          (portableNeedle !== needle && value.includes(portableNeedle))
-        ) {
-          const id = workspace.searchId(root, target);
-          results.push({
-            id,
-            name: entry.name,
-            displayPath: relative,
-            directory: isDirectory,
-          });
-        }
-        if (isDirectory && !dependencyFolderKind(target)) pending.push(target);
         if (budgetReached()) {
           interrupted = true;
           break;
