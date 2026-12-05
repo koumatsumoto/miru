@@ -269,8 +269,8 @@ do not navigate there expecting Miru.
   limit. The OS chooses the associated app and window.
 - Git changes, new files, deleted paths, and containing folders share one accent
   color. A top inside a repository detects the parent repository, but marks only
-  paths below the visible top. Selecting a
-  Git-deleted file opens Diff instead of trying to show its missing source. The
+  paths below the visible top. Selecting a Git-deleted file opens Diff instead
+  of trying to show its missing source. The
   selected comparison stage carries over when available. Explorer dims Git-ignored folders
   and identifies them in the accessible row name.
 - Diff shows **unstaged: index → working tree** or **staged: HEAD → index**, with
@@ -278,8 +278,10 @@ do not navigate there expecting Miru.
   when the selected stage has no readable change. Untracked files are empty → current
   on the unstaged side.
   Deleted files, rename sources, unborn HEAD, binary content,
-  and unmerged files are handled explicitly. A rename source outside the visible top
-  is never read; it is displayed as an addition if that source is reported by Git. The viewer never stages,
+  and unmerged files are handled explicitly. Diff compares the selected path,
+  not commit history. For a Git-reported move from outside the visible top,
+  Miru omits the source path and contents and shows a readable destination
+  as an addition. The viewer never stages,
   commits, or updates the Git index. The displayed diff compares stored
   text without applying Git filters or normalizing line endings. When Git reports
   a change, the comparison can show CRLF in the working file against LF in the index.
