@@ -17,12 +17,17 @@ export function isReadingWorkerAsset(file: string): boolean {
 // Comments, raw text and quoted attribute values can contain examples of tags.
 function* viewerTags(html: string) {
   const tags = /<!--[\s\S]*?(?:-->|$)|<(\/?)([\w:-]+)(?=[\s/>])((?:[^'"<>]|"[^"]*"|'[^']*')*)>/gu;
+  let templateDepth = 0;
   for (let match = tags.exec(html); match; match = tags.exec(html)) {
     const [, end, name, attrs] = match;
     if (!name || attrs === undefined) continue;
     const tag = name.toLowerCase();
     const closing = end === "/";
-    yield { tag, closing, attrs };
+    if (tag === "template") {
+      templateDepth = closing ? Math.max(0, templateDepth - 1) : templateDepth + 1;
+    } else if (templateDepth === 0) {
+      yield { tag, closing, attrs };
+    }
     if (!closing && /^(?:script|style|noscript|textarea|title)$/u.test(tag)) {
       // An HTML-looking comment in a script string is text, not the start of a comment.
       const terminator = new RegExp(`</${tag}(?=[\\s/>])`, "giu");
@@ -46,35 +51,46 @@ function attributes(raw: string) {
   return values;
 }
 
+function viewerScriptSource(fields: ReadonlyMap<string, string>) {
+  const type = fields.get("type")?.trim().toLowerCase() ?? "";
+  return (type === "module" || !fields.has("nomodule")) &&
+    ["", "module", "text/javascript", "application/javascript"].includes(type)
+    ? fields.get("src")
+    : undefined;
+}
+
+// These are the resource-bearing elements in Miru's own generated shell. Ordinary
+// links, data attributes and uninstantiated templates are not startup dependencies.
 export function* builtHtmlAssetReferences(html: string): Generator<string> {
-  for (const { closing, attrs } of viewerTags(html)) {
-    if (closing) continue;
-    for (const [key, value] of attributes(attrs))
-      if ((key === "src" || key === "href") && value.startsWith("/assets/")) yield value;
+  for (const { tag, closing, attrs } of viewerTags(html)) {
+    if (closing || (tag !== "img" && tag !== "script" && tag !== "link")) continue;
+    const fields = attributes(attrs);
+    let source: string | undefined;
+    if (tag === "img") source = fields.get("src");
+    else if (tag === "script") source = viewerScriptSource(fields);
+    else if (
+      fields
+        .get("rel")
+        ?.toLowerCase()
+        .split(/\s+/u)
+        .some((rel) => ["stylesheet", "icon", "preload", "modulepreload"].includes(rel))
+    )
+      source = fields.get("href");
+    if (source?.startsWith("/assets/")) yield source;
   }
 }
 
 // A preload or an inert script can name the same file without starting the viewer.
 export function hasBuiltJavaScriptEntry(html: string): boolean {
-  let templateDepth = 0;
   let candidate = false;
   for (const { tag, closing, attrs } of viewerTags(html)) {
-    if (tag === "template") {
-      templateDepth = closing ? Math.max(0, templateDepth - 1) : templateDepth + 1;
-      continue;
-    }
     if (tag !== "script") continue;
     if (closing) {
       if (candidate) return true;
       continue;
     }
-    if (templateDepth > 0) continue;
-    const fields = attributes(attrs);
-    const type = fields.get("type")?.trim().toLowerCase() ?? "";
-    const source = fields.get("src");
+    const source = viewerScriptSource(attributes(attrs));
     candidate =
-      (type === "module" || !fields.has("nomodule")) &&
-      ["", "module", "text/javascript", "application/javascript"].includes(type) &&
       source !== undefined &&
       source.startsWith("/assets/") &&
       source.endsWith(".js") &&

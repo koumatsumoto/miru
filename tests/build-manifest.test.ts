@@ -337,10 +337,25 @@ it("keeps inert examples out of the packaged viewer's required asset list", () =
     '<!-- <script src="/assets/previous.js"></script> -->',
     `<div data-src="/assets/example.png" title='src="/assets/quoted.js"'></div>`,
     '<textarea><img src="/assets/example.svg"></textarea>',
+    '<template><template></template><img src="/assets/uninstantiated.svg"></template>',
+    '<a href="/assets/manual.html">Manual</a><div src="/assets/example.js"></div>',
+    '<script type="application/json" src="/assets/example.json"></script>',
+    '<script nomodule src="/assets/old-browser.js"></script>',
   ];
   const result = generate({ html: notes.join("") + builtHtml });
   expect(result.status, result.error).toBe(0);
   expect(JSON.parse(result.manifest ?? "").webAssets).toContain("web/assets/chunks/reader.js");
+});
+
+it.each([
+  '<img src="/assets/missing.svg">',
+  '<link rel="icon" href="/assets/missing.svg">',
+  '<link rel="preload" as="image" href="/assets/missing.svg">',
+])("still requires each live viewer image or resource link: %s", (tag) => {
+  const result = generate({ html: builtHtml + tag, previous: "previous manifest" });
+  expect(result.status).not.toBe(0);
+  expect(result.error).toContain("web/assets/missing.svg");
+  expect(result.manifest).toBe("previous manifest");
 });
 
 it("checks the actual first href of a generated link regardless of quoting or case", () => {
