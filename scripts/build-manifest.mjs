@@ -1,5 +1,6 @@
 import {
   builtHtmlAssetReferences,
+  hasBuiltJavaScriptEntry,
   isReadingWorkerAsset,
   isWebAssetPath,
 } from "../src/server/web-asset-path.ts";
@@ -52,13 +53,12 @@ const html = await readFile(path.join(root, entries.index), "utf8");
 if (html.split("__EV_SESSION__").length !== 2)
   throw new Error("Built HTML must contain exactly one session marker.");
 const listed = new Set(webAssets);
-let hasEntry = false;
 for (const reference of builtHtmlAssetReferences(html)) {
   const file = "web" + reference;
   if (!listed.has(file)) throw new Error("Built HTML refers to a missing artifact: " + file);
-  if (file.endsWith(".js")) hasEntry = true;
 }
-if (!hasEntry) throw new Error("Built HTML does not reference a JavaScript entry.");
+if (!hasBuiltJavaScriptEntry(html))
+  throw new Error("Built HTML does not reference a JavaScript entry.");
 await writeFile(
   path.join(root, "build-manifest.json"),
   JSON.stringify({ format: 3, entries: { ...entries, worker: workers[0] }, webAssets }) + "\n",

@@ -5,7 +5,7 @@ import path from "node:path";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 import { checkDependencyFields } from "./dependency-fields.mjs";
-import { builtHtmlAssetReferences } from "../src/server/web-asset-path.ts";
+import { builtHtmlAssetReferences, hasBuiltJavaScriptEntry } from "../src/server/web-asset-path.ts";
 const checkout = fileURLToPath(new URL("../", import.meta.url));
 const windows = process.platform === "win32";
 const npmCli = windows ? process.env.npm_execpath : undefined;
@@ -212,6 +212,8 @@ try {
     const response = await get(url);
     if (!response.ok) throw new Error("Packaged HTML unavailable.");
     const html = await response.text();
+    if (!hasBuiltJavaScriptEntry(html))
+      throw new Error("Packaged HTML does not reference a JavaScript entry.");
     const favicon = /<link rel="icon" type="image\/svg\+xml" href="([^"]+)"/u.exec(html)?.[1];
     const brandIcon = /class="brand">\s*<img src="([^"]+)"/u.exec(html)?.[1];
     if (!(html.includes("<title>Miru</title>") && favicon && favicon === brandIcon))

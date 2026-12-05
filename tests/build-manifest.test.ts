@@ -136,6 +136,39 @@ it("requires a JavaScript entry in the HTML, not just an unreferenced JavaScript
   expect(result.manifest).toBeUndefined();
 });
 
+it.each([
+  '<link rel="modulepreload" href="/assets/chunks/reader.js">',
+  '<a href="/assets/chunks/reader.js">Reader</a>',
+  '<script type="application/json" src="/assets/chunks/reader.js"></script>',
+  '<!-- <script type="module" src="/assets/chunks/reader.js"></script> -->',
+  '<script type="module" data-src="/assets/chunks/reader.js"></script>',
+])("does not give a manifest to a viewer without a runnable JavaScript entry: %s", (markup) => {
+  const previous = generate().manifest ?? "";
+  expect(previous).toContain("reading-worker-Test_9.js");
+  const result = generate({ html: sessionMarker + markup, previous });
+  expect(result.status).not.toBe(0);
+  expect(result.error).toContain("JavaScript entry");
+  expect(result.manifest).toBe(previous);
+});
+
+it.each([
+  '<script type="module" crossorigin src="/assets/chunks/reader.js"></script>',
+  '<script src="/assets/chunks/reader.js"></script>',
+])(
+  "records a real script entry alongside preloaded code and other asset references: %s",
+  (entry) => {
+    const html =
+      sessionMarker +
+      '<link rel="modulepreload" href="/assets/chunks/preloaded.js">' +
+      '<link rel="stylesheet" href="/assets/z-reader.css">' +
+      entry;
+    const result = generate({ html, extraAssets: ["web/assets/chunks/preloaded.js"] });
+    expect(result.status, result.error).toBe(0);
+    expect(result.manifest).toContain("web/assets/chunks/reader.js");
+    expect(result.manifest).toContain("web/assets/chunks/preloaded.js");
+  },
+);
+
 it("does not record a directory in place of the built HTML file", () => {
   const result = generate({ directory: "web/index.html" });
   expect(result.status).not.toBe(0);
