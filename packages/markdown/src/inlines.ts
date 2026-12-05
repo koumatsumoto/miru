@@ -328,6 +328,25 @@ export function parseInlines(
       const parent = brackets.at(-1);
       if (parent && b.provisionalAutolink) parent.provisionalAutolink = true;
     }
+    // A leading underscore can belong to a complete GFM email address, not emphasis.
+    if (gfm && extendedAutolinks) {
+      const bracket = brackets.at(-1);
+      const ext = extendedLink(source, i, bracket !== undefined);
+      if (ext) {
+        const end = i + ext.text.length;
+        if (bracket) bracket.provisionalAutolink = true;
+        append({
+          kind: "link",
+          children: [literal(i, end)],
+          ...styledSpan(i, end),
+          destination: ext.destination,
+          title: null,
+          marks: marker("linkLabel", i, end),
+        });
+        i = end;
+        continue;
+      }
+    }
     if (c === "*" || c === "_" || (gfm && c === "~")) {
       let end = i + 1;
       while (source[end] === c) end++;
@@ -369,24 +388,6 @@ export function parseInlines(
       }
       if (end > i) {
         appendText(i, end);
-        i = end;
-        continue;
-      }
-    }
-    if (gfm && extendedAutolinks) {
-      const bracket = brackets.at(-1);
-      const ext = extendedLink(source, i, bracket !== undefined);
-      if (ext) {
-        const end = i + ext.text.length;
-        if (bracket) bracket.provisionalAutolink = true;
-        append({
-          kind: "link",
-          children: [literal(i, end)],
-          ...styledSpan(i, end),
-          destination: ext.destination,
-          title: null,
-          marks: marker("linkLabel", i, end),
-        });
         i = end;
         continue;
       }

@@ -803,6 +803,46 @@ describe("inline text and source coordinates", () => {
     },
   );
 
+  it("keeps leading underscores in GFM email addresses and their original ranges", () => {
+    const address = "__ops@example.org";
+    const prefix = "書類 📮 ";
+    const source = prefix + address + ".";
+    const range = { from: prefix.length, to: prefix.length + address.length };
+    expect(parseMarkdown(source, { dialect: "gfm" }).children).toMatchObject([
+      {
+        kind: "paragraph",
+        children: [
+          { kind: "text", value: prefix },
+          {
+            kind: "link",
+            destination: "mailto:" + address,
+            range,
+            children: [{ kind: "text", value: address, range }],
+            marks: [{ role: "linkLabel", range }],
+          },
+          { kind: "text", value: "." },
+        ],
+      },
+    ]);
+    expect(parseMarkdown("_ops@example.org_", { dialect: "gfm" }).children).toMatchObject([
+      { children: [{ kind: "emphasis", children: [{ kind: "text", value: "ops@example.org" }] }] },
+    ]);
+    expect(parseMarkdown("[" + address + "](help.md)", { dialect: "gfm" }).children).toMatchObject([
+      {
+        children: [
+          { kind: "link", destination: "help.md", children: [{ kind: "text", value: address }] },
+        ],
+      },
+    ]);
+    for (const options of [
+      { dialect: "commonmark" },
+      { dialect: "gfm", extendedAutolinks: false },
+    ] as const)
+      expect(parseMarkdown(source, options).children).toMatchObject([
+        { children: [{ kind: "text", value: source }] },
+      ]);
+  });
+
   it.each(dialects)(
     "%s decodes entities once in angle-bracket autolinks and keeps their source ranges",
     (dialect) => {
