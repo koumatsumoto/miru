@@ -29,6 +29,7 @@ let selected: State["selected"] = null;
 let busy = true;
 let currentState: State | null = null;
 let startupFailed = false;
+let retryListing: (() => Promise<void>) | undefined;
 bindExplorerResize(element("explorer-resize"));
 const stage = element<HTMLSelectElement>("stage");
 stage.value = tab.current()?.stage ?? "unstaged";
@@ -65,7 +66,7 @@ const tree = createTree(
   navigate,
   openFileAction,
   mutateEntry,
-  () => (startupFailed ? initialize : undefined),
+  () => (startupFailed ? initialize : retryListing ? retryTree : undefined),
   tab.rememberFolder,
   (result) => {
     filters.update(tab.current()?.filters, result.filters);
@@ -111,7 +112,9 @@ async function renderTree(
 ) {
   const view = tab.current();
   const pending = currentState?.pendingSelection;
-  if (currentState && view?.filters)
+  if (!currentState || !view?.filters) return;
+  retryListing = undefined;
+  try {
     await tree.render(
       currentState,
       view.context,
@@ -123,6 +126,10 @@ async function renderTree(
       true,
       revealFolder,
     );
+  } catch (error) {
+    if (current()) retryListing = () => renderTree(undefined, undefined, revealFolder);
+    throw error;
+  }
 }
 
 async function apply(state: State, keepMode = false, revealFolder?: string) {
@@ -177,6 +184,22 @@ function restoreWorkspaceFocus(trigger: Element | null) {
   if (document.activeElement === document.body) element("folder-name").focus();
 }
 
+async function retryTree() {
+  const listing = retryListing;
+  if (busy || !listing) return;
+  const trigger = document.activeElement;
+  setBusy(true);
+  notify("");
+  try {
+    await listing();
+  } catch (error) {
+    notify(errorMessage(error));
+  } finally {
+    setBusy(false);
+    restoreWorkspaceFocus(trigger);
+  }
+}
+
 async function navigate(...[op, id, location]: NavigateArgs) {
   if (busy) return;
   const trigger = document.activeElement;
@@ -194,8 +217,9 @@ async function navigate(...[op, id, location]: NavigateArgs) {
       : op === "openSearch"
         ? api(op, { id, ...(location && { location }) }, context)
         : api(op, { id }, context));
-    await apply(state);
+    // The new top is already selected even if loading its ordinary listing fails.
     applied = true;
+    await apply(state);
   } catch (error) {
     notify(errorMessage(error));
   } finally {
@@ -446,7 +470,7 @@ async function initialize() {
     void loadTheme();
     await apply(await state, true);
   } catch (error) {
-    startupFailed = true;
+    startupFailed = currentState === null;
     notify(errorMessage(error));
   } finally {
     setBusy(false);
