@@ -288,7 +288,8 @@ async function buildInCheckout(root: string, directory: string): Promise<void> {
     stdio: "inherit",
     windowsHide: true,
   });
-  const [status] = await once(child, "exit");
+  const ended: unknown[] = await once(child, "exit");
+  const [status] = ended;
   if (status !== 0) throw new Error("Local build command failed.");
 }
 

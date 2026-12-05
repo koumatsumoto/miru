@@ -165,7 +165,8 @@ export async function withUpstreamUpdate<T>(
                 stdio: "inherit",
               },
             );
-            const [code] = await once(npm, "exit");
+            const ended: unknown[] = await once(npm, "exit");
+            const [code] = ended;
             if (code !== 0) throw new Error("npm ci failed for the fetched revision.");
             await task(source);
           } finally {

@@ -40,7 +40,13 @@ async function readRequest(request: IncomingMessage): Promise<DaemonRequest> {
   const chunks: Buffer[] = [];
   let bytes = 0;
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    const input: unknown = chunk;
+    const buffer = Buffer.isBuffer(input)
+      ? input
+      : typeof input === "string"
+        ? Buffer.from(input)
+        : null;
+    if (!buffer) throw new ControlError("リクエストが不正です。");
     bytes += buffer.length;
     if (bytes > daemonControlLimit) throw new ControlError("リクエストが大きすぎます。");
     chunks.push(buffer);

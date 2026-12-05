@@ -191,7 +191,8 @@ export async function listBatch(
   const ids = [...new Set(folderIds(body.ids))];
   const requested = requestedFilters(body);
   const plain = plainPhase(body.phase, requested);
-  const folders: TreeBatch["folders"] = Object.create(null);
+  const folders: TreeBatch["folders"] = {};
+  Object.setPrototypeOf(folders, null);
   const walkIds = plain ? ids : [];
   // The plain batch has no Git wait; resolve each folder only when it is walked.
   if (!plain) {
@@ -350,7 +351,8 @@ export async function treeGit(
   const requested = requestedFilters(body);
   if (requested.changedOnly || requested.excludeIgnored)
     throw new UserError("Gitが必要な絞り込みには通常の一覧を指定してください。");
-  const folders: TreeGit["folders"] = Object.create(null);
+  const folders: TreeGit["folders"] = {};
+  Object.setPrototypeOf(folders, null);
   const live: string[] = [];
   let firstError: string | undefined;
   for (const id of new Set(ids)) {
