@@ -5,6 +5,7 @@ import {
   isReadingWorkerAsset,
   isWebAssetPath,
 } from "../src/server/web-asset-path.ts";
+import { isWindowsFileName } from "../src/server/windows-file-name.ts";
 import { lstat, readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -42,6 +43,8 @@ for (const file of webAssets) {
   // Two differently cased directory names can collide even if their files differ.
   let prefix = assets.slice(0, -1);
   for (const part of relative.split("/")) {
+    if (!isWindowsFileName(part))
+      throw new Error("Bundled asset name is not portable to Windows: " + file);
     prefix += "/" + part;
     const key = prefix.toLowerCase();
     const previous = assetPaths.get(key);

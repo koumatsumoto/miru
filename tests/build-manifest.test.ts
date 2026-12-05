@@ -158,7 +158,11 @@ it("certifies its own checkout by default and a caller-selected staging director
   const checkout = path.join(root, "Miru 日本語");
   const caller = path.join(root, "another checkout");
   try {
-    for (const source of ["scripts/build-manifest.mjs", "src/server/web-asset-path.ts"]) {
+    for (const source of [
+      "scripts/build-manifest.mjs",
+      "src/server/web-asset-path.ts",
+      "src/server/windows-file-name.ts",
+    ]) {
       const target = path.join(checkout, source);
       mkdirSync(path.dirname(target), { recursive: true });
       writeFileSync(target, readFileSync(new URL("../" + source, import.meta.url)));
@@ -329,6 +333,7 @@ it("builds the tarball separately from staged updates and certifies only complet
       "scripts/build-manifest.mjs",
       "scripts/licenses.mjs",
       "src/server/web-asset-path.ts",
+      "src/server/windows-file-name.ts",
     ]) {
       write(file, readFileSync(new URL("../" + file, import.meta.url), "utf8"));
     }
@@ -420,6 +425,26 @@ it.each(["web/assets/画面 icon-CNTElF79.svg", "web/assets/font family/regular.
     expect(result.status).not.toBe(0);
     expect(result.error).toContain(extraAsset);
     expect(result.manifest).toBe("previous manifest");
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "does not certify bundled asset names that ordinary Windows installs cannot represent",
+  () => {
+    for (const extraAsset of [
+      "web/assets/AuX.svg",
+      "web/assets/icons./regular.svg",
+      "web/assets/COM1/icons.svg",
+    ]) {
+      const result = generate({ extraAssets: [extraAsset], previous: "previous manifest" });
+      expect(result.status).not.toBe(0);
+      expect(result.error).toContain("not portable to Windows: " + extraAsset);
+      expect(result.manifest).toBe("previous manifest");
+    }
+    const ordinary = generate({
+      extraAssets: ["web/assets/auxiliary.svg", "web/assets/com10/icons.svg"],
+    });
+    expect(ordinary.status, ordinary.error).toBe(0);
   },
 );
 
