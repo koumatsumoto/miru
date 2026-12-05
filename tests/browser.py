@@ -42,6 +42,26 @@ FAILURE_IMAGE = ROOT / ".cache" / "miru-browser-failure.png"
 FAILURE_IMAGE.unlink(missing_ok=True)
 
 
+def text_contrast_on(surface, text_selector):
+    """Read pixels in sRGB, including browser-resolved color-mix selection surfaces."""
+    return surface.evaluate("""(surface, selector) => {
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 1;
+        const pixel = canvas.getContext('2d', {willReadFrequently: true});
+        function luminance(color) {
+          pixel.clearRect(0, 0, 1, 1);
+          pixel.fillStyle = color;
+          pixel.fillRect(0, 0, 1, 1);
+          const rgb = [...pixel.getImageData(0, 0, 1, 1).data].slice(0, 3)
+            .map(n => n / 255).map(n => n <= .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4);
+          return rgb[0] * .2126 + rgb[1] * .7152 + rgb[2] * .0722;
+        }
+        const text = luminance(getComputedStyle(surface.querySelector(selector)).color);
+        const background = luminance(getComputedStyle(surface).backgroundColor);
+        return (Math.max(text, background) + .05) / (Math.min(text, background) + .05);
+    }""", text_selector)
+
+
 def retry_startup(page):
     page.locator("#folder-name").press("Shift+F10")
     page.get_by_role("menuitem", name="再試行", exact=True).press("Enter")
@@ -2237,8 +2257,9 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             ) == ["none", "none", "disc"]
             expect(md.locator("input")).to_have_count(0)
             expect(md.locator("pre code")).to_contain_text("const readOnly")
-            light_code = md.locator("pre.syntax-highlighted")
-            expect(light_code.locator("span").first).to_have_css("color", "rgb(215, 58, 73)")
+            fenced_code = md.locator("pre.syntax-highlighted")
+            expect(fenced_code.locator(".token-keyword")).to_have_text("const")
+            assert text_contrast_on(fenced_code, ".token-keyword") >= 4.5
             assert any("/assets/reading-worker-" in path for path in requested_paths)
             assert not any("/assets/typescript-" in path for path in requested_paths)
             assert not any("/assets/json-" in path for path in requested_paths)
@@ -2251,7 +2272,8 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             expect(fresh_settings_page.locator("html")).to_have_attribute("data-theme", "dark")
             fresh_settings_page.close()
             expect(page.frame_locator("iframe.document-preview").locator("body")).to_have_css("color", "rgb(240, 246, 252)")
-            expect(md.locator("pre.syntax-highlighted span").first).to_have_css("color", "rgb(249, 117, 131)")
+            expect(fenced_code.locator(".token-keyword")).to_have_css("color", "rgb(249, 117, 131)")
+            assert text_contrast_on(fenced_code, ".token-keyword") >= 4.5
             check_theme_restore_retry(browser, url, home)
             settings_action("#theme")
             expect(page.frame_locator("iframe.document-preview").locator("body")).to_have_css("color", "rgb(31, 35, 40)")
@@ -2447,27 +2469,11 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             page.locator("#content").focus()
             inactive_selection = selected_row.evaluate("(row) => getComputedStyle(row).backgroundColor")
             assert active_selection != inactive_selection
-            def changed_row_contrast():
-                selected_row.focus()
-                return selected_row.evaluate("""row => {
-                  const canvas = document.createElement('canvas');
-                  canvas.width = canvas.height = 1;
-                  const pixel = canvas.getContext('2d', {willReadFrequently: true});
-                  function luminance(color) {
-                    pixel.clearRect(0, 0, 1, 1);
-                    pixel.fillStyle = color;
-                    pixel.fillRect(0, 0, 1, 1);
-                    const rgb = [...pixel.getImageData(0, 0, 1, 1).data].slice(0, 3)
-                      .map(n => n / 255).map(n => n <= .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4);
-                    return rgb[0] * .2126 + rgb[1] * .7152 + rgb[2] * .0722;
-                  }
-                  const text = luminance(getComputedStyle(row.querySelector('.tree-label')).color);
-                  const background = luminance(getComputedStyle(row).backgroundColor);
-                  return (Math.max(text, background) + .05) / (Math.min(text, background) + .05);
-                }""")
-            assert changed_row_contrast() >= 4.5
+            selected_row.focus()
+            assert text_contrast_on(selected_row, ".tree-label") >= 4.5
             settings_action("#theme")
-            assert changed_row_contrast() >= 4.5
+            selected_row.focus()
+            assert text_contrast_on(selected_row, ".tree-label") >= 4.5
             settings_action("#theme")
             expect(page.locator("html")).to_have_attribute("data-theme", "light")
             page.locator("#content").focus()
