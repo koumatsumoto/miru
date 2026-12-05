@@ -301,6 +301,26 @@ it("does not open a directory if resolving it consumes the filename-search budge
   }
 });
 
+it("does not publish a filename match delivered after the directory-read deadline", async () => {
+  const { ws } = await fixture();
+  vi.mocked(opendir).mockClear();
+  const clock = vi
+    .spyOn(performance, "now")
+    .mockImplementation(() => (vi.mocked(opendir).mock.calls.length > 0 ? 1800 : 0));
+  const sign = vi.spyOn(ws, "searchId");
+  try {
+    await expect(searchInRoot(ws, "file")).resolves.toEqual({ results: [], truncated: true });
+    expect(opendir).toHaveBeenCalledTimes(1);
+    expect(sign).not.toHaveBeenCalled();
+  } finally {
+    sign.mockRestore();
+    clock.mockRestore();
+  }
+  const retry = await searchInRoot(ws, "file");
+  expect(retry.results.map(({ name }) => name)).toEqual(["file.md"]);
+  expect(retry.truncated).toBe(false);
+});
+
 it("reports a time-truncated search even when interrupted in the last directory", async () => {
   const home = await mkdtemp(path.join(os.tmpdir(), "ev-search-limit-"));
   dirs.push(home);

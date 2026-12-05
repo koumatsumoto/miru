@@ -309,7 +309,11 @@ export async function searchInRoot(
         break;
       }
       for await (const entry of await openDirectory(directory)) {
-        if (signal?.aborted) break;
+        // Opening the folder or awaiting its next entry can consume the remaining time.
+        if (budgetReached()) {
+          interrupted = true;
+          break;
+        }
         visited++;
         const isDirectory = entry.isDirectory();
         const name = directoryName(entry.name);
