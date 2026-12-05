@@ -278,6 +278,7 @@ def check_content_search(browser, build, home, env):
             check_repeated_matches(browser, origin, scope)
             check_keyboard_retry(browser, origin, name)
             check_same_folder_names_in_one_tab(browser, origin, scope)
+    check_content_search_dismissed_by_file_selection(browser, build, home, env)
 
 
 
@@ -624,3 +625,105 @@ def check_same_folder_names_in_one_tab(browser, origin, scope):
                 focus_visible(heading)
                 expect(tree.locator("[aria-current]")).to_have_count(0)
                 expect(content).to_be_empty()
+
+
+
+def check_content_search_dismissed_by_file_selection(browser, build, home, env):
+    """A completed search cannot take back the reader after the user has left its popup."""
+    with TemporaryDirectory(prefix="leave-search-for-file-", dir=home) as fixture:
+        root = Path(fixture)
+        (root / "reference.txt").write_text("one\nPreservedSearchTerm\n", encoding="utf-8")
+        cases = [("pointer.txt", "pointer chosen"), ("keyboard.txt", "keyboard chosen")]
+        for name, text in cases:
+            (root / name).write_text(text, encoding="utf-8")
+
+        with foreground(build, env, target=str(root)) as origin:
+            page = browser.new_page(viewport={"width": 1060, "height": 740})
+            try:
+                page.goto(origin)
+                query = page.get_by_role("searchbox", name="ファイルを検索")
+                modes = page.get_by_role("group", name="検索対象")
+                full_text = modes.get_by_role("button", name="全文", exact=True)
+                tree = page.get_by_role("navigation", name="ファイルツリー")
+                content = page.get_by_role("region", name="ファイルの内容")
+                results = page.locator("#results")
+                panel = page.locator("#search-panel")
+                status = page.locator("#status")
+
+                def open_search():
+                    query.fill("PreservedSearchTerm")
+                    expect(status).to_have_text("0件")
+                    query.press("ArrowDown")
+                    expect(full_text).to_be_focused()
+                    page.keyboard.press("Enter")
+
+                for index, (name, source) in enumerate(cases):
+                    # Delay delivering a real completed result, even if fetch is aborted.
+                    page.evaluate("""() => {
+                      const original = window.fetch;
+                      window.fetch = async (url, init) => {
+                        if (url !== "/api" || JSON.parse(init.body).op !== "content-search")
+                          return original(url, init);
+                        window.fetch = original;
+                        const response = await original(url, init);
+                        const value = await response.clone().json();
+                        if (!response.ok || value.results[0]?.displayPath !== "reference.txt")
+                          throw new Error("Expected a real completed content match");
+                        return new Promise(resolve => {
+                          document.body.dataset.dismissedSearch = "held";
+                          init.signal.addEventListener("abort", () => {
+                            document.body.dataset.dismissedSearch = "cancelled";
+                          }, {once:true});
+                          window.releaseDismissedSearch = () => resolve(response);
+                        });
+                      };
+                    }""")
+                    open_search()
+                    expect(page.locator("body")).to_have_attribute("data-dismissed-search", "held")
+                    expect(page.locator("#search-summary")).to_have_text("検索中…")
+
+                    row = tree.get_by_role("button", name=name, exact=True)
+                    if not index:
+                        row.click()
+                    else:
+                        # Tab out of the empty search results while the reply is held.
+                        page.keyboard.press("Tab")
+                        expect(page.get_by_role("button", name="親を一段表示", exact=True)).to_be_focused()
+                        for control in (
+                            page.locator("#folder-name"),
+                            page.get_by_role("button", name="絞り込み", exact=True),
+                            row,
+                        ):
+                            page.keyboard.press("Tab")
+                            expect(control).to_be_focused()
+                        page.keyboard.press("Enter")
+                    expect(page.locator("body")).to_have_attribute("data-dismissed-search", "cancelled")
+                    expect(content.locator("pre.code")).to_have_text(source)
+                    expect(row).to_have_attribute("aria-current", "true")
+                    expect(row).to_be_focused()
+                    expect(panel).to_be_hidden()
+                    page.evaluate("""async () => {
+                      window.releaseDismissedSearch();
+                      await new Promise(requestAnimationFrame);
+                      await new Promise(requestAnimationFrame);
+                    }""")
+                    expect(panel).to_be_hidden()
+                    expect(results).to_be_empty()
+                    expect(status).to_be_empty()
+                    expect(row).to_be_focused()
+                    expect(content.locator("pre.code")).to_have_text(source)
+                    expect(query).to_have_value("PreservedSearchTerm")
+
+                    # Returning to the same query offers the filename mode again.
+                    query.focus()
+                    expect(status).to_have_text("0件")
+                    expect(modes.get_by_role("button", name="ファイル名")).to_have_attribute("aria-pressed", "true")
+                    expect(results).to_be_empty()
+                    full_text.press("Enter")
+                    expect(results.get_by_role("button", name="reference.txt:2", exact=False)).to_be_visible()
+                    expect(row).to_have_attribute("aria-current", "true")
+                    page.keyboard.press("Escape")
+                    expect(query).to_be_focused()
+                    expect(query).to_have_value("")
+            finally:
+                page.close()
