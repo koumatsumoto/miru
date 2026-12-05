@@ -65,13 +65,16 @@ export function tableAlignment(line: Line): Alignment[] | undefined {
   );
 }
 
-const web = /(https?:\/\/|www\.)([a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*)([^\s<]*)/y;
-const webInLabel = /(https?:\/\/|www\.)([a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*)([^\s<[\]]*)/y;
+// GFM uses ASCII whitespace around extended links, not ECMAScript's Unicode \s.
+export const extendedLinkBoundary = (character: string) => /[ \t\n\v\f\r*_~([]/u.test(character);
+
+const web = /(https?:\/\/|www\.)([a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*)([^ \t\n\v\f\r<]*)/y;
+const webInLabel = /(https?:\/\/|www\.)([a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*)([^ \t\n\v\f\r<[\]]*)/y;
 const email = /(mailto:|xmpp:)?([a-zA-Z0-9._+-]+@[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)+)/y;
 const resource = /\/[a-zA-Z0-9_@.-]+/y;
 
 export function extendedLink(source: string, at: number, inLabel: boolean) {
-  if (at && !/[\s*_~([]/u.test(source[at - 1])) return;
+  if (at && !extendedLinkBoundary(source[at - 1])) return;
   const first = source[at];
   if (!/[a-zA-Z0-9._+-]/u.test(first)) return;
   const urlPattern = inLabel ? webInLabel : web;

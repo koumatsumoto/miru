@@ -1,6 +1,6 @@
 import type { Inline, Mark, Range, SourceSegment } from "./ast.ts";
 import { decodeCharacterReferences, escapeable, isPunctuation, whitespace } from "./characters.ts";
-import { extendedLink, gfmTagSyntax, tagFilterMetadata } from "./gfm.ts";
+import { extendedLink, extendedLinkBoundary, gfmTagSyntax, tagFilterMetadata } from "./gfm.ts";
 import { originalRanges, subsections } from "./lines.ts";
 import { inlineDestination, labelAt, labelKey, type Destination } from "./references.ts";
 
@@ -395,7 +395,7 @@ export function parseInlines(
     while (
       end < source.length &&
       !/[\\&\x60<![\]*_~\n \t]/u.test(source[end]) &&
-      (!gfm || !/[\s*_~([]/u.test(source[end - 1]))
+      (!gfm || !extendedLinkBoundary(source[end - 1]))
     )
       end++;
     appendText(i, end);

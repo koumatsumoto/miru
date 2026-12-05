@@ -1069,6 +1069,33 @@ it("does not promote a task-shaped second paragraph when the list item begins wi
   }
 });
 
+it("does not split a GFM bare URL at Unicode characters that are not Markdown whitespace", () => {
+  const head = "www.example.invalid/か\u3099";
+  const tail = "𠮷";
+  for (const separator of ["\uFEFF", "\u2028", "\u3000"]) {
+    const url = head + separator + tail;
+    const source = "本文" + separator + head + "\t" + url + " 次";
+    const [paragraph] = parseMarkdown(source, { dialect: "gfm" }).children;
+    if (paragraph.kind !== "paragraph") throw new Error("paragraph missing");
+    const from = source.indexOf("\t") + 1;
+    const range = { from, to: from + url.length };
+    expect(paragraph.children).toMatchObject([
+      { kind: "text", value: source.slice(0, from) },
+      {
+        kind: "link",
+        destination: "http://" + url,
+        range,
+        children: [{ kind: "text", value: url, range }],
+        marks: [{ role: "linkLabel", range }],
+      },
+      { kind: "text", value: " 次" },
+    ]);
+    expect(parseMarkdown(source, { dialect: "commonmark" }).children).toMatchObject([
+      { kind: "paragraph", children: [{ kind: "text", value: source }] },
+    ]);
+  }
+});
+
 it("ends a GFM bare URL before surplus parentheses and entity-shaped suffixes without changing their source", () => {
   const url = "www.example.invalid/比較(表🐈)";
   const prefix = "\uFEFF> 参照 (";
