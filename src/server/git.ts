@@ -4,7 +4,11 @@ import { execFile } from "node:child_process";
 import path from "node:path";
 import { lstat, realpath } from "node:fs/promises";
 import { isUtf8 } from "node:buffer";
-import { contentSearchGitExcludes } from "./content-search-scope.js";
+import {
+  contentSearchGitExcludes,
+  excludedContentDirectory,
+  excludedContentName,
+} from "./content-search-scope.js";
 import { externalKind, isTextContent, mediaType, readRegular } from "./files.js";
 import { inside, UserError } from "./workspace.js";
 export interface GitChange {
@@ -239,17 +243,35 @@ export async function searchWorktreePaths(
   // Validate the bounded byte inventory even if a hit limit stops iteration early.
   // Decode a filename only as the search consumes it, not every name in a large index.
   const valid = isUtf8(stdout);
-  return { paths: names(), incomplete: incomplete || !valid };
+  return { paths: names(), incomplete: incomplete || (!valid && hasUnusableSearchPath()) };
 
-  function* names() {
+  function* records() {
     for (let start = 0; start < stdout.length;) {
       const end = stdout.indexOf(0, start);
       if (end < 0) return;
-      // A legacy-encoded POSIX name must not select a different file containing U+FFFD.
-      if (end > start && (valid || isUtf8(stdout.subarray(start, end))))
-        yield stdout.toString("utf8", start, end);
+      if (end > start) yield [start, end] as const;
       start = end + 1;
     }
+  }
+  function* names() {
+    for (const [start, end] of records()) {
+      if (valid || isUtf8(stdout.subarray(start, end))) yield stdout.toString("utf8", start, end);
+    }
+  }
+  function hasUnusableSearchPath(): boolean {
+    for (const [start, end] of records()) {
+      const bytes = stdout.subarray(start, end);
+      if (isUtf8(bytes)) continue;
+      // Replacement characters cannot create an ASCII exclusion name. This spelling is
+      // only for identifying excluded components; it is never yielded as a file to open.
+      const target = path.resolve(top, bytes.toString("utf8"));
+      if (
+        !excludedContentName(path.basename(target)) &&
+        !excludedContentDirectory(top, path.dirname(target))
+      )
+        return true;
+    }
+    return false;
   }
 }
 

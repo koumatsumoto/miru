@@ -685,6 +685,41 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   },
 );
 
+it.skipIf(process.platform !== "linux")(
+  "a legacy filename only makes full-text results partial inside the search scope",
+  async () => {
+    const { root, workspace } = await fixture();
+    git(root, "init", "-q");
+    const supported = ".envoy/報告�.txt";
+    await put(root, supported, "ScopeMarker readable");
+    const legacy = (directory: string) =>
+      Buffer.concat([
+        Buffer.from(path.join(root, directory) + "/報告"),
+        Buffer.from([0xff]),
+        Buffer.from(".txt"),
+      ]);
+    const omitted = [".ENV_local", "tools/node_modules", ".nuget/packages"];
+    for (const directory of omitted) {
+      await mkdir(path.join(root, directory), { recursive: true });
+      await writeFile(legacy(directory), "ScopeMarker omitted");
+    }
+    async function check(partial: boolean) {
+      const found = await searchContents(workspace, "ScopeMarker");
+      expect(found.truncated).toBe(partial);
+      expect(found.results).toMatchObject([
+        { displayPath: supported, line: 1, snippet: "ScopeMarker readable" },
+      ]);
+    }
+    await check(false);
+    git(root, "add", "-f", "--", ...omitted);
+    await check(false);
+    await writeFile(legacy(".envoy"), "ScopeMarker unrepresentable");
+    await check(true);
+    git(root, "add", "-f", "--", ".envoy");
+    await check(true);
+  },
+);
+
 it("keeps matches already available when a nested repository uses the remaining search time", async () => {
   const { root, workspace } = await fixture();
   const nested = path.join(root, "subproject");

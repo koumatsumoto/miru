@@ -4,7 +4,7 @@ import { setImmediate as yieldToIo } from "node:timers/promises";
 import { dependencyFolderKind } from "../shared/dependency-folders.js";
 import { sourceLineBreaks } from "../shared/source-line-breaks.js";
 import { hasTwoSearchCharacters, isRasterMime, type ContentSearch } from "../shared/viewer-api.js";
-import { excludedContentName } from "./content-search-scope.js";
+import { excludedContentDirectory, excludedContentName } from "./content-search-scope.js";
 import { isTextContent, mediaType, readRegular } from "./files.js";
 import { GitDiscoveryUnavailable, searchWorktreePaths } from "./git.js";
 import { nodeErrorCode } from "./node-errors.js";
@@ -20,15 +20,6 @@ const workers = 4;
 const snippetLimit = 160;
 const linesPerTurn = 4096;
 const gitEntriesPerTurn = 1024;
-
-function excludedDirectory(root: string, target: string) {
-  const relative = path.relative(root, target);
-  let next = root;
-  return relative.split(path.sep).some((part) => {
-    next = path.join(next, part);
-    return excludedContentName(part) || !!dependencyFolderKind(next);
-  });
-}
 
 function missingEntry(error: unknown) {
   const code = nodeErrorCode(error);
@@ -84,7 +75,7 @@ async function* regularCandidates(
           const parent = path.dirname(target);
           if (parent !== lastParent) {
             lastParent = parent;
-            skipParent = excludedDirectory(dir, parent);
+            skipParent = excludedContentDirectory(dir, parent);
           }
           if (!skipParent) yield target;
         }
@@ -188,7 +179,7 @@ export async function searchContents(
 ): Promise<ContentSearch> {
   if (!workspace.root) throw new UserError("先にフォルダを開いてください。");
   const root = workspace.root;
-  if (excludedDirectory(path.parse(root).root, root))
+  if (excludedContentDirectory(path.parse(root).root, root))
     return { results: [], truncated: false, skipped: "excluded-root" };
   const value = typeof query === "string" ? query.trim() : "";
   if (!hasTwoSearchCharacters(value)) return { results: [], truncated: false };
