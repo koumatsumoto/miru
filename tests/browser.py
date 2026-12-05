@@ -2563,8 +2563,18 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             for side in (left, right):
                 blocks = side.locator(".diff-line")
                 expect(blocks).to_have_count(3)
-                assert blocks.first.locator(".line-number").text_content().splitlines() == [str(n) for n in range(1, 4001)]
-                assert blocks.first.locator("span").last.text_content().splitlines() == ["line", " "] * 2000
+                gutter = blocks.first.locator(".line-number")
+                assert gutter.text_content().splitlines() == [str(n) for n in range(1, 4001)]
+                # Read the source range after the gutter, regardless of its internal markup.
+                source = gutter.evaluate("""gutter => {
+                    const range = document.createRange();
+                    range.selectNodeContents(gutter.parentElement);
+                    range.setStartAfter(gutter);
+                    return range.toString();
+                }""")
+                assert source == unchanged.replace("\r\n", "\n")[:-1]
+                row_height = blocks.last.bounding_box()["height"]
+                assert abs(blocks.first.bounding_box()["height"] - 4000 * row_height) < 1
             assert abs(left.locator(".removed").bounding_box()["y"] - right.locator(".gap").bounding_box()["y"]) < 1
             folder_button = page.locator("#tree .tree-entry").filter(has=page.locator("span", has_text=re.compile("^nested$")))
             expect(folder_button).to_have_attribute("aria-expanded", "false")
