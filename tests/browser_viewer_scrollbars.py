@@ -78,6 +78,14 @@ def check_viewer_scrollbars(browser, build, home, env):
                     thumb_colors.add(thumb)
                     _check_scroll(fence, "Left", "Width")
                     _check_scroll(preview_root, "Top", "Height")
+
+                    # End should reveal the end of the document, not the bottom of a
+                    # taller, clipped iframe that requires a second scrollbar.
+                    page.set_viewport_size({"width": 1000, "height": 400})
+                    preview.get_by_text("Paragraph 0", exact=True).click()
+                    page.keyboard.press("Control+End")
+                    expect(preview.get_by_text("Paragraph 99", exact=True)).to_be_in_viewport(ratio=1)
+                    page.set_viewport_size({"width": 1000, "height": 720})
                     expect(page.locator("#explorer")).to_have_css("scrollbar-width", "none")
 
                     page.locator("[data-mode=code]").click()
