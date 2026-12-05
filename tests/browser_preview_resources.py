@@ -31,6 +31,58 @@ def pixel(color, size=None):
     return result
 
 
+def check_preview_status(page, url, entry):
+    pane = page.get_by_role("region", name="ファイルの内容")
+    status = page.locator("#status")
+    skeleton = pane.locator(".loading-skeleton")
+    endpoint = url + "/api"
+    held = []
+    problem = "Markdown の読み取りに失敗しました。"
+
+    def delay_read(route):
+        if (route.request.post_data_json or {}).get("op") == "read":
+            held.append(route)
+        else:
+            route.continue_()
+
+    page.route(endpoint, delay_read)
+    try:
+        entry("retry.md").click()
+        expect(pane).to_have_attribute("aria-busy", "true")
+        expect(skeleton).to_be_visible()
+        expect(skeleton).to_have_attribute("aria-hidden", "true")
+        expect(pane).to_have_text("")
+        expect(status).to_have_text("")
+        assert len(held) == 1
+        held.pop().fulfill(status=503, json={"error": problem})
+        expect(pane.get_by_text(problem, exact=True)).to_be_visible()
+        expect(skeleton).to_have_count(0)
+        expect(pane).not_to_have_attribute("aria-busy", "true")
+        expect(page.get_by_role("status")).to_have_count(1)
+        expect(status).to_have_attribute("role", "status")
+        expect(status).to_have_text(problem)
+        expect(pane.locator("[role=status], [role=alert], [aria-live]")).to_have_count(0)
+    finally:
+        page.unroute(endpoint, delay_read)
+        for route in held:
+            route.continue_()
+
+    entry("empty.md").click()
+    expect(pane.get_by_text("このMarkdownファイルは空です。", exact=True)).to_be_visible()
+    expect(pane.get_by_text(problem, exact=True)).to_have_count(0)
+    expect(status).to_have_text("")
+    expect(status).to_have_attribute("tabindex", "-1")
+    expect(pane).not_to_have_attribute("aria-busy", "true")
+
+    entry("retry.md").click()
+    frame = pane.frame_locator("iframe.document-preview")
+    expect(frame.get_by_role("heading", name="Recovered", exact=True)).to_be_visible()
+    expect(pane.get_by_text(problem, exact=True)).to_have_count(0)
+    expect(status).to_have_text("")
+    expect(skeleton).to_have_count(0)
+    expect(pane).not_to_have_attribute("aria-busy", "true")
+
+
 def check_preview_resources(browser, build, home, env):
     with TemporaryDirectory(dir=home) as temporary:
         root = Path(temporary)
@@ -52,6 +104,8 @@ def check_preview_resources(browser, build, home, env):
         (root / "exact.png").write_bytes(pixel((0, 255, 0), MAX_FILE_BYTES))
         (root / "large.png").write_bytes(pixel((0, 255, 0), MAX_FILE_BYTES + 1))
         (root / "empty.png").touch()
+        (root / "empty.md").touch()
+        (root / "retry.md").write_text("# Recovered\n", encoding="utf-8")
         (root / "utf16.md").write_bytes("# not UTF-8".encode("utf-16"))
         (root / "exact.txt").write_bytes(b"x" * MAX_FILE_BYTES)
         (root / "large.txt").write_bytes(b"x" * (MAX_FILE_BYTES + 1))
@@ -117,6 +171,7 @@ def check_preview_resources(browser, build, home, env):
                 entry("exact.txt").click()
                 expect(page.locator("#content pre")).to_have_count(1)
                 assert page.locator("#content pre").text_content().count("x") == MAX_FILE_BYTES
+                check_preview_status(page, url, entry)
                 assert not remote, remote
             finally:
                 page.close()
