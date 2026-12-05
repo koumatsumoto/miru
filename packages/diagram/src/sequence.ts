@@ -83,8 +83,8 @@ export function sequenceBody() {
   let nextNumber = 100;
   let increment = 100;
 
-  function recordParticipant(id: string, alias?: string) {
-    remember(participants, { id, label: alias ?? id }, alias !== undefined);
+  function recordParticipant(id: string, number: number, alias?: string) {
+    remember(participants, { id, label: alias ?? id }, alias !== undefined, number);
   }
 
   function autonumber(input: Row) {
@@ -123,13 +123,13 @@ export function sequenceBody() {
     const from = input.name();
     const style = input.take("-->>") ? "dashed" : input.take("->>") ? "solid" : undefined;
     if (style) {
-      edgeBudget(messages.length + 1);
+      edgeBudget(messages.length + 1, input.number);
       const change = input.take("+") ? "start" : input.take("-") ? "end" : undefined;
       const to = input.name();
       if (!input.take(":") || !Number.isSafeInteger(nextNumber)) return input.invalid();
       const label = input.message();
-      recordParticipant(from);
-      recordParticipant(to);
+      recordParticipant(from, input.number);
+      recordParticipant(to, input.number);
       const message: Message = { from, to, label, style };
       if (showNumbers) message.number = numberLabel(nextNumber);
       nextNumber += increment;
@@ -142,8 +142,8 @@ export function sequenceBody() {
     switch (keyword) {
       case "note": {
         const value = note(input);
-        recordParticipant(value.from);
-        recordParticipant(value.to);
+        recordParticipant(value.from, input.number);
+        recordParticipant(value.to, input.number);
         return record(input, value);
       }
       case "autonumber":
@@ -168,11 +168,11 @@ export function sequenceBody() {
 
     if (from !== "participant" && from !== "actor") return input.invalid();
     const id = input.name();
-    if (input.peek() === ";" || input.end()) return recordParticipant(id);
+    if (input.peek() === ";" || input.end()) return recordParticipant(id, input.number);
     if (input.name() !== "as") return input.invalid();
     const alias = input.alias();
     if (!alias) return input.invalid();
-    recordParticipant(id, alias);
+    recordParticipant(id, input.number, alias);
   }
 
   function diagram(): Sequence | undefined {

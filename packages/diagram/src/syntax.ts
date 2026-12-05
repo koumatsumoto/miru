@@ -1,8 +1,12 @@
 import { diagramLimits } from "./limits.ts";
 
 const identifier = /[A-Za-z0-9_][A-Za-z0-9_.]*(?:-[A-Za-z0-9_][A-Za-z0-9_.]*)*/y;
+function rejectAt(number: number, reason: string): never {
+  throw new Error(reason + "（" + number + "行目）。");
+}
+
 export function unsupportedConfiguration(number: number): never {
-  throw new Error("Mermaidの初期化指示・frontmatterには対応していません（" + number + "行目）。");
+  return rejectAt(number, "Mermaidの初期化指示・frontmatterには対応していません");
 }
 
 // Call only at a position where the diagram grammar permits a comment.
@@ -15,9 +19,7 @@ export function diagramComment(text: string, at: number, number: number) {
 
 export function row(text: string, number: number) {
   let at = 0;
-  const invalid = (reason = "対応していないMermaid構文です"): never => {
-    throw new Error(reason + "（" + number + "行目）。");
-  };
+  const invalid = (reason = "対応していないMermaid構文です") => rejectAt(number, reason);
   function peek() {
     while (text[at] === " " || text[at] === "\t") at++;
     return text[at];
@@ -178,16 +180,23 @@ export function remember<T extends { id: string }>(
   items: Map<string, T>,
   item: NoInfer<T>,
   explicit: boolean,
+  number: number,
 ) {
   if (items.has(item.id)) {
     if (explicit) items.set(item.id, item);
     return;
   }
   // Semicolon-delimited declarations cannot bypass the bound on named items.
-  if (items.size >= diagramLimits.sourceLines) throw new Error("Mermaidの項目は200件までです。");
+  itemBudget(items.size + 1, number);
   items.set(item.id, item);
 }
 
-export function edgeBudget(total: number) {
-  if (total > diagramLimits.edges) throw new Error("Mermaidの接続・メッセージは150件までです。");
+export function itemBudget(total: number, number: number) {
+  if (total > diagramLimits.sourceLines)
+    rejectAt(number, "Mermaidの項目は" + diagramLimits.sourceLines + "件までです");
+}
+
+export function edgeBudget(total: number, number: number) {
+  if (total > diagramLimits.edges)
+    rejectAt(number, "Mermaidの接続・メッセージは" + diagramLimits.edges + "件までです");
 }

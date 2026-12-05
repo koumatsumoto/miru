@@ -1,5 +1,4 @@
-import { diagramLimits } from "./limits.ts";
-import { edgeBudget, type Row } from "./syntax.ts";
+import { edgeBudget, itemBudget, type Row } from "./syntax.ts";
 
 export type FlowNode = {
   id: string;
@@ -114,20 +113,19 @@ export function flowBody(direction: FlowDirection) {
   const edges: FlowEdge[] = [];
   let anonymous = 0;
 
-  function checkItems(id: string) {
-    if (!items.has(id) && items.size >= diagramLimits.sourceLines)
-      throw new Error("Mermaidの項目は200件までです。");
+  function checkItems(id: string, number: number) {
+    if (!items.has(id)) itemBudget(items.size + 1, number);
   }
 
   function open(input: Row) {
     if (stack.length >= maxSubgraphDepth)
-      throw new Error("Mermaidのサブグラフの入れ子は16段までです。");
+      return input.invalid("Mermaidのサブグラフの入れ子は16段までです");
     const heading = subgraphTitle(input);
     // Anonymous group IDs are internal and cannot be spelled as node IDs.
     const id = heading.id ?? "$group:" + anonymous++;
     const existing = items.get(id);
     if (existing && ("group" in existing || existing.explicit)) return input.invalid();
-    checkItems(id);
+    checkItems(id, input.number);
     const group: FlowGroup = { id, label: heading.label };
     const parent = stack.at(-1)?.group.id;
     if (parent) group.parent = parent;
@@ -142,10 +140,10 @@ export function flowBody(direction: FlowDirection) {
     if (form) {
       if (existing && "group" in existing) return input.invalid();
       const [open, close, shape] = form;
-      checkItems(id);
+      checkItems(id, input.number);
       items.set(id, { node: { id, shape, label: input.label(close, open) }, explicit: true });
     } else if (!existing) {
-      checkItems(id);
+      checkItems(id, input.number);
       items.set(id, { node: { id, shape: "box", label: id }, explicit: false });
     }
 
@@ -190,7 +188,7 @@ export function flowBody(direction: FlowDirection) {
       const link = edge(input);
       if (!link) return;
       const right = endpoints();
-      edgeBudget(edges.length + left.size * right.size);
+      edgeBudget(edges.length + left.size * right.size, input.number);
       for (const from of left) for (const to of right) edges.push({ from, to, ...link });
       left = right;
     }

@@ -275,3 +275,40 @@ it("reports where a document starts an unsupported frontmatter block", () => {
     /frontmatter.*3行目/u,
   );
 });
+
+it.each([
+  ["flowchart LR", "N", ";", "", "N200"],
+  ["sequenceDiagram", "participant N", ";", "", "participant N200"],
+  ["stateDiagram-v2", "N", ";", "", "N200"],
+  ["erDiagram", "N", "\n", " ||--o{ M", "N200"],
+  ["classDiagram", "N", "\n", " --> M", "N200 --> M0"],
+])(
+  "identifies the physical row that adds a new item beyond capacity in %s",
+  (header, prefix, separator, second, extra) => {
+    const filled = Array.from(
+      { length: second ? 100 : 200 },
+      (_, i) =>
+        prefix + i + (second ? second + i + (header === "erDiagram" ? " : contains" : "") : ""),
+    );
+    const source = "\uFEFF%% コメント\r\n" + header + "\r" + filled.join(separator);
+    expect(() => parseDiagram(source)).not.toThrow();
+    expect(() => parseDiagram(source + "\r\n" + extra)).toThrow(
+      new RegExp("200件.*" + (second ? 103 : 4) + "行目", "u"),
+    );
+  },
+);
+
+it.each([
+  ["flowchart LR", "A --> B", ";"],
+  ["sequenceDiagram", "A->>B: 通知", ";"],
+  ["stateDiagram-v2", "A --> B", ";"],
+  ["erDiagram", "A ||--o{ B : contains", "\n"],
+  ["classDiagram", "A --> B", "\n"],
+])("identifies the row of the first surplus connection in %s", (header, link, separator) => {
+  const source = "\uFEFF%% コメント\r\n" + header + "\r" + Array(150).fill(link).join(separator);
+  const expected = parseDiagram(source);
+  expect(() => parseDiagram(source + "\r\n" + link)).toThrow(
+    new RegExp("150件.*" + (separator === ";" ? 4 : 153) + "行目", "u"),
+  );
+  expect(parseDiagram(source)).toEqual(expected);
+});

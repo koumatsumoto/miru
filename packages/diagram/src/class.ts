@@ -155,11 +155,11 @@ export function classBody() {
   const classes = new Map<string, ClassNode>();
   const relationships: ClassRelationship[] = [];
 
-  function record(id: string) {
+  function record(id: string, number: number) {
     const existing = classes.get(id);
     if (existing) return existing;
     const node: ClassNode = { id, label: id, attributes: [], operations: [] };
-    remember(classes, node, false);
+    remember(classes, node, false, number);
     return node;
   }
 
@@ -199,7 +199,7 @@ export function classBody() {
     }
 
     if (!literal && first === "class") {
-      const node = record(identifier(input, number));
+      const node = record(identifier(input, number), number);
       if (input.take("[")) {
         node.label = input.quoted();
         if (!input.take("]")) return invalid(number);
@@ -213,12 +213,12 @@ export function classBody() {
     }
 
     if (!literal && reserved.test(first)) return invalid(number);
-    if (input.take(":")) return append(record(first), input.rest(), number);
+    if (input.take(":")) return append(record(first, number), input.rest(), number);
     const fromMultiplicity = input.peek() === '"' ? input.quoted() : undefined;
     const fromMarker = marker(input, "left");
     const stroke = input.take("--") ? "solid" : input.take("..") ? "dashed" : undefined;
     if (!stroke) return invalid(number);
-    edgeBudget(relationships.length + 1);
+    edgeBudget(relationships.length + 1, number);
     const toMarker = marker(input, "right");
     const toMultiplicity = input.peek() === '"' ? input.quoted() : undefined;
     const to = identifier(input, number);
@@ -228,8 +228,8 @@ export function classBody() {
         : visibleText(input.rest(), number)
       : undefined;
     if (input.peek()) return invalid(number);
-    record(first);
-    record(to);
+    record(first, number);
+    record(to, number);
     relationships.push({
       from: first,
       to,
