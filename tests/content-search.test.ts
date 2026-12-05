@@ -812,6 +812,36 @@ it("does not spend the worktree search budget on an omitted sparse directory", a
   expect(found.results.map(({ displayPath }) => displayPath)).toEqual(["work/report.tsv"]);
 });
 
+it("delivers a queued match and accepts cancellation while walking excluded Git paths", async () => {
+  const { root, workspace } = await fixture();
+  git(root, "init", "-q");
+  await put(root, "000-first.txt", "InventoryMarker");
+  await put(root, "zzz-last.txt", "InventoryMarker");
+  git(root, "add", "--", "000-first.txt", "zzz-last.txt");
+  const blob = git(root, "rev-parse", ":000-first.txt").trim();
+  addIndexEntries(
+    root,
+    Array.from({ length: 9000 }, (_, n) => `100644 ${blob}\tnode_modules/${n}.md\n`),
+  );
+  const cancel = new AbortController();
+  const identify = workspace.searchId.bind(workspace);
+  vi.spyOn(workspace, "searchId").mockImplementationOnce((scope, target) => {
+    setImmediate(() => cancel.abort());
+    return identify(scope, target);
+  });
+  const files = (result: ContentSearch) => result.results.map(({ displayPath }) => displayPath);
+  vi.mocked(open).mockClear();
+  const partial = await searchContents(workspace, "InventoryMarker", cancel.signal);
+  expect(files(partial)).toEqual(["000-first.txt"]);
+  expect(partial.truncated).toBe(true);
+  expect(vi.mocked(open).mock.calls.map(([target]) => target)).toEqual([
+    path.join(root, "000-first.txt"),
+  ]);
+  const complete = await searchContents(workspace, "InventoryMarker");
+  expect(files(complete)).toEqual(["000-first.txt", "zzz-last.txt"]);
+  expect(complete.truncated).toBe(false);
+});
+
 it("counts excluded Git entries but drains eligible files queued at the scan limit", async () => {
   const { root, home } = await fixture();
   git(root, "init", "-q");

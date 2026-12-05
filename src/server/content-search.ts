@@ -19,6 +19,7 @@ const entryLimit = 10_000;
 const workers = 4;
 const snippetLimit = 160;
 const linesPerTurn = 4096;
+const gitEntriesPerTurn = 1024;
 
 function excludedDirectory(root: string, target: string) {
   const relative = path.relative(root, target);
@@ -68,7 +69,14 @@ async function* regularCandidates(
         // Git lists sibling files together. Only reuse the last parent's exclusion, not a file's.
         let lastParent = dir;
         let skipParent = false;
+        let entries = 0;
         for (const name of repository.paths) {
+          if (++entries % gitEntriesPerTurn === 0) {
+            // Thousands of tracked exclusions may pass without a single file read.
+            // Drain eligible siblings before giving cancellation and deadlines a turn.
+            yield null;
+            await yieldToIo();
+          }
           if (!visit()) return;
           const target = path.resolve(dir, name);
           if (target === dir || !inside(dir, target) || excludedContentName(path.basename(target)))
