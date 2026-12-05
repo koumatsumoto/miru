@@ -1174,3 +1174,54 @@ it.each(["\n", "\r\n", "\r"])(
     }
   },
 );
+
+it.each(["\n", "\r\n", "\r"])(
+  "assigns an unmarked line to the open paragraph, not to a closed nested list (%j)",
+  (eol) => {
+    const start = ["> - 親🐈", ">   - 子🐈"];
+    const tail = "続き";
+    const outside = "# 次章";
+    for (const dialect of ["commonmark", "gfm"] as const) {
+      for (const [rest, quoteBody, owner] of [
+        [[], "子🐈", "list"],
+        [[">", "> 確認"], "確認", "quote"],
+        [[">"], "", "outside"],
+      ] as const) {
+        const source = ["\uFEFF" + start[0], start[1], ...rest, tail, outside].join(eol);
+        const blocks = parseMarkdown(source, { dialect }).children;
+        const [quote, next] = blocks;
+        const outerList = quote.kind === "blockQuote" && quote.children[0];
+        const innerList =
+          outerList && outerList.kind === "list" && outerList.children[0].children[1];
+        const innerItem = innerList && innerList.kind === "list" && innerList.children[0];
+        if (quote.kind !== "blockQuote" || !innerItem) throw new Error("nested list missing");
+
+        const original = ({ from, to }: { from: number; to: number }) => source.slice(from, to);
+        expect(original(quote.range)).toBe(
+          [...start, ...rest, ...(owner === "outside" ? [] : [tail])].join(eol) + eol,
+        );
+        expect(quote.marks.map((mark) => original(mark.range))).toEqual(
+          [...start, ...rest].map(() => ">"),
+        );
+        const leaf = innerItem.children[0];
+        expect(original(leaf.range)).toBe(
+          ["子🐈", ...(owner === "list" ? [tail] : []), ""].join(eol),
+        );
+        expect(blocks.map((block) => block.kind)).toEqual([
+          "blockQuote",
+          ...(owner === "outside" ? ["paragraph"] : []),
+          "heading",
+        ]);
+        expect(original(blocks.at(-1)!.range)).toBe(outside);
+
+        const paragraph = owner === "list" ? leaf : owner === "quote" ? quote.children[1] : next;
+        if (paragraph.kind !== "paragraph") throw new Error("continuation paragraph missing");
+        const from = source.indexOf(tail);
+        expect(paragraph.children).toMatchObject([
+          ...(quoteBody ? [{ kind: "text", value: quoteBody }, { kind: "softBreak" }] : []),
+          { kind: "text", value: tail, range: { from, to: from + tail.length } },
+        ]);
+      }
+    }
+  },
+);
