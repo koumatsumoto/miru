@@ -81,7 +81,7 @@ function fixture(stages: Stage[] | "manual" = []) {
   const content = stubElement();
   const fileName = stubElement();
   const status = stubElement();
-  const diffOptions = stubElement();
+  const diffOptions = { ...stubElement(), contains: () => false };
   const stage = {
     ...stubElement(),
     value: "unstaged",

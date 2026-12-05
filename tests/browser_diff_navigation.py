@@ -543,5 +543,46 @@ def _check_diff_navigation_with_collapsed_selection(browser, url, home, git_env)
             expect(toggle).to_have_attribute("data-active", "")
             expect(row(Path(other).name)).to_have_count(0)
             assert _fixture_snapshot(git, files) == before
+
+            # The displayed badge can outlive the edit it describes. A keyboard
+            # reader should land on the fallback source, not at the start of the page.
+            (root / left).write_text(f"base {left}\n", encoding="utf-8")
+            git("add", "--", left)
+            after_edit = _fixture_snapshot(git, files)
+            content = page.locator("#content")
+            endpoint = url + "/api"
+            for move_focus, stages_fail in ((False, False), (True, False), (False, True)):
+                row(right).press("Enter")
+                expect(panel).to_contain_text(f"staged {right}")
+                held = []
+
+                def hold_stages(route):
+                    if route.request.post_data_json.get("op") == "diff-stages":
+                        held.append(route)
+                    else:
+                        route.continue_()
+
+                page.route(endpoint, hold_stages)
+                with page.expect_request(lambda request: request.url == endpoint
+                                         and request.post_data_json.get("op") == "diff-stages"):
+                    previous.press("Enter")
+                expect(row(left)).to_have_attribute("aria-current", "true")
+                expect(previous).to_be_focused()
+                if move_focus:
+                    toggle.focus()
+                    expect(toggle).to_be_focused()
+                assert len(held) == 1
+                if stages_fail:
+                    held.pop().fulfill(status=503, json={"error": "Git temporarily unavailable"})
+                else:
+                    held.pop().continue_()
+                expect(content.locator("pre.code")).to_contain_text(f"base {left}")
+                expect(page.locator("#diff-options")).to_be_hidden()
+                expect(toggle if move_focus else content).to_be_focused()
+                if not move_focus:
+                    page.keyboard.press("Tab")
+                    expect(content.get_by_role("group", name="コードの行番号")).to_be_focused()
+                page.unroute(endpoint, hold_stages)
+            assert _fixture_snapshot(git, files) == after_edit
         finally:
             context.close()

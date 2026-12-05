@@ -37,6 +37,7 @@ export function createFilePane(api: ViewerClient) {
   const content = element("content");
   const fileName = element("file-name");
   const modeButtons = document.querySelectorAll<HTMLButtonElement>("[data-mode]");
+  const diffOptions = element("diff-options");
   const stageControl = element<HTMLSelectElement>("stage");
   let selected: State["selected"] = null;
   let busy = true;
@@ -122,7 +123,10 @@ export function createFilePane(api: ViewerClient) {
       button.classList.toggle("active", active);
       button.setAttribute("aria-pressed", String(active));
     }
-    element("diff-options").hidden = mode !== "diff";
+    // A changed file may no longer have a diff by the time keyboard navigation opens it.
+    if (mode !== "diff" && diffOptions.contains(document.activeElement))
+      content.focus({ preventScroll: true });
+    diffOptions.hidden = mode !== "diff";
   }
   async function show(
     entry: State["selected"],
