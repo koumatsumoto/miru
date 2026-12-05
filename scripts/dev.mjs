@@ -38,7 +38,7 @@ function scheduleBuild() {
   timer = setTimeout(build, 100);
 }
 
-function onChange(directory, filename) {
+function onChange(directory, event, filename) {
   const relative = filename?.split(path.sep).join("/");
   if (
     directory === "" &&
@@ -49,6 +49,8 @@ function onChange(directory, filename) {
   if (
     directory === "packages" &&
     relative &&
+    // A removed workspace can emit only a rename for its directory, not for its files.
+    !(event === "rename" && !relative.includes("/")) &&
     !/^[^/]+\/(?:src(?:\/|$)|(?:package|tsconfig)\.json$)/u.test(relative)
   )
     return;
@@ -61,8 +63,8 @@ function onChange(directory, filename) {
 
 for (const directory of ["", "src", "packages", "scripts"]) {
   watchers.push(
-    watch(path.join(root, directory), { recursive: directory !== "" }, (_event, file) =>
-      onChange(directory, file),
+    watch(path.join(root, directory), { recursive: directory !== "" }, (event, file) =>
+      onChange(directory, event, file),
     ),
   );
 }

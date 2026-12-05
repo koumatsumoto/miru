@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { expect, it } from "vite-plus/test";
 
-it("rebuilds after CLI edits, config-only fixes and repeated atomic saves in the root and workspace", async () => {
+it("rebuilds after CLI edits, config-only fixes, repeated atomic saves and whole-workspace moves", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "miru-dev-"));
   const staged = path.join(root, "src", "開発 output");
   try {
@@ -31,11 +31,12 @@ it("rebuilds after CLI edits, config-only fixes and repeated atomic saves in the
     await writeFile(config, '{"state":"valid"}');
     await writeFile(
       path.join(root, "scripts/build.mjs"),
-      `import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+      `import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 const output = process.env.MIRU_BUILD_DIR;
 mkdirSync(output, { recursive: true });
 const cli = readFileSync("src/cli/help.txt", "utf8");
+if (!existsSync("packages/reader")) { writeFileSync(path.join(output, "failure"), "workspace missing"); process.exit(1); }
 const config = JSON.parse(readFileSync("packages/reader/tsconfig.json", "utf8"));
 if (config.state === "broken") { writeFileSync(path.join(output, "failure"), "config"); process.exit(1); }
 writeFileSync(path.join(output, "version"), JSON.parse(readFileSync("package.json", "utf8")).version);
@@ -65,6 +66,13 @@ writeFileSync(path.join(output, "result"), [cli, readFileSync("packages/reader/s
         await replace(reader, content);
         await produced("result").toBe("second/" + content + "/recovered");
       }
+      const workspace = path.join(root, "packages/reader");
+      const detached = path.join(root, "reader-aside");
+      await rename(workspace, detached);
+      await produced("failure").toBe("workspace missing");
+      await writeFile(path.join(detached, "src/text.txt"), "restored");
+      await rename(detached, workspace);
+      await produced("result").toBe("second/restored/recovered");
     } finally {
       child.kill();
       await exited;
