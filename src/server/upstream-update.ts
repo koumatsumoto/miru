@@ -42,7 +42,8 @@ async function git(root: string, ...args: string[]): Promise<string> {
       timeout: 120_000,
     },
   );
-  return stdout.replace(/\r?\n$/u, "");
+  // Self-update runs on POSIX. Keep a trailing CR if it is part of a checkout path.
+  return stdout.replace(/\n$/u, "");
 }
 
 function refused(reason: string): never {
