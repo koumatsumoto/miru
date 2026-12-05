@@ -23,6 +23,8 @@ def check_diff_navigation(browser, url, home, git_env):
         primary = root / "01-primary.txt"
         extra = root / "02-extra.txt"
         removed = root / "03-deleted.md"
+        rename_source = root / "03-original.md"
+        renamed = root / "03-renamed.md"
         added = root / "04-new.txt"
         archived = root / "retired/archived.txt"
         hidden = root / "closed/hidden-change.txt"
@@ -38,6 +40,7 @@ def check_diff_navigation(browser, url, home, git_env):
         extra_tail = "".join(f"tail-{i}\n" for i in range(80))
         extra.write_text(extra_context + "original\n" + extra_tail)
         removed.write_text("deleted on purpose\n")
+        rename_source.write_text("# Before the rename\n\nPreserved paragraph\n", encoding="utf-8")
         archived.write_text("readable from Git\n")
         hidden.write_text("original\n")
 
@@ -48,8 +51,10 @@ def check_diff_navigation(browser, url, home, git_env):
             ).stdout
 
         git("init", "-q")
-        git("add", primary.name, extra.name, removed.name, str(hidden.relative_to(root)), str(archived.relative_to(root)))
+        git("add", primary.name, extra.name, removed.name, rename_source.name, str(hidden.relative_to(root)), str(archived.relative_to(root)))
         git("commit", "-qm", "before")
+        git("mv", "--", rename_source.name, renamed.name)
+        renamed.write_text(renamed.read_text(encoding="utf-8") + "\nOnly in the working tree\n", encoding="utf-8")
         primary.write_text(primary.read_text() + "intentionally staged\n")
         git("add", primary.name)
         primary.write_text(
@@ -62,7 +67,7 @@ def check_diff_navigation(browser, url, home, git_env):
         archived.parent.rmdir()
         added.write_text("new content\n" + "added log entry\n" * 9_999)
         hidden.write_text("not opened without expanding\n")
-        files = (primary, extra, removed, added, hidden, archived)
+        files = (primary, extra, removed, rename_source, renamed, added, hidden, archived)
         before = _fixture_snapshot(git, files)
 
         context = browser.new_context()
@@ -208,7 +213,7 @@ def check_diff_navigation(browser, url, home, git_env):
             previous_file = page.get_by_role("button", name="前の変更ファイル", exact=True)
             position = page.locator(".diff-navigation-status")
             panes = page.locator(".diff-side")
-            stage = page.locator("#stage")
+            stage = page.get_by_role("combobox", name="比較対象", exact=True)
             expect(position).to_have_text("– / 3")
             expect(previous_change).to_be_disabled()
             expect(previous_file).to_be_disabled()
@@ -302,10 +307,50 @@ def check_diff_navigation(browser, url, home, git_env):
             stage.select_option("unstaged")
             expect(position).to_have_text("– / 3")
 
-            for file in (extra, removed, added):
-                next_file.press("Enter")
+            for file in (extra, removed, renamed, added):
+                if file == renamed:
+                    # Leave the deleted file from its focused hunk control, without
+                    # asking Playwright to focus the next file button for us.
+                    expect(next_change).to_be_focused()
+                    page.keyboard.press("Tab")
+                    expect(previous_file).to_be_focused()
+                    page.keyboard.press("Tab")
+                    expect(next_file).to_be_focused()
+                    page.keyboard.press("Enter")
+                else:
+                    next_file.press("Enter")
                 expect(row(file.name)).to_have_attribute("aria-current", "true")
                 expect(position).to_have_text("– / 1")
+                if file == renamed:
+                    expect(next_file).to_be_focused()
+                    expect(row(rename_source.name)).to_have_count(0)
+                    content = page.get_by_role("region", name="ファイルの内容", exact=True)
+                    old_pane = content.get_by_role("region", name="変更前", exact=True)
+                    new_pane = content.get_by_role("region", name="変更後", exact=True)
+                    for target in (content, old_pane, new_pane):
+                        page.keyboard.press("Tab")
+                        expect(target).to_be_focused()
+                    expect(old_pane).to_contain_text("Preserved paragraph")
+                    expect(old_pane).not_to_contain_text("Only in the working tree")
+                    expect(new_pane).to_contain_text("Only in the working tree")
+                    for target in (old_pane, content, next_file, previous_file, next_change, previous_change, stage):
+                        page.keyboard.press("Shift+Tab")
+                        expect(target).to_be_focused()
+
+                    # A staged rename can change the path without changing the text.
+                    page.keyboard.press("End")
+                    expect(stage).to_have_value("staged")
+                    expect(stage).to_be_focused()
+                    expect(position).to_have_attribute("role", "status")
+                    expect(position).to_have_text("本文の変更なし")
+                    expect(next_change).to_be_disabled()
+                    for pane in (old_pane, new_pane):
+                        expect(pane).to_contain_text("Preserved paragraph")
+                        expect(pane).not_to_contain_text("Only in the working tree")
+                    page.keyboard.press("Home")
+                    expect(stage).to_have_value("unstaged")
+                    expect(stage).to_be_focused()
+                    expect(position).to_have_text("– / 1")
                 if file == extra:
                     panes.last.hover()
                     page.mouse.wheel(90, 0)
