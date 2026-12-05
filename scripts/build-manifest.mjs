@@ -7,8 +7,11 @@ import {
 } from "../src/server/web-asset-path.ts";
 import { lstat, readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = path.resolve(process.env.MIRU_BUILD_DIR ?? "dist");
+const root = path.resolve(
+  process.env.MIRU_BUILD_DIR ?? fileURLToPath(new URL("../dist", import.meta.url)),
+);
 const assets = "web/assets/";
 const entries = {
   cli: "cli.mjs",

@@ -153,6 +153,47 @@ it("records the local build entries and sorted assets only after they exist", ()
   });
 });
 
+it("certifies its own checkout by default and a caller-selected staging directory explicitly", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "miru-manifest-checkout-"));
+  const checkout = path.join(root, "Miru 日本語");
+  const caller = path.join(root, "another checkout");
+  try {
+    for (const source of ["scripts/build-manifest.mjs", "src/server/web-asset-path.ts"]) {
+      const target = path.join(checkout, source);
+      mkdirSync(path.dirname(target), { recursive: true });
+      writeFileSync(target, readFileSync(new URL("../" + source, import.meta.url)));
+    }
+    for (const project of [checkout, caller]) {
+      for (const file of outputs) {
+        const target = path.join(project, "dist", file);
+        mkdirSync(path.dirname(target), { recursive: true });
+        writeFileSync(target, file === "web/index.html" ? builtHtml : "fixture");
+      }
+    }
+    const manifest = (project: string) => path.join(project, "dist", "build-manifest.json");
+    writeFileSync(manifest(caller), "unrelated manifest");
+    const env = { ...process.env };
+    delete env["MIRU_BUILD_DIR"];
+    const run = (environment: NodeJS.ProcessEnv) =>
+      spawnSync(process.execPath, [path.join(checkout, "scripts/build-manifest.mjs")], {
+        cwd: caller,
+        env: environment,
+        encoding: "utf8",
+      });
+    const result = run(env);
+    expect(result.status, result.stderr).toBe(0);
+    expect(readFileSync(manifest(caller), "utf8")).toBe("unrelated manifest");
+    const expected = readFileSync(manifest(checkout), "utf8");
+    expect(expected).toContain("reading-worker-Test_9.js");
+
+    const staged = run({ ...env, MIRU_BUILD_DIR: "dist" });
+    expect(staged.status, staged.stderr).toBe(0);
+    expect(readFileSync(manifest(caller), "utf8")).toBe(expected);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it.each(["cli.mjs", "web/index.html", "THIRD_PARTY_LICENSES.txt"])(
   "does not write a manifest when the build omits %s",
   (missing) => {
