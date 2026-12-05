@@ -70,10 +70,9 @@ it("preserves pane numbering, blank lines, gap alignment, and refusal messages a
   expect((await render("a\n".repeat(15_000), "a\n".repeat(15_000))).className).toBe("diff-grid");
   expect((await render("a\n".repeat(15_000), "a\n".repeat(15_001))).textContent).toContain("3万行");
   expect((await render("", "a\n".repeat(10_001))).textContent).toContain("複雑すぎる");
-  const unavailable = (await renderDiff("a", "b", async () => ({
-    status: "unavailable",
-  }))) as unknown as ElementFixture;
-  expect(unavailable.textContent).toContain("ファイルを開き直してください");
+  await expect(renderDiff("a", "b", async () => ({ status: "unavailable" }))).rejects.toThrow(
+    "差分を計算できませんでした。「差分」を選び直してください。",
+  );
 });
 
 it("labels different final line endings without changing body text or numbering", async () => {

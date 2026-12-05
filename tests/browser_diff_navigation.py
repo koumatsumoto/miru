@@ -407,6 +407,27 @@ def check_diff_navigation(browser, url, home, git_env):
             expect(position).to_have_text("変更位置を表示できません")
             expect(next_change).to_be_disabled()
             expect(previous_change).to_be_disabled()
+            page.unroute(endpoint, unavailable)
+            # A failed worker and a failed Git read can both be retried with the
+            # selected Diff button, without navigating away or switching stages.
+            page.evaluate("""() => {
+                const post = Worker.prototype.postMessage;
+                Worker.prototype.postMessage = function (...args) {
+                    if (args[0]?.op === 'diff') {
+                        Worker.prototype.postMessage = post;
+                        throw new Error('test: comparison worker temporarily unavailable');
+                    }
+                    return post.apply(this, args);
+                };
+            }""")
+            diff_button = page.get_by_role("button", name="差分", exact=True)
+            diff_button.click()
+            expect(page.locator("#content .message")).to_contain_text("差分を計算できませんでした")
+            requests.clear()
+            diff_button.click()
+            expect(panes.last.locator(".added")).to_contain_text("new content")
+            expect(position).to_have_text("– / 1")
+            assert requests.count("diff") == 1 and "read" not in requests, requests
             assert _fixture_snapshot(git, files) == before
         finally:
             context.close()
