@@ -1,6 +1,11 @@
 import { expect, it } from "vite-plus/test";
-import { createRegistry, tokenize, validTokens, type TokenKind } from "../src/index.ts";
-import { python } from "../src/languages/python.ts";
+import {
+  createRegistry,
+  tokenize,
+  validTokens,
+  type TokenKind,
+} from "@koumatsumoto/miru-highlight";
+import { python } from "@koumatsumoto/miru-highlight/languages";
 
 const registry = createRegistry([python]);
 
@@ -131,6 +136,13 @@ it("handles nested f-strings, comments inside replacements and multiline syntax"
   expect(texts(source, "number")).toEqual(["7", "8", "0", "3", "5"]);
   expect(texts(source, "comment")).toEqual([comment]);
   expect(texts(source, "string")).toEqual([`f"`, `f"`, `"`, `"`, `f"前`, `後"`]);
+});
+
+it("keeps adjacent braces literal in f-string text but reads a dictionary inside a format field", () => {
+  const source = `f"🐈{{pick}} {42:{{'幅': 9}['幅']}} 終"`;
+  expect(texts(source, "string")).toEqual(['f"🐈{{pick}} ', "'幅'", "'幅'", ' 終"']);
+  expect(texts(source, "punctuation")).toEqual(["{", ":{{", ":", "}[", "]}}"]);
+  expect(texts(source, "number")).toEqual(["42", "9"]);
 });
 
 it("handles t-strings, doubled braces, the named Unicode escape and raw backslash before a field", () => {
