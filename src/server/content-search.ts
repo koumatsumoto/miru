@@ -57,7 +57,11 @@ async function* regularCandidates(
             if (!missingEntry(error)) throw error;
             return null;
           }));
-        if (metadata) repository = await searchWorktreePaths(dir, signal);
+        if (metadata) {
+          // Flush already discovered siblings before another Git process can spend the deadline.
+          if (i !== 0) yield null;
+          repository = await searchWorktreePaths(dir, signal);
+        }
       } catch (error) {
         incomplete(i === 0 ? error : undefined);
         continue;
@@ -248,12 +252,19 @@ export async function searchContents(
         gitUnavailableAtRoot = rootInventoryError;
     };
     for await (const target of regularCandidates(root, signal, visit, incomplete)) {
-      if (seen.has(target)) continue;
-      seen.add(target);
-      batch.push(target);
-      if (batch.length === batchLimit()) {
+      if (target !== null) {
+        if (seen.has(target)) continue;
+        seen.add(target);
+        batch.push(target);
+        if (batch.length < batchLimit()) continue;
+      }
+      if (batch.length) {
         await consume();
         batch = [];
+      }
+      if (target === null && shouldStop()) {
+        truncated = true;
+        break;
       }
     }
     if (batch.length && !shouldStop()) await consume();

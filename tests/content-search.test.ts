@@ -17,7 +17,7 @@ import os from "node:os";
 import path from "node:path";
 import { searchContents } from "../src/server/content-search";
 import { readContent, searchInRoot } from "../src/server/files";
-import { searchWorktreePaths } from "../src/server/git";
+import * as gitInventory from "../src/server/git";
 import { parseTreeQuery, searchTree } from "../src/server/tree-search";
 import { createViewerOperation } from "../src/server/viewer-operations";
 import { Workspace } from "../src/server/workspace";
@@ -392,7 +392,7 @@ it("honors the top folder in a Git worktree and skips ignored, tracked secret, d
   await put(root, "opaque", Buffer.from("ContentMarker\0"));
   await put(root, "oversize.txt", "ContentMarker".repeat(55_000));
   git(home, "add", "scope/code.ts", "scope/.env.local");
-  const inventory = await searchWorktreePaths(root, AbortSignal.timeout(1_000));
+  const inventory = await gitInventory.searchWorktreePaths(root, AbortSignal.timeout(1_000));
   if (!inventory) throw new Error("Expected the Git worktree inventory");
   expect(inventory.incomplete).toBe(false);
   expect(inventory.paths).toContain("code.ts");
@@ -560,6 +560,59 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     expect(complete.truncated).toBe(false);
   },
 );
+
+it("keeps matches already available when a nested repository uses the remaining search time", async () => {
+  const { root, workspace } = await fixture();
+  const nested = path.join(root, "subproject");
+  await put(root, "README.md", "WorkspaceMarker");
+  await put(nested, "notes.md", "WorkspaceMarker");
+  git(nested, "init", "-q");
+
+  const clock = new AbortController();
+  const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(clock.signal);
+  const inventory = gitInventory.searchWorktreePaths;
+  const delayed = vi
+    .spyOn(gitInventory, "searchWorktreePaths")
+    .mockImplementation((directory, signal) => {
+      // No wall-clock threshold in the test: expire the search when this inventory starts.
+      if (directory === nested) clock.abort();
+      return inventory(directory, signal);
+    });
+  try {
+    const result = await searchContents(workspace, "WorkspaceMarker");
+    expect(result.truncated).toBe(true);
+    expect(result.results.map(({ displayPath, line }) => [displayPath, line])).toEqual([
+      ["README.md", 1],
+    ]);
+  } finally {
+    delayed.mockRestore();
+    timeout.mockRestore();
+  }
+  const complete = await searchContents(workspace, "WorkspaceMarker");
+  expect(complete.truncated).toBe(false);
+  expect(complete.results.map(({ displayPath }) => displayPath).sort()).toEqual([
+    "README.md",
+    "subproject/notes.md",
+  ]);
+});
+
+it("does not start another Git inventory once the available sibling fills the result limit", async () => {
+  const { root, workspace } = await fixture();
+  const nested = path.join(root, "subproject");
+  await put(root, "README.md", "WorkspaceMarker\n".repeat(150));
+  await put(nested, "notes.md", "WorkspaceMarker");
+  git(nested, "init", "-q");
+  const inventory = vi.spyOn(gitInventory, "searchWorktreePaths");
+  try {
+    const result = await searchContents(workspace, "WorkspaceMarker");
+    expect(result.truncated).toBe(true);
+    expect(result.results).toHaveLength(150);
+    expect(result.results.every(({ displayPath }) => displayPath === "README.md")).toBe(true);
+    expect(inventory.mock.calls.map(([directory]) => directory)).toEqual([root]);
+  } finally {
+    inventory.mockRestore();
+  }
+});
 
 it("keeps other matches without falling back inside a nested Git folder whose inventory fails", async () => {
   const { root, workspace } = await fixture();
