@@ -1,6 +1,6 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { lstatSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { once } from "node:events";
@@ -213,7 +213,24 @@ try {
   const fixture = path.join(viewRoot, "sample 日本語.txt");
   const expectedText = "日本語のテキスト\r\nMIRU の配布テスト\r\n";
   await writeFile(fixture, expectedText, "utf8");
-  child = spawn(launcher, [...launcherArgs, "--foreground", fixture + ":1-2"], {
+  let viewTarget = fixture;
+  if (!windows) {
+    const suffix = spawnSync(launcher, [...launcherArgs, "--foreground", fixture + "/"], {
+      env: { ...process.env, MIRU_NO_OPEN: "1" },
+      encoding: "utf8",
+      timeout: 5000,
+    });
+    if (suffix.status !== 1 || suffix.stdout !== "" || !suffix.stderr.includes("見つかりません"))
+      throw new Error("A POSIX trailing slash must require a directory before opening the viewer.");
+    const nested = path.join(viewRoot, "nested");
+    const alias = path.join(directory, "view-alias");
+    await mkdir(nested);
+    await symlink(nested, alias, "dir");
+    await writeFile(path.join(directory, path.basename(fixture)), "same name, different file\n");
+    // Keep the parent component intact so the filesystem sees it after following the link.
+    viewTarget = `${alias}/../${path.basename(fixture)}`;
+  }
+  child = spawn(launcher, [...launcherArgs, "--foreground", viewTarget + ":1-2"], {
     cwd: viewRoot,
     env: { ...process.env, HOME: home, USERPROFILE: home, MIRU_NO_OPEN: "1" },
     stdio: ["ignore", "pipe", "ignore"],
@@ -280,7 +297,7 @@ try {
     context: { root: view.displayPath, selected: selected.id, diffMode },
   });
   if (content.mime !== "text/plain" || content.binary !== false || content.text !== expectedText)
-    throw new Error("Packaged CLI did not return the original UTF-8 text.");
+    throw new Error("Packaged CLI did not return the original UTF-8 text from the requested path.");
 
   const renderer = await get(url + "/renderer/mermaid");
   if (renderer.status !== 404) throw new Error("Obsolete Mermaid renderer route is still served.");

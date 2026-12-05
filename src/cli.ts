@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { stat } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -58,6 +58,20 @@ async function show(url: string) {
     manual();
     console.error("ブラウザーを起動できませんでした。上のローカル URL を開いてください。");
   }
+}
+
+async function inspectLaunchPath(requested: string) {
+  // On POSIX a trailing slash or dot requires a directory. Parent components
+  // follow the preceding directory (or symlink) before stepping back.
+  const needsNativeResolution =
+    process.platform !== "win32" &&
+    (requested.endsWith("/") ||
+      requested.endsWith("/.") ||
+      /(?:^|\/)\.\.(?:\/|$)/u.test(requested));
+  const absoluteTarget = needsNativeResolution
+    ? await realpath(requested)
+    : path.resolve(requested);
+  return { absoluteTarget, info: await stat(absoluteTarget) };
 }
 
 async function main() {
@@ -167,9 +181,8 @@ Resident server and self-update: WSL/Linux/macOS. Native Windows uses foreground
 
   const { target, diff, foreground, location } = command;
   const requested = target ?? homedir();
-  const absoluteTarget = path.resolve(requested);
-  const info = requested
-    ? await stat(absoluteTarget).catch((error: unknown) => {
+  const launchPath = requested
+    ? await inspectLaunchPath(requested).catch((error: unknown) => {
         const pathError = target === undefined ? undefined : explicitTargetError(error);
         if (pathError) {
           const hint = location && missingPath(error) ? literalLinePathHint() : "";
@@ -178,11 +191,12 @@ Resident server and self-update: WSL/Linux/macOS. Native Windows uses foreground
         return undefined;
       })
     : undefined;
-  if (target === undefined && !info?.isDirectory())
+  if (target === undefined && !launchPath?.info.isDirectory())
     throw new Error(
       "ホームフォルダを開けません。閲覧するパスを指定するか、ホームフォルダの設定を確認してください。",
     );
-  if (!info) throw new Error("指定されたファイル・フォルダを開けません。");
+  if (!launchPath) throw new Error("指定されたファイル・フォルダを開けません。");
+  const { info, absoluteTarget } = launchPath;
   if (location && !info.isFile())
     throw new Error("行を指定する場合はテキストファイルを1つ指定してください。");
   if (!info.isFile() && !info.isDirectory())
