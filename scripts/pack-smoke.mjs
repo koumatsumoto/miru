@@ -28,6 +28,7 @@ const releaseEntries = {
   index: "web/index.html",
   licenses: "THIRD_PARTY_LICENSES.txt",
 };
+const commands = ["miru", "ev"];
 const requiredFiles = [
   "LICENSE",
   "README.md",
@@ -90,8 +91,12 @@ try {
   const root = path.join(prefix, windows ? "" : "lib", "node_modules", "@koumatsumoto", "miru");
   const manifest = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
   checkDependencyFields(manifest);
-  if (manifest.bin.miru !== "dist/cli.mjs" || manifest.bin.ev !== "dist/cli.mjs")
-    throw new Error("Miru or compatibility CLI alias is missing.");
+  if (
+    !manifest.bin ||
+    Object.keys(manifest.bin).length !== commands.length ||
+    commands.some((name) => manifest.bin[name] !== "dist/" + releaseEntries.cli)
+  )
+    throw new Error("The installed package must declare exactly miru and ev for its CLI.");
   const projectLicense = await readFile(new URL("../LICENSE", import.meta.url), "utf8");
   if (
     manifest.license !== "0BSD" ||
@@ -100,7 +105,7 @@ try {
   )
     throw new Error("Packed 0BSD license is missing or does not match the project license.");
   const bin = windows ? prefix : path.join(prefix, "bin");
-  for (const name of ["miru", "ev"]) {
+  for (const name of commands) {
     // Exercise npm's actual shims. The Windows command receives only fixed alias names and flags.
     const help = windows
       ? spawnSync("cmd.exe", ["/d", "/c", `.\\${name}.cmd`, "--help"], {
@@ -360,7 +365,7 @@ try {
   const extensions = windows ? ["", ".cmd", ".ps1"] : [""];
   for (const filename of [
     root,
-    ...["ev", "miru"].flatMap((alias) => extensions.map((ext) => path.join(bin, alias + ext))),
+    ...commands.flatMap((alias) => extensions.map((ext) => path.join(bin, alias + ext))),
   ]) {
     // Check the link itself; a dangling shim must not look like a successful uninstall.
     if (lstatSync(filename, { throwIfNoEntry: false }))
