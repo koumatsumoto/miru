@@ -162,6 +162,17 @@ it.each([
   expect(result.stderr).toContain("@example/text must export a literal source entry: .");
 });
 
+it.each(["./", "./browser/"])("rejects a public name that Node cannot import: %s", (name) => {
+  const result = run({
+    "packages/diagram/package.json": JSON.stringify({
+      ...diagramManifest,
+      exports: { ...diagramManifest.exports, [name]: "./src/browser.ts" },
+    }),
+  });
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("@example/diagram must export a literal source entry: " + name);
+});
+
 function checkTextEntry(entry: string, filename: string = entry) {
   return run({
     "packages/text/package.json": JSON.stringify({

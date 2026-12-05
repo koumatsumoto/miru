@@ -57,7 +57,8 @@ for (const entry of readdirSync(packages, { withFileTypes: true })) {
   for (const [key, value] of Object.entries(exports)) {
     const target = isLiteralExportPath(value) ? path.resolve(base, value) : undefined;
     if (
-      (key !== "." && !key.startsWith("./")) ||
+      // Even an exact export key ending in "/" cannot resolve to a module in Node.
+      (key !== "." && (!key.startsWith("./") || key.endsWith("/"))) ||
       key.includes("*") ||
       !target ||
       !codeFile.test(target) ||
