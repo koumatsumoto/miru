@@ -33,6 +33,8 @@ type FileData = {
   stagesReady?: Promise<void>;
 };
 
+type SourcePosition = { left: number; top: number; selection: SourceSelection | undefined };
+
 export function createFilePane(api: ViewerClient) {
   const content = element("content");
   const fileName = element("file-name");
@@ -51,10 +53,12 @@ export function createFilePane(api: ViewerClient) {
         selection: SourceSelection | undefined;
         retainedSource: HTMLElement | undefined;
         location: LineLocation | undefined;
+        recoveredPosition: SourcePosition | undefined;
       }
     | undefined;
-  // Only an unread explicit reference can survive a failed same-file sync.
+  // A failed same-file sync can be retried without losing the reader's view.
   let unreadLocation: LineLocation | undefined;
+  let unreadPosition: SourcePosition | undefined;
   let themedPreview = false;
   let rangeGutter: ReturnType<typeof createCodeRangeGutter> | undefined;
   let clearPaneNotice: (() => void) | undefined;
@@ -144,11 +148,18 @@ export function createFilePane(api: ViewerClient) {
     // Keep the one-shot reference until the first replacement gutter can actually paint it.
     if (keepContent) location ??= pendingRead?.location ?? unreadLocation;
     unreadLocation = undefined;
-    const selection =
-      keepContent && !location ? (rangeGutter?.selection() ?? pendingRead?.selection) : undefined;
+    const keepPosition = keepContent && !location;
+    const recoveredPosition = keepPosition
+      ? (pendingRead?.recoveredPosition ?? unreadPosition)
+      : undefined;
+    unreadPosition = undefined;
+    const selection = keepPosition
+      ? (rangeGutter?.selection() ?? pendingRead?.selection ?? recoveredPosition?.selection)
+      : undefined;
     // A sync of the same source keeps the reader geometry, even across a second pending sync.
-    const retainedSource =
-      keepContent && !location ? (rangeGutter?.element ?? pendingRead?.retainedSource) : undefined;
+    const retainedSource = keepPosition
+      ? (rangeGutter?.element ?? pendingRead?.retainedSource)
+      : undefined;
     pendingRead?.controller.abort();
     pendingRead = undefined;
     clearPaneNotice?.();
@@ -179,7 +190,14 @@ export function createFilePane(api: ViewerClient) {
     }
     const controller = new AbortController();
     const { signal } = controller;
-    pendingRead = { controller, requestedMode: view.mode, selection, location, retainedSource };
+    pendingRead = {
+      controller,
+      requestedMode: view.mode,
+      selection,
+      location,
+      retainedSource,
+      recoveredPosition,
+    };
     if (retainedSource) retainedSource.inert = true;
     if (!keepContent) content.replaceChildren();
     content.setAttribute("aria-busy", "true");
@@ -205,6 +223,11 @@ export function createFilePane(api: ViewerClient) {
         if (signal.aborted) return;
         resolved = resolve();
       }
+      // Capture scroll before replacing the retained source with an error.
+      if (!resolved && current.sourceError)
+        unreadPosition = retainedSource
+          ? { left: content.scrollLeft, top: content.scrollTop, selection }
+          : recoveredPosition;
       if (resolved?.mode !== previousMode) content.replaceChildren();
       presentMode(resolved?.mode);
       if (location && current.sourceError) unreadLocation = location;
@@ -268,6 +291,7 @@ export function createFilePane(api: ViewerClient) {
         if (rangeGutter.locationOutOfRange)
           clearPaneNotice = notifyReadResult("指定された行はファイルの範囲外です。");
         content.replaceChildren(rangeGutter.element);
+        if (recoveredPosition) content.scrollTo(recoveredPosition.left, recoveredPosition.top);
         rangeGutter.reveal();
       } else {
         content.replaceChildren(renderedView);
