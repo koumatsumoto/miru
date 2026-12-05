@@ -56,9 +56,10 @@ node .\dist\cli.mjs --foreground 'C:\Projects\My notes\README.md'
 The foreground viewer runs until Ctrl+C.
 The resident commands below are for WSL, Linux, and macOS.
 
-On Linux (including WSL), register the short command once with `npm link`. This uses the
-checkout you are already working in; it does not install a system service.
-Without a global link, use `node dist/cli.mjs` in place of `miru`.
+On WSL, Linux, and macOS, run `npm link` from the built Miru checkout to register
+the `miru` and `ev` commands. It links that checkout without installing a system
+service. Without a link, run `node /path/to/miru/dist/cli.mjs` instead of `miru`,
+using the actual path to your build.
 
 ```sh
 npm link
