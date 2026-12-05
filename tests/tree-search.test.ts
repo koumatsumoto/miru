@@ -6,8 +6,10 @@ import {
   lstat,
   mkdtemp,
   mkdir,
+  opendir,
   readdir,
   realpath,
+  rename,
   rm,
   symlink,
   unlink,
@@ -18,12 +20,18 @@ import path from "node:path";
 import { parseTreeQuery, searchTree as preparedSearchTree } from "../src/server/tree-search.js";
 import { createViewerOperation } from "../src/server/viewer-operations.js";
 import { Workspace } from "../src/server/workspace.js";
+import { startServer } from "../src/server/server.js";
 import type {
   ViewContext,
   ViewerInput,
   ViewerOperation,
   ViewerOutput,
 } from "../src/shared/viewer-api.js";
+
+vi.mock("node:fs/promises", async (load) => {
+  const fs = await load<typeof import("node:fs/promises")>();
+  return { ...fs, opendir: vi.fn(fs.opendir) };
+});
 
 // The fixture setup and Miru's Git subprocesses must see the same plain configuration.
 beforeAll(() => {
@@ -108,6 +116,86 @@ it("matches file names and relative paths recursively without reading content or
   });
   await expect(searchTree(workspace, "x".repeat(257), defaultOptions)).rejects.toThrow("長すぎ");
 });
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0).each([
+  ["loses read permission", "EACCES", true],
+  ["is moved away", "ENOENT", false],
+] as const)(
+  "keeps ordinary filename results and reports completeness when a queued folder %s",
+  async (scenario, expectedError, truncated) => {
+    const { home, root } = await setup();
+    const denied = path.join(root, "archive");
+    const moved = path.join(home, "moved-archive");
+    await put(root, "archive/private-note.txt", "Stored notes");
+    await put(root, "sibling/reports/open-note.txt", "Shared notes");
+    await put(root, "top-note.txt", "Top notes");
+    const server = await startServer({
+      home,
+      target: root,
+      loadedAssets: { index: "__EV_SESSION__", assets: new Map() },
+    });
+    const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    let changed = false;
+    try {
+      const session = await (await fetch(server.url)).text();
+      const search = async (query: string) => {
+        const response = await fetch(`${server.url}/api`, {
+          method: "POST",
+          headers: {
+            Origin: server.url,
+            "X-EV-Session": session,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            op: "tree-search",
+            query,
+            context: { root, selected: null, diffMode: false },
+            excludeGit: true,
+            excludeIgnored: false,
+            changedOnly: false,
+          }),
+        });
+        expect(response.status).toBe(200);
+        return (await response.json()) as ViewerOutput<"tree-search">;
+      };
+      const baseline = await search("note");
+      expect(baseline.truncated).toBe(false);
+      expect(baseline.entries.map((entry) => entry.displayPath)).toEqual([
+        "archive/private-note.txt",
+        "sibling/reports/open-note.txt",
+        "top-note.txt",
+      ]);
+
+      vi.mocked(opendir).mockImplementation(async (...args) => {
+        if (args[0] === denied && !changed) {
+          // The parent listed the folder and the walk resolved it before this call.
+          if (scenario === "loses read permission") await chmod(denied, 0o100);
+          else await rename(denied, moved);
+          changed = true;
+        }
+        return fs.opendir(...args);
+      });
+      const remaining = await search("note");
+      expect(changed).toBe(true);
+      await expect(fs.opendir(denied)).rejects.toMatchObject({ code: expectedError });
+      expect(remaining.entries).toEqual(baseline.entries.slice(1));
+      expect(remaining.truncated).toBe(truncated);
+      expect(await search("private-note")).toMatchObject({ entries: [], truncated });
+
+      if (scenario === "loses read permission") await chmod(denied, 0o500);
+      else await rename(moved, denied);
+      vi.mocked(opendir).mockReset();
+      expect(await search("note")).toEqual(baseline);
+    } finally {
+      vi.mocked(opendir).mockReset();
+      try {
+        await server.close();
+      } finally {
+        if (scenario === "loses read permission") await chmod(denied, 0o700);
+      }
+    }
+  },
+);
 
 it.skipIf(process.platform === "win32")(
   "does not visit symlinks or expose changed paths outside the scope",
