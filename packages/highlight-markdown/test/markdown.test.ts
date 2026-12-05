@@ -11,6 +11,7 @@ import {
   json,
   jsonc,
   sql,
+  tsx,
   typescript,
   yaml,
 } from "@koumatsumoto/miru-highlight/languages";
@@ -250,6 +251,57 @@ it.each(["\n", "\r", "\r\n"])(
     expect(result.tokens.at(-1)?.to).toBe(source.length);
   },
 );
+
+it("projects the regexp after an interface in a nested TSX fence through mixed line endings", () => {
+  const firstComment = "/* 改行\r\n";
+  const secondComment = "\t  注記𐐨 */";
+  const name = "設定𐐨";
+  const pattern = "/後𐐨/u";
+  const source =
+    "> - 仕様🐈\r\n>\n>    ~~~TSX sample\r" +
+    ">    const title = '前🐈' " +
+    firstComment +
+    ">   " +
+    secondComment +
+    ` interface ${name} /* 名前 */ { key: string } /* 後 */ ${pattern}.test(title);\n` +
+    '>    const element = <Label text="値𐐨" />;\r>    ~~~~~\r\n# 次𐐨';
+  const result = tokenize(createRegistry([markdownLanguage, tsx]), markdownLanguage, source, {
+    maxTokens: 150,
+    maxEmbeddedDepth: 1,
+  });
+  if (result.status !== "ok") throw new Error(result.reason);
+  expect(validTokens(source, result.tokens)).toBe(true);
+  for (const [snippet, kind] of [
+    [firstComment, "comment"],
+    [secondComment, "comment"],
+    [name, "type"],
+    [pattern, "regexp"],
+    ["Label", "tag"],
+    ['"値𐐨"', "string"],
+    [" 次𐐨", "heading"],
+  ] as const) {
+    const from = source.indexOf(snippet);
+    expect(result.tokens).toContainEqual({ from, to: from + snippet.length, kind });
+  }
+  const spans = (kind: string) =>
+    result.tokens
+      .filter((token) => token.kind === kind)
+      .map(({ from, to }) => source.slice(from, to));
+  expect(spans("regexp")).toEqual([pattern]);
+  expect(spans("marker")).toEqual([
+    ">",
+    "-",
+    ">",
+    ">",
+    "~~~TSX sample",
+    ">",
+    ">",
+    ">",
+    ">",
+    "~~~~~",
+    "#",
+  ]);
+});
 
 it("keeps an over-budget CSV fence plain without consuming the next TypeScript fence's colors", () => {
   const fields = Array.from({ length: 41 }, (_, i) => `欄${i}`).join(",");
