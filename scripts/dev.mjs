@@ -13,7 +13,8 @@ const standaloneChecks = new Set([
   "upstream-smoke.mjs",
   "windows-reveal-smoke.mjs",
 ]);
-const watchers = [];
+const sourceDirectories = new Set(["src", "packages", "scripts"]);
+const watchers = new Map();
 let timer;
 let active;
 let pending = false;
@@ -48,6 +49,19 @@ function scheduleBuild() {
 
 function onChange(directory, event, filename) {
   const relative = filename?.split(path.sep).join("/");
+  if (directory === "" && event === "rename") {
+    // A recursive watch may remain tied to the old directory after it is replaced.
+    if (!relative) {
+      for (const source of sourceDirectories) attachWatch(source);
+      scheduleBuild();
+      return;
+    }
+    if (sourceDirectories.has(relative)) {
+      attachWatch(relative);
+      scheduleBuild();
+      return;
+    }
+  }
   if (
     directory === "" &&
     relative &&
@@ -75,19 +89,41 @@ function onChange(directory, event, filename) {
   scheduleBuild();
 }
 
-for (const directory of ["", "src", "packages", "scripts"]) {
-  watchers.push(
-    watch(path.join(root, directory), { recursive: directory !== "" }, (event, file) =>
-      onChange(directory, event, file),
-    ),
-  );
+function attachWatch(directory) {
+  watchers.get(directory)?.close();
+  watchers.delete(directory);
+  let watcher;
+  try {
+    watcher = watch(path.join(root, directory), { recursive: directory !== "" }, (event, file) => {
+      if (watchers.get(directory) === watcher) onChange(directory, event, file);
+    });
+  } catch (error) {
+    // The parent watch will try again if a temporarily missing input is restored.
+    if (directory && (error.code === "ENOENT" || error.code === "ENOTDIR")) return;
+    throw error;
+  }
+  watchers.set(directory, watcher);
+  watcher.on("error", (error) => {
+    if (watchers.get(directory) !== watcher) return;
+    // Windows can report that the watched directory was deleted as EPERM.
+    const vanished =
+      error.code === "ENOENT" || (process.platform === "win32" && error.code === "EPERM");
+    if (!directory || !vanished) throw error;
+    watcher.close();
+    watchers.delete(directory);
+    scheduleBuild();
+  });
 }
+
+attachWatch("");
+for (const directory of sourceDirectories) attachWatch(directory);
 for (const signal of ["SIGINT", "SIGTERM"])
   process.on(signal, () => {
     if (stopping) return;
     stopping = true;
     clearTimeout(timer);
-    for (const watcher of watchers) watcher.close();
+    for (const watcher of watchers.values()) watcher.close();
+    watchers.clear();
     active?.kill(signal);
   });
 build();

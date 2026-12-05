@@ -35,10 +35,10 @@ it("rebuilds for CLI, build-script and workspace changes but not standalone smok
       path.join(root, "scripts/build.mjs"),
       `import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 const output = process.env.MIRU_BUILD_DIR;
 mkdirSync(output, { recursive: true });
 const cli = readFileSync("src/cli/help.txt", "utf8");
+if (!existsSync("packages")) { writeFileSync(path.join(output, "failure"), "packages directory missing"); process.exit(1); }
 if (!existsSync("packages/reader")) { writeFileSync(path.join(output, "failure"), "workspace missing"); process.exit(1); }
 const config = JSON.parse(readFileSync("packages/reader/tsconfig.json", "utf8"));
 if (config.state === "broken") { writeFileSync(path.join(output, "failure"), "config"); process.exit(1); }
@@ -89,6 +89,17 @@ writeFileSync(path.join(output, "result"), [cli, readFileSync("packages/reader/s
       await writeFile(path.join(detached, "src/text.txt"), "restored");
       await rename(detached, workspace);
       await produced("result").toBe("second/restored/recovered");
+      const packages = path.join(root, "packages");
+      const movedPackages = path.join(root, "packages-aside");
+      await rename(packages, movedPackages);
+      await produced("failure").toBe("packages directory missing");
+      // A fresh watch must follow the directory at its original name, not the old inode.
+      await mkdir(path.dirname(reader), { recursive: true });
+      await writeFile(config, '{"state":"replaced"}');
+      await writeFile(reader, "replacement");
+      await produced("result").toBe("second/replacement/replaced");
+      await writeFile(reader, "after replacement");
+      await produced("result").toBe("second/after replacement/replaced");
     } finally {
       child.kill();
       await exited;
