@@ -178,6 +178,10 @@ def _check_mode_while_changing_top(browser, build, home, env):
                 folder = tree.get_by_role("button", name=nested.name, exact=True)
                 chooser = folder_top_button(folder)
                 guide = tree.get_by_role("button", name=old.name, exact=True)
+                old_preview = pane.frame_locator("iframe")
+                image = old_preview.get_by_role("img", name="Preview fixture", exact=True)
+                # Hold a preview the user opens below, not the initial document's image.
+                expect(image).to_have_js_property("naturalWidth", 1)
 
                 page.evaluate("""() => {
                   const fetchOriginal = window.fetch;
@@ -195,11 +199,15 @@ def _check_mode_while_changing_top(browser, build, home, env):
                 page.route(endpoint, hold_top)
 
                 for going_to_fail in (True, False):
+                    # A visible mode button can still be disabled until the Explorer finishes.
+                    expect(code).to_be_enabled()
                     code.press("Enter")
+                    expect(code).to_have_attribute("aria-pressed", "true")
                     expect(pane.locator("pre.code")).to_contain_text("# Original guide")
                     expect(guide).to_have_attribute("aria-current", "true")
                     expect(top).to_have_attribute("title", str(root))
                     page.evaluate("delete document.body.dataset.previewFetch")
+                    expect(preview).to_be_enabled()
                     preview.press("Enter")
                     expect(body).to_have_attribute("data-preview-fetch", "held")
 
@@ -233,9 +241,7 @@ def _check_mode_while_changing_top(browser, build, home, env):
                         expect(chooser).to_be_focused()
                         expect(body).to_have_attribute("data-preview-fetch", "held")
                         page.evaluate("window.releasePreview()")
-                        frame = pane.frame_locator("iframe")
-                        expect(frame.get_by_role("heading")).to_have_text("Original guide")
-                        image = frame.get_by_role("img", name="Preview fixture", exact=True)
+                        expect(old_preview.get_by_role("heading")).to_have_text("Original guide")
                         expect(image).to_have_js_property("naturalWidth", 1)
                         expect(guide).to_have_attribute("aria-current", "true")
                         expect(preview).to_have_attribute("aria-pressed", "true")
