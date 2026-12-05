@@ -104,7 +104,6 @@ export function createTree(
   mutateEntry: (entry: Entry, change: { name: string; directory: boolean } | null) => Promise<void>,
   retry: () => (() => Promise<void>) | undefined,
   expansionChanged: (id: string, expanded: boolean) => void,
-  doubleClickInterval: () => number,
   presentStatus: (result: TreeStatus) => string | null | undefined,
   presentSelectedDeletion: (id: string) => void,
 ) {
@@ -660,21 +659,8 @@ export function createTree(
         if (!folder) fileSelections.set(button, selectFile);
 
         let loading = false;
-        let firstClickAt: number | undefined;
-        button.onclick = async (event) => {
+        button.onclick = async () => {
           if (!active()) return;
-          if (folder) {
-            // Keep the browser's same-target click sequence and cap its interval.
-            const doubleClick =
-              event.detail === 2 &&
-              firstClickAt !== undefined &&
-              event.timeStamp - firstClickAt <= doubleClickInterval();
-            firstClickAt = event.detail === 1 ? event.timeStamp : undefined;
-            if (doubleClick) {
-              openAsTop();
-              return;
-            }
-          }
           if (loading) return;
           loading = true;
           try {
