@@ -7,11 +7,13 @@ const name =
 const hexEscape = /[0-9a-fA-F]{1,6}(?:\r\n|[\t\n\f\r ])?/y;
 const number = /[+-]?(?:[0-9]*\.[0-9]+|[0-9]+)(?:[eE][+-]?[0-9]+)?/y;
 const hexColor = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/iu;
+// CSS page-margin boxes contain declarations when directly inside @page.
+const pageMarginBox =
+  /^(?:(?:top|bottom)-(?:center|(?:left|right)(?:-corner)?)|(?:left|right)-(?:top|middle|bottom))$/u;
 const declarationAtRules = new Set([
   "counter-style",
   "font-face",
   "font-palette-values",
-  "page",
   "position-try",
   "property",
   "view-transition",
@@ -125,7 +127,7 @@ function ruleBlockAfterColon(source: string, from: number) {
 }
 
 function scan({ source, emit }: ScanContext) {
-  const blocks: ("style" | "descriptors" | "rules")[] = [];
+  const blocks: ("style" | "descriptors" | "page" | "rules")[] = [];
   let brackets = 0;
   let head = true;
   let value = false;
@@ -183,7 +185,7 @@ function scan({ source, emit }: ScanContext) {
         const colon = colonAfterTrivia(source, end);
         if (
           colon >= 0 &&
-          (block === "descriptors" ||
+          (block !== "style" ||
             source.startsWith("--", i) ||
             !ruleBlockAfterColon(source, colon + 1) ||
             keywordName(source.slice(i, end)).startsWith("--"))
@@ -214,7 +216,13 @@ function scan({ source, emit }: ScanContext) {
     else if (!brackets && c === "{") {
       if (!atRule || (blocks.at(-1) === "style" && nestedStyleGroupAtRules.has(atRule)))
         blocks.push("style");
-      else blocks.push(declarationAtRules.has(atRule) ? "descriptors" : "rules");
+      else if (atRule === "page") blocks.push("page");
+      else
+        blocks.push(
+          declarationAtRules.has(atRule) || (blocks.at(-1) === "page" && pageMarginBox.test(atRule))
+            ? "descriptors"
+            : "rules",
+        );
     } else if (!brackets && c === "}") blocks.pop();
     if (/[{}:;,()[\]=>+~]/u.test(c)) emit(i, i + 1, "punctuation");
     if (!brackets && (c === "{" || c === "}" || c === ";")) {

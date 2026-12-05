@@ -298,6 +298,16 @@ describe("incomplete source and scanner limits", () => {
     },
   );
 
+  it("reads declarations only inside standard page margin boxes within a page rule", () => {
+    const of = annotated(
+      '@media print { @page :left { margin: 7mm; @TOP-CENTER { content: "月報"; color: #abc; } @bottom-right { content: counter(page); } @top-centre { stray: #bad; } size: A4 } } @layer screen { @top-center { orphan: #bad; } .report { p:hover { color: #def } } }',
+      css,
+    );
+    expect(of("property")).toEqual(["margin", "content", "color", "content", "size", "color"]);
+    expect(of("literal")).toEqual(["#abc", "#def"]);
+    expect(of("tag")).toEqual(["stray", "orphan", "p", "hover"]);
+  });
+
   it("returns plain source instead of partial token ranges when the token budget runs out", () => {
     expect(tokenize(registry, html, '<p key="v">'.repeat(10), { ...budget, maxTokens: 2 })).toEqual(
       {
