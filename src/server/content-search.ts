@@ -1,5 +1,6 @@
 import { lstat, opendir, realpath } from "node:fs/promises";
 import path from "node:path";
+import { setImmediate as yieldToIo } from "node:timers/promises";
 import { dependencyFolderKind } from "../shared/dependency-folders.js";
 import { sourceLineBreaks } from "../shared/source-line-breaks.js";
 import { hasTwoSearchCharacters, isRasterMime, type ContentSearch } from "../shared/viewer-api.js";
@@ -15,6 +16,7 @@ const resultLimit = 150;
 const entryLimit = 10_000;
 const workers = 4;
 const snippetLimit = 160;
+const linesPerTurn = 4096;
 
 const excludes = (root: string, target: string) => {
   const relative = path.relative(root, target);
@@ -101,9 +103,15 @@ function isLowSurrogate(code: number) {
   return code >= 0xdc00 && code <= 0xdfff;
 }
 
-function* matchingLines(source: string, needle: string) {
+async function* matchingLines(source: string, needle: string, signal: AbortSignal) {
   const breaks = sourceLineBreaks();
   for (let offset = 0, n = 1; offset < source.length; n++) {
+    if (n % linesPerTurn === 0) {
+      // A small file can still contain hundreds of thousands of nonmatching lines.
+      // Give the HTTP disconnect and the search deadline a turn even without any hits.
+      await yieldToIo();
+      if (signal.aborted) return;
+    }
     const ending = breaks.exec(source);
     const line = source.slice(offset, ending?.index ?? source.length);
     const lowered = foldSearchText(line);
@@ -194,7 +202,7 @@ export async function searchContents(
         bytes += body.length;
         if (!isTextContent(body)) continue;
         let file: { id: string; displayPath: string } | undefined;
-        for (const match of matchingLines(body.toString("utf8"), needle)) {
+        for await (const match of matchingLines(body.toString("utf8"), needle, signal)) {
           if (signal.aborted || results.length === resultLimit) {
             truncated = true;
             return;

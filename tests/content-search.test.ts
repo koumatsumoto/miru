@@ -631,6 +631,25 @@ it("caps the result list and excerpt, and doesn't continue a cancelled request",
   });
 });
 
+it("lets a cancellation interrupt a single many-line scan even when few lines match", async () => {
+  const { root, workspace } = await fixture();
+  const source = "Marker first\n" + "x\n".repeat(200_000) + "Marker last";
+  await put(root, "many.txt", source);
+  const cancel = new AbortController();
+  const identify = workspace.searchId.bind(workspace);
+  vi.spyOn(workspace, "searchId").mockImplementationOnce((scope, target) => {
+    setImmediate(() => cancel.abort());
+    return identify(scope, target);
+  });
+
+  const partial = await searchContents(workspace, "Marker", cancel.signal);
+  expect(partial.results.map(({ line }) => line)).toEqual([1]);
+  expect(partial.truncated).toBe(true);
+  const complete = await searchContents(workspace, "Marker");
+  expect(complete.results.map(({ line }) => line)).toEqual([1, 200_002]);
+  expect(complete.truncated).toBe(false);
+});
+
 it("closes an in-flight file without reading its body or opening more files after cancellation", async () => {
   const { root, workspace } = await fixture();
   for (let i = 0; i < 9; i++) await put(root, `file-${i}.txt`, "line one\nDataMarker\n");
