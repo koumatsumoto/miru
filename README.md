@@ -149,9 +149,9 @@ do not navigate there expecting Miru.
 
 ## Viewing
 
-- With no argument, Miru opens the home directory in the regular file tree.
-  An explicit path opens that file or folder. A nonexistent path produces an
-  error; there is no ambiguous or single-match filename fallback.
+- `miru` opens your home directory; `miru .` opens the current directory.
+  Relative paths are resolved from the current directory, not from your home or
+  the linked checkout. Miru reports missing paths instead of guessing a match.
 - Regular browsing is not limited to changed paths and offers per-file Git comparison.
   Launch `miru diff` from the folder you want to inspect. It keeps that folder as
   the viewing top, shows only changed paths, and opens diffs by default.
@@ -346,14 +346,11 @@ npm test
 npm run build
 npm run check                 # all the above
 npm audit --include=dev --audit-level=low
-node scripts/pack-smoke.mjs   # pack, install into temp dir, start packaged CLI
+npm run test:pack             # verify offline install, startup and uninstall
 npm pack                     # distributable tarball, builds via prepack
 ```
 
 To rebuild on source or build-config changes, run `npm run dev`. It rebuilds the CLI and viewer without starting the server.
-
-On native Windows, use `npm run test:pack` after building to run the package smoke
-through npm's JavaScript entry point instead of launching `npm.cmd` directly.
 
 Browser acceptance uses Python 3.12+, Playwright **1.62.0**, and Chromium. Install
 those separately in a test environment, then run `npm run build && npm run test:browser`.
@@ -368,8 +365,8 @@ the npm audit, offline package installation, resident-service and local-upstream
 checks, and Chromium acceptance on Linux with Node 24 and 26.
 On the Linux Node 24 job, CI builds with the current 24.x release, then switches
 to Node 24.11.0 only to test the already-built package. A separate Node 24
-job starts the packaged foreground viewer on native Windows, reads a fixture,
-and checks Explorer selection bindings without opening a window.
+job starts the packaged foreground viewer on native Windows, checks a line range
+through its local API, and tests Explorer selection bindings without opening windows.
 Branch pushes do not duplicate pull request checks. Local browser tests do not
 download Chromium automatically.
 
