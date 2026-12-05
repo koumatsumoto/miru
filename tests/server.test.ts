@@ -1594,6 +1594,110 @@ describe("Explorer filesystem operations", () => {
     expect(edited).toEqual([path.join(root, "files", name)]);
   });
 
+  it("creates and reads a file in an explicitly expanded Node package without changing its installed file", async () => {
+    const { root, api } = await fixture();
+    const module = path.join(root, "files", "node_modules", "sample");
+    await mkdir(module, { recursive: true });
+    await writeFile(path.join(module, "index.js"), "export const value = 1;\n");
+    const state: unknown = await (await api("state")).json();
+    if (!isNavigationState(state) || !state.root) throw new Error("Missing fixture root");
+    const top = state.root;
+    const parent = (await mutationEntries(api, top.id)).get("node_modules");
+    if (!parent) throw new Error("Missing dependency folder");
+    const sample = (await mutationEntries(api, parent)).get("sample");
+    if (!sample) throw new Error("Missing package folder");
+    const before = await mutationEntries(api, sample);
+    expect([...before.keys()]).toEqual(["index.js"]);
+
+    const created = await api("create-entry", { id: sample, name: "notes.txt", directory: false });
+    expect(created.status).toBe(200);
+    expect(await created.json()).toEqual({ ok: true });
+    const after = await mutationEntries(api, sample);
+    const notes = after.get("notes.txt");
+    expect([...after.keys()].sort()).toEqual(["index.js", "notes.txt"]);
+    expect(after.get("index.js")).toBe(before.get("index.js"));
+    expect(notes).toBeDefined();
+    const read = await api("read", { id: notes });
+    expect(read.status).toBe(200);
+    expect(await read.json()).toMatchObject({
+      text: "",
+      relativePath: "node_modules/sample/notes.txt",
+    });
+    expect(await readFile(path.join(module, "notes.txt"), "utf8")).toBe("");
+    expect(await readFile(path.join(module, "index.js"), "utf8")).toBe("export const value = 1;\n");
+  });
+
+  it("updates an explicitly expanded Python dependency listing after deleting only its selected subfolder", async () => {
+    const { root, api } = await fixture();
+    const files = path.join(root, "files");
+    const venv = path.join(files, ".venv");
+    await mkdir(path.join(venv, "review"), { recursive: true });
+    await writeFile(path.join(venv, "review", "notes.txt"), "local test input");
+    await writeFile(path.join(venv, "pyvenv.cfg"), "include-system-site-packages = false");
+    await mkdir(path.join(files, "review"));
+    await writeFile(path.join(files, "review", "notes.txt"), "project copy");
+
+    const state: unknown = await (await api("state")).json();
+    if (!isNavigationState(state) || !state.root) throw new Error("Missing fixture root");
+    const parents = await mutationEntries(api, state.root.id);
+    const environment = parents.get(".venv");
+    const projectReview = parents.get("review");
+    if (!environment || !projectReview) throw new Error("Missing fixture folders");
+    const expanded = await mutationEntries(api, environment);
+    const localReview = expanded.get("review");
+    if (!localReview) throw new Error("Missing local review folder");
+    expect(localReview).not.toBe(projectReview);
+    const deleted = await api("delete-entry", { id: localReview, directory: true });
+    expect(deleted.status).toBe(200);
+    expect(await deleted.json()).toEqual({ ok: true });
+
+    const batch = await api("list-batch", { ids: [environment, projectReview], phase: "plain" });
+    expect(batch.status).toBe(200);
+    expect(await batch.json()).toMatchObject({
+      folders: {
+        [environment]: { entries: [{ name: "pyvenv.cfg", id: expanded.get("pyvenv.cfg") }] },
+        [projectReview]: { entries: [{ name: "notes.txt" }] },
+      },
+    });
+    expect(await readdir(venv)).toEqual(["pyvenv.cfg"]);
+    expect(await readFile(path.join(venv, "pyvenv.cfg"), "utf8")).toBe(
+      "include-system-site-packages = false",
+    );
+    expect(await readFile(path.join(files, "review", "notes.txt"), "utf8")).toBe("project copy");
+  });
+
+  it("uses the explicitly focused NuGet folder for new items without moving a peer tab", async () => {
+    const { root, api, newTab } = await fixture();
+    const files = path.join(root, "files");
+    const packages = path.join(files, ".nuget", "packages");
+    await mkdir(path.join(packages, "sample"), { recursive: true });
+    const other = newTab();
+    const previous = await (await other("state", { target: path.join(files, "test.md") })).json();
+    expect(previous).toMatchObject({ root: { displayPath: files }, selected: { name: "test.md" } });
+    const state: unknown = await (await api("state")).json();
+    if (!isNavigationState(state) || !state.root) throw new Error("Missing fixture root");
+    const nuget = (await mutationEntries(api, state.root.id)).get(".nuget");
+    if (!nuget) throw new Error("Missing NuGet folder");
+    const dependency = (await mutationEntries(api, nuget)).get("packages");
+    if (!dependency) throw new Error("Missing packages folder");
+    const focused: unknown = await (await api("top", { id: dependency })).json();
+    if (!isNavigationState(focused) || !focused.root) throw new Error("Missing focused root");
+    expect(focused.root.displayPath).toBe(packages);
+    expect([...(await mutationEntries(api, focused.root.id)).keys()]).toEqual(["sample"]);
+
+    const created = await api("create-entry", {
+      id: focused.root.id,
+      name: "review",
+      directory: true,
+    });
+    expect(created.status).toBe(200);
+    expect(await created.json()).toEqual({ ok: true });
+    expect([...(await mutationEntries(api, focused.root.id)).keys()]).toEqual(["review", "sample"]);
+    expect(await readdir(path.join(packages, "review"))).toEqual([]);
+    expect(await (await other("refresh")).json()).toEqual(previous);
+    expect(await readdir(files)).not.toContain("review");
+  });
+
   it.skipIf(process.platform !== "linux")(
     "explains an overlong component and lets the same tab create a shorter UTF-8 name",
     async () => {
