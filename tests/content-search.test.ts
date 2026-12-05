@@ -983,6 +983,49 @@ it("uses nested repository ignore rules when the displayed top itself is not a r
   ).toEqual(["nested-git/actual"]);
 });
 
+it("reads the distinct working copies once each when the search top contains linked Git checkouts", async () => {
+  const { root, workspace } = await fixture();
+  const first = path.join(root, "projects", "primary");
+  const second = path.join(root, "projects", "linked");
+  const document = "docs/pages/status.txt";
+  await put(first, document, "StatusMarker: primary");
+  git(first, "init", "-q");
+  git(first, "add", "--", document);
+  git(
+    first,
+    "-c",
+    "user.name=Miru",
+    "-c",
+    "user.email=miru@example.invalid",
+    "commit",
+    "-qm",
+    "base",
+  );
+  git(first, "worktree", "add", "-q", "--detach", second);
+  await put(second, document, "StatusMarker: linked");
+  const inventory = vi.spyOn(gitInventory, "searchWorktreePaths");
+  try {
+    vi.mocked(open).mockClear();
+    const result = await searchContents(workspace, "StatusMarker");
+    expect(result.truncated).toBe(false);
+    expect(result.results.map(({ displayPath, snippet }) => [displayPath, snippet]).sort()).toEqual(
+      [
+        ["projects/linked/docs/pages/status.txt", "StatusMarker: linked"],
+        ["projects/primary/docs/pages/status.txt", "StatusMarker: primary"],
+      ],
+    );
+    expect(inventory.mock.calls.map(([top]) => top).sort()).toEqual([root, first, second].sort());
+    expect(
+      vi
+        .mocked(open)
+        .mock.calls.map(([target]) => String(target))
+        .sort(),
+    ).toEqual([path.join(first, document), path.join(second, document)].sort());
+  } finally {
+    inventory.mockRestore();
+  }
+});
+
 it("keeps the match in the excerpt after Unicode case folding expands earlier characters", async () => {
   const { root, workspace } = await fixture();
   await put(root, "unicode.txt", "İ".repeat(300) + " ResultMarker");
