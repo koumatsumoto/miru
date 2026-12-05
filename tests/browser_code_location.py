@@ -61,6 +61,9 @@ def check_code_location(browser, build, home, env):
 
             # A same-named sibling makes a wrong reference observable, not just missing.
             (root / filename).write_text("other file\n" * 500)
+            alternate = "another.ts"
+            alternate_source = "// another file\n" * 60
+            (source_dir / alternate).write_text(alternate_source, encoding="utf-8")
             with foreground(build, env, root, reference) as origin:
                 context.grant_permissions(["clipboard-read", "clipboard-write"], origin=origin)
                 page.goto(origin)
@@ -75,9 +78,34 @@ def check_code_location(browser, build, home, env):
                 page.get_by_role("menuitem", name="行のパスをコピー", exact=True).click()
                 direct_reference = page.evaluate("navigator.clipboard.readText()")
                 assert direct_reference == f"{filename}:39-43"
-                page.reload()
-                expect(page.locator(".code-range-gutter")).to_be_visible()
+
+                # The new selection belongs to this tab, not to the initial CLI
+                # launch. The launch's one-shot range must not follow it on Back.
+                page.locator("#tree").get_by_text(alternate, exact=True).click()
+                expect(page.locator("#content .code")).to_have_text(alternate_source)
                 expect(page.locator(".code-range-status")).to_have_text("")
+                page.goto("about:blank")
+                other = context.new_page()
+                try:
+                    other.goto(origin)
+                    expect(other.locator("#file-name")).to_have_text(filename)
+                    other_range = other.locator(".code-range-status")
+                    # Opening the same foreground URL again cannot replay the CLI range.
+                    expect(other_range).to_have_text("")
+                    other_gutter = other.locator(".code-range-gutter")
+                    other_gutter.press("Home")
+                    other_gutter.press("Shift+ArrowDown")
+                    expect(other_range).to_have_text("1〜2行を選択")
+                    page.go_back()
+                    expect(page.locator("#file-name")).to_have_text(alternate)
+                    expect(page.locator("#content .code")).to_have_text(alternate_source)
+                    expect(page.locator(".code-range-status")).to_have_text("")
+                    expect(other_range).to_have_text("1〜2行を選択")
+                    other.reload()
+                    expect(other.locator("#file-name")).to_have_text(filename)
+                    expect(other_range).to_have_text("")
+                finally:
+                    other.close()
 
             with foreground(build, env, source_dir, direct_reference) as origin:
                 page.goto(origin)
