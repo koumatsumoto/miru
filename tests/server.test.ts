@@ -1282,6 +1282,96 @@ describe("Explorer filesystem operations", () => {
     );
   });
 
+  it.each([false, true])(
+    "does not replace an Explorer item when two tabs create it with the same name (directory: %s)",
+    async (directory) => {
+      const { root, api: first, newTab } = await fixture();
+      const second = newTab();
+      const activeFirst: unknown = await (await first("state")).json();
+      const activeSecond: unknown = await (await second("state")).json();
+      if (!isNavigationState(activeFirst) || !activeFirst.root)
+        throw new Error("Missing first tab root");
+      if (!isNavigationState(activeSecond) || !activeSecond.root)
+        throw new Error("Missing second tab root");
+      const name = directory ? "調査メモ" : "調査メモ.md";
+      const create = (tab: typeof first, id: string) =>
+        tab("create-entry", { id, name, directory });
+      const attempts = await Promise.all([
+        create(first, activeFirst.root.id),
+        create(second, activeSecond.root.id),
+      ]);
+      const results = await Promise.all(
+        attempts.map(async (response) => ({
+          status: response.status,
+          body: (await response.json()) as unknown,
+        })),
+      );
+      expect(results.sort((a, b) => a.status - b.status)).toEqual([
+        { status: 200, body: { ok: true } },
+        { status: 400, body: { error: "同じ名前の項目がすでにあります。" } },
+      ]);
+
+      const files = path.join(root, "files");
+      expect((await readdir(files)).sort()).toEqual(["test.md", name].sort());
+      expect(await readFile(path.join(files, "test.md"), "utf8")).toBe("# Local");
+      for (const [tab, top] of [
+        [first, activeFirst.root],
+        [second, activeSecond.root],
+      ] as const) {
+        const refresh = await tab("refresh");
+        expect(refresh.status).toBe(200);
+        expect((await mutationEntries(tab, top.id)).get(name)).toBeDefined();
+      }
+      if (directory) expect(await readdir(path.join(files, name))).toEqual([]);
+      else expect(await readFile(path.join(files, name), "utf8")).toBe("");
+    },
+  );
+
+  it("reports an already removed folder to both tabs, then lets them refresh and continue without touching siblings", async () => {
+    const { root, api: first, newTab } = await fixture();
+    const second = newTab();
+    const files = path.join(root, "files");
+    const removed = path.join(files, "drafts");
+    await mkdir(removed);
+    await writeFile(path.join(removed, "unused.md"), "# Not retained");
+    const state: unknown = await (await first("state")).json();
+    if (!isNavigationState(state) || !state.root) throw new Error("Missing first tab root");
+    const top = state.root.id;
+    const initial = await mutationEntries(first, top);
+    const drafts = initial.get("drafts");
+    const retained = initial.get("test.md");
+    if (!drafts || !retained) throw new Error("Missing fixture entries");
+    expect((await second("state")).status).toBe(200);
+    expect((await mutationEntries(second, top)).get("drafts")).toBe(drafts);
+    expect((await second("openEntry", { id: retained })).status).toBe(200);
+
+    // The OS removes the folder before either confirmation reaches the server.
+    await rm(removed, { recursive: true });
+    const stale = await Promise.all([
+      first("create-entry", { id: drafts, name: "today.md", directory: false }),
+      second("delete-entry", { id: drafts, directory: true }),
+    ]);
+    for (const response of stale) {
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({
+        error: "項目が変わりました。ページを再読み込みして選び直してください。",
+      });
+    }
+    for (const tab of [first, second]) {
+      expect((await tab("refresh")).status).toBe(200);
+      expect(await mutationEntries(tab, top)).toEqual(new Map([["test.md", retained]]));
+    }
+    expect(await (await second("read", { id: retained })).json()).toMatchObject({
+      text: "# Local",
+    });
+    const created = await first("create-entry", { id: top, name: "today.md", directory: false });
+    expect(created.status).toBe(200);
+    expect(await created.json()).toEqual({ ok: true });
+    expect((await mutationEntries(second, top)).has("today.md")).toBe(true);
+    expect((await readdir(files)).sort()).toEqual(["test.md", "today.md"]);
+    expect(await readFile(path.join(root, "other", "secret"), "utf8")).toBe("secret");
+  });
+
   it("creates and reopens ordinary names containing a device-like first word", async () => {
     const { root, api, edited } = await fixture();
     const { root: top } = await (await api("state")).json();
