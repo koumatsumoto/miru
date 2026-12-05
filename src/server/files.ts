@@ -74,6 +74,8 @@ export async function inspectSelection(
   }
 }
 
+export class FileReadLimitExceeded extends UserError {}
+
 export async function readRegular(
   target: string,
   limit = MAX_BYTES,
@@ -91,10 +93,6 @@ export async function readRegular(
     const info = await handle.stat();
     signal?.throwIfAborted();
     if (!info.isFile()) throw new UserError("通常のファイルではありません。");
-    if (info.size > limit)
-      throw new UserError(
-        `大きすぎるため表示できません（上限 ${Math.round(limit / 1024 / 1024)} MiB）。`,
-      );
     const changed = () => new UserError("ファイルが変わりました。更新して再度選んでください。");
     const changedIfMissing = (error: unknown): never => {
       if (missingPath(error) || nodeErrorCode(error) === "ENOTDIR") throw changed();
@@ -113,6 +111,10 @@ export async function readRegular(
       if (!inside(root, actual) || (exactPath && path.relative(target, actual) !== ""))
         throw new UserError("ファイルが表示範囲外です。");
     }
+    if (info.size > limit)
+      throw new FileReadLimitExceeded(
+        `大きすぎるため表示できません（上限 ${Math.round(limit / 1024 / 1024)} MiB）。`,
+      );
     const capacity = budget?.allowOverflowByte === false ? limit : limit + 1;
     const bytes = await readFilePrefix(handle, capacity, info.size, {
       signal,
@@ -121,14 +123,14 @@ export async function readRegular(
     });
     // A batch that has exactly enough bytes left cannot spend an extra byte probing EOF.
     // In that case recheck size on this same open file, not its potentially changed path.
-    if (
+    const oversized =
       bytes.length > limit ||
-      (capacity === limit && bytes.length === limit && (await handle.stat()).size > limit)
-    )
-      throw new UserError("読み込み中にファイルが上限サイズを超えました。");
+      (capacity === limit && bytes.length === limit && (await handle.stat()).size > limit);
     // The editor may also replace the selected path during the body read. Keep
     // appends on the same file, but never label the previous file as its replacement.
     if (root) await verifyName();
+    if (oversized)
+      throw new FileReadLimitExceeded("読み込み中にファイルが上限サイズを超えました。");
     return bytes;
   } finally {
     await handle.close();

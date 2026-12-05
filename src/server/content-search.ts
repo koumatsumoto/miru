@@ -6,7 +6,7 @@ import { dependencyFolderKind } from "../shared/dependency-folders.js";
 import { sourceLineBreaks } from "../shared/source-line-breaks.js";
 import { hasTwoSearchCharacters, isRasterMime, type ContentSearch } from "../shared/viewer-api.js";
 import { excludedContentDirectory, excludedContentName } from "./content-search-scope.js";
-import { isTextContent, mediaType, readRegular } from "./files.js";
+import { FileReadLimitExceeded, isTextContent, mediaType, readRegular } from "./files.js";
 import { GitDiscoveryUnavailable, searchWorktreePaths } from "./git.js";
 import { nodeErrorCode } from "./node-errors.js";
 import { foldSearchText } from "../shared/search-case.js";
@@ -208,12 +208,12 @@ export async function searchContents(
   async function read(target: string, allowance: number): Promise<Buffer | "budget" | null> {
     const mime = mediaType(target);
     if (mime === "application/pdf" || isRasterMime(mime)) return null;
+    const remaining = Math.min(fileLimit, allowance);
     try {
       // Check mode before opening, so a regular search never opens a named pipe
       // or symbolic link; readRegular repeats the scope and identity checks.
       const file = await lstat(target);
       if (signal.aborted || !file.isFile() || file.size > fileLimit) return null;
-      const remaining = Math.min(fileLimit, allowance);
       if (file.size > remaining) return "budget";
       const body = await readRegular(target, remaining, root, true, signal, {
         allowOverflowByte: allowance > remaining,
@@ -221,6 +221,9 @@ export async function searchContents(
       });
       return body;
     } catch (error) {
+      // Oversized sources are outside the search even if they grew after lstat.
+      // Exceeding a smaller remaining search allowance still makes it partial.
+      if (error instanceof FileReadLimitExceeded && remaining === fileLimit) return null;
       // Git's inventory can contain a path whose file or parent no longer exists.
       if (!missingEntry(error)) truncated = true;
       return null;

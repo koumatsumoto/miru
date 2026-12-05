@@ -189,6 +189,50 @@ it("detects growth without reading a sentinel beyond the last available bytes", 
   }
 });
 
+it("excludes a log that grows past the per-file search limit without marking other results partial", async () => {
+  const home = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-search-growing-log-")));
+  try {
+    const root = path.join(home, "scope");
+    const log = path.join(root, "report.log");
+    const note = path.join(root, "notes.txt");
+    const marker = "四半期レビュー";
+    const first = Buffer.from(marker + "\r\n");
+    const context = { root, selected: null, diffMode: false };
+    await mkdir(root);
+    await writeFile(log, Buffer.concat([first, Buffer.alloc(512 * 1024 - first.length, 0x61)]));
+    await writeFile(note, "before\r\n" + marker + "\n");
+    readObserver.maxChunk = Infinity;
+    const operation = createViewerOperation({ home }, Buffer.alloc(32));
+    const search = () => operation({ op: "content-search", context, query: marker });
+    expect(await search()).toMatchObject({
+      results: expect.arrayContaining([
+        expect.objectContaining({ displayPath: "report.log", line: 1, snippet: marker }),
+        expect.objectContaining({ displayPath: "notes.txt", line: 2, snippet: marker }),
+      ]),
+      truncated: false,
+    });
+
+    let appended = false;
+    readObserver.afterRead = async (file, count) => {
+      if (file !== log || !count || appended) return;
+      appended = true;
+      await appendFile(log, "!");
+    };
+    const growing = await search();
+    expect(appended).toBe(true);
+    const alreadyOversized = await search();
+    expect(alreadyOversized).toMatchObject({
+      results: [{ displayPath: "notes.txt", line: 2, snippet: marker }],
+      truncated: false,
+    });
+    expect(growing).toEqual(alreadyOversized);
+  } finally {
+    readObserver.maxChunk = 3;
+    readObserver.afterRead = undefined;
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 it("charges a growing file to the full-text budget and returns the final line that still fits", async () => {
   const home = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-search-budget-")));
   const root = path.join(home, "scope");
