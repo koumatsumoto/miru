@@ -24,6 +24,7 @@ from browser_diff_navigation import check_diff_navigation
 from browser_file_modes import check_file_modes
 from browser_ignored_folders import check_ignored_folders
 from browser_navigation_menus import check_navigation_menus
+from browser_preview_resources import check_preview_resources
 from browser_settings_navigation import check_settings_during_navigation
 from browser_tree_navigation import check_tree_navigation
 from browser_viewer_header_controls import check_viewer_header_controls
@@ -2868,6 +2869,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             check_settings_during_navigation(browser, build, home, env)
             check_code_location(browser, build, home, env)
             check_content_search(browser, build, home, env)
+            check_preview_resources(browser, build, home, env)
 
             with foreground(build, env, folder, "diff") as diff_url:
                 diff_page = browser.new_page()
