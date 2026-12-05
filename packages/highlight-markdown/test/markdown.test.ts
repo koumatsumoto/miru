@@ -79,3 +79,20 @@ it("colors a fence after a UTF-8 signature at its original source positions", ()
     result.tokens.filter((t) => t.kind === "literal").map((t) => source.slice(t.from, t.to)),
   ).toEqual(["#acf"]);
 });
+
+it.each([
+  ["block", ["  <div>", "  本文🐈", "  </div>"], "<div>\r\n本文🐈\r\n</div>"],
+  ["inline", ["  注記 <span", '  title="🐈"> 終'], '<span\r\ntitle="🐈">'],
+] as const)(
+  "colors only the original HTML fragments of a list item's %s, not its indentation",
+  (_name, lines, expected) => {
+    const source = "- 本文\r\n\r\n" + lines.join("\r\n");
+    const result = tokenize(createRegistry([markdownLanguage]), markdownLanguage, source, {
+      maxTokens: 100,
+      maxEmbeddedDepth: 1,
+    });
+    if (result.status !== "ok") throw new Error(result.reason);
+    const tags = result.tokens.filter((token) => token.kind === "tag");
+    expect(tags.map(({ from, to }) => source.slice(from, to)).join("")).toBe(expected);
+  },
+);

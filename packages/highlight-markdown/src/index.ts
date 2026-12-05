@@ -7,6 +7,7 @@ import {
   type Inline,
   type Mark,
   type Range,
+  type RawHtml,
 } from "@koumatsumoto/miru-markdown";
 import type { Language, ScanContext, TokenKind } from "@koumatsumoto/miru-highlight";
 import { emitRanges, type Candidate } from "./ranges.ts";
@@ -18,7 +19,6 @@ const inlineKinds: Partial<Record<Inline["kind"], TokenKind>> = {
   delete: "strike",
   link: "link",
   image: "link",
-  rawHtml: "tag",
 };
 export const markdownLanguage: Language = {
   id: "markdown",
@@ -39,6 +39,10 @@ function scan(context: ScanContext) {
   const add = (range: Range, kind: TokenKind, priority: number) => {
     if (range.to > range.from) ranges.push({ ...range, kind, priority });
   };
+  function rawHtml(node: RawHtml, priority: number) {
+    // A multiline tag can cross a list or quote prefix that is not HTML.
+    for (const part of node.sourceMap) add(part, "tag", priority);
+  }
   function markers(marks: Mark[]) {
     for (const { role, range } of marks) {
       if (role === "linkLabel") continue;
@@ -52,7 +56,8 @@ function scan(context: ScanContext) {
   function inlines(nodes: Inline[], depth: number) {
     for (const node of nodes) {
       const kind = inlineKinds[node.kind];
-      if (kind) add(node.range, kind, kind === "code" ? 400 : depth);
+      if (node.kind === "rawHtml") rawHtml(node, depth);
+      else if (kind) add(node.range, kind, kind === "code" ? 400 : depth);
       markers(node.marks);
       if ("children" in node) inlines(node.children, depth + 1);
     }
@@ -81,7 +86,7 @@ function scan(context: ScanContext) {
           for (const part of originalRanges(code.sourceMap, token.from, token.to))
             add(part, token.kind, 800);
         }
-      } else if (node.kind === "rawHtml") add(node.range, "tag", 5);
+      } else if (node.kind === "rawHtml") rawHtml(node, 5);
       else if (node.kind === "thematicBreak") add(node.range, "marker", 1000);
     }
   }
