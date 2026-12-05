@@ -329,6 +329,7 @@ export function arrangeBoard(
       to: xy(main(box) - sign * radius, cross(box)),
     };
   });
+  const gutterLoops = new Set<number>();
   const paths = connections.map(({ start, end, style, stroke, fromInside, toInside }, i): Path => {
     const a = boxes[start];
     const b = boxes[end];
@@ -346,8 +347,20 @@ export function arrangeBoard(
     const bend = outer[i] ? undefined : bendBetween(start, end, aCross, bCross, exit, entry);
     let route: Point[];
     if (bend === undefined) {
-      route = [aPort, xy(exit, aCross), xy(exit, rail), xy(entry, rail), xy(entry, bCross), bPort];
-      rail -= railGap;
+      // Let a sibling loop turn in its own gutter instead of tracing other states' loops.
+      const inGutter =
+        start === end && groups[ranks[start]][0] !== start && !gutterLoops.has(start);
+      const track = inGutter ? cross(a) - crossSize(a) / 2 - gutter / 2 : rail;
+      if (inGutter) gutterLoops.add(start);
+      else rail -= railGap;
+      route = [
+        aPort,
+        xy(exit, aCross),
+        xy(exit, track),
+        xy(entry, track),
+        xy(entry, bCross),
+        bPort,
+      ];
     } else {
       route = [aPort, xy(bend, aCross), xy(bend, bCross), bPort];
     }

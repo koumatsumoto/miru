@@ -279,3 +279,22 @@ it("limits bitmap dimensions and area before rendering and rejects illegible siz
   expect(() => diagramBitmapSize(Number.NaN, 100)).toThrow();
   expect(() => diagramBitmapSize(0, 100)).toThrow();
 });
+
+it.each(["stateDiagram-v2", "flowchart TB", "flowchart BT", "flowchart LR", "flowchart RL"])(
+  "keeps independent sibling retry loops visibly disconnected in %s",
+  (header) => {
+    const state = header === "stateDiagram-v2";
+    const body = state
+      ? "state Group {\nstate First\nstate Second\nSecond --> Second: retry\nFirst --> First: retry\n}"
+      : "subgraph Group\nFirst; Second; Second -->|retry| Second; First -->|retry| First\nend";
+    const { boxes, paths, frames } = layoutDiagram(parseDiagram(header + "\n" + body), measure);
+    const cross = /LR|RL/u.test(header) ? "y" : "x";
+    const [second, first] = paths;
+    expect(frames).toHaveLength(1);
+    expect(boxes.map(({ label }) => label.lines)).toEqual([["First"], ["Second"]]);
+    expect(paths.map(({ caption }) => caption?.label.lines)).toEqual([["retry"], ["retry"]]);
+    expect(Math.max(...first.points.map((point) => point[cross]))).toBeLessThan(
+      Math.min(...second.points.map((point) => point[cross])),
+    );
+  },
+);
