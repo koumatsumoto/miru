@@ -128,3 +128,103 @@ it.skipIf(process.platform === "win32")(
     }
   },
 );
+
+it("uses the selected checkout's index and ignore rules when both checkouts have a Git metadata file", async () => {
+  const base = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-git-worktree-")));
+  try {
+    const config = path.join(base, "gitconfig");
+    await writeFile(config, "");
+    vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+    vi.stubEnv("GIT_CONFIG_GLOBAL", config);
+
+    const primary = path.join(base, "原本 リポジトリ");
+    const linked = path.join(base, "別の 作業ツリー");
+    const metadata = path.join(base, "共有 Git 管理");
+    const name = "同じ 名前.txt";
+    const initial = "Committed text.\n";
+    const rows = [
+      {
+        root: primary,
+        ignored: "調査-原本.txt",
+        visible: "調査-別.txt",
+        staged: "Primary index.\n",
+      },
+      { root: linked, ignored: "調査-別.txt", visible: "調査-原本.txt", staged: "Linked index.\n" },
+    ];
+    await mkdir(primary);
+    git(primary, "init", "-q", "--separate-git-dir=" + metadata);
+    await writeFile(path.join(primary, name), initial);
+    git(primary, "add", "--", name);
+    git(
+      primary,
+      "-c",
+      "user.name=Miru test",
+      "-c",
+      "user.email=miru@example.test",
+      "commit",
+      "-qm",
+      "Base",
+    );
+    git(primary, "worktree", "add", "-q", "--detach", linked);
+    git(primary, "config", "extensions.worktreeConfig", "true");
+
+    const operation = createViewerOperation({ home: base }, Buffer.alloc(32, 18));
+    const contexts = [];
+    for (const row of rows) {
+      expect(await readFile(path.join(row.root, ".git"), "utf8")).toMatch(/^gitdir: /u);
+      const excludes = path.join(base, path.basename(row.root) + ".ignore");
+      await writeFile(excludes, row.ignored + "\n");
+      git(row.root, "config", "--worktree", "core.excludesFile", excludes);
+      await writeFile(path.join(row.root, name), row.staged);
+      git(row.root, "add", "--", name);
+      await writeFile(path.join(row.root, row.ignored), "Research memo, ignored here.\n");
+      await writeFile(path.join(row.root, row.visible), "Research memo, visible here.\n");
+      const index = path.resolve(
+        row.root,
+        git(row.root, "rev-parse", "--git-path", "index")
+          .toString("utf8")
+          .replace(/\r?\n$/u, ""),
+      );
+      const state = await operation({ op: "state", target: path.join(row.root, name) });
+      if (!("root" in state) || !state.root || !state.selected) throw new Error("Expected file");
+      const context = { root: state.root.displayPath, selected: state.selected.id, diffMode: true };
+      contexts.push({ row, id: state.selected.id, context, index, bytes: await readFile(index) });
+    }
+    expect(new Set(contexts.map(({ index }) => index)).size).toBe(2);
+
+    await Promise.all(
+      contexts.map(async ({ row, id, context }) => {
+        await expect(operation({ op: "diff", stage: "staged", id, context })).resolves.toEqual({
+          before: initial,
+          after: row.staged,
+          binary: false,
+        });
+        await expect(
+          operation({
+            op: "tree-search",
+            query: "調査",
+            excludeIgnored: true,
+            changedOnly: false,
+            context,
+          }),
+        ).resolves.toMatchObject({
+          git: "ready",
+          entries: [{ path: path.join(row.root, row.visible) }],
+          truncated: false,
+        });
+      }),
+    );
+    for (const { row, context } of contexts) {
+      await expect(
+        operation({ op: "content-search", query: "Research memo", context }),
+      ).resolves.toMatchObject({
+        results: [{ displayPath: row.visible }],
+        truncated: false,
+      });
+    }
+    for (const { index, bytes } of contexts) expect(await readFile(index)).toEqual(bytes);
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(base, { recursive: true, force: true });
+  }
+});
