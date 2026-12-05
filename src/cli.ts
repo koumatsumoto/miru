@@ -5,8 +5,9 @@ import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parsePublicCommand } from "./cli/arguments.js";
+import { literalLinePathHint, parsePublicCommand } from "./cli/arguments.js";
 import { startServer } from "./server/server.js";
+import { missingPath } from "./server/node-errors.js";
 import { explicitTargetError } from "./server/workspace.js";
 import { openBrowser } from "./server/browser.js";
 import { serveDaemon } from "./server/daemon.js";
@@ -170,7 +171,10 @@ Resident server and self-update: WSL/Linux/macOS. Native Windows uses foreground
   const info = requested
     ? await stat(absoluteTarget).catch((error: unknown) => {
         const pathError = target === undefined ? undefined : explicitTargetError(error);
-        if (pathError) throw pathError;
+        if (pathError) {
+          const hint = location && missingPath(error) ? literalLinePathHint() : "";
+          throw hint ? new Error(pathError.message + hint) : pathError;
+        }
         return undefined;
       })
     : undefined;

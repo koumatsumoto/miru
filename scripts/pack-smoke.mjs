@@ -136,6 +136,21 @@ try {
     !failedLaunch.stderr.includes("ホームフォルダを開けません。")
   )
     throw new Error("Missing HOME must report an error before printing a viewer URL.");
+  // A valid numeric suffix still means a source line. Do not silently open the literal file.
+  const datedFile = path.join(directory, "report:2026");
+  if (!windows) await writeFile(datedFile, "literal filename\n");
+  const missingLineTarget = spawnSync(launcher, [...launcherArgs, "--foreground", datedFile], {
+    env: { ...process.env, MIRU_NO_OPEN: "1" },
+    encoding: "utf8",
+    timeout: 5000,
+  });
+  if (
+    missingLineTarget.status !== 1 ||
+    missingLineTarget.stdout !== "" ||
+    !missingLineTarget.stderr.includes("見つかりません") ||
+    missingLineTarget.stderr.includes("miru -- <path>") !== !windows
+  )
+    throw new Error("A missing line target must explain literal POSIX names without opening them.");
   execFileSync(
     process.execPath,
     [fileURLToPath(new URL("./licenses.mjs", import.meta.url)), "--check"],
