@@ -332,3 +332,19 @@ it("resumes TOML inline-table keys after a nested table and array of dates and t
   expect(of("string")).toEqual([label]);
   expect(of("comment")).toEqual([]);
 });
+
+it("rejects leading zeroes in decimal values, not in keys, fractions, exponents or base-prefixed integers", () => {
+  const source =
+    "001 = [01, -00, +0_1, 01.25, 0_1e3, -0, +0.05, 1e-03, 1_000, 0x00_FF, 0o007, 0b001]";
+  const marks = ranges(toml, source);
+  expect(marks.filter(([kind]) => kind === "property")).toEqual([["property", "001"]]);
+  expect(marks.filter(([kind]) => kind === "number").map(([, text]) => text)).toEqual([
+    "-0",
+    "+0.05",
+    "1e-03",
+    "1_000",
+    "0x00_FF",
+    "0o007",
+    "0b001",
+  ]);
+});
