@@ -113,6 +113,59 @@ def check_optional_fence_highlighting(page, entry):
     assert blocks.all_text_contents() == expected
 
 
+def check_source_copy_after_highlight_timeout(page, origin, entry, source):
+    # Leave one request unanswered so the production deadline ends the busy state.
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=origin)
+    page.evaluate("""() => {
+        const {postMessage, terminate} = Worker.prototype;
+        const probe = window.highlightDeadline = {worker: null, busy: false, terminated: false};
+        Worker.prototype.postMessage = function(message, ...args) {
+            if (!probe.worker && message.op === 'highlight' &&
+                message.blocks[0]?.hint.filename === 'read-me.ts') {
+                probe.worker = this;
+                probe.busy = document.querySelector("#content").getAttribute("aria-busy") === "true";
+                return;
+            }
+            return postMessage.call(this, message, ...args);
+        };
+        Worker.prototype.terminate = function() {
+            if (this === probe.worker) probe.terminated = true;
+            return terminate.call(this);
+        };
+        probe.restore = () => Object.assign(Worker.prototype, {postMessage, terminate});
+    }""")
+    try:
+        entry("read-me.ts").click()
+        pane = page.locator("#content")
+        code = pane.locator("pre.code")
+        expect(code).to_have_text(source, timeout=8_000)
+        assert code.text_content() == source
+        expect(code.locator("span")).to_have_count(0)
+        assert page.evaluate("window.highlightDeadline.busy && window.highlightDeadline.terminated")
+        expect(pane).not_to_have_attribute("aria-busy", "true")
+
+        gutter = page.get_by_role("group", name="コードの行番号")
+        gutter.press("Home")
+        gutter.press("ArrowDown")
+        gutter.press("Shift+ArrowDown")
+        gutter.press("Shift+F10")
+        menu = page.get_by_role("menu", name="行の操作")
+        menu.get_by_role("menuitem", name="行の内容をコピー", exact=True).click()
+        expect(page.locator("#status")).to_have_text("行の内容をコピーしました。")
+        # Clipboard newline normalization depends on the platform.
+        value = page.evaluate("navigator.clipboard.readText()").replace("\r\n", "\n")
+        assert value == source.split("\r\n", 1)[1].replace("\r\n", "\n")
+
+        entry("retry.md").click()
+        frame = page.frame_locator("iframe.document-preview")
+        expect(frame.get_by_role("heading", name="Recovered", exact=True)).to_be_visible()
+        entry("read-me.ts").click()
+        expect(code.locator(".token-keyword").first).to_have_text("const")
+        assert code.text_content() == source
+    finally:
+        page.evaluate("window.highlightDeadline.restore(); delete window.highlightDeadline")
+
+
 def check_preview_scroll_after_deletion(browser, build, home, env):
     with TemporaryDirectory(prefix="preview-deletion-", dir=home) as temporary:
         root = Path(temporary)
@@ -201,6 +254,8 @@ def check_preview_resources(browser, build, home, env):
         (root / "large.png").write_bytes(pixel((0, 255, 0), MAX_FILE_BYTES + 1))
         (root / "empty.png").touch()
         (root / "empty.md").touch()
+        copy_source = 'const one = 1;\r\n\tconst 名 = "青🪐";  \r\n// e\u0301'
+        (root / "read-me.ts").write_bytes(copy_source.encode("utf-8"))
         (root / "fences.md").write_bytes((
             '# 資料\r\n\r\n~~~js\r\nconst city = "東京🐈";\r\n~~~\r\n'
             '\r\n~~~sql\r\nselect 1;\r\n~~~\r\n\r\n## 末尾\r\n'
@@ -273,6 +328,7 @@ def check_preview_resources(browser, build, home, env):
                 assert page.locator("#content pre").text_content().count("x") == MAX_FILE_BYTES
                 check_optional_fence_highlighting(page, entry)
                 check_preview_status(page, url, entry)
+                check_source_copy_after_highlight_timeout(page, url, entry, copy_source)
                 assert not remote, remote
             finally:
                 page.close()
