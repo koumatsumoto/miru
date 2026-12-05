@@ -226,7 +226,7 @@ export async function searchContents(
       const originals = await Promise.all(batch.map((target) => read(target, allowance)));
       for (const [i, target] of batch.entries()) {
         const body = originals[i];
-        if (signal.aborted || results.length >= resultLimit) {
+        if (signal.aborted) {
           truncated = true;
           return;
         }
@@ -236,7 +236,12 @@ export async function searchContents(
           truncated = true;
           return;
         }
-        if (!isTextContent(body)) continue;
+        if (!body.length || !isTextContent(body)) continue;
+        // Already excluded or empty members of this batch cannot hide another hit.
+        if (results.length >= resultLimit) {
+          truncated = true;
+          return;
+        }
         let file: { id: string; displayPath: string } | undefined;
         for await (const match of matchingLines(body.toString("utf8"), needle, signal)) {
           if (signal.aborted || results.length === resultLimit) {

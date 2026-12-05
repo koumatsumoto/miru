@@ -739,25 +739,53 @@ it("does not spend the worktree search budget on an omitted sparse directory", a
   expect(found.results.map(({ displayPath }) => displayPath)).toEqual(["work/report.tsv"]);
 });
 
-it("counts excluded Git inventory entries toward the scan limit", async () => {
-  const { root, workspace } = await fixture();
-  await put(root, "visible.txt", "BudgetMarker");
+it("counts excluded Git entries but drains eligible files queued at the scan limit", async () => {
+  const { root, home } = await fixture();
   git(root, "init", "-q");
-  git(root, "add", "visible.txt");
-  const blob = git(root, "rev-parse", ":visible.txt").trim();
-  // Add only index entries, not ten thousand files: tracked dependencies still
-  // occur in Git's candidate list even though their bodies must never be opened.
-  const entries = Array.from(
-    { length: 10_000 },
-    (_, index) => `100644 ${blob}\tnode_modules/pkg/${index}.js\n`,
-  );
-  addIndexEntries(root, entries);
-  expect(await searchContents(workspace, "BudgetMarker")).toEqual({ results: [], truncated: true });
-
-  git(root, "update-index", "--force-remove", "--", "node_modules/pkg/0.js");
-  const complete = await searchContents(workspace, "BudgetMarker");
-  expect(complete.truncated).toBe(false);
-  expect(complete.results.map(({ displayPath }) => displayPath)).toEqual(["visible.txt"]);
+  await put(root, "z-first.txt", "before\nBoundaryMarker");
+  git(root, "add", "-f", "--", "z-first.txt");
+  const blob = git(root, "rev-parse", ":z-first.txt").trim();
+  // Only index entries are needed. Git lists these exclusions before the real matching files.
+  const names = Array.from({ length: 10_000 }, (_, i) => `100644 ${blob}\tnode_modules/${i}.ts\n`);
+  addIndexEntries(root, names.slice(0, 9_998));
+  const operation = createViewerOperation({ home }, Buffer.alloc(32));
+  const request = {
+    op: "content-search",
+    context: { root, selected: null, diffMode: false },
+    query: "BoundaryMarker",
+  };
+  async function check(paths: string[], truncated: boolean) {
+    vi.mocked(open).mockClear();
+    const result = (await operation(request)) as ContentSearch;
+    expect(result.truncated).toBe(truncated);
+    expect(result.results.map(({ displayPath, line }) => [displayPath, line])).toEqual(
+      paths.map((name) => [name, 2]),
+    );
+    expect(
+      vi
+        .mocked(open)
+        .mock.calls.map(([target]) => target)
+        .sort(),
+    ).toEqual(paths.map((name) => path.join(root, name)));
+  }
+  // Inventory count, rather than the independent wall-clock cutoff, controls this scenario.
+  const clock = vi
+    .spyOn(AbortSignal, "timeout")
+    .mockImplementation(() => new AbortController().signal);
+  try {
+    await check(["z-first.txt"], false); // 9,999 entries
+    addIndexEntries(root, names.slice(9_998, 9_999));
+    await check(["z-first.txt"], false); // 10,000 entries
+    await put(root, "z-second.txt", "before\nBoundaryMarker");
+    git(root, "add", "-f", "--", "z-second.txt");
+    await check(["z-first.txt"], true); // 10,001: the first match remains in a partial batch
+    addIndexEntries(root, names.slice(-1));
+    await check([], true); // all 10,000 positions are now excluded
+    git(root, "update-index", "--force-remove", "--", "node_modules/0.ts", "node_modules/1.ts");
+    await check(["z-first.txt", "z-second.txt"], false);
+  } finally {
+    clock.mockRestore();
+  }
 });
 
 it("keeps the available search prefix when a tracked path inventory exceeds Git's byte cap", async () => {
@@ -799,6 +827,42 @@ it("caps the result list and excerpt, and doesn't continue a cancelled request",
     results: [],
     truncated: true,
   });
+});
+
+it("does not mark an exact hit limit partial for already skipped or empty files in the final batch", async () => {
+  const { root, home } = await fixture();
+  git(root, "init", "-q");
+  await put(root, "b.png", "HitMarker");
+  await put(root, "c-empty.txt", "");
+  await put(root, "d.bin", Buffer.from("HitMarker\0"));
+  await put(root, "a.txt", "");
+  git(root, "add", "-f", "--", "a.txt", "b.png", "c-empty.txt", "d.bin");
+  const operation = createViewerOperation({ home }, Buffer.alloc(32));
+  const request = {
+    op: "content-search",
+    context: { root, selected: null, diffMode: false },
+    query: "HitMarker",
+  };
+  const clock = vi
+    .spyOn(AbortSignal, "timeout")
+    .mockImplementation(() => new AbortController().signal);
+  try {
+    for (const count of [149, 150, 151]) {
+      await put(root, "a.txt", "HitMarker\n".repeat(count));
+      const result = (await operation(request)) as ContentSearch;
+      expect(result.results).toHaveLength(Math.min(count, 150));
+      expect(result.results.at(-1)).toMatchObject({
+        displayPath: "a.txt",
+        line: Math.min(count, 150),
+      });
+      expect(result.truncated).toBe(count > 150);
+    }
+    await put(root, "a.txt", "HitMarker\n".repeat(150));
+    await put(root, "c-empty.txt", "HitMarker");
+    await expect(operation(request)).resolves.toMatchObject({ truncated: true });
+  } finally {
+    clock.mockRestore();
+  }
 });
 
 it("lets a cancellation interrupt a single many-line scan even when few lines match", async () => {
