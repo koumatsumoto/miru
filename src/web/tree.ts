@@ -906,6 +906,8 @@ export function createTree(
               );
               if (!active()) return;
               if (result.git === "ready") {
+                const anchor = menuTrigger?.element;
+                const top = anchor?.getBoundingClientRect().top;
                 for (const id of ids) {
                   const listing = listings.get(id);
                   const delta = result.folders[id];
@@ -917,6 +919,14 @@ export function createTree(
                         ? `Gitの変更を一部確認できませんでした。${delta.error}`
                         : "Gitの変更を一部確認できませんでした。ページを再読み込みしてください。";
                 }
+                // Inserting retained rows can move an open menu's owner even
+                // without scrolling. Never leave its actions over another row.
+                if (
+                  anchor &&
+                  menuTrigger?.element === anchor &&
+                  anchor.getBoundingClientRect().top !== top
+                )
+                  close(context.contains(document.activeElement) ? anchor : undefined, true);
               }
               // The initial batch owns filter status and saved selection. Later
               // child batches update only their own rows.

@@ -87,6 +87,7 @@ def check_navigation_menus(browser, build, home, env):
             finally:
                 page.close()
     _check_menu_anchor_when_scrolling(browser, build, home, env)
+    _check_menu_when_git_inserts_siblings(browser, build, home, env)
     _check_focus_when_git_removes_folder_shortcut(browser, build, home, env)
     _check_git_keeps_the_retained_entry_kind(browser, build, home, env)
     _restore_saved_siblings_while_opening_another_folder(browser, build, home, env)
@@ -677,3 +678,46 @@ def _check_git_keeps_the_retained_entry_kind(browser, build, home, env):
                 expect(rows).to_have_text(["m-directory", folder.name, file.name, "b-file"])
             finally:
                 page.close()
+
+
+def _check_menu_when_git_inserts_siblings(browser, build, home, env):
+    with TemporaryDirectory(prefix="menu-git-insertion-", dir=home) as directory:
+        root = Path(directory)
+        for name in ("a-stable.txt", "b-removed.txt", "c-removed.txt", "z-moved.txt"):
+            (root / name).touch()
+        for args in (("init", "-q"), ("add", "."), ("-c", "user.name=Miru", "-c",
+                     "user.email=miru@example.test", "commit", "-qm", "initial")):
+            subprocess.run(["git", "-C", directory, *args], env=env, check=True, capture_output=True)
+        (root / "b-removed.txt").unlink()
+        (root / "c-removed.txt").unlink()
+        with foreground(build, env, root, ".") as url:
+            for name, moves in (("a-stable.txt", False), ("z-moved.txt", True)):
+                page = browser.new_page()
+                held = []
+
+                def hold_git(route):
+                    if not held and route.request.post_data_json.get("op") == "tree-git":
+                        held.append(route)
+                    else:
+                        route.continue_()
+
+                try:
+                    page.route(url + "/api", hold_git)
+                    page.goto(url)
+                    row = page.locator("#tree").get_by_role("button", name=name, exact=True)
+                    row.press("Shift+F10")
+                    first = page.get_by_role("menuitem", name="パスをコピー", exact=True)
+                    expect(first).to_be_focused()
+                    before = row.bounding_box()["y"]
+                    assert len(held) == 1
+                    held[0].continue_()
+                    expect(page.get_by_role("button", name="b-removed.txt · 削除済み · Gitの変更あり")).to_be_visible()
+                    assert (row.bounding_box()["y"] != before) == moves
+                    assert page.locator("#explorer").evaluate("el => el.scrollTop") == 0
+                    if moves:
+                        expect(first).to_be_hidden()
+                        expect(row).to_be_focused()
+                    else:
+                        expect(first).to_be_focused()
+                finally:
+                    page.close()
