@@ -23,7 +23,7 @@ from browser_dependency_folders import check_dependency_folders
 from browser_diff_navigation import check_diff_navigation
 from browser_ignored_folders import check_ignored_folders
 from browser_fixtures import (
-    build_workspace, FLOW_DIAGRAM, FLOW_ALTERNATE, SEQUENCE_DIAGRAM, ER_DIAGRAM, PIE_DIAGRAM,
+    build_workspace, folder_top_button, FLOW_DIAGRAM, FLOW_ALTERNATE, SEQUENCE_DIAGRAM, ER_DIAGRAM, PIE_DIAGRAM,
     STATE_DIAGRAM, TIMELINE_DIAGRAM, CLASS_DIAGRAM,
     UNSUPPORTED_DIAGRAM, MALFORMED_DIAGRAM, LIMIT_DIAGRAM, DIFF_WORKTREE,
     PYTHON_SOURCE, YAML_SOURCE, INCOMPLETE_PYTHON_SOURCE, LANGUAGE_FENCES, MARKDOWN_RETRY_SOURCE,
@@ -532,8 +532,9 @@ def check_long_file_heading(browser, build, home, env):
                 page.get_by_role("separator", name="サイドナビの幅").press("Home")
                 folder_heading = page.locator("#folder-name")
                 for name in folders:
-                    tree.get_by_text(name, exact=True).click(button="right")
-                    page.get_by_role("menuitem", name="トップにして表示").click()
+                    row = tree.get_by_role("button", name=name, exact=True)
+                    row.hover()
+                    folder_top_button(row).click()
                     expect(folder_heading).to_have_text(name)
                     expect(folder_heading).to_have_attribute("title", name)
                     assert name in folder_heading.aria_snapshot()
@@ -562,8 +563,9 @@ def check_filtered_empty_tree(browser, url, home, git_env):
 
             def open_root(path):
                 name = Path(path).name
-                page.get_by_role("button", name=name, exact=True).click(button="right")
-                page.get_by_role("menuitem", name="トップにして表示").click()
+                row = page.get_by_role("button", name=name, exact=True)
+                row.hover()
+                folder_top_button(row).click()
                 expect(page.locator("#folder-name")).to_have_text(name)
 
             open_root(metadata)
@@ -662,8 +664,8 @@ def check_explorer_file_actions(browser, url, home):
                 if request.url == url + "/api" else None)
         try:
             page.goto(url)
-            page.get_by_role("button", name=root.name, exact=True).click(button="right")
-            page.get_by_role("menuitem", name="トップにして表示", exact=True).click()
+            page.get_by_role("button", name=root.name, exact=True).hover()
+            folder_top_button(page.get_by_role("button", name=root.name, exact=True)).click()
             heading = page.locator("#folder-name")
             tree = page.locator("#tree")
             original_row = tree.get_by_role("button", name=original.name, exact=True)
@@ -688,7 +690,7 @@ def check_explorer_file_actions(browser, url, home):
             nested_row.press("Shift+F10")
             expect(menu.get_by_role("menuitem")).to_have_text([
                 "パスをコピー", "フォルダ内を全て展開", "ファイルマネージャーで開く",
-                "トップにして表示", "ファイルを追加", "フォルダを追加", "フォルダを削除",
+                "ファイルを追加", "フォルダを追加", "フォルダを削除",
             ])
             page.keyboard.press("Escape")
             add_explorer_entry(page, nested_row, "新しいフォルダ", directory=True)
@@ -747,8 +749,8 @@ def check_folder_retry_notice(browser, url, home):
         page = browser.new_page()
         try:
             page.goto(url)
-            page.get_by_role("button", name=root.name, exact=True).click(button="right")
-            page.get_by_role("menuitem", name="トップにして表示").click()
+            page.get_by_role("button", name=root.name, exact=True).hover()
+            folder_top_button(page.get_by_role("button", name=root.name, exact=True)).click()
             tree = page.locator("#tree")
             status = page.locator("#status")
             first = tree.get_by_role("button", name="first", exact=True)
@@ -798,9 +800,9 @@ def check_folder_retry_notice(browser, url, home):
             with page.expect_request(lambda q: q.url == url + "/api" and q.post_data_json.get("op") == "list"):
                 tree.get_by_role("button", name="pending", exact=True).press("Enter")
             request = held[0].request
-            tree.get_by_role("button", name="healthy", exact=True).press("Shift+F10")
+            healthy_top = folder_top_button(tree.get_by_role("button", name="healthy", exact=True))
             with page.expect_event("requestfailed", predicate=lambda q: q == request):
-                page.get_by_role("menuitem", name="トップにして表示").press("Enter")
+                healthy_top.press("Enter")
             assert re.search(r"abort|cancel", request.failure or "", re.IGNORECASE)
             expect(tree.get_by_role("button", name="healthy.txt", exact=True)).to_be_visible()
             expect(tree.get_by_role("button", name="pending.txt", exact=True)).to_have_count(0)
@@ -927,13 +929,8 @@ def check_filesystem_first_tree(browser, url, folder):
         heading = probe.locator("#folder-name")
         parent = probe.get_by_role("button", name="親を一段表示", exact=True)
         child = probe.get_by_role("button", name="nested", exact=True)
-        for fail_state_operation, trigger in (("parent", parent), ("top", child)):
-            if fail_state_operation == "parent":
-                trigger.press("Enter")
-            else:
-                trigger.press("Shift+F10")
-                menu = probe.get_by_role("menu", name="フォルダの操作")
-                menu.get_by_role("menuitem", name="トップにして表示").press("Enter")
+        for fail_state_operation, trigger in (("parent", parent), ("top", folder_top_button(child))):
+            trigger.press("Enter")
             expect(probe.locator("#status")).to_have_text("requested folder operation failed")
             expect(probe.locator("body")).to_have_attribute("aria-busy", "false")
             expect(heading).to_have_text("workspace")
@@ -1484,7 +1481,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             expect(page.locator("footer #version-value")).to_be_visible()
             gear = settings.bounding_box()
             parent_button = page.locator("#parent").bounding_box()
-            assert gear["x"] == 10 and parent_button["x"] == 16
+            assert gear["x"] == 10
             assert gear["width"] == parent_button["width"]
             version_rect = page.locator("footer #version-value").bounding_box()
             assert abs(1440 - version_rect["x"] - version_rect["width"]) <= 10
@@ -1845,7 +1842,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             expect(filter_toggle).to_have_attribute("aria-expanded", "false")
             expect(page.locator("#tree")).to_contain_text("ignored.skip")
             expect(page.locator("#tree")).to_contain_text("readme.md")
-            expect(page.locator("#tree .tree-entry:not([aria-expanded]) + .tree-children")).to_have_count(0)
+            expect(page.locator("#tree .tree-group:has(> .tree-file) > .tree-children")).to_have_count(0)
             def choose(name):
                 page.locator("#tree .tree-entry").filter(has=page.locator("span", has_text=re.compile(f"^{re.escape(name)}$"))).click()
             assert not any("/assets/reading-worker-" in path for path in requested_paths)
@@ -2264,6 +2261,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             expect(page.locator(".diff-side").first).to_contain_text("staged")
             expect(page.locator(".diff-side").last).to_contain_text("unstaged")
             check_css_only_theme_change(page.locator(".diff-side").last.locator(".added").first, "background-color")
+            check_css_only_theme_change(page.locator(".diff-side").last.locator(".diff-inline").first, "background-color")
             page.locator("#stage").select_option("staged")
             expect(page.locator(".diff-side").first).to_contain_text("before")
             expect(page.locator(".diff-side").last).to_contain_text("staged")
@@ -2457,9 +2455,25 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             deep_file.click()
             expect(deep_file).to_have_attribute("aria-current", "true")
             expect(page.locator("#folder-name")).to_have_text("workspace")
+            parent_icon = page.locator("#parent svg").bounding_box()
+            chevron = folder_button.locator(".tree-chevron").bounding_box()
+            assert parent_icon["x"] + parent_icon["width"] / 2 == chevron["x"] + chevron["width"] / 2
+            shortcut = folder_top_button(folder_button)
+            expect(shortcut).to_have_attribute("title", "このフォルダをトップにして表示する")
+            expect(shortcut).to_have_css("opacity", "0")
+            folder_button.hover()
+            expect(shortcut).to_have_css("opacity", "1")
+            expect(folder_top_button(deep_file)).to_have_count(0)
+            deep_folder = page.get_by_role("button", name=re.compile("^deep(?: ·|$)"))
+            deep_folder.hover()
+            expect(folder_top_button(deep_folder)).to_have_css("opacity", "1")
+            expect(shortcut).to_have_css("opacity", "0")
+            page.mouse.move(0, 0)
             folder_button.focus()
-            page.keyboard.press("Shift+F10")
-            page.get_by_role("menuitem", name="トップにして表示").press("Enter")
+            page.keyboard.press("Tab")
+            expect(shortcut).to_be_focused()
+            expect(shortcut).to_have_css("opacity", "1")
+            page.keyboard.press("Enter")
             expect(page.locator("#folder-name")).to_have_text("nested")
             expect(page.locator("#folder-name")).to_be_focused()
             page.locator("#folder-name").click(button="right")

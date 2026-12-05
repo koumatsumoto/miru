@@ -1,4 +1,7 @@
 aside {
+  --tree-chevron-size: 12px;
+  --tree-pad: 9px;
+  --tree-outset: 7px;
   container-type: inline-size;
   background: var(--canvas);
   border-right: 1px solid var(--border);
@@ -22,6 +25,13 @@ aside {
 }
 .folder-heading > div {
   min-width: 0;
+}
+.folder-heading #parent {
+  position: relative;
+  inset-inline-start: calc(
+    var(--tree-pad) + var(--tree-chevron-size) / 2 - var(--tree-outset) -
+      var(--explorer-heading-inset) - var(--toolbar-control-size) / 2
+  );
 }
 .folder-heading strong {
   font-size: var(--text-folder-title);
@@ -110,13 +120,11 @@ aside {
 }
 #tree {
   --tree-indent: 13px;
-  --tree-chevron-size: 12px;
-  --tree-pad: 9px;
   --tree-hover: color-mix(in srgb, var(--fg) 7%, var(--canvas));
   --tree-inactive-selection: color-mix(in srgb, var(--fg) 13%, var(--canvas));
   --tree-active-selection: color-mix(in srgb, var(--accent) 25%, var(--canvas));
   --tree-guide: color-mix(in srgb, var(--fg) 25%, transparent);
-  margin-inline: -7px;
+  margin-inline: calc(-1 * var(--tree-outset));
 }
 .tree-entry {
   display: flex;
@@ -134,8 +142,36 @@ aside {
   font: 400 var(--text-ui) / 20px var(--font-navigation);
   letter-spacing: var(--tracking-navigation);
 }
-.tree-entry:hover {
+.tree-entry:hover,
+.tree-folder-row:hover > .tree-entry {
   background: var(--tree-hover);
+}
+.tree-folder-row {
+  --tree-top-control-size: 24px;
+  position: relative;
+}
+.tree-folder-row > .tree-entry:not(.deleted) {
+  padding-inline-end: var(--tree-top-control-size);
+}
+.tree-top-button {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  width: var(--tree-top-control-size);
+  height: var(--tree-top-control-size);
+  opacity: 0;
+  pointer-events: none;
+}
+.tree-folder-row:hover > .tree-top-button,
+.tree-folder-row:has(> :focus-visible) > .tree-top-button {
+  opacity: 1;
+  pointer-events: auto;
+}
+.tree-top-button:hover {
+  background: var(--state-hover);
+}
+.tree-top-button .tree-icon {
+  margin-inline-end: 0;
 }
 .tree-entry.selected {
   background: var(--tree-inactive-selection);

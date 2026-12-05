@@ -244,6 +244,9 @@ select {
     outline: 1px solid Highlight;
     outline-offset: -1px;
   }
+  .diff-inline {
+    text-decoration: underline 2px CanvasText;
+  }
 }
 .diff-line > span:last-child {
   padding-right: 20px;
@@ -253,6 +256,12 @@ select {
 }
 .added {
   background: var(--added);
+}
+.removed .diff-inline {
+  background: var(--removedInline);
+}
+.added .diff-inline {
+  background: var(--addedInline);
 }
 .gap {
   background: var(--canvas);

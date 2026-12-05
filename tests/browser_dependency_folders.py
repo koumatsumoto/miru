@@ -5,6 +5,8 @@ from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect
 
+from browser_fixtures import folder_top_button
+
 
 def check_dependency_folders(browser, url, home):
     with TemporaryDirectory(prefix="dependency-tree-", dir=home) as directory:
@@ -35,6 +37,9 @@ def check_dependency_folders(browser, url, home):
         def folder_id(button):
             return button.get_attribute("aria-controls").removeprefix("children-")
 
+        def children(button):
+            return page.locator(f'[id="{button.get_attribute("aria-controls")}"]')
+
         def scoped(payload):
             return (payload.get("context") or {}).get("root") == str(root)
 
@@ -56,9 +61,9 @@ def check_dependency_folders(browser, url, home):
         page.on("request", record)
         try:
             page.goto(url)
-            row(root.name).click(button="right")
+            row(root.name).hover()
             with page.expect_response(restored):
-                page.get_by_role("menuitem", name="トップにして表示").click()
+                folder_top_button(row(root.name)).click()
             expect(page.locator("#folder-name")).to_have_text(root.name)
             node = row("node_modules")
             python = row(".venv")
@@ -69,7 +74,7 @@ def check_dependency_folders(browser, url, home):
             assert node_id not in requests and python_id not in requests, requests
 
             row(".nuget").click()
-            nuget = row("packages", row(".nuget").locator(".."))
+            nuget = row("packages", children(row(".nuget")))
             expect(nuget).to_have_accessible_name(re.compile("NuGet の依存フォルダ"))
             managed = {node_id, python_id, folder_id(nuget)}
             # Seed real saved expansion state, including an interior directory.
@@ -86,7 +91,7 @@ def check_dependency_folders(browser, url, home):
             collection.click()
             expect(row("library-0.txt")).to_be_visible()
             row("source").click()
-            expect(row("packages", row("source").locator(".."))).to_be_visible()
+            expect(row("packages", children(row("source")))).to_be_visible()
 
             requests.clear()
             with page.expect_response(restored):
@@ -121,8 +126,7 @@ def check_dependency_folders(browser, url, home):
             assert requests.count(collection_id) == 1, requests
 
             # A top with only a file has no bulk expansion action.
-            row("output").press("Shift+F10")
-            page.get_by_role("menuitem", name="トップにして表示").press("Enter")
+            folder_top_button(row("output")).press("Enter")
             heading = page.locator("#folder-name")
             expect(heading).to_have_text("output")
             leaf = row("build-leaf.txt")

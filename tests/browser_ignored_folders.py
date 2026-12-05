@@ -6,6 +6,8 @@ from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect
 
+from browser_fixtures import folder_top_button
+
 
 def check_ignored_folders(browser, url, home, git_env):
     with TemporaryDirectory(prefix="ignored-folders-", dir=home) as directory:
@@ -31,8 +33,8 @@ def check_ignored_folders(browser, url, home, git_env):
 
         try:
             page.goto(url)
-            row(root.name).click(button="right")
-            page.get_by_role("menuitem", name="トップにして表示", exact=True).click()
+            row(root.name).hover()
+            folder_top_button(row(root.name)).click()
             ignored = row("output")
             retained = row("retained")
             expect(ignored).to_have_accessible_name(re.compile("Gitで無視"))

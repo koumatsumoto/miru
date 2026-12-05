@@ -13,7 +13,9 @@ export const palette = {
     selected: "#ddf4ff",
     changed: "#7d4e00",
     added: "#dafbe1",
+    addedInline: "#aceebb",
     removed: "#ffebe9",
+    removedInline: "#ffcecb",
   },
   dark: {
     bg: "#0d1117",
@@ -26,7 +28,9 @@ export const palette = {
     selected: "#132f4c",
     changed: "#d29922",
     added: "#12261e",
+    addedInline: "#255239",
     removed: "#2d1619",
+    removedInline: "#6b252c",
   },
 } as const;
 export function themeVariables(theme: Theme): string {

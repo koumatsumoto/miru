@@ -191,7 +191,8 @@ do not navigate there expecting Miru.
   uncheck **.git を除外** to show it. `node_modules` stays visible by default. The funnel
   beside the folder heading filters the current tree by filename, relative path,
   Git ignore rules, or Git changes. Matching paths appear in the tree itself.
-  Double-click a folder to make it the top. Use the ↑ button to show one parent level.
+  Double-click a folder or activate the button at the right of its row to make it the
+  top. The button appears on hover or keyboard focus. Use the ↑ button to show one parent level.
   To open a context menu, right-click a row or the top name, or focus it and press
   Shift+F10 (or the Menu key). Enter activates the focused item. Escape closes the menu and
   returns focus. Tab reaches files and the scrollable preview/diff panes; the skip
@@ -215,6 +216,8 @@ do not navigate there expecting Miru.
   line number to copy its location, or the whole selected range when the line
   is within it. This copies the local reference, not the source text.
 - In a diff, use the previous/next change buttons to read consecutive change blocks.
+  Matching changed lines line up across the two panes, with a stronger tint on
+  the characters that changed.
   The file buttons move within changed files already shown in the Explorer, without
   expanding folders for you. The stage choice stays the same.
 - Source files and Markdown code fences use offline syntax highlighting for
@@ -278,7 +281,7 @@ do not navigate there expecting Miru.
   build revision when available. Reload the page after external changes to files.
   `miru update --local` rebuilds changes to Miru itself.
 - Folder menus offer **パスをコピー**, **フォルダ内を全て展開**,
-  **ファイルマネージャーで開く**, **トップにして表示**, **ファイルを追加**,
+  **ファイルマネージャーで開く**, **ファイルを追加**,
   **フォルダを追加**, and **フォルダを削除** in that order where available.
   Enter a name to create an empty file or folder. After confirmation, folder deletion
   removes the folder and all its contents, up to 100,000 entries including the folder
