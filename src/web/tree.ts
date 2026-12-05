@@ -226,11 +226,12 @@ export function createTree(
     heading.onkeydown = (event) => keyboardMenu(event, entry, true, expand);
   }
   bindHeading(null);
-  function bindFileMenu(button: HTMLButtonElement, entry: Entry) {
+  function bindRowMenu(button: HTMLButtonElement, entry: Entry, expand?: ExpandAction) {
+    const kind = entry.directory ? "フォルダ" : "ファイル";
     button.setAttribute("aria-haspopup", "menu");
-    button.setAttribute("aria-description", "Shift+F10でファイルの操作メニューを開きます。");
-    button.oncontextmenu = (event) => menu(event, entry);
-    button.onkeydown = (event) => keyboardMenu(event, entry);
+    button.setAttribute("aria-description", `Shift+F10で${kind}の操作メニューを開きます。`);
+    button.oncontextmenu = (event) => menu(event, entry, false, expand);
+    button.onkeydown = (event) => keyboardMenu(event, entry, false, expand);
   }
   let generation = 0;
   let metadataRequest: AbortController | undefined;
@@ -512,11 +513,7 @@ export function createTree(
           if (entry.id === selectedId) markSelected(button);
           if (entry.id === pendingId) pendingButton = button;
         }
-        if (entry.directory) {
-          button.setAttribute("aria-expanded", "false");
-          button.setAttribute("aria-haspopup", "menu");
-          button.setAttribute("aria-description", "Shift+F10でフォルダの操作メニューを開きます。");
-        } else bindFileMenu(button, entry);
+        if (entry.directory) button.setAttribute("aria-expanded", "false");
         const kind = fileIcon(entry);
         const icon = treeIcon(kind, `tree-icon tree-icon-${kind}`);
         const dependency =
@@ -644,12 +641,9 @@ export function createTree(
         if (folder) {
           folders.push(folder);
           const recursive = () => (folder.recursive ? () => expandAll([folder]) : undefined);
-          button.oncontextmenu = (event) => menu(event, entry, false, recursive);
-          button.onkeydown = (event) => keyboardMenu(event, entry, false, recursive);
-          topButton?.addEventListener("contextmenu", (event) =>
-            menu(event, entry, false, recursive),
-          );
-        }
+          bindRowMenu(button, entry, recursive);
+          if (topButton) bindRowMenu(topButton, entry, recursive);
+        } else bindRowMenu(button, entry);
         function selectFile(keepDiff?: boolean) {
           if (!active()) return;
           selectedId = entry.id;

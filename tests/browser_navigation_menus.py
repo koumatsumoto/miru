@@ -4,6 +4,7 @@ from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect
 
+from browser_fixtures import folder_top_button
 from browser_foreground import foreground
 
 
@@ -51,6 +52,32 @@ def check_navigation_menus(browser, build, home, env):
                 expect(first).to_be_in_viewport(ratio=1)
                 page.keyboard.press("Escape")
                 expect(folder).to_be_focused()
+
+                page.set_viewport_size({"width": 1050, "height": 720})
+                page.mouse.move(0, 0)
+                page.emulate_media(forced_colors="active")
+                shortcut = folder_top_button(folder)
+                page.keyboard.press("Tab")
+                expect(shortcut).to_be_focused()
+                expect(shortcut).to_have_css("opacity", "1")
+                for key in ("Shift+F10", "ContextMenu"):
+                    page.keyboard.press(key)
+                    expect(first).to_be_focused()
+                    expect(first).to_have_css("outline-style", "solid")
+                    expect(first).to_have_css("outline-width", "1px")
+                    page.keyboard.press("Escape")
+                    expect(folder_menu).to_be_hidden()
+                    expect(shortcut).to_be_focused()
+                shortcut.click(button="right")
+                expect(first).to_be_focused()
+                expect(first).to_have_css("outline-style", "none")
+                page.keyboard.press("Escape")
+                expect(shortcut).to_be_focused()
+                page.keyboard.press("Enter")
+                heading = page.locator("#folder-name")
+                expect(heading).to_have_text("folder")
+                expect(heading).to_have_accessible_description(str(root / "folder"))
+                expect(heading).to_be_focused()
             finally:
                 page.close()
 
