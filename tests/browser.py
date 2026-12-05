@@ -626,6 +626,62 @@ def check_filtered_empty_tree(browser, url, home, git_env):
             page.close()
 
 
+def check_tree_indent_guides(browser, url, home):
+    with tempfile.TemporaryDirectory(prefix="indent-guides-", dir=home) as directory:
+        root = Path(directory)
+        names = [f"level-{depth:02d}" for depth in range(11)]
+        deepest = root.joinpath(*names)
+        deepest.mkdir(parents=True)
+        (deepest / "deep-file.txt").touch()
+        page = browser.new_page(viewport={"width": 650, "height": 800})
+        try:
+            page.goto(url)
+            tree = page.locator("#tree")
+            root_row = tree.get_by_role("button", name=root.name, exact=True)
+            root_row.press("Shift+F10")
+            page.get_by_role("menuitem", name="フォルダ内を全て展開").press("Enter")
+            leaf = tree.get_by_role("button", name="deep-file.txt", exact=True)
+            expect(leaf).to_be_visible()
+            leaf.focus()
+            branches = tree.locator(".tree-children:visible")
+            expect(branches).to_have_count(len(names) + 1)
+            for mode in ("none", "active"):
+                page.emulate_media(forced_colors=mode)
+                root_row.hover()
+                guides = branches.evaluate_all("""branches => branches.map(branch => {
+                  const style = getComputedStyle(branch, '::before');
+                  const chevron = branch.previousElementSibling.querySelector('.tree-chevron')
+                    .getBoundingClientRect();
+                  const bounds = branch.getBoundingClientRect();
+                  return {
+                    x: bounds.x + parseFloat(style.insetInlineStart),
+                    center: chevron.x + chevron.width / 2,
+                    width: parseFloat(style.width),
+                    color: style.backgroundColor,
+                    overlay: style.zIndex === '1' && style.pointerEvents === 'none',
+                  };
+                })""")
+                assert guides[1]["x"] - guides[0]["x"] == 8
+                assert all(abs(line["x"] - line["center"]) < 0.1 for line in guides)
+                assert all(line["width"] == 1 and line["overlay"] for line in guides[:2])
+                assert all(line["color"] != "rgba(0, 0, 0, 0)" for line in guides)
+                assert guides[-1]["x"] == guides[-2]["x"] and guides[-1]["width"] == 0
+                page.locator("#folder-name").hover()
+                expect(leaf).to_be_focused()
+                assert branches.evaluate_all("""branches => branches.every(
+                  branch => getComputedStyle(branch, '::before').content === 'none'
+                )""")
+
+            indent = leaf.evaluate("""row => {
+              const style = getComputedStyle(row);
+              return parseFloat(style.paddingInlineStart) - parseFloat(style.getPropertyValue('--tree-pad'));
+            }""")
+            assert abs(indent - tree.bounding_box()["width"] * 0.38) < 0.1
+            assert tree.evaluate("tree => tree.scrollWidth <= tree.clientWidth")
+        finally:
+            page.close()
+
+
 def check_expand_all_row_budget(browser, url, home):
     with tempfile.TemporaryDirectory(prefix="expand-budget-", dir=home) as folder:
         root = Path(folder)
@@ -1709,6 +1765,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             expect(page.locator("aside")).not_to_contain_text("件の変更（表示範囲内）")
             check_long_file_heading(browser, build, home, env)
             check_filtered_empty_tree(browser, url, home, env)
+            check_tree_indent_guides(browser, url, home)
             check_expand_all_row_budget(browser, url, home)
             check_explorer_file_actions(browser, url, home)
             check_folder_retry_notice(browser, url, home)
@@ -2493,7 +2550,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             expect(child_button).to_be_visible()
             expect(child_button.locator("svg.tree-icon-document")).to_be_visible()
             assert folder_button.locator(".tree-icon-folder path").get_attribute("d") != folder_shape_closed
-            assert child_button.locator(".tree-label").bounding_box()["x"] - folder_button.locator(".tree-label").bounding_box()["x"] == 13
+            assert child_button.locator(".tree-label").bounding_box()["x"] - folder_button.locator(".tree-label").bounding_box()["x"] == 8
             long_row = page.get_by_role("button", name=fixture.long_name, exact=True)
             expect(long_row).to_have_attribute("title", "")
             expect(folder_button).to_have_accessible_name("nested · Gitの変更あり")
@@ -2508,17 +2565,6 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             expect(page.get_by_role("button", name="sibling-note.txt", exact=True)).to_be_visible()
             deep_file = page.locator("#tree .tree-entry").filter(has=page.locator(".tree-label", has_text=re.compile("^deep-preview.txt$")))
             expect(deep_file).to_be_visible()
-            guides = deep_file.evaluate("""row => {
-              const lanes = [];
-              for (let parent = row.parentElement; parent; parent = parent.parentElement) {
-                if (!parent.classList.contains('tree-children')) continue;
-                const line = getComputedStyle(parent, '::before');
-                lanes.push([parseFloat(line.insetInlineStart), line.width, line.zIndex, line.pointerEvents]);
-              }
-              return lanes;
-            }""")
-            assert len(guides) == 2 and guides[0][0] - guides[1][0] == 13
-            assert all(lane[1:] == ["1px", "1", "none"] for lane in guides)
             deep_file.click()
             expect(deep_file).to_have_attribute("aria-current", "true")
             expect(page.locator("#folder-name")).to_have_text("workspace")
