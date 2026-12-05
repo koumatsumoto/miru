@@ -15,3 +15,15 @@ export function locationReference(path: string, { from, to }: LineLocation) {
   const target = path.length === 1 && /[A-Za-z]/u.test(path) ? "./" + path : path;
   return target + ":" + from + (from === to ? "" : "-" + to);
 }
+
+export function sourceLineContent(source: string, { from, to }: LineLocation) {
+  const breaks = sourceLineBreaks();
+  let start = 0;
+  for (let line = 1; line <= to; line++) {
+    const nextBreak = breaks.exec(source);
+    if (!nextBreak) return source.slice(start);
+    if (line === to) return source.slice(start, nextBreak.index);
+    if (line === from - 1) start = breaks.lastIndex;
+  }
+  return "";
+}

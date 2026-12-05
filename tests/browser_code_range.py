@@ -157,9 +157,9 @@ def check_code_ranges(browser, url, home):
             gutter.press("Shift+ArrowDown")
             expect(selection).to_have_text(f"{lines}〜{lines + 1}行を選択")
             gutter.press("Shift+F10")
-            copy = menu.get_by_role("menuitem", name="行の範囲をコピー", exact=True)
+            copy = menu.get_by_role("menuitem", name="行のパスをコピー", exact=True)
             expect(copy).to_be_focused()
-            expect(menu.get_by_role("menuitem")).to_have_count(1)
+            expect(menu.get_by_role("menuitem")).to_have_count(2)
             page.keyboard.press("Escape")
             expect(menu).to_be_hidden()
             expect(gutter).to_be_focused()
@@ -278,6 +278,59 @@ def check_code_ranges(browser, url, home):
             # Real text spans must not inject gutters or drop cross-line whitespace on copy.
             tree.get_by_text("highlighted.ts", exact=True).click()
             expect(code.locator("span").first).to_be_visible()
+            copy_contents = menu.get_by_role("menuitem", name="行の内容をコピー", exact=True)
+            x, second_y, third_y = code.evaluate("""pre => {
+              const style = getComputedStyle(pre);
+              const firstY = pre.getBoundingClientRect().top + parseFloat(style.paddingTop);
+              const pitch = parseFloat(style.lineHeight);
+              return [pre.getBoundingClientRect().left - 10, firstY + 1.5 * pitch, firstY + 2.5 * pitch];
+            }""")
+            page.mouse.click(x, second_y)
+            expect(selection).to_have_text("2行を選択")
+            page.mouse.down()
+            expect(selection).to_have_text("2行を選択")
+            page.mouse.up()
+            expect(selection).to_have_text("")
+            page.mouse.click(x, second_y, button="right")
+            expect(selection).to_have_text("2行を選択")
+            expect(copy).to_be_focused()
+            page.keyboard.press("ArrowUp")
+            expect(copy_contents).to_be_focused()
+            page.keyboard.press("Home")
+            expect(copy).to_be_focused()
+            page.keyboard.press("ArrowDown")
+            expect(copy_contents).to_be_focused()
+            page.keyboard.press("Enter")
+            expect(page.locator("#status")).to_have_text("行の内容をコピーしました。")
+            assert page.evaluate("navigator.clipboard.readText()") == '\tconst 名 = "青🪐";  '
+            expect(gutter).to_be_focused()
+
+            # Shift-clicking the same line keeps the selection. Dragging from that line extends it.
+            page.keyboard.down("Shift")
+            page.mouse.click(x, second_y)
+            page.keyboard.up("Shift")
+            expect(selection).to_have_text("2行を選択")
+            page.mouse.down()
+            page.mouse.move(x, third_y)
+            page.mouse.up()
+            expect(selection).to_have_text("2〜3行を選択")
+
+            # The reverse range keeps the original line order and whitespace.
+            page.mouse.click(x, third_y)
+            page.keyboard.down("Shift")
+            page.mouse.click(x, second_y)
+            page.keyboard.up("Shift")
+            expect(selection).to_have_text("2〜3行を選択")
+            page.mouse.click(x, second_y, button="right")
+            expect(selection).to_have_text("2〜3行を選択")
+            page.keyboard.press("End")
+            expect(copy_contents).to_be_focused()
+            page.keyboard.press("Enter")
+            expect(page.locator("#status")).to_have_text("行の内容をコピーしました。")
+            assert page.evaluate("navigator.clipboard.readText()").replace("\r\n", "\n") == (
+                '\tconst 名 = "青🪐";  \n// e\u0301'
+            )
+
             code.evaluate("""pre => {
               const range = document.createRange();
               range.selectNodeContents(pre);

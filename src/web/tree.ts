@@ -1,3 +1,4 @@
+import { moveMenuFocus } from "./menu-keyboard";
 import { compareTreeEntries } from "../shared/tree-order.js";
 import type { LineLocation } from "../shared/viewer-api";
 import { dependencyFolderKind } from "../shared/dependency-folders.js";
@@ -132,31 +133,7 @@ export function createTree(
     } else if (event.key === "Tab") close(true);
   });
   context.onpointermove = () => delete context.dataset["keyboard"];
-  context.onkeydown = (event) => {
-    const items = Array.from(context.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
-    if (!items.length) return;
-    const focused = items.findIndex((item) => item === document.activeElement);
-    let index: number;
-    switch (event.key) {
-      case "ArrowDown":
-        index = (focused + 1) % items.length;
-        break;
-      case "ArrowUp":
-        index = focused <= 0 ? items.length - 1 : focused - 1;
-        break;
-      case "Home":
-        index = 0;
-        break;
-      case "End":
-        index = items.length - 1;
-        break;
-      default:
-        return;
-    }
-    event.preventDefault();
-    context.dataset["keyboard"] = "";
-    items[index]?.focus();
-  };
+  context.onkeydown = (event) => moveMenuFocus(context, event);
   function menu(
     event: MouseEvent | KeyboardEvent,
     entry: Entry | null,
