@@ -1057,3 +1057,52 @@ it.each(["\v", "\f"])(
     });
   },
 );
+
+it.each(dialects)(
+  "%s resolves caret-prefixed references normally without consuming footnote-like prose",
+  (dialect) => {
+    const reference = "[表][^STRASSE]";
+    const label = "^Straße";
+    const note = "[^資料]: 詳細は別資料にあります。 続きはこちら。";
+    const source =
+      "読む " +
+      reference +
+      "、[^資料]、[別][missing]。\r\n\r\n" +
+      "> - [" +
+      label +
+      ']: <folder/章 1.md> "日本語🐈"\r\n\r\n' +
+      "[^strasse]: later.md\r\n" +
+      note;
+    const [intro, quote, duplicate, visibleNote] = parseMarkdown(source, { dialect }).children;
+    if (
+      intro.kind !== "paragraph" ||
+      quote.kind !== "blockQuote" ||
+      quote.children[0]?.kind !== "list"
+    )
+      throw new Error("reference containers missing");
+    const links = intro.children.filter((node) => node.kind === "link");
+    expect(links).toHaveLength(1);
+    expect(links[0]).toMatchObject({ destination: "folder/章 1.md", title: "日本語🐈" });
+    expect(source.slice(links[0].range.from, links[0].range.to)).toBe(reference);
+    expect(intro.children.at(-1)).toMatchObject({
+      kind: "text",
+      value: "、[^資料]、[別][missing]。",
+    });
+    const first = quote.children[0].children[0].children[0];
+    expect(first).toMatchObject({
+      kind: "definition",
+      label: "^strasse",
+      destination: "folder/章 1.md",
+    });
+    expect(first.marks.map(({ range }) => source.slice(range.from, range.to))).toEqual([label]);
+    expect(duplicate).toMatchObject({
+      kind: "definition",
+      label: "^strasse",
+      destination: "later.md",
+    });
+    expect(visibleNote).toMatchObject({
+      kind: "paragraph",
+      children: [{ kind: "text", value: note }],
+    });
+  },
+);
