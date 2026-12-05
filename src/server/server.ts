@@ -80,7 +80,7 @@ export async function startServer(options: ServerOptions = {}) {
     };
     for (const [key, value] of Object.entries(headers)) response.setHeader(key, value);
     const reject = (status: number) => {
-      response.writeHead(status, { "Content-Type": "text/plain" });
+      response.writeHead(status, { "Content-Type": "text/plain; charset=utf-8" });
       response.end("このリクエストは拒否されました。");
     };
     const allowedHost = new URL(origin).host;

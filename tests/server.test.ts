@@ -799,7 +799,10 @@ it("serves each bundled asset with its MIME and exact bytes, including empty fil
     expect(response.headers.get("content-type"), name).toBe(mime);
     expect(Buffer.from(await response.arrayBuffer()), name).toEqual(assets.get("/assets/" + name));
   }
-  expect((await fetch(server.url + "/assets/absent.bin")).status).toBe(404);
+  const missing = await fetch(server.url + "/assets/absent.bin");
+  expect(missing.status).toBe(404);
+  expect(missing.headers.get("Content-Type")).toBe("text/plain; charset=utf-8");
+  expect(await missing.text()).toBe("このリクエストは拒否されました。");
 });
 
 it("does not serve the retired renderer or asset and keeps the main page policy", async () => {
