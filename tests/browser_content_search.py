@@ -38,6 +38,48 @@ def check_content_search(browser, build, home, env):
                   observer.disconnect();
                   return writes;
                 }""") == 0
+                # ArrowDown while filename matches are still being fetched means
+                # "select a match", not "switch to full-text search".
+                endpoint = origin + "/api"
+                held = []
+
+                def hold_filename(route):
+                    body = route.request.post_data_json or {}
+                    if body.get("op") == "search" and body.get("query") == "日本":
+                        held.append(route)
+                    else:
+                        route.continue_()
+
+                page.route(endpoint, hold_filename)
+                try:
+                    for move_away in (False, True):
+                        with page.expect_request(
+                            lambda r: r.url == endpoint
+                            and (r.post_data_json or {}).get("query") == "日本"
+                        ):
+                            query.fill("日本")
+                        query.press("ArrowDown")
+                        expect(query).to_be_focused()
+                        if move_away:
+                            page.keyboard.press("Tab")
+                            next_control = page.get_by_role("button", name="ファイル名", exact=True)
+                            expect(next_control).to_be_focused()
+                        else:
+                            page.keyboard.press("Enter")
+                        assert len(held) == 1
+                        held.pop().continue_()
+                        hit = results.get_by_role("button", name=f"· {name}")
+                        expect(hit).to_be_visible()
+                        if move_away:
+                            expect(next_control).to_be_focused()
+                        else:
+                            expect(hit).to_be_focused()
+                        page.keyboard.press("Escape")
+                    assert not any(r["op"] == "content-search" for r in observed)
+                finally:
+                    for route in held:
+                        route.continue_()
+                    page.unroute(endpoint, hold_filename)
                 query.fill(marker)
                 expect(page.locator("#status")).to_have_text("0件")
                 expect(results).to_be_hidden()
