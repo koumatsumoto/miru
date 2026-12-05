@@ -19,18 +19,35 @@ try {
   );
 }
 
+let interrupted = false;
+
 async function run(file, args = []) {
+  if (interrupted) return;
   const child = spawn(process.execPath, [file, ...args], {
     cwd: root,
     env,
     stdio: "inherit",
     windowsHide: true,
   });
-  const [status] = await once(child, "exit");
-  if (status !== 0)
-    throw new Error(
-      `Miru build step failed: ${path.basename(file)}${args.length ? " " + args.join(" ") : ""}`,
-    );
+  // A signal sent only to this launcher must also stop its current build step.
+  const stop = (signal) => {
+    if (interrupted) return;
+    interrupted = true;
+    process.exitCode = signal === "SIGINT" ? 130 : 143;
+    child.kill(signal);
+  };
+  process.on("SIGINT", stop);
+  process.on("SIGTERM", stop);
+  try {
+    const [status] = await once(child, "exit");
+    if (!interrupted && status !== 0)
+      throw new Error(
+        `Miru build step failed: ${path.basename(file)}${args.length ? " " + args.join(" ") : ""}`,
+      );
+  } finally {
+    process.off("SIGINT", stop);
+    process.off("SIGTERM", stop);
+  }
 }
 
 await run(vp, ["build"]);

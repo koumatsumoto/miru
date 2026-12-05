@@ -59,3 +59,59 @@ writeFileSync(path.join(output, "result"), [cli, readFileSync("packages/reader/s
     await rm(root, { recursive: true, force: true });
   }
 });
+
+it.skipIf(process.platform === "win32").each(["SIGINT", "SIGTERM"] as const)(
+  "stops an in-progress build step and does not run queued work when the watcher receives %s",
+  async (signal) => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "miru-dev-stop-"));
+    const file = (name: string) => path.join(root, name);
+    try {
+      for (const directory of ["scripts", "src", "packages", "node_modules/vite-plus/bin"]) {
+        await mkdir(file(directory), { recursive: true });
+      }
+      for (const script of ["dev.mjs", "build.mjs"]) {
+        await copyFile(new URL("../scripts/" + script, import.meta.url), file("scripts/" + script));
+      }
+      await writeFile(
+        file("node_modules/vite-plus/bin/vp"),
+        `const { appendFileSync, existsSync, writeFileSync } = require("node:fs");
+appendFileSync("steps", process.argv[2] + "\\n");
+if (process.argv[2] === "build") {
+  const timer = setInterval(() => {
+    if (existsSync("release")) clearInterval(timer);
+  }, 25);
+  for (const signal of ["SIGINT", "SIGTERM"]) {
+    process.on(signal, () => {
+      writeFileSync("compiler-stopped", signal);
+      clearInterval(timer);
+    });
+  }
+  writeFileSync("compiler-ready", String(process.pid));
+}`,
+      );
+      const child = spawn(process.execPath, ["scripts/dev.mjs"], {
+        cwd: root,
+        env: { ...process.env, MIRU_BUILD_DIR: file("dist") },
+        stdio: "ignore",
+      });
+      const exited = once(child, "exit");
+      const contents = (name: string) => readFile(file(name), "utf8");
+      try {
+        await expect.poll(() => contents("compiler-ready")).toMatch(/^\d+$/u);
+        await writeFile(file("src/change.ts"), "export {};\n");
+        child.kill(signal);
+        await expect.poll(() => contents("compiler-stopped"), { timeout: 3000 }).toBe(signal);
+        await expect.poll(() => child.exitCode, { timeout: 3000 }).toBe(0);
+        const compiler = Number(await contents("compiler-ready"));
+        expect(() => process.kill(compiler, 0)).toThrow("ESRCH");
+        expect(await contents("steps")).toBe("build\n");
+      } finally {
+        await writeFile(file("release"), "");
+        if (child.exitCode === null && child.signalCode === null) child.kill();
+        await exited;
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
