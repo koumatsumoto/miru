@@ -1,4 +1,13 @@
-import { mkdtemp, open, readdir, rename, rm, writeFile, type FileHandle } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  open,
+  readdir,
+  rename,
+  rm,
+  writeFile,
+  type FileHandle,
+} from "node:fs/promises";
 import { createServer, Server } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -21,6 +30,27 @@ function gate<T = void>() {
     release = resolve;
   });
   return { reached, release };
+}
+
+function pauseAfterFirstChunk() {
+  const started = gate<FileHandle>();
+  const resume = gate();
+  const hold = (handle: FileHandle) => {
+    const read = handle.read.bind(handle);
+    const first = async (
+      buffer: Buffer,
+      offset: number,
+      length: number,
+      position: number | null,
+    ) => {
+      const prefix = await read(buffer, offset, Math.min(2, length), position);
+      started.release(handle);
+      await resume.reached;
+      return prefix;
+    };
+    vi.spyOn(handle, "read").mockImplementationOnce(first as typeof handle.read);
+  };
+  return { started, resume, hold };
 }
 
 const name = "サンプル.md";
@@ -69,8 +99,8 @@ async function withViewer(
   }
 }
 
-async function readSelected(send: Send) {
-  const state: unknown = await (await send({ op: "state" })).json();
+async function readSelected(send: Send, target?: string) {
+  const state: unknown = await (await send({ op: "state", target })).json();
   if (!isNavigationState(state) || !state.root || !state.selected)
     throw new Error("The viewer did not open the fixture file");
   const id = state.selected.id;
@@ -167,6 +197,64 @@ it("closes the opened file without reading after its tab disconnects, then serve
   });
 });
 
+it("abandons one file preview without interrupting another workspace's in-progress read", async () => {
+  await withViewer(async (home, send, nextResponseClosed) => {
+    const other = path.join(home, "archive");
+    await mkdir(other);
+    const text = "別のフォルダにある資料の本文です。";
+    const filename = "資料.txt";
+    const target = path.join(other, filename);
+    await writeFile(target, text);
+    const first = await readSelected(send);
+    const second = await readSelected(send, target);
+    const interrupted = pauseAfterFirstChunk();
+    const independent = pauseAfterFirstChunk();
+    const pending = new AbortController();
+    const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    vi.mocked(open).mockImplementation(async (...args) => {
+      const handle = await fs.open(...args);
+      if (typeof args[0] !== "string") return handle;
+      const basename = path.basename(args[0]);
+      if (basename === name) interrupted.hold(handle);
+      else if (basename === filename) independent.hold(handle);
+      return handle;
+    });
+    try {
+      const closed = nextResponseClosed();
+      const abandoned = first(pending.signal).then(
+        () => null,
+        (error: unknown) => error,
+      );
+      const abandonedHandle = await interrupted.started.reached;
+      const remaining = second();
+      const remainingHandle = await independent.started.reached;
+
+      pending.abort();
+      expect(await abandoned).toMatchObject({ name: "AbortError" });
+      await closed;
+      interrupted.resume.release();
+      await vi.waitFor(() => expect(abandonedHandle.fd).toBe(-1));
+      expect(abandonedHandle.read).toHaveBeenCalledTimes(1);
+      expect(remainingHandle.fd).toBeGreaterThanOrEqual(0);
+
+      independent.resume.release();
+      const response = await remaining;
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ text, relativePath: filename });
+      expect(remainingHandle.fd).toBe(-1);
+
+      vi.mocked(open).mockReset();
+      const retry = await first();
+      expect(retry.status).toBe(200);
+      expect(await retry.json()).toMatchObject({ text: original, relativePath: name });
+    } finally {
+      pending.abort();
+      interrupted.resume.release();
+      independent.resume.release();
+    }
+  });
+});
+
 it("releases an in-progress Markdown image read after its HTTP request closes without canceling another tab", async () => {
   await withViewer(async (home, send, nextResponseClosed) => {
     const image = path.join(home, "表紙.png");
@@ -179,20 +267,12 @@ it("releases an in-progress Markdown image read after its HTTP request closes wi
     const context = { root: state.root.displayPath, selected: id, diffMode: false };
     const imageRequest = { op: "resource", id, context, reference: "表紙.png" };
     const pending = new AbortController();
-    const readStarted = gate<FileHandle>();
-    const returnRead = gate();
+    const imageRead = pauseAfterFirstChunk();
     const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
     try {
       vi.mocked(open).mockImplementationOnce(async (...args) => {
         const handle = await fs.open(...args);
-        const actualRead = handle.read.bind(handle);
-        const first = async (buffer: Buffer, offset: number, length: number, position: number) => {
-          const result = await actualRead(buffer, offset, Math.min(2, length), position);
-          readStarted.release(handle);
-          await returnRead.reached;
-          return result;
-        };
-        vi.spyOn(handle, "read").mockImplementationOnce(first as typeof handle.read);
+        imageRead.hold(handle);
         return handle;
       });
       const responseClosed = nextResponseClosed();
@@ -200,7 +280,7 @@ it("releases an in-progress Markdown image read after its HTTP request closes wi
         () => null,
         (error: unknown) => error,
       );
-      const handle = await readStarted.reached;
+      const handle = await imageRead.started.reached;
       const read = vi.mocked(handle.read);
       expect(handle.fd).toBeGreaterThanOrEqual(0);
       const fresh = await send(imageRequest);
@@ -210,7 +290,7 @@ it("releases an in-progress Markdown image read after its HTTP request closes wi
       pending.abort();
       expect(await abandoned).toMatchObject({ name: "AbortError" });
       await responseClosed;
-      returnRead.release();
+      imageRead.resume.release();
       await vi.waitFor(() => expect(handle.fd).toBe(-1));
       expect(read).toHaveBeenCalledTimes(1);
       expect(await (await send({ op: "read", id, context })).json()).toMatchObject({
@@ -218,7 +298,7 @@ it("releases an in-progress Markdown image read after its HTTP request closes wi
       });
     } finally {
       pending.abort();
-      returnRead.release();
+      imageRead.resume.release();
     }
   });
 });
