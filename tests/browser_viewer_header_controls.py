@@ -137,6 +137,7 @@ def check_viewer_header_controls(browser, build, home, env):
                 assert heading.evaluate("node => node.scrollWidth > node.clientWidth")
                 copy_with_keyboard(row(second), second)
 
+                _choose_during_refresh(page, url, row(second), row(delayed), delayed)
                 # While the ordinary file read is pending the Explorer remains usable.
                 # Its later clipboard confirmation stays separate from the reader's error.
                 endpoint = url + "/api"
@@ -170,6 +171,63 @@ def check_viewer_header_controls(browser, build, home, env):
             finally:
                 page.close()
     _check_mode_while_changing_top(browser, build, home, env)
+
+
+def _choose_during_refresh(page, url, changed_row, target_row, target):
+    """A fallback remains automatic until the reader explicitly chooses a mode."""
+    code = page.locator("[data-mode=code]")
+    diff = page.locator("[data-mode=diff]")
+    pane = page.locator("#content")
+    endpoint = url + "/api"
+    original = target.read_text(encoding="utf-8")
+
+    def is_stages(request):
+        return request.url == endpoint and request.post_data_json.get("op") == "diff-stages"
+
+    for choose_code in (False, True):
+        changed_row.press("Enter")
+        expect(diff).to_be_enabled()
+        diff.press("Enter")
+        expect(pane.locator(".diff-grid")).to_be_visible()
+        target_row.press("Enter")
+        expect(code).to_have_attribute("aria-pressed", "true")
+        expect(pane.locator("pre.code")).to_have_text(original)
+        expect(diff).to_be_disabled()
+
+        target.write_text("edited in another window", encoding="utf-8")
+        held = []
+
+        def hold_stages(route):
+            if is_stages(route.request):
+                held.append(route)
+            else:
+                route.continue_()
+
+        page.route(endpoint, hold_stages)
+        try:
+            with page.expect_request(is_stages):
+                page.locator("#folder-name").press("Shift+F10")
+                page.once("dialog", lambda dialog: dialog.accept(f"sibling-{choose_code}.txt"))
+                page.get_by_role("menuitem", name="ファイルを追加", exact=True).press("Enter")
+            expect(code).to_be_enabled()
+            expect(code).to_have_attribute("aria-pressed", "true")
+            if choose_code:
+                code.press("Enter")
+                expect(pane.locator("pre.code")).to_have_text("edited in another window")
+            assert len(held) == 1
+            held.pop().continue_()
+            expect(diff).to_be_enabled()
+            expect(pane).not_to_have_attribute("aria-busy", "true")
+            if choose_code:
+                expect(code).to_have_attribute("aria-pressed", "true")
+                expect(pane.locator("pre.code")).to_have_text("edited in another window")
+                expect(code).to_be_focused()
+            else:
+                expect(diff).to_have_attribute("aria-pressed", "true")
+                expect(pane.get_by_role("region", name="変更後")).to_contain_text("edited in another window")
+        finally:
+            page.unroute(endpoint, hold_stages)
+            target.write_text(original, encoding="utf-8")
 
 
 def _check_mode_while_changing_top(browser, build, home, env):

@@ -47,6 +47,7 @@ export function createFilePane(api: ViewerClient) {
   let pendingRead:
     | {
         controller: AbortController;
+        requestedMode: Mode;
         selection: SourceSelection | undefined;
         retainedSource: HTMLElement | undefined;
         location: LineLocation | undefined;
@@ -178,7 +179,7 @@ export function createFilePane(api: ViewerClient) {
     }
     const controller = new AbortController();
     const { signal } = controller;
-    pendingRead = { controller, selection, location, retainedSource };
+    pendingRead = { controller, requestedMode: view.mode, selection, location, retainedSource };
     if (retainedSource) retainedSource.inert = true;
     if (!keepContent) content.replaceChildren();
     content.setAttribute("aria-busy", "true");
@@ -304,7 +305,7 @@ export function createFilePane(api: ViewerClient) {
       data = loadData(entry, view.context);
     },
     isShowing: (mode: Mode) =>
-      committedMode === mode || (pendingRead !== undefined && effectiveMode === mode),
+      committedMode === mode || (pendingRead?.requestedMode === mode && effectiveMode === mode),
     supports: (mode: Mode) => supportsMode(available(), mode),
     needsThemeRefresh: () => themedPreview,
   };
