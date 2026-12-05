@@ -125,6 +125,9 @@ npm run build
 node ./dist/cli.mjs update --local
 ```
 
+For local development, stay on your current branch: run `npm run build`, then
+`node ./dist/cli.mjs update --local`. No official-main pull is needed.
+
 Use `miru --foreground <path>` to run a single view until Ctrl+C. Native Windows
 runs in the foreground and does not support `miru update`. Update and rebuild
 your checkout before restarting, or install a newer tarball. Use WSL for

@@ -182,7 +182,9 @@ it("rolls back a failed server publication; preserves backup and both builds if 
         });
         return {};
       }),
-    ).rejects.toThrow("previous server and its tabs were not stopped");
+    ).rejects.toThrow(
+      /previous server and its tabs were not stopped.+retry miru update --local\.$/u,
+    );
     expect(await readFile(marker, "utf8")).toEqual(previous);
     expect(await preferredEntry(entry)).toBe(previousEntry);
     expect((await readdir(builds)).sort()).toEqual(before.sort());
@@ -199,7 +201,7 @@ it("rolls back a failed server publication; preserves backup and both builds if 
         });
         return {};
       }),
-    ).rejects.toThrow("previous launcher marker was retained");
+    ).rejects.toThrow(/previous launcher marker was retained.+retry miru update --local\.$/u);
     const backup = (await readdir(builds)).find((name) => name.startsWith(".previous-"));
     expect(backup).toBeDefined();
     expect(await readFile(path.join(builds, backup!), "utf8")).toBe(previous);
@@ -231,7 +233,7 @@ it.each([
 
     await writeUpdateSources(root, to);
     await expect(updateLocalBuild(entry, "local", activate)).rejects.toThrow(
-      /Rebuild the linked launcher.+npm ci --include=dev --include=optional --ignore-scripts/u,
+      /^Rebuild the linked launcher before activating this version\. In your current checkout, run npm run build, then node \.\/dist\/cli\.mjs update --local\.$/u,
     );
     expect(await readFile(marker, "utf8")).toBe(previous);
     expect(await preferredEntry(entry, true)).toBe(legacy);
@@ -247,7 +249,9 @@ it.each([
         });
         return {};
       }),
-    ).rejects.toThrow("previous server and its tabs were not stopped");
+    ).rejects.toThrow(
+      /previous server and its tabs were not stopped.+retry miru update --local\.$/u,
+    );
     expect(await readFile(marker, "utf8")).toBe(previous);
     expect(await preferredEntry(entry)).toBe(legacy);
 

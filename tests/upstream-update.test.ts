@@ -105,6 +105,8 @@ it.skipIf(process.platform === "win32")(
         "origin must point directly",
       );
       git(root, "remote", "set-url", "origin", "git@github.com:koumatsumoto/miru.git");
+      // The new release also changes the staged build format.
+      await writeUpdateSources(author, 2);
       // Build tools often load a platform-specific optional dependency.
       await mkdir(path.join(author, "platform-binding"));
       await writeFile(
@@ -186,6 +188,14 @@ it.skipIf(process.platform === "win32")(
       };
       await updateLocalBuild(launcher, "local", activateNormally);
       const oldBuild = await preferredEntry(launcher);
+      await expect(updateLocalBuild(launcher, "upstream", activateNormally)).rejects.toThrow(
+        /In your clean main checkout, run git pull --ff-only origin main, npm ci --include=dev --include=optional --ignore-scripts/u,
+      );
+      expect(git(root, "rev-parse", "HEAD")).toBe(previous);
+      expect(await preferredEntry(launcher)).toBe(oldBuild);
+      // Simulate rebuilding the stable launcher into the new format.
+      await rm(path.join(root, "dist"), { recursive: true });
+      await linkedLauncher(root, 2);
       await expect(
         updateLocalBuild(launcher, "upstream", async (_, publish) => {
           await publish(async () => {
@@ -193,7 +203,7 @@ it.skipIf(process.platform === "win32")(
           });
           return {};
         }),
-      ).rejects.toThrow("Local main was already fast-forwarded");
+      ).rejects.toThrow(/Local main was already fast-forwarded.+retry miru update\.$/u);
       expect(git(root, "rev-parse", "HEAD")).toBe(target);
       expect(await preferredEntry(launcher)).toBe(oldBuild);
       const retry = await updateLocalBuild(launcher, "upstream", activateNormally);

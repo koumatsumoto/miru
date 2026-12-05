@@ -330,11 +330,13 @@ async function advanceAndPublish(
     await publish();
   } catch (error) {
     const prefix = advanced ? "Local main was already fast-forwarded. " : "";
+    const retry = ` Check cache/runtime permissions and retry ${upstream ? "miru update" : "miru update --local"}.`;
     if (error instanceof MarkerRecoveryError)
-      throw new MarkerRecoveryError(prefix + error.message, { cause: error });
+      throw new MarkerRecoveryError(prefix + error.message + retry, { cause: error });
     throw new Error(
       prefix +
-        "The new build could not be activated; the previous server and its tabs were not stopped. Check cache/runtime permissions and retry miru update.",
+        "The new build could not be activated; the previous server and its tabs were not stopped." +
+        retry,
       { cause: error },
     );
   }
@@ -368,8 +370,7 @@ async function publishBuild(builds: string, marker: string, publishServer: () =>
         backedUp = false;
         throw new MarkerRecoveryError(
           "The previous server and tabs were not stopped, but restoring the launcher marker failed." +
-            recovery +
-            " Check cache/runtime permissions before retrying miru update.",
+            recovery,
           { cause: restoreError },
         );
       }
@@ -441,7 +442,11 @@ export async function updateLocalBuild(
           build.format
       )
         throw new Error(
-          "Rebuild the linked launcher before activating this version. In your clean main checkout, run git pull --ff-only origin main, npm ci --include=dev --include=optional --ignore-scripts, npm run build, then node ./dist/cli.mjs update --local.",
+          "Rebuild the linked launcher before activating this version. " +
+            (upstream
+              ? "In your clean main checkout, run git pull --ff-only origin main, npm ci --include=dev --include=optional --ignore-scripts, "
+              : "In your current checkout, run ") +
+            "npm run build, then node ./dist/cli.mjs update --local.",
         );
       const staged = await stageActiveBuild(builds, path.basename(directory), revision);
       marker = staged;
