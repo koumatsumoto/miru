@@ -428,6 +428,43 @@ it("can find a Git-deleted file beneath a former directory that is now a regular
   }
 });
 
+it.each(["modified", "deleted"] as const)(
+  "marks the final %s Git match as partial if checking the path exhausts the search budget",
+  async (kind) => {
+    const { root, workspace } = await setup();
+    const target = path.join(root, "note.txt");
+    if (kind === "modified") await put(root, "note.txt");
+    const options = {
+      ...defaultOptions,
+      changedOnly: true,
+      changes: [{ path: target, indexStatus: " ", worktreeStatus: kind === "deleted" ? "D" : "M" }],
+    };
+    // For a deletion, the last live path check verifies its parent; for a modification, the file.
+    const verified = kind === "deleted" ? root : target;
+    const canonical = await realpath(verified);
+    let now = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+    vi.mocked(realpath).mockImplementationOnce(async () => {
+      now = 1800;
+      return canonical;
+    });
+    try {
+      expect(await searchTree(workspace, "note", options)).toEqual({
+        entries: [],
+        truncated: true,
+      });
+      expect(realpath).toHaveBeenLastCalledWith(verified);
+    } finally {
+      clock.mockRestore();
+    }
+    const retry = await searchTree(workspace, "note", options);
+    expect(retry).toMatchObject({
+      entries: [{ path: target, deleted: kind === "deleted" }],
+      truncated: false,
+    });
+  },
+);
+
 it("composes ignore and changed-only filters, preserving tracked files and removed paths", async () => {
   const { home, root, workspace } = await setup();
   // Current folder is one level below the repository root, not the same root.

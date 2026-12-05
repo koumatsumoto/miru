@@ -188,6 +188,7 @@ export async function searchTree(
     if (!options.changedOnly && !isGitDeletion(change)) continue;
     if (!matches(change.path) || (!options.changedOnly && insideDependency(change.path))) continue;
     const kind = await checkChange(root, change, signal);
+    if (stopAtLimit()) break;
     if (kind === "unavailable") truncated = true;
     else if (kind === "deleted" || (options.changedOnly && kind === "file"))
       add(change.path, kind === "deleted");
