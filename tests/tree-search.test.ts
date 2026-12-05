@@ -438,6 +438,32 @@ it.each([false, true])(
   },
 );
 
+it("allows another request to cancel a changed-only filter even when none of the paths match", async () => {
+  const { root, workspace } = await setup();
+  const changes = Array.from({ length: 8_192 }, (_, i) => ({
+    path: path.join(root, "src", String(i), "index.ts"),
+    worktreeStatus: "M",
+    indexStatus: " ",
+  }));
+  const options = { ...defaultOptions, changes, changedOnly: true };
+  const query = parseTreeQuery("not-present");
+  const control = new AbortController();
+  const turn = setImmediate(() => control.abort());
+  try {
+    await expect(
+      preparedSearchTree(workspace, query, options, control.signal),
+    ).rejects.toMatchObject({
+      name: "AbortError",
+    });
+  } finally {
+    clearImmediate(turn);
+  }
+  expect(await preparedSearchTree(workspace, query, options)).toEqual({
+    entries: [],
+    truncated: false,
+  });
+});
+
 it("marks ignored directories only after Git is available and preserves tracked descendants", async () => {
   const { home, root } = await setup();
   git(root, "init", "-q");

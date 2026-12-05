@@ -2,6 +2,7 @@ import { compareTreeNames } from "../shared/tree-order.js";
 import { missingPath, nodeErrorCode } from "./node-errors.js";
 import { lstat, opendir, realpath } from "node:fs/promises";
 import path from "node:path";
+import { setImmediate as yieldToIo } from "node:timers/promises";
 import { detectRepository, ignoredNames, type GitChange } from "./git.js";
 import { externalKind, isGitDeletion } from "./files.js";
 import { dependencyFolderKind } from "../shared/dependency-folders.js";
@@ -37,6 +38,7 @@ interface Folder {
 const entryLimit = 30_000;
 const resultLimit = 150;
 const searchTime = 1800;
+const changesPerTurn = 512;
 const pathKey = (value: string) => (process.platform === "win32" ? value.toLowerCase() : value);
 const slash = (value: string) => value.split(path.sep).join("/");
 const samePath = (a: string, b: string) => path.relative(a, b) === "";
@@ -147,6 +149,9 @@ export async function searchTree(
   // Git status already provides the changed-only candidate paths. In the
   // ordinary mode it supplements the on-disk scan only for removed files.
   for (const [index, change] of options.changes.entries()) {
+    // Nonmatching status entries require no filesystem I/O. Let other requests
+    // and HTTP disconnects run during a large in-memory inventory as well.
+    if (index > 0 && index % changesPerTurn === 0) await yieldToIo();
     if (index >= entryLimit || overBudget()) {
       truncated = true;
       break;
