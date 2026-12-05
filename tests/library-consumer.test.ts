@@ -1,7 +1,16 @@
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, it } from "vite-plus/test";
 
 it("uses the five library APIs outside the Miru application", () => {
@@ -58,6 +67,33 @@ it("uses the five library APIs outside the Miru application", () => {
     );
     expect(registered.status, registered.error?.message ?? registered.stderr).toBe(0);
     expect(Object.keys(JSON.parse(registered.stdout)).sort()).toEqual(covered.sort());
+    // Native Node strips type-only imports. Check the source packages' public types from
+    // a separate ESM consumer without the app's DOM libraries or @types/node.
+    cpSync(
+      new URL("./fixtures/library-consumer.mts", import.meta.url),
+      path.join(root, "consumer.mts"),
+    );
+    writeFileSync(
+      path.join(root, "tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: {
+          target: "ES2023",
+          module: "NodeNext",
+          lib: ["ES2023"],
+          types: [],
+          strict: true,
+          noEmit: true,
+          allowImportingTsExtensions: true,
+        },
+        files: ["consumer.mts"],
+      }),
+    );
+    const checked = spawnSync(
+      process.execPath,
+      [fileURLToPath(new URL("../node_modules/typescript/bin/tsc", import.meta.url)), "-p", "."],
+      { cwd: root, encoding: "utf8" },
+    );
+    expect(checked.status, checked.error?.message ?? checked.stdout + checked.stderr).toBe(0);
     // These source workspaces can be consumed without the application, not installed
     // as npm registry packages. Junctions keep Node's TypeScript sources outside node_modules.
     const usePackages = spawnSync(
