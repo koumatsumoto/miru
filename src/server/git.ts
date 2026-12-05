@@ -674,7 +674,8 @@ export async function readDiff(
     );
   }
   if (staged) after = await blob(repo, "", file, "変更後", bounds);
-  else if (change || before !== undefined) {
+  // Without an index blob, only a change in this stage makes the working file comparable.
+  else if (changed || before !== undefined) {
     const deleted = status === "D" || change?.indexStatus === "D";
     try {
       signal?.throwIfAborted();

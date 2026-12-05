@@ -450,6 +450,52 @@ it("distinguishes an ignored file, an untracked file, and an empty tracked file 
   });
   expect(await readContent(ignored, root)).toMatchObject({ text: "ignored text\n" });
 });
+it("shows a file removed from the index as newly untracked only if Git still lists it", async () => {
+  const root = await repo();
+  const ignored = "build.log";
+  const visible = "notes.txt";
+  const old = "committed contents\n";
+  const local = "remaining local contents\n";
+  for (const name of [ignored, visible]) await writeFile(path.join(root, name), old);
+  git(root, "add", "--", ignored, visible);
+  git(root, "commit", "-qm", "Original files");
+  await writeFile(path.join(root, ".gitignore"), ignored + "\n");
+  git(root, "rm", "--cached", "--", ignored, visible);
+  for (const name of [ignored, visible]) await writeFile(path.join(root, name), local);
+  expect(git(root, "status", "--porcelain=v1", "--", ignored, visible).split("\n")).toEqual([
+    "D  build.log",
+    "D  notes.txt",
+    "?? notes.txt",
+    "",
+  ]);
+
+  const key = Buffer.alloc(32, 37);
+  const workspace = new Workspace(root, key);
+  await workspace.open(root);
+  const operation = createViewerOperation({ home: root }, key);
+  const index = path.join(root, ".git", "index");
+  const originalIndex = await readFile(index);
+  for (const name of [ignored, visible]) {
+    const id = workspace.id(path.join(root, name));
+    const context = { root, selected: id, diffMode: false };
+    await expect(operation({ op: "diff-stages", context, id })).resolves.toEqual({
+      stages: name === ignored ? ["staged"] : ["unstaged", "staged"],
+    });
+    await expect(operation({ op: "diff", context, id, stage: "staged" })).resolves.toEqual({
+      before: old,
+      after: "",
+      binary: false,
+    });
+    await expect(operation({ op: "diff", context, id, stage: "unstaged" })).resolves.toEqual({
+      before: "",
+      after: name === ignored ? "" : local,
+      binary: false,
+    });
+    await expect(operation({ op: "read", context, id })).resolves.toMatchObject({ text: local });
+  }
+  expect(await readFile(index)).toEqual(originalIndex);
+});
+
 it("names empty file additions and removals in only the comparison stage where they occur", async () => {
   const root = await repo();
   const file = path.join(root, ".gitkeep");
