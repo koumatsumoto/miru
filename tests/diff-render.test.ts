@@ -63,7 +63,7 @@ it("preserves pane numbering, blank lines, gap alignment, and refusal messages a
   for (const pane of [left, right]) {
     const [numbers, text] = pane.children[1].children;
     expect(numbers.textContent.split("\n").at(-1)).toBe("4000");
-    expect(text.textContent.split("\n").slice(0, 4)).toEqual(["line", " ", "line", " "]);
+    expect(text.textContent.split("\n").slice(0, 4)).toEqual(["line", "", "line", ""]);
   }
   expect(left.children[2].children[0].textContent).toBe("4001");
   expect(right.children[3].children[0].textContent).toBe("4001");
@@ -166,13 +166,13 @@ it("aligns matched replacement rows and keeps unchanged text around inline edits
     ["1", "old only"],
     ["2", "<line a>"],
     ["", " "],
-    ["3\n4", " \nvalue"],
+    ["3\n4", "\nvalue"],
   ]);
   expect(blocks(right)).toEqual([
     ["", " "],
     ["1", "<line b>"],
     ["2", "extra"],
-    ["3\n4", " \nvalue!"],
+    ["3\n4", "\nvalue!"],
   ]);
   const marked = (rows: ElementFixture[]) =>
     rows.flatMap((row) =>

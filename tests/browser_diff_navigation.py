@@ -31,7 +31,7 @@ def check_diff_navigation(browser, url, home, git_env):
         hidden.parent.mkdir()
         archived.parent.mkdir()
         # Each block is distinct so the edits are separated by shared context.
-        first = ("horizontal content " * 150 + "\n") + "".join(f"first-{i}\n" for i in range(80))
+        first = ("horizontal content " * 150 + "\nfirst-0\n\n \n\t \n") + "".join(f"first-{i}\n" for i in range(4, 80))
         second = "".join(f"second-{i}\n" for i in range(80))
         third = "".join(f"third-{i}\n" for i in range(80))
         last = "".join(f"last-{i}\n" for i in range(80))
@@ -234,6 +234,30 @@ def check_diff_navigation(browser, url, home, git_env):
               selection.removeAllRanges();
               return text;
             }""") == 'const label = "<tag>";'
+            # The line-number column supplies the height of an empty line.
+            # Native selection in a real Git diff must distinguish it from a space-only line.
+            context.grant_permissions(["clipboard-read", "clipboard-write"], origin=url)
+            for pane in (panes.first, panes.last):
+                page.evaluate("navigator.clipboard.writeText('not copied')")
+                body = pane.locator(".diff-line").first.locator("span").last
+                copied = body.evaluate("""node => {
+                  const text = node.firstChild;
+                  const range = document.createRange();
+                  range.setStart(text, text.data.indexOf("first-0"));
+                  range.setEnd(text, text.data.indexOf("first-4") + 7);
+                  const selection = window.getSelection();
+                  selection.removeAllRanges();
+                  selection.addRange(range);
+                  return selection.toString();
+                }""")
+                expected = "first-0\n\n \n\t \nfirst-4"
+                assert copied == expected, repr(copied)
+                page.keyboard.press("ControlOrMeta+c")
+                page.wait_for_function(
+                    r"text => navigator.clipboard.readText().then(value => value.replace(/\r\n/g, '\n') === text)",
+                    arg=expected,
+                )
+                page.evaluate("window.getSelection().removeAllRanges()")
             for edit in (old_inline, new_inline):
                 assert edit.evaluate("""node => getComputedStyle(node).backgroundColor !==
                   getComputedStyle(node.closest(".diff-line")).backgroundColor""")

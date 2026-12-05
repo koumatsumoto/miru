@@ -52,7 +52,7 @@ export async function renderDiff(
     gutter.textContent = numbers;
     gutter.className = "line-number";
     const code = document.createElement("span");
-    code.textContent = text || " ";
+    code.textContent = text;
     line.append(gutter, code);
     if (hunk !== undefined) line.setAttribute("data-diff-hunk", String(hunk));
     pane.append(line);
@@ -84,8 +84,8 @@ export async function renderDiff(
     inline: InlineLines = [],
   ) {
     if (!lines.length) return;
-    const display = lines.map((line) => line || " ");
-    const text = display.join("\n");
+    // The numbered gutter gives blank source lines their height without changing copied text.
+    const text = lines.join("\n");
     const numbers = lines.map(() => String(kind === "removed" ? oldLine++ : newLine++)).join("\n");
     const code = block(pane, text, numbers, kind, hunk);
     if (!inline.some(({ ranges }) => ranges.length)) return;
@@ -103,7 +103,7 @@ export async function renderDiff(
         code.append(change);
         cursor = start + to;
       }
-      start += display[index].length + 1;
+      start += lines[index].length + 1;
     }
     if (cursor < text.length) code.append(text.slice(cursor));
   }
@@ -156,7 +156,7 @@ export async function renderDiff(
     } else {
       const lines = sourceLines(part.value);
       if (!lines.length) continue;
-      const text = lines.map((line) => line || " ").join("\n");
+      const text = lines.join("\n");
       block(left, text, lines.map(() => String(oldLine++)).join("\n"), "");
       block(right, text, lines.map(() => String(newLine++)).join("\n"), "");
     }
