@@ -1,5 +1,6 @@
 import {
   builtHtmlAssetReferences,
+  hasBuiltJavaScriptEntry,
   isReadingWorkerAsset,
   isWebAssetPath,
 } from "./web-asset-path.js";
@@ -150,6 +151,8 @@ async function validateBuild(directory: string): Promise<Build> {
   const html = await readSmallFile(path.join(directory, index), 512 * 1024);
   if (html.split("__EV_SESSION__").length !== 2)
     throw new Error("The staged viewer is missing its session marker.");
+  if (!hasBuiltJavaScriptEntry(html))
+    throw new Error("The staged viewer has no JavaScript entry script.");
   const referenced = [];
   for (const reference of builtHtmlAssetReferences(html)) {
     const file = "web" + reference;
@@ -183,10 +186,7 @@ async function validateBuild(directory: string): Promise<Build> {
     if (format === 3 && listed.has(mermaid))
       throw new Error("The staged viewer contains the obsolete Mermaid Tiny bundle.");
     const legacy = format === 2 ? [mermaid] : [];
-    if (
-      ![...legacy, entries["worker"], ...referenced].every((file) => listed.has(file)) ||
-      !referenced.some((file) => file.endsWith(".js"))
-    )
+    if (![...legacy, entries["worker"], ...referenced].every((file) => listed.has(file)))
       throw new Error("The staged viewer is missing required manifest entries.");
     if (
       format === 3 &&

@@ -15,6 +15,66 @@ import { expect, it } from "vite-plus/test";
 import { preferredEntry, updateLocalBuild } from "../src/server/local-update";
 import { fixturePackage, linkedLauncher, writeUpdateSources } from "./fixtures/update-source";
 
+const preload = '<link rel="modulepreload" href="/assets/view.js">';
+const script = '<script type="module" src="/assets/view.js"></script>';
+
+it.each([
+  [1, "preload", preload],
+  [2, "preload", preload],
+  [3, "preload", preload],
+  [3, "JSON", '<script type="application/json" src="/assets/view.js"></script>'],
+  [3, "comment", `<!-- ${script} -->`],
+  [3, "attribute", '<script data-src="/assets/view.js"></script>'],
+  [3, "nested template", `<template><template></template>${script}</template>`],
+  [3, "unfinished script", '<script type="module" src="/assets/view.js">'],
+  [
+    3,
+    "duplicate type",
+    '<script type="application/json" type="module" src="/assets/view.js"></script>',
+  ],
+  [3, "legacy only", '<script nomodule src="/assets/view.js"></script>'],
+] as const)(
+  "preserves the active viewer when a format %i build has only %s instead of an entry script",
+  async (format, _kind, markup) => {
+    const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-preload-update-")));
+    try {
+      await writeUpdateSources(root, format);
+      const entry = await linkedLauncher(root, format);
+      await updateLocalBuild(entry, "local", async (_, publish) => {
+        await publish(async () => {});
+        return {};
+      });
+      const active = await preferredEntry(entry);
+      expect(active).not.toBe(entry);
+      const marker = path.join(root, ".cache/miru-builds/active.json");
+      const previous = await readFile(marker, "utf8");
+      const builder = path.join(root, "scripts/build.mjs");
+      const html = "__EV_SESSION__" + markup;
+      await writeFile(
+        builder,
+        (await readFile(builder, "utf8")) +
+          `\nawait writeFile(path.join(root, "web/index.html"), ${JSON.stringify(html)});`,
+      );
+      const files = (await readdir(path.dirname(marker))).sort();
+      let activated = false;
+      await expect(
+        updateLocalBuild(entry, "local", async () => {
+          activated = true;
+          return {};
+        }),
+      ).rejects.toMatchObject({
+        cause: { message: "The staged viewer has no JavaScript entry script." },
+      });
+      expect(activated).toBe(false);
+      expect(await readFile(marker, "utf8")).toBe(previous);
+      expect(await preferredEntry(entry)).toBe(active);
+      expect((await readdir(path.dirname(marker))).sort()).toEqual(files);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
 it("points a packed install to the new tarball without starting an update", async () => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-packed-update-test-")));
   try {
