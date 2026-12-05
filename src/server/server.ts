@@ -103,8 +103,14 @@ export async function startServer(options: ServerOptions = {}) {
       request.headers["sec-fetch-site"] === "cross-site"
     )
       return reject(403);
-    if (request.url === "/api" && request.method !== "POST") return reject(405);
-    if (request.url === "/api" && request.method === "POST") {
+    const route = request.url ?? "";
+    const method = route === "/api" ? "POST" : "GET";
+    if (request.method !== method) {
+      if (route !== "/api" && route !== "/" && !assets.has(route)) return reject(404);
+      response.setHeader("Allow", method);
+      return reject(405);
+    }
+    if (route === "/api") {
       const supplied = request.headers["x-ev-session"];
       if (
         request.headers.origin !== origin ||
@@ -167,23 +173,21 @@ export async function startServer(options: ServerOptions = {}) {
       })();
       return;
     }
-    if (request.method !== "GET") return reject(405);
-    if (request.url === "/") {
+    if (route === "/") {
       response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
       response.end(index);
       return;
     }
-    const assetPath = request.url ?? "";
-    const asset = assets.get(assetPath);
+    const asset = assets.get(route);
     if (!asset) return reject(404);
     const type =
-      assetPath.endsWith(".js") || assetPath.endsWith(".mjs")
+      route.endsWith(".js") || route.endsWith(".mjs")
         ? "text/javascript"
-        : assetPath.endsWith(".css")
+        : route.endsWith(".css")
           ? "text/css"
-          : assetPath.endsWith(".wasm")
+          : route.endsWith(".wasm")
             ? "application/wasm"
-            : assetPath.endsWith(".svg")
+            : route.endsWith(".svg")
               ? "image/svg+xml"
               : "application/octet-stream";
     response.writeHead(200, { "Content-Type": type });

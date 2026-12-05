@@ -822,6 +822,31 @@ it("serves each bundled asset with its MIME and exact bytes, including empty fil
   expect(await missing.text()).toBe("このリクエストは拒否されました。");
 });
 
+it("tells local clients which method each known route accepts without advertising missing routes", async () => {
+  const server = await startServer({
+    loadedAssets: {
+      index: "__EV_SESSION__",
+      assets: new Map([["/assets/view.js", Buffer.alloc(0)]]),
+    },
+  });
+  cleanup.push(() => server.close());
+  for (const [route, method, expected] of [
+    ["/", "POST", "GET"],
+    ["/assets/view.js", "POST", "GET"],
+    ["/api", "GET", "POST"],
+  ]) {
+    const response = await fetch(server.url + route, { method });
+    expect(response.status).toBe(405);
+    expect(response.headers.get("Allow")).toBe(expected);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    await response.text();
+  }
+  const missing = await fetch(server.url + "/absent", { method: "POST" });
+  expect(missing.status).toBe(404);
+  expect(missing.headers.get("Allow")).toBeNull();
+  await missing.text();
+});
+
 it("does not serve the retired renderer or asset and keeps the main page policy", async () => {
   const { server } = await fixture();
   for (const path of ["/renderer/mermaid", "/assets/mermaid.tiny.js"]) {
