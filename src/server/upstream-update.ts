@@ -1,3 +1,4 @@
+import { missingPath } from "./node-errors.js";
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -65,8 +66,8 @@ async function checkoutHead(root: string): Promise<string> {
     "sequencer",
     "BISECT_START",
   ]) {
-    const state = await lstat(path.join(gitDir, name)).catch((e: NodeJS.ErrnoException) => {
-      if (e.code !== "ENOENT") throw e;
+    const state = await lstat(path.join(gitDir, name)).catch((error: unknown) => {
+      if (!missingPath(error)) throw error;
     });
     if (state) refused("Finish the in-progress Git operation first.");
   }
@@ -153,6 +154,7 @@ export async function withUpstreamUpdate<T>(
                 "--prefix",
                 source,
                 "--include=dev",
+                "--include=optional",
                 "--ignore-scripts",
                 "--no-audit",
                 "--no-fund",

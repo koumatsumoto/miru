@@ -36,16 +36,6 @@ function expectHighlights({ filename, fence, source, excerpts }: HighlightExampl
   expect(tokenize(registry, registry.forFence(fence), source, options)).toEqual(result);
   if (result.status !== "ok") throw Error(result.reason);
   expect(validTokens(source, result.tokens)).toBe(true);
-  let after = 0;
-  const rebuilt =
-    result.tokens
-      .map(({ from, to }) => {
-        const content = source.slice(after, from) + source.slice(from, to);
-        after = to;
-        return content;
-      })
-      .join("") + source.slice(after);
-  expect(rebuilt).toBe(source);
   for (const [text, kind, occurrence] of excerpts) {
     const from = offset(source, text, occurrence);
     const to = from + text.length;
@@ -198,8 +188,54 @@ describe("JavaScript lexical context", () => {
   ]);
 });
 
+describe("Function names that resemble language words", () => {
+  examples([
+    {
+      behavior: "distinguishes a named function from an accessor and import alias",
+      filename: "reader.mjs",
+      fence: "js",
+      source:
+        "import { function as helper } from './helper.js'; async function get() {} const view = { get count() { return 1; } }; const seq = function* rows() {};",
+      excerpts: [
+        ["as", "keyword"],
+        ["get", "function"],
+        ["get", "keyword", 2],
+        ["rows", "function"],
+      ],
+    },
+    {
+      behavior: "keeps type and declaration words in their ordinary roles outside function names",
+      filename: "reader.ts",
+      fence: "ts",
+      source:
+        "function declare() {} function string(value: string) { return value; } declare let label: string;",
+      excerpts: [
+        ["declare", "function"],
+        ["string", "function"],
+        ["string", "type", 2],
+        ["declare", "keyword", 2],
+        ["string", "type", 3],
+      ],
+    },
+  ]);
+});
+
 describe("TypeScript expressions and declarations", () => {
   examples([
+    {
+      behavior: "reads a nested template type and a nested runtime template in a generic function",
+      filename: "caption.ts",
+      fence: "ts",
+      source:
+        "const render = <T extends `label:${`item>${string}`}`>(value: T) => `表示:${`${value}`}`; const later = 42;",
+      excerpts: [
+        ["extends", "keyword"],
+        ["`item>", "string"],
+        ["string", "type"],
+        ["`表示:", "string"],
+        ["42", "number"],
+      ],
+    },
     {
       behavior:
         "keeps same-line postfix division separate from a prefix update after a line terminator",
@@ -224,6 +260,45 @@ describe("TypeScript expressions and declarations", () => {
         ["?", "operator", 3],
         [".25", "number"],
         ["4", "number"],
+      ],
+    },
+    {
+      behavior: "reads conditional values as expressions and the same spellings as object keys",
+      filename: "choices.js",
+      fence: "javascript",
+      source:
+        "const keys = { null: 0, true: 1, this: 2, current: 3, 'false': 4 }; " +
+        "const pick = a ? /* choose */ null : b ? true : c ? this : d ? current : false; " +
+        "const other = a ? keys.current : keys?.null;",
+      excerpts: [
+        ["null", "property"],
+        ["true", "property"],
+        ["this", "property"],
+        ["current", "property"],
+        ["'false'", "string"],
+        ["null", "literal", 2],
+        ["true", "literal", 2],
+        ["this", "literal", 2],
+        ["current", "plain", 2],
+        ["false", "literal", 2],
+        ["current", "property", 3],
+        ["null", "property", 3],
+      ],
+    },
+    {
+      behavior:
+        "preserves optional annotations and literal branches of TypeScript conditional types",
+      filename: "choices.ts",
+      fence: "ts",
+      source:
+        "type Pick<T> = T extends { ready?: boolean } ? null : false; " +
+        "const answer = ready ? { false: true } : fallback;",
+      excerpts: [
+        ["boolean", "type"],
+        ["null", "literal"],
+        ["false", "literal"],
+        ["false", "property", 2],
+        ["true", "literal"],
       ],
     },
     {
@@ -257,7 +332,105 @@ describe("TypeScript expressions and declarations", () => {
 });
 
 describe("JSX and TSX", () => {
+  it.each(["jsx", "tsx"])(
+    "preserves comments and spacing inside qualified element names (%s)",
+    (extension) => {
+      expectHighlights({
+        behavior: "qualified names keep tag color, not attribute color",
+        filename: "view." + extension,
+        fence: extension,
+        source:
+          'const view = <UI /* opening */ . Report title="初期"><svg\n : text>額</svg :\n text></UI. /* closing */ Report>; const after = 234;',
+        excerpts: [
+          ["Report", "tag"],
+          ["Report", "tag", 2],
+          ["text", "tag"],
+          ["text", "tag", 2],
+          ["/* opening */", "comment"],
+          ["/* closing */", "comment"],
+          ["title", "attribute"],
+          ['"初期"', "string"],
+          ["額", "plain"],
+          ["234", "number"],
+        ],
+      });
+    },
+  );
+
+  it.each(["jsx", "tsx"])(
+    "keeps direct JSX attributes separate from the surrounding tag (%s)",
+    (extension) => {
+      const source =
+        "const view = <Panel\r\n" +
+        '  heading= /* label > */ <Label icon=<Mark /> note="top >" />\r\n' +
+        "  footer=<><Badge active={/ready/u.test(raw)}>plain / 🐈 &amp;</Badge></>\r\n" +
+        "  wrapped={<Seal shown={true} />}\r\n" +
+        '  color="blue" />;\r\n' +
+        "const width = 42 / scale;";
+      expectHighlights({
+        behavior: "a direct JSX element or fragment is one value",
+        filename: "view." + extension,
+        fence: extension,
+        source,
+        excerpts: [
+          ["heading", "attribute"],
+          ["/* label > */", "comment"],
+          ["Label", "tag"],
+          ["icon", "attribute"],
+          ["Mark", "tag"],
+          ["note", "attribute"],
+          ['"top >"', "string"],
+          ["footer", "attribute"],
+          ["Badge", "tag"],
+          ["Badge", "tag", 2],
+          ["active", "attribute"],
+          ["/ready/u", "regexp"],
+          ["plain / 🐈 &amp;", "plain"],
+          ["wrapped", "attribute"],
+          ["Seal", "tag"],
+          ["shown", "attribute"],
+          ["true", "literal"],
+          ["color", "attribute"],
+          ['"blue"', "string"],
+          ["/>;", "punctuation"],
+          ["42", "number"],
+        ],
+      });
+    },
+  );
+
   examples([
+    {
+      behavior: "ignores template text when distinguishing a TSX generic arrow from a tag",
+      filename: "caption.tsx",
+      fence: "tsx",
+      source:
+        "const render = <T extends `label:${`item>${string}`}`>(value: T) => <Chip<string> caption={`表示:${`${value}`}`} />; const later = 42;",
+      excerpts: [
+        ["extends", "keyword"],
+        ["`item>", "string"],
+        ["string", "type"],
+        ["Chip", "tag"],
+        ["caption", "attribute"],
+        ["`表示:", "string"],
+        ["42", "number"],
+      ],
+    },
+    {
+      behavior: "reads a nested template type argument without losing the following JSX attributes",
+      filename: "label.tsx",
+      fence: "tsx",
+      source:
+        'const view = <Chip<`label:${`item>${"cash"}`}`> caption="label:item>cash" />; const later = 42;',
+      excerpts: [
+        ["Chip", "tag"],
+        ["`item>", "string"],
+        ['"cash"', "string"],
+        ["caption", "attribute"],
+        ['"label:item>cash"', "string"],
+        ["42", "number"],
+      ],
+    },
     {
       behavior: "distinguishes a constrained generic arrow from a JSX tag with type arguments",
       filename: "cover.tsx",

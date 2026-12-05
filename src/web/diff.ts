@@ -12,19 +12,26 @@ export async function renderDiff(
     right = document.createElement("div");
   left.className = right.className = "diff-side";
   const ending = (source: string) =>
-    source.endsWith("\r\n") ? "CRLF" : source.endsWith("\n") ? "LF" : "なし";
+    source.endsWith("\r\n")
+      ? "CRLF"
+      : source.endsWith("\n")
+        ? "LF"
+        : source.endsWith("\r")
+          ? "CR"
+          : "なし";
   const oldEnding = ending(before);
   const newEnding = ending(after);
-  for (const [pane, label, last] of [
-    [left, "変更前", oldEnding],
-    [right, "変更後", newEnding],
+  const bothHaveText = before !== "" && after !== "";
+  for (const [pane, label, last, source] of [
+    [left, "変更前", oldEnding, before],
+    [right, "変更後", newEnding, after],
   ] as const) {
     pane.tabIndex = 0;
     pane.setAttribute("role", "region");
     pane.setAttribute("aria-label", label);
     const heading = document.createElement("strong");
-    heading.textContent =
-      before && after && oldEnding !== newEnding ? `${label}（末尾改行: ${last}）` : label;
+    const showEnding = bothHaveText ? oldEnding !== newEnding : source !== "" && last === "なし";
+    heading.textContent = showEnding ? `${label}（末尾改行: ${last}）` : label;
     pane.append(heading);
   }
   let oldLine = 1,
@@ -99,15 +106,26 @@ export async function renderDiff(
     block(right, "（空）", "", "");
   }
   let syncing = false;
+  const horizontal = new Map([
+    [left, left.scrollLeft],
+    [right, right.scrollLeft],
+  ]);
   for (const [source, target] of [
     [left, right],
     [right, left],
-  ])
+  ] as const)
     source.onscroll = () => {
+      const x = source.scrollLeft;
+      const movedHorizontally = x !== horizontal.get(source);
+      horizontal.set(source, x);
       if (syncing) return;
       syncing = true;
       target.scrollTop = source.scrollTop;
-      target.scrollLeft = source.scrollLeft;
+      // Moving to a hunk changes only scrollTop, even when only one pane is wide.
+      if (movedHorizontally) {
+        target.scrollLeft = x;
+        horizontal.set(target, target.scrollLeft);
+      }
       requestAnimationFrame(() => {
         syncing = false;
       });

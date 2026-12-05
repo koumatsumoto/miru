@@ -1,3 +1,5 @@
+import { readFilePrefix } from "./bounded-read.js";
+import { exceptionErrno } from "./node-errors.js";
 import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
 import { chmod, link, open, rm } from "node:fs/promises";
@@ -22,12 +24,6 @@ import { loadWebAssets, startServer } from "./server.js";
 const maxGrants = 128;
 const prepareLeaseMs = 120_000;
 const hexKey = /^[a-f0-9]{64}$/u;
-
-function errorCode(error: unknown): string | undefined {
-  return error instanceof Error && "code" in error && typeof error.code === "string"
-    ? error.code
-    : undefined;
-}
 
 class ControlError extends Error {}
 
@@ -83,7 +79,12 @@ async function readRequest(request: IncomingMessage): Promise<DaemonRequest> {
   const location = "location" in value ? readLineLocation(value.location) : undefined;
   if ("location" in value && (!location || !target || diff))
     throw new ControlError("行指定にはテキストファイルと有効な行番号の範囲が必要です。");
-  return { action: value.action, target, diff, location };
+  return {
+    action: value.action,
+    ...(target !== undefined && { target }),
+    ...(diff !== undefined && { diff }),
+    ...(location && { location }),
+  };
 }
 
 async function readBrowserKey(file: string): Promise<string | undefined> {
@@ -91,7 +92,7 @@ async function readBrowserKey(file: string): Promise<string | undefined> {
   try {
     handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
-    if (errorCode(error) === "ENOENT") return undefined;
+    if (exceptionErrno(error) === "ENOENT") return undefined;
     throw new Error("Miru のブラウザー認証ファイルを安全に読み込めません。", { cause: error });
   }
   try {
@@ -104,10 +105,9 @@ async function readBrowserKey(file: string): Promise<string | undefined> {
     ) {
       throw new Error("Miru のブラウザー認証ファイルは現在のユーザー専用（0600）にしてください。");
     }
-    const buffer = Buffer.alloc(66);
-    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+    const buffer = await readFilePrefix(handle, 66);
     const value = buffer.toString("utf8", 0, 64);
-    if (bytesRead !== 65 || buffer[64] !== 10 || !hexKey.test(value))
+    if (buffer.length !== 65 || buffer[64] !== 10 || !hexKey.test(value))
       throw new Error("Miru のブラウザー認証ファイルが壊れています。");
     return value;
   } finally {
@@ -132,7 +132,7 @@ async function browserKey(directory: string): Promise<string> {
     try {
       await link(temp, file);
     } catch (error) {
-      if (errorCode(error) !== "EEXIST") throw error;
+      if (exceptionErrno(error) !== "EEXIST") throw error;
     }
     const key = await readBrowserKey(file);
     if (!key) throw new Error("Miru のブラウザー認証ファイルを初期化できません。");
@@ -164,7 +164,7 @@ export async function serveDaemon(
   const generation = entryGeneration(entry);
   const grants = new Map<
     string,
-    { expires: number; target?: string; diff: boolean; location?: LineLocation }
+    { expires: number; launch: { target?: string; diff: boolean; location?: LineLocation } }
   >();
   let listening: Awaited<ReturnType<typeof startServer>> | undefined;
   let stopping = false;
@@ -182,10 +182,10 @@ export async function serveDaemon(
   }
 
   function redeemGrant(grant: string) {
-    const launch = grants.get(grant);
+    const record = grants.get(grant);
     grants.delete(grant);
-    if (!launch || launch.expires <= Date.now()) return undefined;
-    return { target: launch.target, diff: launch.diff, location: launch.location };
+    if (!record || record.expires <= Date.now()) return undefined;
+    return record.launch;
   }
 
   async function listen() {
@@ -194,7 +194,7 @@ export async function serveDaemon(
     try {
       listening = await startServer({ port, loadedAssets, authToken, redeemGrant });
     } catch (error) {
-      const code = errorCode(error);
+      const code = exceptionErrno(error);
       if (code === "EADDRINUSE")
         throw new ControlError(
           `固定ポート ${port} は使用中です。別のアプリを停止するか、MIRU_PORT に空いている固定ポートを指定してください。`,
@@ -298,9 +298,11 @@ export async function serveDaemon(
         const grant = randomBytes(32).toString("hex");
         grants.set(grant, {
           expires: now + launchGrantTtlMs,
-          target: command.target,
-          diff: command.diff ?? false,
-          location: command.location,
+          launch: {
+            diff: command.diff ?? false,
+            ...(command.target !== undefined && { target: command.target }),
+            ...(command.location && { location: command.location }),
+          },
         });
         reply(response, 200, {
           ...status(),
@@ -308,6 +310,9 @@ export async function serveDaemon(
         });
         break;
       }
+      default:
+        void (command satisfies never);
+        reply(response, 400, { ok: false, error: "リクエストが不正です。" });
     }
   }
 

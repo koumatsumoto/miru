@@ -7,12 +7,13 @@ import {
   type State,
   type TreeFilters,
 } from "../shared/viewer-api";
+import { isTheme, type Theme } from "../shared/theme";
 import { openBrowserTab } from "./tab-session";
-import { element, notify } from "./dom";
+import { element, errorMessage, notify, notifyOnCompletion } from "./dom";
 import { createTree, type NavigateArgs } from "./tree";
-import { availableModes, externalKind } from "./file-modes";
+import { availableModes, displayMode, externalKind } from "./file-modes";
 import { createFilePane } from "./file-pane";
-import { createTabView, diffStage, type Mode } from "./tab-view";
+import { createTabView, diffStage, readMode } from "./tab-view";
 import { bindTreeFilterControls } from "./tree-filter-controls";
 import { currentTheme, setTheme } from "./theme";
 import { bindExplorerResize } from "./explorer-resize";
@@ -55,12 +56,13 @@ const workspaceControls = [
 let selecting = false;
 
 function updateFileControls() {
-  filePane.updateControls(selected, tab.current()?.mode, busy);
+  filePane.updateControls(selected, busy);
   setExternalBusy();
 }
 function show(keepContent = false, location?: LineLocation) {
   const view = tab.current();
-  if (view) return filePane.show(selected, view, keepContent, location);
+  if (!view) return;
+  return filePane.show(selected, view, keepContent, location);
 }
 
 let gitWarning: string | undefined;
@@ -70,7 +72,7 @@ const tree = createTree(
     const view = tab.current();
     if (busy || !view) return;
     setSettings(false);
-    selected = entry;
+    selected = { ...entry };
     tab.update({
       context: { ...view.context, selected: entry.id },
       mode: keepDiff || view.context.diffMode ? "diff" : "preview",
@@ -108,8 +110,14 @@ const tree = createTree(
     if (restored) void show();
     return id;
   },
+  (id) => {
+    const file = selected;
+    if (!file || file.id !== id || file.deleted) return;
+    selected = { ...file, deleted: true, externalKind: null };
+    updateFileControls();
+  },
 );
-const filters = bindTreeFilterControls(() => busy, renderTree, changeFilter);
+const filters = bindTreeFilterControls(() => busy, renderTree, changeFilter, tree.cancelSearch);
 bindDiffNavigation(element("diff-options"), element("content"), element("tree"), tree.changedFiles);
 
 async function renderTree(query = filters.query(), current = filters.currentQuery()) {
@@ -128,6 +136,7 @@ async function renderTree(query = filters.query(), current = filters.currentQuer
 }
 
 async function apply(state: State, keepMode = false) {
+  const previousMode = displayMode(selected, tab.current()?.mode);
   const { sameFolder, keepContent } = tab.apply(state, keepMode);
   const { location: launchLocation, ...openedState } = state;
   currentState = openedState;
@@ -139,7 +148,8 @@ async function apply(state: State, keepMode = false) {
   filters.reset(sameFolder);
   notify("");
   // The reader owns its own pending state. A slow preview cannot disable the tree.
-  void show(keepContent, location);
+  const mode = displayMode(selected, tab.current()?.mode);
+  void show(keepContent && previousMode === mode, location);
   await renderTree();
 }
 function setBusy(value: boolean, selectingFile = false) {
@@ -165,15 +175,25 @@ async function changeFilter(key: keyof TreeFilters, input: HTMLInputElement) {
   } catch (error) {
     tab.update({ filters: previous });
     await renderTree().catch(() => {});
-    notify((error as Error).message);
+    notify(errorMessage(error));
   } finally {
     setBusy(false);
     if (restoreFocus && document.activeElement === document.body) input.focus();
   }
 }
 
+function restoreWorkspaceFocus(trigger: Element | null) {
+  if (document.activeElement !== document.body) return;
+  if (trigger instanceof HTMLElement && trigger.isConnected && trigger !== document.body)
+    trigger.focus();
+  if (document.activeElement === document.body) element("folder-name").focus();
+}
+
 async function navigate(...[op, id, location]: NavigateArgs) {
   if (busy) return;
+  const trigger = document.activeElement;
+  const searchInput = op === "openSearch" ? element<HTMLInputElement>("query") : undefined;
+  const searchValue = searchInput?.value;
   setSettings(false);
   setBusy(true, true);
   headerSearch.clear();
@@ -184,26 +204,38 @@ async function navigate(...[op, id, location]: NavigateArgs) {
     const state = await (op === "parent"
       ? api(op, {}, context)
       : op === "openSearch"
-        ? api(op, { id, location }, context)
+        ? api(op, { id, ...(location && { location }) }, context)
         : api(op, { id }, context));
     await apply(state);
     applied = true;
   } catch (error) {
-    notify((error as Error).message);
+    notify(errorMessage(error));
   } finally {
     setBusy(false);
   }
-  if (applied) element("folder-name").focus();
+  if (applied) {
+    // Do not take focus back from another control while navigation was pending.
+    const focused = document.activeElement;
+    if (focused === document.body || focused === trigger) {
+      if (location && selected) element("content").focus({ preventScroll: true });
+      else element("folder-name").focus();
+    }
+  } else if (searchInput && searchValue !== undefined) {
+    // On failure keep the query available without starting another search.
+    if (document.activeElement === document.body) searchInput.focus();
+    searchInput.value = searchValue;
+  } else restoreWorkspaceFocus(trigger);
 }
 let openingFileAction = false;
 async function openFileAction(op: FileAction, id: string) {
   if (busy || openingFileAction || !currentState) return;
   const state = currentState;
+  const finish = notifyOnCompletion();
   openingFileAction = true;
   try {
     await api(op, { id }, tab.current()?.context);
     if (state === currentState)
-      notify(
+      finish(
         {
           edit: "テキストエディターで開きました。",
           reveal: "ファイルの場所を表示しました。",
@@ -211,7 +243,7 @@ async function openFileAction(op: FileAction, id: string) {
         }[op],
       );
   } catch (error) {
-    if (state === currentState) notify((error as Error).message);
+    if (state === currentState) finish(errorMessage(error));
   } finally {
     openingFileAction = false;
   }
@@ -220,6 +252,8 @@ const settingsToggle = element<HTMLButtonElement>("settings-toggle");
 const settingsPanel = element("settings-panel");
 const themeFields = element<HTMLFieldSetElement>("theme");
 const themeMessage = element("theme-message");
+let pendingTheme: symbol | "save" | undefined;
+let themeLoadFailed = false;
 element("version-value").textContent = __MIRU_VERSION__;
 
 function setSettings(open: boolean, focus = false) {
@@ -227,6 +261,7 @@ function setSettings(open: boolean, focus = false) {
   element("file-pane").hidden = open;
   settingsToggle.setAttribute("aria-expanded", String(open));
   if (focus) (open ? element("settings-title") : settingsToggle).focus();
+  if (open && themeLoadFailed && pendingTheme === undefined) void loadTheme();
 }
 settingsToggle.onclick = () => setSettings(settingsPanel.hasAttribute("hidden"), true);
 element("settings-close").onclick = () => setSettings(false, true);
@@ -243,17 +278,34 @@ function showSelectedTheme() {
   for (const input of themeFields.querySelectorAll<HTMLInputElement>("input"))
     input.checked = input.value === currentTheme();
 }
+function applyTheme(theme: Theme) {
+  if (theme === currentTheme()) return;
+  setTheme(theme);
+  if (!selected?.deleted && filePane.needsThemeRefresh()) void show();
+}
 async function loadTheme() {
+  // Folder recovery can start before an earlier read or a user save has settled.
+  if (pendingTheme === "save") return;
+  const read = Symbol();
+  pendingTheme = read;
   themeFields.disabled = true;
   try {
     const prefs = await api("preferences", {});
-    if (prefs.theme === "light" || prefs.theme === "dark") setTheme(prefs.theme);
+    if (pendingTheme !== read) return;
+    if (prefs.theme !== undefined) applyTheme(prefs.theme);
+    themeLoadFailed = false;
     themeMessage.textContent = "";
   } catch (error) {
-    themeMessage.textContent = (error as Error).message;
+    if (pendingTheme === read) {
+      themeLoadFailed = true;
+      themeMessage.textContent = errorMessage(error);
+    }
   } finally {
-    showSelectedTheme();
-    themeFields.disabled = false;
+    if (pendingTheme === read) {
+      pendingTheme = undefined;
+      showSelectedTheme();
+      themeFields.disabled = false;
+    }
   }
 }
 themeFields.addEventListener("change", async (event) => {
@@ -261,19 +313,21 @@ themeFields.addEventListener("change", async (event) => {
   if (
     !(control instanceof HTMLInputElement) ||
     !control.checked ||
-    themeFields.disabled ||
-    (control.value !== "light" && control.value !== "dark")
+    pendingTheme !== undefined ||
+    !isTheme(control.value)
   )
     return;
+  pendingTheme = "save";
   themeFields.disabled = true;
   try {
     const prefs = await api("set-theme", { theme: control.value });
-    setTheme(prefs.theme);
+    applyTheme(prefs.theme);
+    themeLoadFailed = false;
     themeMessage.textContent = "";
-    if (filePane.needsThemeRefresh()) void show();
   } catch (error) {
-    themeMessage.textContent = (error as Error).message;
+    themeMessage.textContent = errorMessage(error);
   } finally {
+    pendingTheme = undefined;
     showSelectedTheme();
     themeFields.disabled = false;
     if (!settingsPanel.hidden && document.activeElement === document.body) control.focus();
@@ -283,9 +337,23 @@ showSelectedTheme();
 element("parent").onclick = () => {
   void navigate("parent");
 };
-async function reloadWorkspace() {
+async function reloadWorkspace(replacement?: () => HTMLButtonElement | undefined) {
   if (busy) return;
   const trigger = document.activeElement;
+  const root = currentState?.root?.id;
+  const triggerTop = replacement ? trigger?.getBoundingClientRect().top : undefined;
+  const intent = new AbortController();
+  if (replacement) {
+    const cancel = () => intent.abort();
+    for (const event of ["pointerdown", "keydown", "wheel"])
+      document.addEventListener(event, cancel, {
+        capture: true,
+        passive: true,
+        signal: intent.signal,
+      });
+    window.addEventListener("blur", cancel, { signal: intent.signal });
+  }
+  let refreshed = false;
   setBusy(true, true);
   headerSearch.clear();
   try {
@@ -294,23 +362,34 @@ async function reloadWorkspace() {
       : await initialState();
     if (!currentState) await loadTheme();
     await apply(state, true);
+    refreshed = root !== undefined && root === state.root?.id;
   } catch (error) {
-    notify((error as Error).message);
+    notify(errorMessage(error));
   } finally {
     setBusy(false);
-    if (document.activeElement === document.body) {
-      if (trigger instanceof HTMLElement && trigger.isConnected && trigger !== document.body)
-        trigger.focus();
-      else element("folder-name").focus();
+    if (!intent.signal.aborted) {
+      const row =
+        refreshed && document.activeElement === document.body ? replacement?.() : undefined;
+      if (row?.isConnected && row.getClientRects().length && triggerTop !== undefined) {
+        row.focus({ preventScroll: true });
+        element("explorer").scrollTop += row.getBoundingClientRect().top - triggerTop;
+      }
+      restoreWorkspaceFocus(trigger);
     }
+    intent.abort();
   }
 }
 for (const button of document.querySelectorAll<HTMLButtonElement>("[data-mode]"))
   button.onclick = () => {
     if (busy || !selected || !currentState) return;
-    const mode = button.dataset.mode as Mode;
-    if (!availableModes(selected).includes(mode)) return;
+    const mode = readMode(button.dataset["mode"]);
+    if (!mode || !availableModes(selected).includes(mode)) return;
+    const keepCode =
+      mode === "code" &&
+      displayMode(selected, tab.current()?.mode) === mode &&
+      filePane.hasSourceGutter();
     tab.update({ mode });
+    if (keepCode) return;
     updateFileControls();
     void show();
   };
@@ -325,13 +404,13 @@ function externalSelection() {
   const entry = selected;
   const context = tab.current()?.context;
   const expectedKind = externalKind(entry);
-  if (entry && context && expectedKind)
-    return {
-      entry,
-      context,
-      expectedKind,
-      key: JSON.stringify([context.root, entry.id, expectedKind]),
-    };
+  if (!entry || !context || !expectedKind) return;
+  return {
+    entry,
+    context,
+    expectedKind,
+    key: JSON.stringify([context.root, entry.id, expectedKind]),
+  };
 }
 function setExternalBusy() {
   const selection = externalSelection();
@@ -342,13 +421,14 @@ externalButton.onclick = async () => {
   if (!selection || selecting || openingExternals.has(selection.key)) return;
   const { entry, context, expectedKind, key } = selection;
   const isCurrent = () => !selecting && selected === entry && externalSelection()?.key === key;
+  const finish = notifyOnCompletion();
   openingExternals.add(key);
   setExternalBusy();
   try {
     await api("external", { id: entry.id, expectedKind }, context);
-    if (isCurrent()) notify("既定のアプリに開くよう依頼しました。");
+    if (isCurrent()) finish("既定のアプリに開くよう依頼しました。");
   } catch (error) {
-    if (isCurrent()) notify((error as Error).message);
+    if (isCurrent()) finish(errorMessage(error));
   } finally {
     openingExternals.delete(key);
     setExternalBusy();
@@ -366,15 +446,17 @@ const headerSearch = bindHeaderSearch({
   results: element("results"),
   loading: element("search-loading"),
   isBusy: () => busy,
-  search: (query) => api("search", { query }, tab.current()?.context),
+  search: (query, signal) => api("search", { query }, tab.current()?.context, signal),
   searchContents: (query, signal) =>
     api("content-search", { query }, tab.current()?.context, signal),
   open: (id, line) =>
-    navigate("openSearch", id, line === undefined ? undefined : { from: line, to: line }),
+    line === undefined
+      ? navigate("openSearch", id)
+      : navigate("openSearch", id, { from: line, to: line }),
   notify,
 });
 element("tree").addEventListener("tree-error", (event) =>
-  notify(((event as CustomEvent).detail as Error).message),
+  notify(errorMessage(event instanceof CustomEvent ? event.detail : undefined)),
 );
 async function initialize() {
   setBusy(true, true);
@@ -382,7 +464,7 @@ async function initialize() {
     const [state] = await Promise.all([initialState(), loadTheme()]);
     await apply(state, true);
   } catch (error) {
-    notify((error as Error).message);
+    notify(errorMessage(error));
   } finally {
     setBusy(false);
   }

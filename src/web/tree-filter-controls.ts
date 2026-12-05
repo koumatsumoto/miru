@@ -1,17 +1,18 @@
 import { treeFilterKeys, type TreeFilters, type TreeFilterState } from "../shared/viewer-api";
-import { element, notify } from "./dom";
+import { element, errorMessage, notify } from "./dom";
 
 export function bindTreeFilterControls(
   isBusy: () => boolean,
   render: (query: string, current: () => boolean) => Promise<void>,
   change: (key: keyof TreeFilters, input: HTMLInputElement) => Promise<void>,
+  cancelSearch: () => void,
 ) {
   const filterToggle = element<HTMLButtonElement>("tree-filter-toggle");
   const filterPanel = element("tree-filters");
   const treeQuery = element<HTMLInputElement>("tree-query");
   let filterTimer: ReturnType<typeof setTimeout> | undefined;
   let treeQueryGeneration = 0;
-  let runningTreeQuery = false;
+  let runningTreeQuery: number | undefined;
   let pendingTreeQuery: number | undefined;
   function setFilterPanel(open: boolean, restoreFocus = false) {
     filterPanel.hidden = !open;
@@ -28,21 +29,29 @@ export function bindTreeFilterControls(
     )
       setFilterPanel(false);
   });
-  filterPanel.addEventListener("focusout", (event) => {
-    if (
-      event.relatedTarget instanceof Node &&
-      !filterPanel.contains(event.relatedTarget) &&
-      !filterToggle.contains(event.relatedTarget)
-    )
+  window.addEventListener("blur", () => {
+    if (!filterPanel.hidden && document.activeElement?.matches("iframe.document-preview"))
       setFilterPanel(false);
   });
-  for (const control of [filterPanel, filterToggle])
+  function closeWhenFocusLeaves(event: FocusEvent) {
+    const target = event.relatedTarget;
+    if (
+      !filterPanel.hidden &&
+      target instanceof Node &&
+      !filterPanel.contains(target) &&
+      !filterToggle.contains(target)
+    )
+      setFilterPanel(false);
+  }
+  for (const control of [filterPanel, filterToggle]) {
+    control.addEventListener("focusout", closeWhenFocusLeaves);
     control.addEventListener("keydown", (event) => {
       if (event.key === "Escape" && !filterPanel.hidden && !event.isComposing) {
         event.preventDefault();
         setFilterPanel(false, true);
       }
     });
+  }
   function updateFilterIndicator(filters = status?.applied) {
     const active =
       Boolean(filters?.excludeIgnored || filters?.changedOnly) || Boolean(treeQuery.value.trim());
@@ -84,36 +93,40 @@ export function bindTreeFilterControls(
   }
   async function runTreeQuery(current: number) {
     if (current !== treeQueryGeneration) return;
-    if (isBusy() || runningTreeQuery) {
+    if (isBusy() || runningTreeQuery !== undefined) {
       pendingTreeQuery = current;
       return;
     }
-    runningTreeQuery = true;
+    runningTreeQuery = current;
     try {
       await render(treeQuery.value, () => current === treeQueryGeneration);
     } catch (error) {
-      if (current === treeQueryGeneration) notify((error as Error).message);
+      if (current === treeQueryGeneration) notify(errorMessage(error));
     } finally {
-      runningTreeQuery = false;
-      resumePendingQuery();
+      if (runningTreeQuery === current) {
+        runningTreeQuery = undefined;
+        resumePendingQuery();
+      }
     }
   }
   function refreshTreeQuery() {
     updateFilterIndicator();
     notify("");
-    const current = ++treeQueryGeneration;
-    clearTimeout(filterTimer);
+    invalidate();
+    const current = treeQueryGeneration;
     filterTimer = setTimeout(() => void runTreeQuery(current), 130);
   }
   treeQuery.oninput = (event) => {
     if (!(event as InputEvent).isComposing) refreshTreeQuery();
   };
+  treeQuery.addEventListener("compositionstart", invalidate);
   treeQuery.addEventListener("compositionend", refreshTreeQuery);
 
   function invalidate() {
     clearTimeout(filterTimer);
     treeQueryGeneration++;
     pendingTreeQuery = undefined;
+    cancelSearch();
   }
   return {
     query: () => treeQuery.value,
@@ -126,7 +139,11 @@ export function bindTreeFilterControls(
     reset(sameFolder: boolean) {
       invalidate();
       status = undefined;
-      if (!sameFolder) treeQuery.value = "";
+      if (!sameFolder) {
+        // A request from the previous top must not hold the new top's filter.
+        runningTreeQuery = undefined;
+        treeQuery.value = "";
+      }
     },
     invalidate,
   };

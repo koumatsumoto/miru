@@ -19,6 +19,28 @@ it("uses the same language for Bash files and Shell fences", () => {
   for (const language of ["bash", "sh", "shell"]) expect(registry.forFence(language)).toBe(shell);
 });
 
+it("marks only the reserved in between a for/case subject and its list or patterns", () => {
+  for (const annotated of [
+    "for in «in in; do printf %s in; done",
+    "case in «in in) printf %s in ;; esac",
+    'case "$value"in «in *) : ;; esac',
+    "for item # keep waiting for the list\n«in a b; do :; done",
+    "case 'in'\n\n «in in) : ;; esac",
+    "for item; do printf %s in; done",
+    "printf %s in >in",
+  ]) {
+    const expected = annotated.indexOf("«");
+    const source = annotated.replace("«", "");
+    const result = scan(source);
+    if (result.status !== "ok") throw new Error(result.reason);
+    expect(
+      result.tokens
+        .filter(({ kind, from, to }) => kind === "keyword" && source.slice(from, to) === "in")
+        .map(({ from }) => from),
+    ).toEqual(expected < 0 ? [] : [expected]);
+  }
+});
+
 it("marks shebang and word-start comments without turning hashes inside shell words into comments", () => {
   const source = [
     "\ufeff#!/usr/bin/env bash",
@@ -200,6 +222,61 @@ it("marks each leading environment assignment, but not subsequent command argume
   ]);
 });
 
+it("keeps leading assignments before and after redirect words, including numbered redirects", () => {
+  const source = [
+    ">tag=ready FIRST=yes ./report ARG=suffix",
+    'FRONT=1 <"$source".cfg MID+=yes 2>out.log LAST=ok ./report LAST=argument',
+    "3\\",
+    "<input NEXT=ok ./report | < input PIPE=1 ./report",
+    "<<'NOTE' MODE=ready ./report",
+    "opaque $literal",
+    "NOTE",
+    "echo $after",
+  ].join("\n");
+  const marks = ranges(source);
+  expect(marks.filter(([kind]) => kind === "property")).toEqual([
+    ["property", "FIRST"],
+    ["property", "FRONT"],
+    ["property", "$source"],
+    ["property", "MID"],
+    ["property", "LAST"],
+    ["property", "NEXT"],
+    ["property", "PIPE"],
+    ["property", "MODE"],
+    ["property", "$after"],
+  ]);
+  expect(marks.filter(([kind]) => kind === "marker")).toEqual([
+    ["marker", "'NOTE'"],
+    ["marker", "NOTE"],
+  ]);
+  expect(marks).toContainEqual(["string", "opaque $literal\n"]);
+});
+
+it("does not start a second command prefix after a redirect in command arguments", () => {
+  const source = [
+    'printf "%s" >"output name".log IGNORE=value "$keep"',
+    "printf 2 >> out.log IGNORE2=value && <then NEXT=ok ./report",
+  ].join("\n");
+  const marks = ranges(source);
+  expect(marks.filter(([kind]) => kind === "property")).toEqual([
+    ["property", "$keep"],
+    ["property", "NEXT"],
+  ]);
+  expect(marks.some(([kind]) => kind === "keyword")).toBe(false);
+});
+
+it("keeps assignments before the command after a Bash named file descriptor", () => {
+  const source = [
+    "{output}>out FIRST=ok {input}<in NEXT=ok command IGNORE=argument",
+    "{fd} >out IGNORE=argument; '{fd}'>out IGNORE=argument",
+    "command {output}>>out IGNORE=argument",
+  ].join("\n");
+  expect(ranges(source).filter(([kind]) => kind === "property")).toEqual([
+    ["property", "FIRST"],
+    ["property", "NEXT"],
+  ]);
+});
+
 it("joins continued heredoc operators without highlighting variables in their bodies", () => {
   const source = [
     "cat <\\",
@@ -223,4 +300,63 @@ it("joins continued heredoc operators without highlighting variables in their bo
     ["marker", "\tTAB"],
   ]);
   expect(marks.filter(([kind]) => kind === "property")).toEqual([["property", "$outside"]]);
+});
+
+it.each(["cat <<'NOTE'", " (cat <<'NOTE')"])(
+  "keeps heredoc data opaque inside a command substitution, including grouped commands (%s)",
+  (command) => {
+    const source = [
+      "printf '%s' \"$(" + command,
+      "1) weekly summary",
+      'A literal "quote" and $heading 🐈',
+      "NOTE",
+      ') $outside"',
+      "echo $after # later",
+    ].join("\n");
+    const marks = ranges(source);
+    expect(marks).toContainEqual([
+      "string",
+      source.slice(source.indexOf('"$('), source.indexOf("$outside")),
+    ]);
+    expect(marks.filter(([kind]) => kind === "property")).toEqual([
+      ["property", "$outside"],
+      ["property", "$after"],
+    ]);
+    expect(marks.filter(([kind]) => kind === "comment")).toEqual([["comment", "# later"]]);
+  },
+);
+
+it("consumes a nested command's heredoc before the pending document in its enclosing command", () => {
+  const source = [
+    "note=$(printf '%s' <<'OUTER' \"$(cat <<-INNER",
+    '\t2) an inner "quote" and $heading 🐈',
+    "\tINNER",
+    ')"',
+    '1) an outer "quote" and $summary',
+    "OUTER",
+    ")",
+    'printf "%s" "$after"',
+  ].join("\n");
+  const marks = ranges(source);
+  expect(marks).toContainEqual([
+    "string",
+    source.slice(source.indexOf("$("), source.lastIndexOf("\n")),
+  ]);
+  expect(marks.filter(([kind]) => kind === "property")).toEqual([
+    ["property", "note"],
+    ["property", "$after"],
+  ]);
+  expect(marks.some(([kind]) => kind === "marker")).toBe(false);
+});
+
+it("does not search for heredoc bodies after arithmetic shifts or a here-string in a substitution", () => {
+  const source = [
+    'printf "%s" "$(printf "%s" "$((1 << 2))"',
+    "  (( value = (2 << 1) ))",
+    '  printf "%s" <<< text',
+    ') $outside"',
+  ].join("\n");
+  expect(ranges(source).filter(([kind]) => kind === "property")).toEqual([
+    ["property", "$outside"],
+  ]);
 });

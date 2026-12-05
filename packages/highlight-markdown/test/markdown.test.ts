@@ -68,7 +68,7 @@ it("colors a fence after a UTF-8 signature at its original source positions", ()
     maxEmbeddedDepth: 1,
   });
   if (result.status !== "ok") throw new Error(result.reason);
-  expect(result.tokens[0].from).toBe(1);
+  expect(result.tokens[0]).toMatchObject({ from: 1 });
   const property = result.tokens.find((t) => t.kind === "property");
   expect(property).toEqual({
     kind: "property",

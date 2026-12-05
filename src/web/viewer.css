@@ -78,6 +78,12 @@
   font-weight: 700;
   overflow-wrap: anywhere;
 }
+#file-name {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .modes {
   display: flex;
   background: var(--canvas);
@@ -213,7 +219,8 @@ select {
   min-width: max-content;
 }
 .line-number {
-  width: 45px;
+  /* Keep a full five-digit line number visible before the text gap. */
+  width: max(45px, calc(5ch + 12px));
   flex-shrink: 0;
   text-align: right;
   color: var(--muted);
@@ -224,6 +231,15 @@ select {
   box-shadow: inset 2px 0 var(--accent);
 }
 @media (forced-colors: active) {
+  /* Use the number gutter's existing 12px gap, without shifting source or digits. */
+  .added .line-number,
+  .removed .line-number {
+    border-right: 2px solid CanvasText;
+    padding-right: 10px;
+  }
+  .removed .line-number {
+    border-right-style: dashed;
+  }
   .diff-line[data-current-hunk] {
     outline: 1px solid Highlight;
     outline-offset: -1px;

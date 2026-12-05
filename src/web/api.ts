@@ -1,10 +1,34 @@
+import { isTheme } from "../shared/theme";
 import {
+  isNavigationState,
   isRecord,
+  type State,
   type ViewerInput,
   type ViewerOperation,
   type ViewerOutput,
   type ViewContext,
 } from "../shared/viewer-api";
+
+type NavigationOperation = {
+  [K in ViewerOperation]: ViewerOutput<K> extends State ? K : never;
+}[ViewerOperation];
+const navigation = {
+  state: true,
+  refresh: true,
+  home: true,
+  parent: true,
+  top: true,
+  openEntry: true,
+  openSearch: true,
+} satisfies Record<NavigationOperation, true>;
+
+function validReply(op: ViewerOperation, result: unknown): boolean {
+  if (Object.hasOwn(navigation, op)) return isNavigationState(result);
+  if (!isRecord(result)) return false;
+  if (op === "set-theme" || (op === "preferences" && Object.hasOwn(result, "theme")))
+    return isTheme(result["theme"]);
+  return true;
+}
 
 export const reconnect =
   "ターミナルから miru <path> をもう一度実行し、表示されたURLを開いてください。";
@@ -39,21 +63,23 @@ export async function request<K extends ViewerOperation>(
       redirect: "error",
       referrerPolicy: "no-referrer",
       cache: "no-store",
-      signal,
+      ...(signal && { signal }),
     });
   } catch {
-    throw new Error("MIRUに接続できません。サーバーが起動しているか確認してください。");
+    throw new Error(
+      "Miruに接続できません。起動中なら再試行し、終了していたら同じコマンドで開き直してください。",
+    );
   }
   const result: unknown = await response.json().catch(() => null);
   if (!response.ok)
     throw new ApiError(
       response.status === 403
         ? reconnect
-        : isRecord(result) && typeof result.error === "string"
-          ? result.error
+        : isRecord(result) && typeof result["error"] === "string"
+          ? result["error"]
           : "読み込みに失敗しました。フォルダを更新してください。",
       response.status,
     );
-  if (!isRecord(result)) throw new Error("MIRUから有効な応答がありませんでした。");
+  if (!validReply(op, result)) throw new Error("Miruから有効な応答がありませんでした。");
   return result as ViewerOutput<K>;
 }

@@ -15,6 +15,7 @@ const xmlReference = new RegExp(`&(?:#[0-9]+|#x[0-9a-fA-F]+|${xmlNamePattern});`
 const htmlReference = /&(?:#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);/y;
 const htmlDoctype = /<!doctype(?=[\t\n\f\r >])/iy;
 const xmlDoctype = /<!DOCTYPE(?=[\t\n\r ])/y;
+const htmlInstructionTarget = /[A-Za-z_][A-Za-z0-9_-]*/y;
 const space = /[\t\n\f\r ]/u;
 const rawTags = new Set([
   "script",
@@ -35,6 +36,21 @@ function matchEnd(pattern: RegExp, source: string, from: number) {
 function delimiterEnd(source: string, delimiter: string, from: number) {
   const at = source.indexOf(delimiter, from);
   return at < 0 ? source.length : at + delimiter.length;
+}
+
+function instructionEnd(source: string, from: number, xml: boolean) {
+  if (!source.startsWith("<?", from)) return from;
+  const start = from + 2;
+  if (xml) return delimiterEnd(source, "?>", start);
+
+  const end = matchEnd(htmlInstructionTarget, source, start);
+  const next = source.charAt(end);
+  if (end === start || (!space.test(next) && next !== ">" && !source.startsWith("?>", end)))
+    return from;
+  // HTML reserves these two targets rather than treating them as processing instructions.
+  const target = source.slice(start, end).toLowerCase();
+  if (target === "xml" || target === "xml-stylesheet") return from;
+  return delimiterEnd(source, ">", end);
 }
 
 function declarationEnd(source: string, from: number, xml: boolean) {
@@ -112,10 +128,11 @@ function scanMarkup({ source, emit }: ScanContext, xml: boolean) {
       continue;
     }
     const head = matchEnd(doctype, source, i);
-    if (head > i || (xml && source.startsWith("<?", i))) {
-      const end = head > i ? declarationEnd(source, head, xml) : delimiterEnd(source, "?>", i + 2);
-      emit(i, end, "keyword");
-      i = end;
+    const declaration =
+      head > i ? declarationEnd(source, head, xml) : instructionEnd(source, i, xml);
+    if (declaration > i) {
+      emit(i, declaration, "keyword");
+      i = declaration;
       continue;
     }
     const closing = source[i + 1] === "/";
@@ -149,11 +166,11 @@ function scanMarkup({ source, emit }: ScanContext, xml: boolean) {
       }
       emit(i, attr, "attribute");
       i = attr;
-      while (i < source.length && space.test(source[i])) i++;
+      while (i < source.length && space.test(source.charAt(i))) i++;
       if (source[i] !== "=") continue;
       emit(i, i + 1, "operator");
       i++;
-      while (i < source.length && space.test(source[i])) i++;
+      while (i < source.length && space.test(source.charAt(i))) i++;
       const quote = source[i];
       if (quote === '"' || quote === "'") {
         const end = delimiterEnd(source, quote, i + 1);
@@ -161,7 +178,7 @@ function scanMarkup({ source, emit }: ScanContext, xml: boolean) {
         i = end;
       } else if (!xml) {
         const start = i;
-        while (i < source.length && source[i] !== ">" && !space.test(source[i])) i++;
+        while (i < source.length && source[i] !== ">" && !space.test(source.charAt(i))) i++;
         references(start, i, true);
       }
     }

@@ -246,3 +246,12 @@ it("does not swallow a later statement as an unfinished node label", () => {
     },
   );
 });
+
+it.each([
+  ['pie showData "pending": 1', '"done": 2', '"bad":'],
+  ["classDiagram", "class A", "A -->"],
+  ["erDiagram", "Room", "Room ||--o{ Bed :"],
+  ["timeline", "phase : intro", "title"],
+])("reports the original physical row after a %s header and leading comments", (...body) => {
+  expect(() => parseDiagram(["%% reading", "", ...body].join("\r\n"))).toThrow("5行目");
+});

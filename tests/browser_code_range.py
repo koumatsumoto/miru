@@ -5,6 +5,38 @@ from tempfile import TemporaryDirectory
 from playwright.sync_api import expect
 
 
+def check_edge_drag(page, pane, gutter, pitch):
+    box = pane.bounding_box()
+    gb = gutter.bounding_box()
+    x = gb["x"] + gb["width"] / 2
+    top, bottom = box["y"], box["y"] + box["height"]
+    scroll = lambda: pane.evaluate("el => el.scrollTop")
+    page.mouse.move(x, top + pitch * 2.5)
+    page.mouse.down()
+    try:
+        # The actual button remains down without wheel input or further pointer movement.
+        page.mouse.move(x, bottom + 4)
+        page.wait_for_function("el => el.scrollTop >= 96", arg=pane.element_handle(), timeout=3000)
+        anchor, last = gutter.locator(".code-range-status").text_content().removesuffix("行を選択").split("〜")
+        page.mouse.move(x, top - 4)
+        page.wait_for_function("el => el.scrollTop === 0", arg=pane.element_handle(), timeout=3000)
+        expect(gutter.locator(".code-range-status")).to_have_text(f"1〜{anchor}行を選択")
+        assert int(last) > box["height"] / pitch
+        # Leaving the browser is not an invitation to keep scrolling the file.
+        page.mouse.move(x, page.viewport_size["height"] + 10)
+        page.wait_for_timeout(150)
+        assert scroll() == 0
+        page.mouse.move(x, bottom + 4)
+        page.wait_for_function("el => el.scrollTop >= 48", arg=pane.element_handle(), timeout=3000)
+    finally:
+        page.mouse.up()
+    after = scroll()
+    page.wait_for_timeout(150)
+    assert scroll() == after
+    gutter.press("Home")
+    assert scroll() == 0
+
+
 def check_code_ranges(browser, url, home):
     with TemporaryDirectory(prefix="code-gutter-", dir=home) as directory:
         root = Path(directory)
@@ -14,6 +46,8 @@ def check_code_ranges(browser, url, home):
         )
         (root / "wide.txt").write_bytes(source.encode())
         (root / "blank.txt").touch()
+        highlighted = 'const n = 1;\r\n\tconst 名 = "青🪐";  \r\n// e\u0301'
+        (root / "highlighted.ts").write_bytes(highlighted.encode())
         context = browser.new_context(viewport={"width": 1050, "height": 720})
         context.grant_permissions(["clipboard-read", "clipboard-write"], origin=url)
         page = context.new_page()
@@ -31,6 +65,18 @@ def check_code_ranges(browser, url, home):
             menu = page.get_by_role("menu", name="行の操作")
             expect(gutter).to_be_visible()
             assert code.text_content() == source
+
+            reads = []
+            def record_read(request):
+                if request.url == url + "/api" and (request.post_data_json or {}).get("op") == "read":
+                    reads.append(request)
+
+            page.on("request", record_read)
+            code_mode = page.locator("[data-mode=code]")
+            code_mode.click()
+            expect(code_mode).to_have_attribute("aria-pressed", "true")
+            expect(gutter).to_be_visible()
+            assert len(reads) == 1
 
             gutter.focus()
             gutter.press("End")
@@ -52,6 +98,57 @@ def check_code_ranges(browser, url, home):
 
             gutter.press("Shift+ArrowUp")
             expect(selection).to_have_text(f"{lines}〜{lines + 1}行を選択")
+            code_mode.click()
+            expect(selection).to_have_text(f"{lines}〜{lines + 1}行を選択")
+            assert len(reads) == 1
+
+            page.locator("#tree-filter-toggle").click()
+            query = page.locator("#tree-query")
+            query.fill("blank")
+            expect(tree.get_by_text("wide.txt", exact=True)).to_have_count(0)
+            expect(selection).to_have_text(f"{lines}〜{lines + 1}行を選択")
+            query.fill("")
+            expect(tree.get_by_text("wide.txt", exact=True)).to_be_visible()
+            assert len(reads) == 1
+
+            # Sync keeps the reading position, not just an old selection far away.
+            position = pane.evaluate("el => { el.scrollTo(85, 740); return [el.scrollLeft, el.scrollTop]; }")
+            assert 0 < position[0] and 0 < position[1] < 1000
+            pending = []
+            endpoint = url + "/api"
+            def hold_read(route):
+                if route.request.post_data_json.get("op") == "read":
+                    pending.append(route)
+                else:
+                    route.continue_()
+            page.route(endpoint, hold_read)
+            try:
+                page.locator("#folder-name").click(button="right")
+                with page.expect_request(lambda r: r.url == endpoint and r.post_data_json.get("op") == "read"):
+                    page.get_by_role("menuitem", name="最新に同期", exact=True).click()
+                expect(pane).to_have_attribute("aria-busy", "true")
+                expect(pane.locator(".code-range-view")).to_have_js_property("inert", True)
+                # Deliberately hold past the skeleton's delay; do not replace the old geometry.
+                page.wait_for_timeout(250)
+                assert pane.evaluate("el => [el.scrollLeft, el.scrollTop]") == position
+                assert len(pending) == 1
+                pending.pop().continue_()
+                expect(pane).not_to_have_attribute("aria-busy", "true")
+                expect(pane.locator(".code-range-view")).to_have_js_property("inert", False)
+                assert pane.evaluate("el => [el.scrollLeft, el.scrollTop]") == position
+            finally:
+                page.unroute(endpoint, hold_read)
+            expect(page.locator("body")).to_have_attribute("aria-busy", "false")
+            expect(code_mode).to_have_attribute("aria-pressed", "true")
+            expect(selection).to_have_text(f"{lines}〜{lines + 1}行を選択")
+            assert len(reads) == 2
+            page.remove_listener("request", record_read)
+
+            # The active (lower-numbered) endpoint still extends in the same direction.
+            gutter.press("Shift+ArrowUp")
+            expect(selection).to_have_text(f"{lines - 1}〜{lines + 1}行を選択")
+            gutter.press("Shift+ArrowDown")
+            expect(selection).to_have_text(f"{lines}〜{lines + 1}行を選択")
             gutter.press("Shift+F10")
             copy = menu.get_by_role("menuitem", name="行の範囲をコピー", exact=True)
             expect(copy).to_be_focused()
@@ -60,6 +157,23 @@ def check_code_ranges(browser, url, home):
             expect(menu).to_be_hidden()
             expect(gutter).to_be_focused()
             expect(selection).to_have_text(f"{lines}〜{lines + 1}行を選択")
+
+            # The two selection layers both use system Highlight in forced colors,
+            # regardless of the base light/dark CSS selector.
+            code_highlight = pane.locator(".code-range-view > .code-range-highlight")
+            gutter_highlight = gutter.locator(".code-range-highlight")
+            root_theme = page.locator("html")
+            original_theme = root_theme.get_attribute("data-theme")
+            assert original_theme in ("light", "dark")
+            page.emulate_media(forced_colors="active")
+            for theme in ("light", "dark"):
+                root_theme.evaluate("(element, theme) => { element.dataset.theme = theme; }", theme)
+                system_shadow = gutter_highlight.evaluate("element => getComputedStyle(element).boxShadow")
+                assert "inset" in system_shadow
+                expect(code_highlight).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+                expect(code_highlight).to_have_css("box-shadow", system_shadow)
+            root_theme.evaluate("(element, theme) => { element.dataset.theme = theme; }", original_theme)
+            page.emulate_media(forced_colors="none")
 
             page.evaluate(
                 """async () => {
@@ -70,13 +184,46 @@ def check_code_ranges(browser, url, home):
             )
             gutter.press("Shift+F10")
             copy.click()
-            expect(page.locator("#status")).to_have_text("行の参照をコピーできませんでした。")
+            expect(page.locator("#status")).to_have_text("行の参照をコピーできませんでした。ブラウザーのクリップボード設定を確認してください。")
             assert page.evaluate("navigator.clipboard.readText()") == "unchanged"
             expect(selection).to_have_text(f"{lines}〜{lines + 1}行を選択")
+
+            # A delayed result for an earlier selection must not replace the
+            # status of the newer copy while the same source file stays open.
+            page.evaluate("""() => {
+              window.lineCopies = [];
+              navigator.clipboard.writeText = value => new Promise((resolve, reject) => {
+                window.lineCopies.push({value, resolve, reject});
+              });
+            }""")
+            gutter.press("Shift+F10")
+            copy.click()
+            gutter.press("Shift+ArrowUp")
+            expect(selection).to_have_text(f"{lines - 1}〜{lines + 1}行を選択")
+            gutter.press("Shift+F10")
+            copy.click()
+            assert page.evaluate("window.lineCopies.map(item => item.value)") == [
+                f"wide.txt:{lines}-{lines + 1}",
+                f"wide.txt:{lines - 1}-{lines + 1}",
+            ]
+            page.evaluate("""async () => {
+              const latest = window.lineCopies[1];
+              await window.writeWithoutOverride(latest.value);
+              latest.resolve();
+            }""")
+            expect(page.locator("#status")).to_have_text("閲覧トップからの相対パスと行番号をコピーしました。")
+            page.evaluate("""async () => {
+              window.lineCopies[0].reject(new Error('earlier copy was rejected'));
+              await new Promise(requestAnimationFrame);
+            }""")
+            expect(page.locator("#status")).to_have_text("閲覧トップからの相対パスと行番号をコピーしました。")
+            assert page.evaluate("navigator.clipboard.readText()") == f"wide.txt:{lines - 1}-{lines + 1}"
+            expect(gutter).to_be_focused()
 
             pane.evaluate("el => {el.scrollLeft=0}")
             gutter.press("Home")
             assert pane.evaluate("el => el.scrollTop") == 0
+            check_edge_drag(page, pane, gutter, pitch)
             page.evaluate(
                 """() => {
                    navigator.clipboard.writeText = window.writeWithoutOverride;
@@ -120,5 +267,21 @@ def check_code_ranges(browser, url, home):
             expect(menu).to_be_hidden()
             expect(numbers).to_have_text("1")
             expect(selection).to_have_text("")
+
+            # Real text spans must not inject gutters or drop cross-line whitespace on copy.
+            tree.get_by_text("highlighted.ts", exact=True).click()
+            expect(code.locator("span").first).to_be_visible()
+            code.evaluate("""pre => {
+              const range = document.createRange();
+              range.selectNodeContents(pre);
+              window.getSelection().removeAllRanges();
+              window.getSelection().addRange(range);
+            }""")
+            page.keyboard.press("ControlOrMeta+c")
+            # The OS clipboard may normalize newlines, not tabs, trailing spaces or Unicode.
+            page.wait_for_function(
+                r"""text => navigator.clipboard.readText().then(value => value.replace(/\r\n/g, "\n") === text)""",
+                arg=highlighted.replace("\r\n", "\n"),
+            )
         finally:
             context.close()

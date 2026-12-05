@@ -1,4 +1,6 @@
-import type { Theme } from "../shared/theme.js";
+import { readFilePrefix } from "./bounded-read.js";
+import { nodeErrorCode } from "./node-errors.js";
+import { isTheme, type Theme } from "../shared/theme.js";
 import { randomBytes } from "node:crypto";
 import { constants, type Stats } from "node:fs";
 import { lstat, mkdir, open, realpath, rename, rm } from "node:fs/promises";
@@ -7,14 +9,19 @@ import { UserError } from "./workspace.js";
 
 const sizeLimit = 8 * 1024;
 const settingsFile = "settings.json";
+const oversizedMessage =
+  "Miruの設定ファイルが大きすぎます（上限 8 KiB）。ホームフォルダー内の .miru/settings.json を別名にしてから、テーマを選び直してください。";
 const noFollow = (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
-const isTheme = (value: unknown): value is Theme => value === "light" || value === "dark";
-const code = (error: unknown) => (error as NodeJS.ErrnoException).code;
 const sameFile = (a: Stats, b: Stats) => a.ino === b.ino && a.dev === b.dev;
 const samePath = (a: string, b: string) => path.relative(a, b) === "";
 const unsafe = () =>
   new UserError(
-    "MIRUの設定にはシンボリックリンクではないユーザー専用のフォルダ・ファイルを使用してください。",
+    "Miruの設定にはシンボリックリンクではないユーザー専用のフォルダ・ファイルを使用してください。",
+  );
+
+const unavailableHome = () =>
+  new UserError(
+    "テーマ設定に使うホームフォルダーを開けません。ホームフォルダーの設定を確認し、設定を開き直してください。",
   );
 
 function requireOwner(info: Stats, mask: number) {
@@ -26,7 +33,8 @@ function requireOwner(info: Stats, mask: number) {
 
 async function pinDirectory(filename: string, visiblePath: string, privateDirectory: boolean) {
   const before = await lstat(filename);
-  if (!before.isDirectory()) throw unsafe();
+  if (!before.isDirectory())
+    throw !privateDirectory && before.isFile() ? unavailableHome() : unsafe();
   requireOwner(before, privateDirectory ? 0o077 : 0o022);
   // A directory descriptor keeps all subsequent writes in this directory
   // even if its original path is exchanged for a symlink (Linux/WSL).
@@ -60,7 +68,11 @@ async function inSettings<T>(
   create: boolean,
   task: (directory: string, recheck: () => Promise<void>) => Promise<T>,
 ): Promise<T | undefined> {
-  const canonicalHome = await realpath(home);
+  const canonicalHome = await realpath(home).catch((error: unknown) => {
+    const code = nodeErrorCode(error);
+    if (code === "ENOENT" || code === "ENOTDIR") throw unavailableHome();
+    throw error;
+  });
   const root = await pinDirectory(canonicalHome, canonicalHome, false);
   try {
     const directory = path.join(root.directory, ".miru");
@@ -69,12 +81,12 @@ async function inSettings<T>(
       try {
         await mkdir(directory, { mode: 0o700 });
       } catch (error) {
-        if (code(error) !== "EEXIST") throw error;
+        if (nodeErrorCode(error) !== "EEXIST") throw error;
       }
     }
     const settings = await pinDirectory(directory, path.join(canonicalHome, ".miru"), true).catch(
       (error: unknown) => {
-        if (!create && code(error) === "ENOENT") return undefined;
+        if (!create && nodeErrorCode(error) === "ENOENT") return undefined;
         throw error;
       },
     );
@@ -93,8 +105,7 @@ function validateSettingsFile(info: Stats) {
   // An already-open handle can have zero links after an atomic replacement.
   if (!info.isFile() || info.nlink > 1) throw unsafe();
   requireOwner(info, 0o077);
-  if (info.size > sizeLimit)
-    throw new UserError("MIRUの設定ファイルが大きすぎます（上限 8 KiB）。");
+  if (info.size > sizeLimit) throw new UserError(oversizedMessage);
 }
 
 async function currentSettings(file: string) {
@@ -103,7 +114,7 @@ async function currentSettings(file: string) {
     validateSettingsFile(info);
     return info;
   } catch (error) {
-    if (code(error) === "ENOENT") return undefined;
+    if (nodeErrorCode(error) === "ENOENT") return undefined;
     throw error;
   }
 }
@@ -112,46 +123,50 @@ export async function readPreferences(home: string): Promise<{ theme?: Theme }> 
   return (
     (await inSettings(home, false, async (directory, recheck) => {
       const file = path.join(directory, settingsFile);
-      if (!(await currentSettings(file))) return {};
-      const handle = await open(file, constants.O_RDONLY | noFollow);
-      try {
-        const info = await handle.stat();
-        validateSettingsFile(info);
-        await recheck();
-        if (process.platform !== "linux") {
-          const current = await currentSettings(file);
-          // An atomic write may have just replaced the file. Use a default
-          // rather than reading a handle whose visible identity isn't known.
-          if (!current || !sameFile(current, info)) return {};
-        }
-        const buffer = Buffer.alloc(sizeLimit + 1);
-        let length = 0;
-        while (length < buffer.length) {
-          const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length);
-          if (!bytesRead) break;
-          length += bytesRead;
-        }
-        if (length > sizeLimit)
-          throw new UserError("MIRUの設定ファイルが大きすぎます（上限 8 KiB）。");
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (!(await currentSettings(file))) return {};
+        const handle = await open(file, constants.O_RDONLY | noFollow);
         try {
-          const data: unknown = JSON.parse(
-            new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, length)),
-          );
-          if (
-            data &&
-            typeof data === "object" &&
-            Object.hasOwn(data, "theme") &&
-            "theme" in data &&
-            isTheme(data.theme)
-          )
-            return { theme: data.theme };
-        } catch {
-          // An invalid optional preference shouldn't prevent using the viewer.
+          const info = await handle.stat();
+          validateSettingsFile(info);
+          await recheck();
+          if (process.platform !== "linux") {
+            const current = await currentSettings(file);
+            if (!current) return {};
+            // A concurrent atomic save may have replaced this still-open file.
+            // Reopen once rather than restoring the browser default immediately.
+            if (!sameFile(current, info)) continue;
+          }
+          const buffer = await readFilePrefix(handle, sizeLimit + 1);
+          if (buffer.length > sizeLimit) throw new UserError(oversizedMessage);
+          try {
+            const data: unknown = JSON.parse(
+              new TextDecoder("utf-8", { fatal: true }).decode(buffer),
+            );
+            if (
+              data &&
+              typeof data === "object" &&
+              Object.hasOwn(data, "theme") &&
+              "theme" in data &&
+              isTheme(data.theme)
+            )
+              return { theme: data.theme };
+          } catch {
+            // An invalid optional preference shouldn't prevent using the viewer.
+          }
+          return {};
+        } finally {
+          await handle.close();
         }
-        return {};
-      } finally {
-        await handle.close();
       }
+      return {};
+    }).catch((error: unknown) => {
+      const code = nodeErrorCode(error);
+      if (code === "EACCES" || code === "EPERM")
+        throw new UserError(
+          "テーマ設定を読み込めませんでした。.miru の設定を読み取れる状態か確認して、設定を開き直してください。",
+        );
+      throw error;
     })) ?? {}
   );
 }
@@ -191,6 +206,13 @@ export async function setThemePreference(home: string, theme: unknown): Promise<
           .then(() => rm(temp, { force: true }))
           .catch(() => {});
     }
+  }).catch((error: unknown) => {
+    const code = nodeErrorCode(error);
+    if (code === "EACCES" || code === "EPERM" || code === "EROFS")
+      throw new UserError(
+        "テーマを保存できませんでした。.miru に書き込める状態か確認して、もう一度選んでください。",
+      );
+    throw error;
   });
   return settings;
 }

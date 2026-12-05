@@ -35,11 +35,14 @@ function appLayer(file) {
 }
 
 function rejectExtras(manifest, fields) {
-  for (const field of fields)
-    if (Object.keys(manifest[field] ?? {}).length)
+  for (const field of fields) {
+    const declaration = manifest[field];
+    if (declaration === true || Object.keys(declaration ?? {}).length)
       throw new Error(manifest.name + " cannot declare " + field);
+  }
 }
-rejectExtras(manifestAt(root), ["dependencies", ...extraDependencies]);
+const appManifest = manifestAt(root);
+rejectExtras(appManifest, ["dependencies", ...extraDependencies]);
 
 const workspaces = new Map();
 const packages = path.join(root, "packages");
@@ -67,7 +70,16 @@ for (const entry of readdirSync(packages, { withFileTypes: true })) {
       throw new Error(name + " must export a literal source entry: " + key);
   }
   rejectExtras(manifest, extraDependencies);
-  workspaces.set(name, { name, source, exports, dependencies: Object.keys(dependencies) });
+  workspaces.set(name, { name, version: manifest.version, source, exports, dependencies });
+}
+
+function checkLocalVersion(owner, dependency, specifier) {
+  const version = workspaces.get(dependency)?.version;
+  if (typeof version !== "string" || specifier !== version)
+    throw new Error(owner + " must pin " + dependency + " to local version " + version);
+}
+for (const [name, specifier] of Object.entries(appManifest.devDependencies ?? {})) {
+  if (workspaces.has(name)) checkLocalVersion(appManifest.name, name, specifier);
 }
 
 const visited = new Set();
@@ -75,9 +87,10 @@ function checkWorkspace(name, ancestors = []) {
   if (ancestors.includes(name))
     throw new Error("Circular workspace dependencies: " + [...ancestors, name].join(" -> "));
   if (visited.has(name)) return;
-  for (const dependency of workspaces.get(name).dependencies) {
+  for (const [dependency, specifier] of Object.entries(workspaces.get(name).dependencies)) {
     if (!workspaces.has(dependency))
       throw new Error(name + " declares a non-workspace dependency: " + dependency);
+    checkLocalVersion(name, dependency, specifier);
     checkWorkspace(dependency, [...ancestors, name]);
   }
   visited.add(name);
@@ -154,7 +167,9 @@ function verify(file, workspace) {
       fail("imports an unavailable module: " + specifier);
     if (
       layer !== "web" &&
-      (!workspace?.dependencies.includes(library.name) || subpath === "./browser")
+      (!workspace ||
+        !Object.hasOwn(workspace.dependencies, library.name) ||
+        subpath === "./browser")
     )
       fail("imports an unavailable workspace entry: " + specifier);
   }

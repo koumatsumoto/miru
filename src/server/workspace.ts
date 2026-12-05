@@ -1,8 +1,19 @@
+import { missingPath, nodeErrorCode } from "./node-errors.js";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { lstat, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 
 export class UserError extends Error {}
+
+export function explicitTargetError(reason: unknown): UserError | undefined {
+  const code = nodeErrorCode(reason);
+  if (code === "ENOENT" || code === "ENOTDIR")
+    return new UserError("指定されたファイル・フォルダが見つかりません。パスを確認してください。");
+  if (code === "EACCES" || code === "EPERM")
+    return new UserError("指定されたファイル・フォルダを開く権限がありません。");
+  return undefined;
+}
+
 export const inside = (root: string, target: string): boolean => {
   const relative = path.relative(root, target);
   return (
@@ -43,13 +54,16 @@ export class Workspace {
     return `${data}.${this.#mac(kind, root, data)}`;
   }
   #decode(kind: "entry" | "search", root: string, id: unknown): string {
-    const match = typeof id === "string" && /^([\w-]*)\.([\w-]{43})$/u.exec(id);
+    const match = typeof id === "string" ? /^([\w-]*)\.([\w-]{43})$/u.exec(id) : null;
+    const data = match?.[1],
+      signature = match?.[2];
     if (
-      !match ||
-      !timingSafeEqual(Buffer.from(match[2]), Buffer.from(this.#mac(kind, root, match[1])))
+      data === undefined ||
+      signature === undefined ||
+      !timingSafeEqual(Buffer.from(signature), Buffer.from(this.#mac(kind, root, data)))
     )
       throw new UserError("この項目は表示範囲から外れました。フォルダを更新してください。");
-    const target = path.resolve(root, Buffer.from(match[1], "base64url").toString("utf8"));
+    const target = path.resolve(root, Buffer.from(data, "base64url").toString("utf8"));
     if (!inside(root, target)) throw new UserError("表示範囲外のパスです。");
     return target;
   }
@@ -82,12 +96,19 @@ export class Workspace {
   // The UI sends back a *canonical* root, not a new launch target. Don't
   // silently rebase a tab if its former root was replaced with a symlink.
   async restoreRoot(root: string): Promise<void> {
-    const actual = await realpath(absolutePath(root));
-    if (path.relative(root, actual) !== "" || !(await stat(actual)).isDirectory())
-      throw new UserError(
+    const changed = () =>
+      new UserError(
         "表示中のフォルダが変わりました。ターミナルから miru <path> で開き直してください。",
       );
-    this.root = actual;
+    try {
+      const actual = await realpath(absolutePath(root));
+      if (path.relative(root, actual) !== "" || !(await stat(actual)).isDirectory())
+        throw changed();
+      this.root = actual;
+    } catch (error) {
+      if (missingPath(error) || nodeErrorCode(error) === "ENOTDIR") throw changed();
+      throw error;
+    }
   }
   async resolve(id: unknown, missing = false): Promise<string> {
     const target = this.entryPath(id);
@@ -100,10 +121,10 @@ export class Workspace {
         );
       return actual;
     } catch (error) {
-      if (missing && (error as NodeJS.ErrnoException).code === "ENOENT") {
+      if (missing && missingPath(error)) {
         // A broken link is still an entry, not a Git-deleted file.
         const entry = await lstat(target).catch((entryError: unknown) => {
-          if ((entryError as NodeJS.ErrnoException).code !== "ENOENT") throw entryError;
+          if (!missingPath(entryError)) throw entryError;
           return null;
         });
         if (entry) throw new UserError("この項目は安全に確認できません。");
@@ -121,7 +142,7 @@ export class Workspace {
               throw new UserError("表示範囲外のパスです。");
             break;
           } catch (parentError) {
-            if ((parentError as NodeJS.ErrnoException).code !== "ENOENT") throw parentError;
+            if (!missingPath(parentError)) throw parentError;
             const next = path.dirname(parent);
             if (next === parent) throw new UserError("このパスは利用できません。");
             parent = next;
@@ -129,7 +150,7 @@ export class Workspace {
         }
         return target;
       }
-      if ((error as NodeJS.ErrnoException).code === "ENOENT")
+      if (missingPath(error) || nodeErrorCode(error) === "ENOTDIR")
         throw new UserError("この項目は見つかりません。フォルダを更新してください。");
       throw error;
     }

@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect
 
-from browser_code_location import foreground
+from browser_foreground import foreground
 
 
 def check_content_search(browser, build, home, env):
@@ -86,11 +86,94 @@ def check_content_search(browser, build, home, env):
                 page.evaluate("window.fetch = window.originalSearchFetch")
                 query.fill(marker)
                 button.click()
-                results.get_by_role("button", name=f"{name}:3", exact=False).click()
+                match = results.get_by_role("button", name=f"{name}:3", exact=False)
+                expect(match).to_be_visible()
+                query.press("ArrowDown")
+                expect(match).to_be_focused()
+                page.keyboard.press("Enter")
                 expect(page.locator("#file-name")).to_have_text(name)
                 expect(page.locator("[data-mode=code]")).to_have_attribute("aria-pressed", "true")
                 expect(page.locator(".code-range-status")).to_have_text("3行を選択")
+                expect(page.locator("#content")).to_be_focused()
                 expect(page.locator("#search-panel")).to_be_hidden()
+                page.locator(".code-range-gutter").press("Shift+ArrowDown")
+                expect(page.locator(".code-range-status")).to_have_text("3〜4行を選択")
+
+                # Another process can remove a file between the search and opening.
+                temporary = scope / "temporary-search.txt"
+                temporary.write_text("example", encoding="utf-8")
+                query.fill("temporary-search")
+                expired = results.get_by_role("button", name="· temporary-search.txt")
+                expect(expired).to_be_visible()
+                query.press("ArrowDown")
+                expect(expired).to_be_focused()
+                temporary.unlink()
+                with page.expect_response(
+                    lambda response: response.url == origin + "/api"
+                    and response.request.post_data_json.get("op") == "openSearch"
+                ) as failed_open:
+                    expired.press("Enter")
+                assert failed_open.value.status == 400
+                stale_notice = "検索結果のパスが変わりました。もう一度検索してください。"
+                expect(page.locator("#status")).to_have_text(stale_notice)
+                expect(query).to_be_focused()
+                expect(query).to_have_value("temporary-search")
+                expect(page.locator("#search-panel")).to_be_hidden()
+                expect(page.locator("#file-name")).to_have_text(name)
+                expect(page.locator(".code-range-status")).to_have_text("3〜4行を選択")
+                query.press("Enter")
+                expect(page.locator("#status")).to_have_text("0件")
+
+                stale_term = "StaleContentReview"
+                draft = scope / "draft-content.txt"
+                moved = scope / "archived-content.txt"
+                draft.write_text(f"First line\n{stale_term}\n", encoding="utf-8")
+                query.fill(stale_term)
+                button.click()
+                result = results.get_by_role("button", name="draft-content.txt:2", exact=False)
+                expect(result).to_be_visible()
+                draft.rename(moved)
+                result.click()
+                expect(page.locator("#status")).to_have_text(stale_notice)
+                expect(page.locator("#file-name")).to_have_text(name)
+                expect(query).to_have_value(stale_term)
+                expect(query).to_be_focused()
+                query.press("Enter")
+                expect(page.locator("#status")).to_have_text("0件")
+                button.click()
+                moved_hit = results.get_by_role("button", name="archived-content.txt:2", exact=False)
+                expect(moved_hit).to_be_visible()
+
+                # The user can move to an available control while the selected file is opening.
+                endpoint = origin + "/api"
+                pending_opens = []
+
+                def is_open(request):
+                    return request.url == endpoint and (request.post_data_json or {}).get("op") == "openSearch"
+
+                def hold_open(route):
+                    if is_open(route.request):
+                        pending_opens.append(route)
+                    else:
+                        route.continue_()
+
+                page.route(endpoint, hold_open)
+                try:
+                    with page.expect_request(is_open):
+                        moved_hit.press("Enter")
+                    settings = page.locator("#settings-toggle")
+                    settings.focus()
+                    expect(settings).to_be_focused()
+                    assert len(pending_opens) == 1
+                    pending_opens.pop().continue_()
+                    expect(page.locator("body")).to_have_attribute("aria-busy", "false")
+                    expect(settings).to_be_focused()
+                finally:
+                    for route in pending_opens:
+                        route.continue_()
+                    page.unroute(endpoint, hold_open)
+                expect(page.locator("#file-name")).to_have_text(moved.name)
+                expect(page.locator(".code-range-status")).to_have_text("2行を選択")
 
                 # With more results than fit, keyboard focus must scroll within
                 # the list instead of disappearing behind the mode controls.
@@ -107,5 +190,33 @@ def check_content_search(browser, build, home, env):
                       const bar = document.querySelector('.search-toolbar').getBoundingClientRect();
                       return button.matches('#results .result') && button.getBoundingClientRect().top >= bar.bottom - 1;
                     }""")
+
+                # The matching word itself must remain visible after wide Japanese context.
+                term = "採用決定"
+                (scope / "article.txt").write_text("題名\n" + "会議の資料です。" * 12 + term + "詳しい説明。" * 30, encoding="utf-8")
+                query.fill(term)
+                button.click()
+                hit = results.get_by_role("button", name="article.txt:2", exact=False)
+                excerpt = hit.locator(".content-snippet")
+                expect(excerpt).to_contain_text(term)
+                assert excerpt.evaluate("""(element, term) => {
+                  const text = element.firstChild;
+                  const start = text.textContent.indexOf(term);
+                  const range = document.createRange();
+                  range.setStart(text, start);
+                  range.setEnd(text, start + term.length);
+                  const box = element.getBoundingClientRect();
+                  const rects = [...range.getClientRects()];
+                  return rects.length > 0 && rects.every(r => r.width > 0 && r.left >= box.left - 1 &&
+                    r.right <= box.right + 1 && r.top >= box.top - 1 && r.bottom <= box.bottom + 1);
+                }""", term)
+                height = hit.bounding_box()["height"]
+                hit.focus()
+                expect(hit).to_be_focused()
+                hit.hover()
+                assert hit.bounding_box()["height"] == height
+                hit.press("Enter")
+                expect(page.locator("#file-name")).to_have_text("article.txt")
+                expect(page.locator(".code-range-status")).to_have_text("2行を選択")
             finally:
                 context.close()

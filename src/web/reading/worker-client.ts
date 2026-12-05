@@ -55,7 +55,8 @@ export async function parseDocument(source: string) {
   const reply = await request({ op: "parse", source });
   return reply?.op === "parse" &&
     "document" in reply &&
-    Array.isArray(reply.document?.children) &&
+    reply.document?.kind === "document" &&
+    Array.isArray(reply.document.children) &&
     Array.isArray(reply.fences)
     ? reply
     : undefined;

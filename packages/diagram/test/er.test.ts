@@ -81,14 +81,18 @@ describe("entity relationship diagrams", () => {
     const left = [
       ["||", "one"],
       ["|o", "zero-or-one"],
+      ["|O", "zero-or-one"],
       ["}|", "one-or-many"],
       ["}o", "zero-or-many"],
+      ["}O", "zero-or-many"],
     ];
     const right = [
       ["||", "one"],
       ["o|", "zero-or-one"],
+      ["O|", "zero-or-one"],
       ["|{", "one-or-many"],
       ["o{", "zero-or-many"],
+      ["O{", "zero-or-many"],
     ];
     for (const [fromMark, fromCardinality] of left)
       for (const [toMark, toCardinality] of right)
@@ -115,7 +119,9 @@ describe("entity relationship diagrams", () => {
     for (const unsupported of [
       "Cart many to many Part : tracks",
       "Cart o|--o{ Part : tracks",
+      "Cart O|--O{ Part : tracks",
       "Cart }o--|o Part : tracks",
+      "Cart }O--|O Part : tracks",
       "Cart |o---o{ Part : tracks",
       "Cart ||--o{ Part",
       "Cart ||--o{ Part :",

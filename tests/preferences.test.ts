@@ -4,6 +4,7 @@ import {
   lstat,
   mkdir,
   mkdtemp,
+  open,
   readFile,
   readdir,
   realpath,
@@ -18,7 +19,7 @@ import { readPreferences, setThemePreference } from "../src/server/preferences.j
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();
-  return { ...fs, rename: vi.fn(fs.rename) };
+  return { ...fs, open: vi.fn(fs.open), rename: vi.fn(fs.rename) };
 });
 
 const roots: string[] = [];
@@ -39,6 +40,30 @@ it("uses defaults without creating files and validates an explicit enum before w
   for (const invalid of [null, true, "Dark", "dark\n", { theme: "dark" }])
     await expect(setThemePreference(home, invalid)).rejects.toThrow("light または dark");
   await expect(lstat(directory)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("names the unavailable HOME rather than the viewed file and recovers at the same location", async () => {
+  const { home: parent } = await fixture();
+  const home = path.join(parent, "home");
+  const message =
+    "テーマ設定に使うホームフォルダーを開けません。ホームフォルダーの設定を確認し、設定を開き直してください。";
+  const unavailable = async (target: string) => {
+    await expect(readPreferences(target)).rejects.toThrow(message);
+    await expect(setThemePreference(target, "dark")).rejects.toThrow(message);
+  };
+
+  await unavailable(home);
+  await expect(lstat(home)).rejects.toMatchObject({ code: "ENOENT" });
+  await writeFile(home, "keep my file");
+  await unavailable(home);
+  await unavailable(path.join(home, "child"));
+  const original = path.join(parent, "original");
+  await rename(home, original);
+  await mkdir(home, { mode: 0o700 });
+  expect(await readPreferences(home)).toEqual({});
+  expect(await setThemePreference(home, "dark")).toEqual({ theme: "dark" });
+  expect(await readPreferences(home)).toEqual({ theme: "dark" });
+  expect(await readFile(original, "utf8")).toBe("keep my file");
 });
 
 it("persists explicit choices only in the supplied HOME, with private permissions", async () => {
@@ -69,14 +94,44 @@ it("leaves malformed existing JSON untouched until a valid explicit selection", 
   expect(await readPreferences(home)).toEqual({ theme: "light" });
 });
 
-it("never reads or overwrites an oversized or nonregular existing preference", async () => {
+it("distinguishes a valid replacement character from malformed UTF-8 without rewriting settings", async () => {
   const { home, directory, file } = await fixture();
   await mkdir(directory, { mode: 0o700 });
-  const oversized = "a".repeat(8193);
+  for (const [character, expected] of [
+    [Buffer.from("\uFFFD"), { theme: "dark" }],
+    [Buffer.from([0x80]), {}],
+  ] as const) {
+    const bytes = Buffer.concat([
+      Buffer.from('{"theme":"dark","note":"'),
+      character,
+      Buffer.from('"}'),
+    ]);
+    await writeFile(file, bytes, { mode: 0o600 });
+    expect(await readPreferences(home)).toEqual(expected);
+    expect(await readFile(file)).toEqual(bytes);
+  }
+});
+
+it("accepts the last legal byte but never reads or overwrites oversized or nonregular preferences", async () => {
+  const { home, directory, file } = await fixture();
+  await mkdir(directory, { mode: 0o700 });
+  const valid = '{"theme":"dark"}'.padStart(8192);
+  await writeFile(file, valid, { mode: 0o600 });
+  expect(await readPreferences(home)).toEqual({ theme: "dark" });
+  const oversized = " " + valid;
   await writeFile(file, oversized, { mode: 0o600 });
-  await expect(readPreferences(home)).rejects.toThrow("8 KiB");
-  await expect(setThemePreference(home, "dark")).rejects.toThrow("8 KiB");
+  const recovery =
+    /8 KiB.+ホームフォルダー内の \.miru\/settings\.json を別名にしてから、テーマを選び直してください/u;
+  await expect(readPreferences(home)).rejects.toThrow(recovery);
+  await expect(setThemePreference(home, "dark")).rejects.toThrow(recovery);
   expect(await readFile(file, "utf8")).toBe(oversized);
+  // Following the diagnostic preserves the original and permits a new explicit preference.
+  const backup = path.join(directory, "settings.backup");
+  await rename(file, backup);
+  expect(await readPreferences(home)).toEqual({});
+  expect(await setThemePreference(home, "light")).toEqual({ theme: "light" });
+  expect(await readPreferences(home)).toEqual({ theme: "light" });
+  expect(await readFile(backup, "utf8")).toBe(oversized);
   await rm(file);
   await mkdir(file);
   await expect(readPreferences(home)).rejects.toThrow("ユーザー専用");
@@ -117,6 +172,56 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
+it.each(["EACCES", "EPERM"])(
+  "offers reopening Settings after a denied preference read (%s) without touching the saved theme",
+  async (code) => {
+    const { home, file } = await fixture();
+    await setThemePreference(home, "dark");
+    const original = await readFile(file);
+    vi.mocked(open).mockRejectedValueOnce(Object.assign(new Error("private detail"), { code }));
+    await expect(readPreferences(home)).rejects.toThrow(
+      "テーマ設定を読み込めませんでした。.miru の設定を読み取れる状態か確認して、設定を開き直してください。",
+    );
+    expect(await readFile(file)).toEqual(original);
+    expect(await readPreferences(home)).toEqual({ theme: "dark" });
+  },
+);
+
+it("keeps an unrelated preference read failure distinct from denied access", async () => {
+  const { home } = await fixture();
+  await setThemePreference(home, "dark");
+  const failure = Object.assign(new Error("unrelated I/O failure"), { code: "EIO" });
+  vi.mocked(open).mockRejectedValueOnce(failure);
+  await expect(readPreferences(home)).rejects.toBe(failure);
+});
+
+it.each(["EACCES", "EPERM", "EROFS"])(
+  "identifies a denied theme save (%s) without replacing the current setting; a new selection can retry",
+  async (code) => {
+    const { home, directory, file } = await fixture();
+    await setThemePreference(home, "dark");
+    const original = await readFile(file);
+    vi.mocked(rename).mockRejectedValueOnce(Object.assign(new Error("private detail"), { code }));
+    await expect(setThemePreference(home, "light")).rejects.toThrow(
+      "テーマを保存できませんでした。.miru に書き込める状態か確認して、もう一度選んでください。",
+    );
+    expect(await readFile(file)).toEqual(original);
+    expect(await readdir(directory)).toEqual(["settings.json"]);
+    expect(await setThemePreference(home, "light")).toEqual({ theme: "light" });
+    expect(await readPreferences(home)).toEqual({ theme: "light" });
+  },
+);
+
+it("keeps an unrelated save failure distinct from a permission or read-only failure", async () => {
+  const { home, file } = await fixture();
+  await setThemePreference(home, "dark");
+  const original = await readFile(file);
+  const failure = Object.assign(new Error("unrelated I/O failure"), { code: "EIO" });
+  vi.mocked(rename).mockRejectedValueOnce(failure);
+  await expect(setThemePreference(home, "light")).rejects.toBe(failure);
+  expect(await readFile(file)).toEqual(original);
+});
+
 it("uses complete atomic replacements for concurrent writes", async () => {
   const { home, directory } = await fixture();
   await setThemePreference(home, "light");
@@ -126,6 +231,37 @@ it("uses complete atomic replacements for concurrent writes", async () => {
   expect(["light", "dark"]).toContain((await readPreferences(home)).theme);
   expect(await readdir(directory)).toEqual(["settings.json"]);
 });
+
+it.skipIf(process.platform === "win32")(
+  "restores a saved theme when another tab saves that theme during the read",
+  async () => {
+    const { home, file } = await fixture();
+    await setThemePreference(home, "dark");
+    const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    const platform = process.platform;
+    // Exercise the path without a pinned directory on Linux as well as macOS.
+    if (platform === "linux") Object.defineProperty(process, "platform", { value: "darwin" });
+    try {
+      vi.mocked(open).mockImplementationOnce(async (filename, flags, mode) => {
+        const handle = await fs.open(filename, flags, mode);
+        try {
+          expect(filename).toBe(file);
+          const opened = await handle.stat();
+          await setThemePreference(home, "dark");
+          expect((await lstat(file)).ino).not.toBe(opened.ino);
+          return handle;
+        } catch (error) {
+          await handle.close();
+          throw error;
+        }
+      });
+
+      expect(await readPreferences(home)).toEqual({ theme: "dark" });
+    } finally {
+      if (platform === "linux") Object.defineProperty(process, "platform", { value: platform });
+    }
+  },
+);
 
 it.skipIf(process.platform !== "linux")(
   "does not follow a live directory replacement during atomic publication",

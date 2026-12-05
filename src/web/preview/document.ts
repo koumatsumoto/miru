@@ -1,12 +1,12 @@
 import { renderDiagramPng } from "@koumatsumoto/miru-diagram/browser";
 import type { Theme } from "../../shared/theme";
-import type { Content, Resource } from "../../shared/viewer-api";
+import { isRasterMime, type Content, type Resource } from "../../shared/viewer-api";
 import { palette, themeVariables } from "../colors";
 import documentCss from "../document.css?inline";
 import syntaxCss from "../reading/syntax.css?inline";
 import { cancelReading, highlightBlocks, parseDocument } from "../reading/worker-client";
 import { isHighlightable } from "../reading/limits";
-import { applyTokens, plainCode } from "../reading/token-dom";
+import { applyTokens, codeDisplayText, plainCode } from "../reading/token-dom";
 import { checkDocumentLimits, markdownDom } from "./markdown-dom";
 import { resolveImages } from "./images";
 
@@ -71,7 +71,7 @@ function previewFallback(source: string) {
   const notice = document.createElement("p");
   notice.className = "message";
   notice.textContent = "Markdown のプレビューを表示できません。原文を表示します。";
-  panel.append(notice, plainCode(source));
+  panel.append(notice, plainCode(codeDisplayText(source)));
   return panel;
 }
 const maxDiagramsPerDocument = 8;
@@ -129,7 +129,8 @@ async function markdown(
   const current = generation;
   const active = () => current === generation;
   const parsed = await parseDocument(source);
-  if (!active() || !parsed) return previewFallback(source);
+  if (!active()) return;
+  if (!parsed) return previewFallback(source);
   try {
     const dom = markdownDom(
       document.implementation.createHTMLDocument(),
@@ -143,37 +144,57 @@ async function markdown(
       );
       if (active())
         for (const [i, { node, source }] of dom.highlights.entries())
-          applyTokens(node, source, results[i]);
+          applyTokens(node, codeDisplayText(source), results[i]);
     };
     await Promise.all([
       color(),
       resolveImages(dom.images, resource, active),
       diagrams(dom.diagrams, theme, active),
     ]);
-    if (!active()) return previewFallback(source);
+    if (!active()) return;
     checkDocumentLimits(dom.root);
     return frame(dom.root, theme);
   } catch {
-    return previewFallback(source);
+    return active() ? previewFallback(source) : undefined;
   }
 }
-async function renderCode(source: string, filename: string) {
-  const pre = plainCode(source);
-  if (isHighlightable(source)) {
-    const [result] = await highlightBlocks([{ source, hint: { filename } }]);
-    applyTokens(pre, source, result);
-  }
-  return pre;
+export interface SourceView {
+  element: HTMLPreElement;
+  source: string;
 }
 
-export function renderSource(content: Content, filename: string) {
+type FileView = { element: HTMLElement; source?: never } | SourceView;
+
+async function renderCode(source: string, filename: string): Promise<SourceView> {
+  const display = codeDisplayText(source);
+  const element = plainCode(display);
+  if (isHighlightable(source)) {
+    const [result] = await highlightBlocks([{ source, hint: { filename } }]);
+    applyTokens(element, display, result);
+  }
+  return { element, source };
+}
+
+const unsupportedContent = "バイナリまたはUTF-8以外のテキストは表示できません。";
+
+function contentNotice(text: string): FileView {
+  const element = document.createElement("p");
+  element.className = "message";
+  element.textContent = text;
+  return { element };
+}
+
+export async function renderSource(content: Content, filename: string): Promise<FileView> {
+  if (content.binary) return contentNotice(unsupportedContent);
   if (content.mime === "image/svg+xml") {
     // SVG is still delivered as image bytes; only the selected file's source is displayed.
-    const bytes = Uint8Array.from(atob(content.data), (char) => char.charCodeAt(0));
+    const binary = atob(content.data);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
     return renderCode(new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes), filename);
   }
-  if (content.binary || content.data)
-    return plainCode("この画像・バイナリのソースは表示できません。");
+  if (content.data || isRasterMime(content.mime))
+    return { element: plainCode("この画像・バイナリのソースは表示できません。") };
   return renderCode(content.text, filename);
 }
 
@@ -182,23 +203,35 @@ export async function renderPreview(
   theme: Theme,
   filename: string,
   resource: (reference: string) => Promise<Resource>,
-): Promise<HTMLElement> {
-  if (content.binary) {
-    const notice = document.createElement("p");
-    notice.className = "message";
-    notice.textContent = "このバイナリ形式は表示できません。";
-    return notice;
+): Promise<FileView | undefined> {
+  if (content.binary) return contentNotice(unsupportedContent);
+  if (isRasterMime(content.mime) && !content.data) return contentNotice("画像ファイルが空です。");
+  if (content.mime === "text/markdown") {
+    if (content.text === "") return contentNotice("このMarkdownファイルは空です。");
+    const element = await markdown(content.text, theme, resource);
+    return element ? { element } : undefined;
   }
-  if (content.mime === "text/markdown") return markdown(content.text, theme, resource);
   if (content.mime === "image/svg+xml") return renderSource(content, filename);
   if (content.mime.startsWith("image/")) {
     const wrapper = document.createElement("div");
     wrapper.className = "image-preview";
     const image = document.createElement("img");
     image.alt = "選択した画像";
+    const current = generation;
+    image.addEventListener(
+      "error",
+      () => {
+        if (current === generation)
+          image.replaceWith(
+            contentNotice("画像を表示できません。ファイルの内容または画像形式を確認してください。")
+              .element,
+          );
+      },
+      { once: true },
+    );
     image.src = "data:" + content.mime + ";base64," + content.data;
     wrapper.append(image);
-    return wrapper;
+    return { element: wrapper };
   }
   return renderCode(content.text, filename);
 }

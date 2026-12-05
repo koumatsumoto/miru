@@ -54,7 +54,7 @@ it("marks ordinary HTML attributes, comments and references without interpreting
     text: "aria-label",
     kind: "attribute",
   });
-  expect(rendered[0].from).toBe(1); // The original UTF-8 BOM's UTF-16 position is retained.
+  expect(rendered[0]).toMatchObject({ from: 1 }); // The original UTF-8 BOM's UTF-16 position is retained.
 });
 
 it("keeps HTML script/style payload opaque and recognizes RCDATA without parsing nested tags", () => {
@@ -174,6 +174,41 @@ it("keeps CSS escapes in the string and resumes after an unescaped newline", () 
   for (const text of [continued, "'途中"])
     expect(tokens).toContainEqual(expect.objectContaining({ text, kind: "string" }));
   expect(tokens).toContainEqual(expect.objectContaining({ text: "padding", kind: "property" }));
+});
+
+it.each([
+  ["LF", "\n", '"', "41"],
+  ["CRLF", "\r\n", "'", "000027"],
+  ["CR", "\r", '"', "A"],
+  ["form feed", "\f", "'", "00000A"],
+] as const)(
+  "keeps a CSS string across %s consumed by an escaped code point",
+  (_label, line, quote, hex) => {
+    const value = `${quote}before\\${hex}${line}続く🐈${quote}`;
+    const tokens = marked(`.note { content: ${value}; color: #08f; }`, css);
+    expect(tokens.filter(({ kind }) => kind === "string").map(({ text }) => text)).toEqual([value]);
+    expect(tokens.filter(({ kind }) => kind === "property").map(({ text }) => text)).toEqual([
+      "content",
+      "color",
+    ]);
+  },
+);
+
+it.each([
+  ["one preprocessed newline", "\\41\r\n", "\n"],
+  ["one space", "\\41 ", "\n"],
+  ["six hex digits", "\\0000417", "\n"],
+  ["CSS whitespace only", "\\41\u00a0", "\n"],
+] as const)("retains CSS string recovery after %s", (_label, escape, newline) => {
+  const fragment = `"first${escape}`;
+  const tokens = marked(`.note { content: ${fragment}${newline}; color: #08f; }`, css);
+  expect(tokens.filter(({ kind }) => kind === "string").map(({ text }) => text)).toEqual([
+    fragment,
+  ]);
+  expect(tokens.filter(({ kind }) => kind === "property").map(({ text }) => text)).toEqual([
+    "content",
+    "color",
+  ]);
 });
 
 it("does not read an unquoted CSS URL as a comment or as declaration structure", () => {

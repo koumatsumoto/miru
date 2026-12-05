@@ -1,6 +1,9 @@
 import type { Stage, State, TreeFilters, ViewContext } from "../shared/viewer-api";
 
 export type Mode = "preview" | "code" | "diff";
+export function readMode(value: unknown): Mode | undefined {
+  return value === "preview" || value === "code" || value === "diff" ? value : undefined;
+}
 
 export interface TabView {
   context: ViewContext;
@@ -42,16 +45,18 @@ export function createTabView(initial: TabView | undefined, persist: (view: TabV
           ? previous.mode
           : undefined;
       if (!sameFolder) expanded = new Set();
+      const filters = previous?.filters ?? {
+        excludeGit: true,
+        excludeIgnored: false,
+        changedOnly: state.diffMode,
+      };
+      const leavingDiff = previous?.context.diffMode === true && !context.diffMode;
       const view = save({
         context,
         mode: previousMode ?? (state.diffMode ? "diff" : "preview"),
         stage: previous?.stage ?? "unstaged",
         expanded: [],
-        filters: previous?.filters ?? {
-          excludeGit: true,
-          excludeIgnored: false,
-          changedOnly: state.diffMode,
-        },
+        filters: leavingDiff ? { ...filters, changedOnly: false } : filters,
       });
       return {
         view,

@@ -34,5 +34,13 @@ for (const theme of ["light", "dark"] as const)
         contrast(foreground, background),
         `${theme}: ${foreground} on ${background}`,
       ).toBeGreaterThanOrEqual(4.5);
-    expect(themeVariables(theme)).toContain(`--onAccent:${colors.onAccent}`);
   });
+
+it("supplies every shell color to document previews in both themes", () => {
+  expect(new Set(Object.keys(palette.dark))).toEqual(new Set(Object.keys(palette.light)));
+  for (const theme of ["light", "dark"] as const) {
+    const declarations = themeVariables(theme).split(";");
+    for (const [role, color] of Object.entries(palette[theme]))
+      expect(declarations).toContain(`--${role}:${color}`);
+  }
+});

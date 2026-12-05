@@ -26,6 +26,7 @@ const portalInset = 8;
 export type BoardBox = Box & { id: string; frame?: true };
 type BoardEdge = FlowEdge & { fromInside?: boolean; toInside?: boolean };
 type Guides = { from: Point; to: Point };
+type Bend = { start: number; end: number; main: number; low: number; high: number };
 
 // Ignore DFS back edges only while assigning ranks. They still get drawn.
 function rankFlow(count: number, connections: { start: number; end: number }[]) {
@@ -283,6 +284,42 @@ export function arrangeBoard(
 
   const starts = portOffsets("start", "end");
   const ends = portOffsets("end", "start");
+  const bendsByRank = groups.map((): Bend[] => []);
+  function bendBetween(
+    start: number,
+    end: number,
+    fromCross: number,
+    toCross: number,
+    exit: number,
+    entry: number,
+  ): number | undefined {
+    const middle = (exit + entry) / 2;
+    if (fromCross === toCross) return middle;
+    const bends = bendsByRank[ranks[start]];
+    const low = Math.min(fromCross, toCross);
+    const high = Math.max(fromCross, toCross);
+    // Keep unrelated links from painting over the same stem. Keep the
+    // shared midpoint for fans and use the existing outer rail if needed.
+    const spacing = 6;
+    const room = Math.abs(entry - exit) / 2 - spacing;
+    for (let distance = 0; distance <= room; distance += spacing) {
+      const options = distance ? [middle + sign * distance, middle - sign * distance] : [middle];
+      for (const main of options) {
+        const overlaps = bends.some(
+          (bend) =>
+            bend.main === main &&
+            bend.start !== start &&
+            bend.end !== end &&
+            low < bend.high &&
+            bend.low < high,
+        );
+        if (overlaps) continue;
+        bends.push({ start, end, main, low, high });
+        return main;
+      }
+    }
+    return undefined;
+  }
   let rail = -14;
   const guides = boxes.map((box, i) => {
     const radius = groupSizes[ranks[i]] / 2 + 14;
@@ -305,13 +342,13 @@ export function arrangeBoard(
     const bCross = cross(bPort);
     const exit = main(guides[start].from);
     const entry = main(guides[end].to);
+    const bend = outer[i] ? undefined : bendBetween(start, end, aCross, bCross, exit, entry);
     let route: Point[];
-    if (outer[i]) {
+    if (bend === undefined) {
       route = [aPort, xy(exit, aCross), xy(exit, rail), xy(entry, rail), xy(entry, bCross), bPort];
       rail -= railGap;
     } else {
-      const middle = (exit + entry) / 2;
-      route = [aPort, xy(middle, aCross), xy(middle, bCross), bPort];
+      route = [aPort, xy(bend, aCross), xy(bend, bCross), bPort];
     }
     return {
       points: route,
@@ -416,7 +453,10 @@ function layoutGroups(diagram: Flow, measure: Measure, spacious: boolean): Layou
   if (!root) return;
   const boxes: Box[] = [];
   const frames: GroupFrame[] = [];
-  const placements = new Map<string, { box: BoardBox; guide: Guides; inside?: FlowDirection }>();
+  const placements = new Map<
+    string,
+    { box: BoardBox; guide: Guides; inside: FlowDirection | undefined }
+  >();
   const paths: Path[] = Array(diagram.edges.length);
   const links: ProjectedEdge[] = Array(diagram.edges.length);
 

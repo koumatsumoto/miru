@@ -1,13 +1,15 @@
 import { isRasterMime, type Resource } from "../shared/viewer-api.js";
 import path from "node:path";
 import { lstat, realpath } from "node:fs/promises";
-import { mediaType, readRegular } from "./files.js";
-import { inside, UserError, Workspace } from "./workspace.js";
+import { MAX_BYTES, mediaType, readRegular } from "./files.js";
+import { inside, UserError, type Workspace } from "./workspace.js";
 export async function localResource(
   workspace: Workspace,
   id: unknown,
   reference: unknown,
+  signal?: AbortSignal,
 ): Promise<Resource> {
+  signal?.throwIfAborted();
   if (
     typeof reference !== "string" ||
     reference.length > 4096 ||
@@ -18,7 +20,8 @@ export async function localResource(
     throw new UserError("相対パスのローカル資源だけを表示できます。");
   let relative: string;
   try {
-    relative = decodeURIComponent(reference.split(/[?#]/u)[0]);
+    const suffix = reference.search(/[?#]/u);
+    relative = decodeURIComponent(suffix < 0 ? reference : reference.slice(0, suffix));
   } catch {
     throw new UserError("無効な資源パスです。");
   }
@@ -37,6 +40,7 @@ export async function localResource(
   if (!inside(workspace.root, actual)) throw new UserError("資源のリンク先が表示範囲外です。");
   const mime = mediaType(actual);
   if (!isRasterMime(mime)) throw new UserError("この種類の資源はプレビューに読み込めません。");
-  const bytes = await readRegular(actual, 2 * 1024 * 1024, workspace.root);
+  const bytes = await readRegular(actual, MAX_BYTES, workspace.root, false, signal);
+  signal?.throwIfAborted();
   return { mime, data: bytes.toString("base64") };
 }

@@ -8,15 +8,16 @@ from playwright.sync_api import expect
 
 def check_dependency_folders(browser, url, home):
     with TemporaryDirectory(prefix="dependency-tree-", dir=home) as directory:
-        root = Path(directory)
+        root = Path(directory).resolve()
         for path in [
-            "node_modules/vendor-lib", ".venv/Lib", ".nuget/packages/nuget-lib",
+            "node_modules/vendor-lib/collection", ".venv/Lib", ".nuget/packages/nuget-lib",
             "source/packages", "build/output",
         ]:
             (root / path).mkdir(parents=True)
         # A dependency with many files must cost no extra list requests before activation.
         for index in range(150):
-            (root / "node_modules/vendor-lib" / f"library-{index}.txt").touch()
+            (root / "node_modules/vendor-lib/collection" / f"library-{index}.txt").touch()
+        (root / "node_modules/vendor-lib/index.txt").write_text("Dependency example", encoding="utf-8")
         (root / "source/packages/source-leaf.txt").touch()
         (root / "build/output/build-leaf.txt").touch()
 
@@ -79,6 +80,10 @@ def check_dependency_folders(browser, url, home):
             lib_id = folder_id(lib)
             assert requests.count(node_id) == 1 and lib_id not in requests, requests
             lib.click()
+            collection = row("collection")
+            expect(collection).to_be_visible()
+            collection_id = folder_id(collection)
+            collection.click()
             expect(row("library-0.txt")).to_be_visible()
             row("source").click()
             expect(row("packages", row("source").locator(".."))).to_be_visible()
@@ -88,13 +93,13 @@ def check_dependency_folders(browser, url, home):
                 page.reload(wait_until="domcontentloaded")
             expect(row("source")).to_have_attribute("aria-expanded", "true")
             expect(node).to_have_attribute("aria-expanded", "false")
-            assert set(requests).isdisjoint(managed | {lib_id}), requests
+            assert set(requests).isdisjoint(managed | {lib_id, collection_id}), requests
 
             page.locator("#folder-name").click(button="right")
             page.get_by_role("menuitem", name="サブフォルダをすべて展開").click()
             expect(row("build-leaf.txt")).to_be_visible()
             expect(row("source-leaf.txt")).to_be_visible()
-            assert set(requests).isdisjoint(managed | {lib_id}), requests
+            assert set(requests).isdisjoint(managed | {lib_id, collection_id}), requests
             node.click()
             expect(lib).to_have_attribute("aria-expanded", "false")
             assert requests.count(node_id) == 1 and lib_id not in requests, requests
@@ -103,5 +108,32 @@ def check_dependency_folders(browser, url, home):
             node.press("Enter")
             expect(lib).to_be_visible()
             assert requests.count(node_id) == 1 and lib_id not in requests, requests
+
+            # Reopening a previously expanded package does not implicitly
+            # restore its saved descendants while reading a file next to them.
+            lib.press("Enter")
+            expect(collection).to_have_attribute("aria-expanded", "false")
+            row("index.txt").click()
+            expect(page.locator("pre.code")).to_have_text("Dependency example")
+            assert requests.count(lib_id) == 1 and collection_id not in requests, requests
+            collection.press("Enter")
+            expect(row("library-0.txt")).to_be_visible()
+            assert requests.count(collection_id) == 1, requests
+
+            # A top with only a file has no bulk expansion action.
+            row("output").press("Shift+F10")
+            page.get_by_role("menuitem", name="ここをトップにして表示").press("Enter")
+            heading = page.locator("#folder-name")
+            expect(heading).to_have_text("output")
+            leaf = row("build-leaf.txt")
+            leaf.press("Enter")
+            expect(leaf).to_have_attribute("aria-current", "true")
+            heading.press("Shift+F10")
+            menu = page.get_by_role("menu", name="フォルダの操作")
+            expect(menu.get_by_role("menuitem", name="サブフォルダをすべて展開")).to_have_count(0)
+            expect(menu.get_by_role("menuitem", name="最新に同期")).to_be_visible()
+            page.keyboard.press("Escape")
+            expect(heading).to_be_focused()
+            expect(leaf).to_have_attribute("aria-current", "true")
         finally:
             context.close()

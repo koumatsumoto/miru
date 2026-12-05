@@ -1,4 +1,4 @@
-# MIRUの振る舞いを読む
+# Miruの振る舞いを読む
 
 閲覧仕様の正本はテストコードです。例の入力と期待値を一緒に読みます。
 対応しない入力をどう扱うかも、成功例と同じ場所にあります。
@@ -8,6 +8,7 @@
 | ライブラリをつないだ言語選択・原文区間       | [閲覧パイプライン](../tests/reading-pipeline.test.ts)                                                                                                                                           |
 | 実画面での色付け・原文への退避               | [原文と DOM](../tests/token-dom.test.ts)・[ブラウザー受け入れ](../tests/browser.py)                                                                                                             |
 | JavaScript / TypeScript / JSX・Python の字句 | [式・文・宣言](../packages/highlight/test/expressions.test.ts)                                                                                                                                  |
+| Python / YAML 固有の字句                     | [Python](../packages/highlight/test/python.test.ts)・[YAML](../packages/highlight/test/yaml.test.ts)                                                                                            |
 | C#のリテラル・補間・指令                     | [C#の字句](../packages/highlight/test/csharp.test.ts)                                                                                                                                           |
 | 設定ファイル・Git規則・dotenv                | [設定形式](../packages/highlight/test/configuration.test.ts)                                                                                                                                    |
 | Shell・SQLite・CSV/TSV の原文                | [シェルとデータ形式](../packages/highlight/test/shell-data.test.ts)                                                                                                                             |
@@ -15,6 +16,8 @@
 | Markdownの構造、フェンスと元の区間           | [文書構造](../packages/markdown/test/document-reading-behavior.test.ts)・[原文位置](../packages/markdown/test/ranges.test.ts)・[フェンス](../packages/highlight-markdown/test/markdown.test.ts) |
 | Mermaidの構文・配置・画像化                  | [図](../packages/diagram/test/)                                                                                                                                                                 |
 | 改行を残す差分とGitの表示                    | [行差分](../packages/diff/test/line-comparison.test.ts)・[Gitからの取得](../tests/git.test.ts)・[差分の画面](../tests/diff-view.test.ts)                                                        |
+
+CommonMark/GFM の公開仕様例と拡張による違いは[適合テスト](../packages/markdown/test/conformance.test.ts)で確認できます。
 
 設計意図と責務は [アーキテクチャ](architecture.md)、操作は [README](../README.md)、
 外部実装との比較と採否は [#60](https://github.com/koumatsumoto/miru/pull/60) を参照します。

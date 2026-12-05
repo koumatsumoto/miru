@@ -24,7 +24,9 @@ function run(command: string, args: string[], input?: string): Promise<string> {
   });
 }
 
-export function launchDetached(command: string, args: string[]): Promise<void> {
+type DesktopHandoff = "accepted" | "pending";
+
+export function launchDetached(command: string, args: string[]): Promise<DesktopHandoff> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { detached: true, stdio: "ignore" });
     // Some xdg-open handlers stay attached until the app closes. Observe
@@ -33,7 +35,7 @@ export function launchDetached(command: string, args: string[]): Promise<void> {
     child.once("spawn", () => {
       timer = setTimeout(() => {
         child.unref();
-        resolve();
+        resolve("pending");
       }, 750);
     });
     child.once("error", (error) => {
@@ -42,7 +44,7 @@ export function launchDetached(command: string, args: string[]): Promise<void> {
     });
     child.once("exit", (code) => {
       clearTimeout(timer);
-      if (code === 0) resolve();
+      if (code === 0) resolve("accepted");
       else reject(new Error("The desktop opener exited unsuccessfully."));
     });
   });
@@ -59,7 +61,7 @@ interface BrowserEnvironment {
 const systemEnvironment = (): BrowserEnvironment => ({
   platform: process.platform,
   release: release(),
-  distro: process.env.WSL_DISTRO_NAME,
+  ...(process.env["WSL_DISTRO_NAME"] && { distro: process.env["WSL_DISTRO_NAME"] }),
   run,
 });
 const isWsl = (env: BrowserEnvironment) =>
@@ -94,16 +96,14 @@ async function launchDefault(target: string, environment: BrowserEnvironment) {
 export async function openBrowser(
   url: string,
   environment: BrowserEnvironment = systemEnvironment(),
-) {
+): Promise<DesktopHandoff> {
   if (environment.platform === "win32" || isWsl(environment)) {
-    const program = "Start-Process -FilePath '" + url.replaceAll("'", "''") + "'";
-    await environment.run("powershell.exe", [
-      "-NoProfile",
-      "-NonInteractive",
-      "-EncodedCommand",
-      Buffer.from(program, "utf16le").toString("base64"),
-    ]);
+    // The one-use launch URL belongs in the input stream, not in PowerShell's command line.
+    await launchDefault(url, environment);
+  } else if (environment.platform === "linux") {
+    return (environment.launch ?? launchDetached)("xdg-open", [url]);
   } else await environment.run(environment.platform === "darwin" ? "open" : "xdg-open", [url]);
+  return "accepted";
 }
 
 export async function openDefaultFile(
@@ -260,12 +260,16 @@ export async function editFile(
       const drive = /^[a-z]:\\/iu.exec(filename);
       const unc = /^\\\\([^\\]+)\\([^\\]+)\\/u.exec(filename);
       const prefix = drive ?? unc;
+      const host = unc?.[1],
+        share = unc?.[2];
       if (
         !prefix ||
         (unc &&
-          (!windowsName(unc[1]) ||
-            !windowsName(unc[2]) ||
-            (wsl && !/^(?:wsl\.localhost|wsl\$)$/iu.test(unc[1])))) ||
+          (!host ||
+            !share ||
+            !windowsName(host) ||
+            !windowsName(share) ||
+            (wsl && !/^(?:wsl\.localhost|wsl\$)$/iu.test(host)))) ||
         !filename.slice(prefix[0].length).split("\\").every(windowsName)
       )
         throw invalid();
@@ -286,7 +290,9 @@ export async function editFile(
         throw new EditorError("macOSではHTML・リッチテキストをMiruから編集できません。");
       await env.run("/usr/bin/open", ["-a", "/System/Applications/TextEdit.app", target]);
     } else {
-      throw new EditorError("このOSでは外部エディターへの引き渡しに対応していません。");
+      throw new EditorError(
+        "このOSではMiruからエディターを起動できません。「パスをコピー」してエディターで開いてください。",
+      );
     }
   } catch (error) {
     if (error instanceof EditorError) throw error;

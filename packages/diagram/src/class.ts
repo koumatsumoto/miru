@@ -119,6 +119,7 @@ function marker(input: ClassRow, side: "left" | "right"): ClassMarker | undefine
   if (input.take("*")) return "composition";
   if (input.match(side === "left" ? leftAggregation : rightAggregation)) return "aggregation";
   if (input.take(side === "left" ? "<" : ">")) return "arrow";
+  return undefined;
 }
 
 function member(source: string, line: number): { value: ClassMember; operation: boolean } {
@@ -128,7 +129,7 @@ function member(source: string, line: number): { value: ClassMember; operation: 
     prefix === "+" || prefix === "-" || prefix === "#" || prefix === "~" ? prefix : undefined;
   const content = visibility ? text.slice(1).trimStart() : text;
   // An annotation is not a member. Do not make a stereotype look like a field.
-  if (!/^[\p{L}\p{N}_\x60]/u.test(content) || /[{}]/u.test(content)) return invalid(line);
+  if (!/^[\p{L}\p{N}_\x60]/u.test(content)) return invalid(line);
   let parentheses = 0;
   let operation = false;
   let quote: string | undefined;
@@ -136,6 +137,7 @@ function member(source: string, line: number): { value: ClassMember; operation: 
     if (quote) {
       if (char === quote) quote = undefined;
     } else if (char === '"' || char === "\x60") quote = char;
+    else if (char === "{" || char === "}") return invalid(line);
     else if (char === "(") {
       parentheses++;
       operation = true;
@@ -172,15 +174,13 @@ export function classBody() {
   }
 
   function members(current: { node: ClassNode; line: number }, source: string, number: number) {
-    const close = source.indexOf("}");
-    if (close === -1) {
-      if (source.trim()) append(current.node, source, number);
-    } else {
-      const value = source.slice(0, close);
-      if (source.slice(close + 1).trim()) return invalid(number);
-      if (value.trim()) append(current.node, value, number);
-      block = undefined;
-    }
+    // Quotes have already been balanced and comments removed. A closing brace
+    // inside a quoted member cannot be the last non-space character on the row.
+    const text = source.trimEnd();
+    const closesBlock = text.endsWith("}");
+    const value = closesBlock ? text.slice(0, -1) : text;
+    if (value.trim()) append(current.node, value, number);
+    if (closesBlock) block = undefined;
   }
 
   function line(source: string, number: number) {

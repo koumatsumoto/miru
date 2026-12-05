@@ -1,9 +1,12 @@
+import { compareTreeNames } from "../shared/tree-order.js";
+import { missingPath, nodeErrorCode } from "./node-errors.js";
 import { lstat, opendir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { detectRepository, ignoredNames, type GitChange } from "./git.js";
-import { externalKind, isGitDeletion, missingPath } from "./files.js";
+import { externalKind, isGitDeletion } from "./files.js";
 import { dependencyFolderKind } from "../shared/dependency-folders.js";
 import type { ExternalKind } from "../shared/viewer-api.js";
+import { foldSearchText } from "./search-case.js";
 import { inside, UserError, type Workspace } from "./workspace.js";
 
 interface SearchOptions {
@@ -33,16 +36,22 @@ interface Folder {
 
 const entryLimit = 30_000;
 const resultLimit = 150;
+const searchTime = 1800;
 const pathKey = (value: string) => (process.platform === "win32" ? value.toLowerCase() : value);
 const slash = (value: string) => value.split(path.sep).join("/");
 const samePath = (a: string, b: string) => path.relative(a, b) === "";
 
-async function checkChange(root: string, change: GitChange): Promise<"file" | "deleted" | null> {
+async function checkChange(
+  root: string,
+  change: GitChange,
+  signal?: AbortSignal,
+): Promise<"file" | "deleted" | "unavailable" | null> {
   try {
     if ((await lstat(change.path)).isFile() && samePath(change.path, await realpath(change.path)))
       return "file";
   } catch (error) {
-    if (!missingPath(error) || !isGitDeletion(change)) return null;
+    if (!missingPath(error)) return nodeErrorCode(error) === "ENOTDIR" ? null : "unavailable";
+    if (!isGitDeletion(change)) return null;
     // Deleted paths may have several missing ancestors, but never issue an ID
     // for a path under a replaced or broken link.
     for (
@@ -50,11 +59,14 @@ async function checkChange(root: string, change: GitChange): Promise<"file" | "d
       inside(root, parent);
       parent = path.dirname(parent)
     ) {
+      signal?.throwIfAborted();
       try {
         const info = await lstat(parent);
         return info.isDirectory() && samePath(parent, await realpath(parent)) ? "deleted" : null;
       } catch (parentError) {
-        if (!missingPath(parentError) || samePath(parent, root)) return null;
+        if (!missingPath(parentError))
+          return nodeErrorCode(parentError) === "ENOTDIR" ? null : "unavailable";
+        if (samePath(parent, root)) return null;
       }
     }
   }
@@ -63,8 +75,9 @@ async function checkChange(root: string, change: GitChange): Promise<"file" | "d
 
 export function parseTreeQuery(value: unknown) {
   if (typeof value !== "string") throw new UserError("絞り込みの指定が不正です。");
-  const needle = value.trim().toLocaleLowerCase();
-  if (needle.length > 256) throw new UserError("検索文字列が長すぎます。");
+  const trimmed = value.trim();
+  if (trimmed.length > 256) throw new UserError("検索文字列が長すぎます。");
+  const needle = foldSearchText(trimmed);
   return { needle, portableNeedle: needle.replaceAll("\\", "/") };
 }
 
@@ -72,14 +85,16 @@ export async function searchTree(
   workspace: Workspace,
   { needle, portableNeedle }: ReturnType<typeof parseTreeQuery>,
   options: SearchOptions,
+  signal?: AbortSignal,
 ) {
+  signal?.throwIfAborted();
   const entries: SearchEntry[] = [];
   if (!needle) return { entries, truncated: false };
   const root = workspace.root;
   if (!root) throw new UserError("先にフォルダを開いてください。");
   const format = (target: string) => slash(path.relative(root, target));
   const matches = (target: string) => {
-    const value = format(target).toLocaleLowerCase();
+    const value = foldSearchText(format(target));
     return value.includes(portableNeedle) || value.includes(needle);
   };
   function insideDependency(target: string) {
@@ -95,10 +110,20 @@ export async function searchTree(
   const changes = new Set<string>();
   const changedParents = new Set<string>();
   const seen = new Set<string>();
-  const deadline = performance.now() + 1800;
+  const deadline = performance.now() + searchTime;
+  // The same walk budget also applies while Git is checking nested repositories and ignore rules.
+  const gitDeadline =
+    options.excludeIgnored && options.repo && !options.changedOnly
+      ? AbortSignal.timeout(searchTime)
+      : undefined;
+  const gitSignal =
+    gitDeadline && signal ? AbortSignal.any([gitDeadline, signal]) : (gitDeadline ?? signal);
   let visited = 0;
   let truncated = false;
-  const overBudget = () => performance.now() >= deadline || entries.length >= resultLimit;
+  const overBudget = () => {
+    signal?.throwIfAborted();
+    return gitDeadline?.aborted || performance.now() >= deadline || entries.length >= resultLimit;
+  };
   function add(target: string, deleted: boolean) {
     if (seen.has(target)) return;
     if (entries.length >= resultLimit) {
@@ -145,8 +170,9 @@ export async function searchTree(
     }
     if (!matches(change.path)) continue;
     if (!options.changedOnly && (!isGitDeletion(change) || insideDependency(change.path))) continue;
-    const kind = await checkChange(root, change);
-    if (kind === "deleted" || (options.changedOnly && kind === "file"))
+    const kind = await checkChange(root, change, signal);
+    if (kind === "unavailable") truncated = true;
+    else if (kind === "deleted" || (options.changedOnly && kind === "file"))
       add(change.path, kind === "deleted");
   }
 
@@ -159,15 +185,20 @@ export async function searchTree(
       truncated = true;
       break;
     }
-    const end = Math.min(queue.length, cursor + 48);
-    const groups = new Map<string, { repo: string; candidates: Map<string, () => void> }>();
-    for (; cursor < end && !overBudget() && visited < entryLimit; cursor++) {
-      const folder = queue[cursor];
+    const folders = queue.slice(cursor, cursor + 48);
+    const groups = new Map<
+      string,
+      { repo: string; candidates: Map<string, () => void>; directories: Set<string> }
+    >();
+    for (const folder of folders) {
+      if (overBudget() || visited >= entryLimit) break;
+      cursor++;
       let { repo: owner } = folder;
       try {
         // Do not follow a symlink, even if the directory changed after it was
         // queued or if a link points elsewhere within this same scope.
         if (!samePath(folder.target, await realpath(folder.target))) continue;
+        signal?.throwIfAborted();
         if (
           owner &&
           !samePath(owner, folder.target) &&
@@ -175,10 +206,11 @@ export async function searchTree(
         ) {
           const metadata = await lstat(path.join(folder.target, ".git")).catch(() => null);
           if (metadata?.isDirectory() || metadata?.isFile()) {
-            const detected = await detectRepository(folder.target);
+            const detected = await detectRepository(folder.target, gitSignal);
             if (detected && samePath(folder.target, detected)) owner = path.resolve(detected);
           }
         }
+        signal?.throwIfAborted();
         for await (const dirent of await opendir(folder.target)) {
           if (++visited > entryLimit || overBudget()) {
             truncated = true;
@@ -205,25 +237,42 @@ export async function searchTree(
           const candidate = literal ? dirent.name : relative;
           let group = groups.get(base);
           if (!group) {
-            group = { repo: owner, candidates: new Map() };
+            group = { repo: owner, candidates: new Map(), directories: new Set() };
             groups.set(base, group);
           }
           group.candidates.set(candidate, include);
+          if (directory) group.directories.add(candidate);
         }
       } catch (error) {
+        signal?.throwIfAborted();
         // A disappearing or unreadable folder should not erase other matches.
         if (!missingPath(error)) truncated = true;
       }
     }
-    for (const [base, { repo: owner, candidates }] of groups) {
+    for (const [base, { repo: owner, candidates, directories }] of groups) {
       if (overBudget()) {
         truncated = true;
         break;
       }
-      const ignored = await ignoredNames(owner, base, [...candidates.keys()]);
-      for (const [name, include] of candidates) if (!ignored.has(name)) include();
+      try {
+        const ignored = await ignoredNames(
+          owner,
+          base,
+          [...candidates.keys()],
+          directories,
+          gitSignal,
+        );
+        for (const [name, include] of candidates) if (!ignored.has(name)) include();
+      } catch (error) {
+        signal?.throwIfAborted();
+        if (!gitDeadline?.aborted || error !== gitDeadline.reason) throw error;
+        // Do not include candidates whose ignore check was interrupted.
+        truncated = true;
+        break;
+      }
     }
   }
-  entries.sort((a, b) => a.displayPath.localeCompare(b.displayPath));
+  signal?.throwIfAborted();
+  entries.sort((a, b) => compareTreeNames(a.displayPath, b.displayPath));
   return { entries, truncated };
 }

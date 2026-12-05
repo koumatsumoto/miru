@@ -1,21 +1,21 @@
 """Real Chromium offline/sandbox smoke tests. Requires Python Playwright and Chromium.
 Run after npm run build. No browser install/download occurs in this script.
 """
+from contextlib import ExitStack
 import http.server
 import json
 import os
 from pathlib import Path
 import re
-import signal
 import shutil
 import socket
 import subprocess
 import tempfile
 import threading
-import time
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright, expect
 
+from browser_foreground import chromium_executable, foreground, save_smoke_failure
 from browser_code_location import check_code_location
 from browser_code_range import check_code_ranges
 from browser_content_search import check_content_search
@@ -25,13 +25,15 @@ from browser_fixtures import (
     build_workspace, FLOW_DIAGRAM, FLOW_ALTERNATE, SEQUENCE_DIAGRAM, ER_DIAGRAM, PIE_DIAGRAM,
     STATE_DIAGRAM, TIMELINE_DIAGRAM, CLASS_DIAGRAM,
     UNSUPPORTED_DIAGRAM, MALFORMED_DIAGRAM, LIMIT_DIAGRAM, DIFF_WORKTREE,
-    PYTHON_SOURCE, YAML_SOURCE, INCOMPLETE_PYTHON_SOURCE, LANGUAGE_FENCES,
+    PYTHON_SOURCE, YAML_SOURCE, INCOMPLETE_PYTHON_SOURCE, LANGUAGE_FENCES, MARKDOWN_RETRY_SOURCE,
     CSV_SOURCE, TSV_SOURCE, WIDE_TSV_SOURCE, HTML_SOURCE, SVG_FENCE_SOURCE,
     CSHARP_SOURCE, EXTENDED_FENCES, EXTENDED_SOURCES,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
 (ROOT / ".cache").mkdir(exist_ok=True)
+FAILURE_IMAGE = ROOT / ".cache" / "miru-browser-failure.png"
+FAILURE_IMAGE.unlink(missing_ok=True)
 
 
 def sync_from_heading_in(page, keyboard=False):
@@ -48,16 +50,131 @@ def sync_from_heading_in(page, keyboard=False):
         page.get_by_role("menuitem", name="最新に同期", exact=True).click()
 
 
+def check_settings_recovery(browser, url, home):
+    probe = browser.new_page(viewport={"width": 1440, "height": 1000}, color_scheme="light")
+    endpoint = url + "/api"
+    initial_state = True
+    original_read = []
+    preference_reads = 0
+    diagnostic = "Folder unavailable: " + "nested/path/" * 60 + " Retry from the folder menu."
+
+    def gate(route):
+        nonlocal initial_state, preference_reads
+        op = (route.request.post_data_json or {}).get("op")
+        if op == "state" and initial_state:
+            initial_state = False
+            route.fulfill(status=500, json={"error": diagnostic})
+        elif op == "preferences":
+            preference_reads += 1
+            if preference_reads == 1:
+                # Snapshot the old, real response before the test saves the new theme.
+                original_read.append((route, route.fetch()))
+                probe.locator("body").evaluate("el => el.dataset.initialPreferenceCaptured = 'true'")
+            else:
+                route.continue_()
+        else:
+            route.continue_()
+
+    try:
+        probe.route(endpoint, gate)
+        probe.goto(url, wait_until="domcontentloaded")
+        status = probe.get_by_role("status").filter(has_text=diagnostic)
+        expect(status).to_have_text(diagnostic)
+        assert status.evaluate("el => el.scrollWidth > el.clientWidth"), "fixture must truncate"
+        probe.locator("#settings-toggle").focus()
+        probe.keyboard.press("Tab")
+        expect(status).to_be_focused()
+        expect(status).to_have_css("white-space", "normal")
+        assert status.evaluate("el => el.scrollWidth <= el.clientWidth")
+        probe.locator("#folder-name").focus()
+        expect(status).to_have_css("white-space", "nowrap")
+        status.hover()
+        expect(status).to_have_css("white-space", "normal")
+        probe.mouse.move(0, 0)
+        expect(probe.locator("body")).to_have_attribute("data-initial-preference-captured", "true")
+        sync_from_heading_in(probe, keyboard=True)
+        expect(probe.locator("body")).to_have_attribute("aria-busy", "false")
+        expect(probe.locator("#folder-name")).to_have_text(home.name)
+        toggle = probe.get_by_role("button", name="設定", exact=True)
+        toggle.press("Enter")
+        expect(probe.locator("#settings-title")).to_be_focused()
+        dark = probe.get_by_role("radio", name="ダーク")
+        dark.check()
+        expect(probe.locator("html")).to_have_attribute("data-theme", "dark")
+        assert json.loads((home / ".miru" / "settings.json").read_text())["theme"] == "dark"
+
+        assert preference_reads == 2 and len(original_read) == 1
+        old_route, old_response = original_read[0]
+        assert old_response.json()["theme"] == "light"
+        with probe.expect_response(lambda response: (response.request.post_data_json or {}).get("op") == "preferences") as restored:
+            old_route.fulfill(response=old_response)
+        assert restored.value.json()["theme"] == "light"
+        probe.evaluate("async () => { await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); }")
+        expect(probe.locator("html")).to_have_attribute("data-theme", "dark")
+        expect(dark).to_be_checked()
+        dark.press("Escape")
+        expect(toggle).to_be_focused()
+        expect(probe.locator("#settings-panel")).to_be_hidden()
+
+        toggle.press("Enter")
+        probe.get_by_role("radio", name="ライト").check()
+        expect(probe.locator("html")).to_have_attribute("data-theme", "light")
+    finally:
+        probe.close()
+
+
+def check_theme_restore_retry(browser, url, home):
+    probe = browser.new_page(color_scheme="light")
+    operations = []
+
+    def fail_first_preference(route):
+        op = (route.request.post_data_json or {}).get("op")
+        operations.append(op)
+        if op == "preferences" and operations.count(op) == 1:
+            route.fulfill(status=503, json={"error": "theme temporarily unavailable"})
+        else:
+            route.continue_()
+
+    try:
+        probe.route(url + "/api", fail_first_preference)
+        probe.goto(url)
+        expect(probe.locator("#folder-name")).to_have_text(home.name)
+        expect(probe.locator("body")).to_have_attribute("aria-busy", "false")
+        expect(probe.locator("html")).to_have_attribute("data-theme", "light")
+        expect(probe.locator("#theme-message")).to_have_text("theme temporarily unavailable")
+        toggle = probe.get_by_role("button", name="設定", exact=True)
+        toggle.press("Enter")
+        expect(probe.locator("#settings-title")).to_be_focused()
+        expect(probe.get_by_role("radio", name="ダーク")).to_be_checked()
+        expect(probe.locator("html")).to_have_attribute("data-theme", "dark")
+        expect(probe.locator("#theme-message")).to_be_empty()
+        assert operations.count("preferences") == 2
+        assert "set-theme" not in operations
+    finally:
+        probe.close()
+
+
 def check_python_tokens(code):
     expect(code.locator(".token-keyword").filter(has_text=re.compile("^(def|return)$"))).to_have_text(["def", "return"])
     expect(code.locator(".token-comment").filter(has_text="あいさつ")).to_have_text("# あいさつ")
     expect(code.locator(".token-string").filter(has_text="🐈").first).to_contain_text("🐈")
 
 
-def check_yaml_tokens(code):
+def check_yaml_tokens(code, *, tokyo_line_prefixes=("name: ",)):
     expect(code.locator(".token-property").filter(has_text=re.compile("^(name|enabled|retries)$"))).to_have_text(["name", "enabled", "retries"])
     expect(code.locator(".token-number").filter(has_text=re.compile("^3$"))).to_have_text("3")
-    expect(code.locator(".token-string").filter(has_text="東京")).to_have_text('"東京 🐈"')
+    strings = code.locator(".token-string").filter(has_text="東京")
+    expect(strings).to_have_text(['"東京 🐈"'] * len(tokyo_line_prefixes))
+    # Only the first mixed sample is a registered Python fence. Equal text in
+    # later plain fences must not stand in for that sample or the YAML value.
+    assert strings.evaluate_all("""(spans, prefixes) => spans.every((span, i) => {
+        const pre = span.closest("pre");
+        const before = document.createRange();
+        before.selectNodeContents(pre);
+        before.setEndBefore(span);
+        const start = pre.textContent.indexOf(prefixes[i] + span.textContent);
+        return start >= 0 && before.toString().length === start + prefixes[i].length;
+    })""", list(tokyo_line_prefixes))
     expect(code.locator(".token-comment").filter(has_text="設定")).to_have_text("# 設定")
 
 
@@ -78,6 +195,9 @@ def check_extended_highlighting(page, choose, fixture):
         if filename == "script.csx":
             expect(code.locator(".token-keyword").filter(has_text=re.compile("^return$"))).to_have_count(1)
             expect(code.locator(".token-comment")).to_have_text("// 覚え書き 🐈")
+        if filename == r"notes\.env.sample.json":
+            expect(code.locator(".token-property")).to_have_text('"example"')
+            expect(code.locator(".token-literal")).to_have_text("true")
         if filename == ".env.sample":
             assert page.evaluate("""() => !JSON.stringify([
                 {...localStorage}, {...sessionStorage}, location.href
@@ -129,6 +249,56 @@ def check_extended_highlighting(page, choose, fixture):
     expect(plain).to_be_visible()
     assert plain.text_content() == WIDE_TSV_SOURCE
     expect(plain.locator("span")).to_have_count(0)
+
+
+def check_markdown_worker_recovery(page, choose):
+    choose("preview-recovery.md")
+    frame = page.frame_locator("iframe.document-preview")
+    heading = frame.get_by_role("heading", name="作業途中 資料 v2", level=1, exact=True)
+    subheading = frame.get_by_role("heading", name="再開 🐈", level=2, exact=True)
+    expect(heading).to_be_visible()
+    expect(subheading).to_be_visible()
+    preview = page.locator("[data-mode=preview]")
+    code = page.locator("[data-mode=code]")
+    pane = page.locator("#content")
+    raw = pane.locator("pre.code")
+    code.press("Enter")
+    expect(raw).to_be_visible()
+    expected = re.sub(r"\r(?!\n)", "\n", MARKDOWN_RETRY_SOURCE)
+    assert raw.evaluate("node => node.textContent") == expected
+
+    page.evaluate("""() => {
+        const original = Worker.prototype.postMessage;
+        const restore = () => { Worker.prototype.postMessage = original; };
+        window.restorePreviewWorker = restore;
+        Worker.prototype.postMessage = function(message, ...args) {
+            if (message.op !== 'parse') return original.call(this, message, ...args);
+            restore();
+            queueMicrotask(() => this.dispatchEvent(new ErrorEvent('error', {
+                message: 'preview worker stopped', cancelable: true,
+            })));
+        };
+    }""")
+    try:
+        preview.press("Enter")
+        expect(pane.locator(".message")).to_have_text(
+            "Markdown のプレビューを表示できません。原文を表示します。"
+        )
+        expect(preview).to_be_focused()
+        expect(preview).to_have_attribute("aria-pressed", "true")
+        assert raw.evaluate("node => node.textContent") == expected
+
+        code.press("Enter")
+        expect(code).to_be_focused()
+        expect(raw).to_be_visible()
+        assert raw.evaluate("node => node.textContent") == expected
+        preview.press("Space")
+        expect(heading).to_be_visible()
+        expect(subheading).to_be_visible()
+        expect(preview).to_be_focused()
+        expect(pane.locator(".message")).to_have_count(0)
+    finally:
+        page.evaluate("window.restorePreviewWorker(); delete window.restorePreviewWorker")
 
 
 def check_pending_highlight(page, choose):
@@ -259,33 +429,41 @@ def check_mermaid_previews(page, choose, settings_action, url, requested_paths):
     expect(limit.locator(".mermaid-error")).to_contain_text("8個まで")
     assert limit.locator("pre").last.text_content() == LIMIT_DIAGRAM
 
-    # Keep a real local raster request pending after Markdown parsing, not the
-    # implementation's renderer. The old result cannot replace a new selection.
+    # Keep the real local raster request pending until the selection changes.
+    # Observe the browser cancelling the intercepted request before our handler yields it.
     held_images = []
+
+    def is_local_image(request):
+        body = request.post_data_json or {}
+        return (
+            request.url == url + "/api"
+            and body.get("op") == "resource"
+            and body.get("reference") == "pixel.png"
+        )
+
     def delay_image(route):
-        body = route.request.post_data_json or {}
-        if body.get("op") == "resource" and body.get("reference") == "pixel.png":
+        if is_local_image(route.request):
             held_images.append(route)
         else:
             route.continue_()
+
     page.route(url + "/api", delay_image)
     try:
         choose("one-diagram.md")
         expect(page.locator("#content .loading-skeleton")).to_be_visible()
         assert len(held_images) == 1
-        choose("test.txt")
-        expect(page.locator("#content")).to_contain_text("unstaged")
-        with page.expect_request_finished(
-            lambda request: request.url == url + "/api"
-            and (request.post_data_json or {}).get("op") == "resource",
-        ):
-            held_images.pop().continue_()
-        page.evaluate("async () => { await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); }")
+        with page.expect_event("requestfailed", predicate=is_local_image) as cancelled:
+            choose("test.txt")
+        assert cancelled.value == held_images[0].request
+        assert re.search(r"abort|cancel", cancelled.value.failure or "", re.IGNORECASE)
         expect(page.locator("#file-name")).to_have_text("test.txt")
         expect(page.locator("#content")).to_contain_text("unstaged")
         expect(page.locator("#content iframe")).to_have_count(0)
     finally:
         page.unroute(url + "/api", delay_image)
+        for route in held_images:
+            # Yield our interception; do not continue a request the browser already aborted.
+            route.fallback()
     choose("one-diagram.md")
     recovered = page.frame_locator("iframe.document-preview")
     read_png(recovered.locator(".mermaid-figure"))
@@ -308,6 +486,342 @@ def check_mermaid_previews(page, choose, settings_action, url, requested_paths):
     expect(sides.last.locator(".added")).to_contain_text("確認済")
     expect(page.locator("iframe")).to_have_count(0)
     assert "/renderer/mermaid" not in requested_paths
+
+
+def check_long_file_heading(browser, build, home, env):
+    with tempfile.TemporaryDirectory(dir=home) as temporary:
+        root = Path(temporary)
+        long_name = "W" * 237 + "日本語.html"
+        folders = ["shared-platform-service-" * 9, "週次予実検討資料" * 10, "短い"]
+        for folder in folders:
+            (root / folder).mkdir()
+            (root / folder / "notes.txt").write_text("source")
+        for name in (long_name, "short.html"):
+            (root / name).write_text("<p>readable source</p>", encoding="utf-8")
+        with foreground(build, env, root, ".") as origin:
+            page = browser.new_page(viewport={"width": 900, "height": 650})
+            try:
+                page.goto(origin)
+                tree = page.get_by_role("navigation", name="ファイルツリー")
+                heading, content = page.locator("#file-name"), page.locator("#content")
+                tree.get_by_text(long_name, exact=True).click()
+                page.get_by_role("separator", name="サイドナビの幅").press("End")
+                source = content.locator("pre.code")
+                expect(source).to_have_text("<p>readable source</p>")
+                assert content.evaluate("el => el.clientHeight") > 100
+                expect(heading).to_have_text(long_name)
+                expect(heading).to_have_attribute("title", long_name)
+                expect(heading).to_have_css("text-overflow", "ellipsis")
+                assert heading.evaluate("el => el.scrollWidth > el.clientWidth")
+                assert long_name in heading.aria_snapshot()
+                for control in ("コード", "既定のアプリで開く"):
+                    button = page.get_by_role("button", name=control, exact=True)
+                    expect(button).to_be_in_viewport()
+                    button.focus()
+                    expect(button).to_be_focused()
+                settings = page.get_by_role("button", name="設定", exact=True)
+                settings.press("Enter")
+                expect(page.get_by_role("heading", name="設定")).to_be_focused()
+                page.keyboard.press("Escape")
+                expect(settings).to_be_focused()
+                page.set_viewport_size({"width": 1280, "height": 800})
+                tree.get_by_text("short.html", exact=True).click()
+                expect(heading).to_have_attribute("title", "short.html")
+                assert heading.evaluate("el => el.scrollWidth <= el.clientWidth")
+                expect(source).to_be_in_viewport()
+
+                page.set_viewport_size({"width": 900, "height": 650})
+                page.get_by_role("separator", name="サイドナビの幅").press("Home")
+                folder_heading = page.locator("#folder-name")
+                for name in folders:
+                    tree.get_by_text(name, exact=True).click(button="right")
+                    page.get_by_role("menuitem", name="ここをトップにして表示").click()
+                    expect(folder_heading).to_have_text(name)
+                    expect(folder_heading).to_have_attribute("title", name)
+                    assert name in folder_heading.aria_snapshot()
+                    expect(folder_heading).to_have_accessible_description(str(root / name))
+                    clipped = folder_heading.evaluate("el => el.scrollWidth > el.clientWidth")
+                    assert clipped == (name != "短い")
+                    expect(folder_heading).to_have_css("white-space", "nowrap")
+                    expect(folder_heading).to_have_css("text-overflow", "ellipsis")
+                    expect(tree.get_by_text("notes.txt", exact=True)).to_be_in_viewport()
+                    folder_heading.press("Shift+F10")
+                    expect(page.get_by_role("menu", name="フォルダの操作")).to_be_visible()
+                    page.keyboard.press("Escape")
+                    expect(folder_heading).to_be_focused()
+                    page.get_by_role("button", name="親を一段表示", exact=True).click()
+                    expect(folder_heading).to_have_text(root.name)
+            finally:
+                page.close()
+
+
+def check_filtered_empty_tree(browser, url, home, git_env):
+    with tempfile.TemporaryDirectory(dir=home) as metadata, tempfile.TemporaryDirectory(dir=home) as empty:
+        (Path(metadata) / ".git").mkdir()
+        page = browser.new_page()
+        try:
+            page.goto(url)
+
+            def open_root(path):
+                name = Path(path).name
+                page.get_by_role("button", name=name, exact=True).click(button="right")
+                page.get_by_role("menuitem", name="ここをトップにして表示").click()
+                expect(page.locator("#folder-name")).to_have_text(name)
+
+            open_root(metadata)
+            listing = page.locator("#tree")
+            expect(listing.locator(".tree-empty")).to_have_text("表示する項目はありません")
+            page.get_by_role("button", name="絞り込み", exact=True).click()
+            page.get_by_role("checkbox", name=".git を除外", exact=True).uncheck()
+            expect(listing.get_by_role("button", name=".git", exact=True)).to_be_visible()
+            expect(listing.locator(".tree-empty")).to_have_count(0)
+            page.locator("#tree-query").press("Escape")
+            page.locator("#parent").click()
+            open_root(empty)
+            expect(listing.locator(".tree-empty")).to_have_text("空のフォルダ")
+
+            root = Path(empty)
+            subprocess.run(["git", "init", "-q", str(root)], env=git_env, check=True)
+            sync_from_heading_in(page)
+            page.get_by_role("button", name="絞り込み", exact=True).click()
+            changed = page.locator("#changed-only")
+            changed.check()
+            expect(listing.locator(".tree-empty")).to_have_text("変更ファイルはありません")
+            page.locator("#tree-query").press("Escape")
+
+            if os.name == "posix" and os.geteuid() != 0:
+                folder = root / "unreadable-directory"
+                folder.mkdir()
+                (folder / "untracked-note.md").write_text("A real change.\n", encoding="utf-8")
+                folder.chmod(0)
+                try:
+                    sync_from_heading_in(page)
+                    expect(listing.locator(".tree-empty")).to_have_text("確認できた範囲に変更ファイルはありません")
+                    expect(page.locator("#status")).to_contain_text("一部確認できませんでした")
+                finally:
+                    folder.chmod(0o700)
+                sync_from_heading_in(page)
+                expect(listing.get_by_role("button", name=f"{folder.name} · Gitの変更あり", exact=True)).to_be_visible()
+
+            # When Git is unavailable, the requested filter yields to the ordinary listing.
+            (root / "ordinary-note.md").write_text("Still readable.\n", encoding="utf-8")
+            (root / ".git").rename(Path(metadata) / "saved-git")
+            sync_from_heading_in(page)
+            expect(changed).to_be_disabled()
+            expect(listing.get_by_role("button", name="ordinary-note.md", exact=True)).to_be_visible()
+            expect(listing.locator(".tree-empty")).to_have_count(0)
+        finally:
+            page.close()
+
+
+def check_expand_all_row_budget(browser, url, home):
+    with tempfile.TemporaryDirectory(prefix="expand-budget-", dir=home) as folder:
+        root = Path(folder)
+        later = root / "open-manually"
+        later.mkdir()
+        (later / "only-after-click.txt").touch()
+        # Exactly 4,000 rows in the first listing, including the unlisted child.
+        for i in range(3999):
+            (root / f"row-{i:04d}.txt").touch()
+        page = browser.new_page()
+        try:
+            page.goto(url)
+            tree = page.locator("#tree")
+            initial = tree.get_by_role("button", name=root.name, exact=True)
+            initial.press("Shift+F10")
+            lists = []
+
+            def record(request):
+                if request.url == url + "/api":
+                    body = request.post_data_json or {}
+                    if body.get("op") in ("list", "list-batch"):
+                        lists.extend(body["ids"] if "ids" in body else [body["id"]])
+
+            page.on("request", record)
+            page.get_by_role("menuitem", name="サブフォルダをすべて展開").press("Enter")
+            expect(page.locator("#status")).to_contain_text("表示の上限に達しました。")
+            child = tree.get_by_role("button", name=later.name, exact=True)
+            expect(child).to_have_attribute("aria-expanded", "false")
+            child_id = child.get_attribute("aria-controls").removeprefix("children-")
+            assert child_id not in lists
+            child.press("Enter")
+            expect(tree.get_by_role("button", name="only-after-click.txt", exact=True)).to_be_visible()
+            assert lists.count(child_id) == 1
+        finally:
+            page.close()
+
+
+def check_explorer_sync_position(browser, url, home):
+    with tempfile.TemporaryDirectory(dir=home) as directory:
+        root = Path(directory)
+        for index in range(120):
+            (root / f"entry-{index:03}.txt").write_text(str(index), encoding="utf-8")
+        page = browser.new_page(viewport={"width": 1000, "height": 650})
+        try:
+            page.goto(url)
+            page.get_by_role("button", name=root.name, exact=True).click(button="right")
+            page.get_by_role("menuitem", name="ここをトップにして表示").click()
+            tree, explorer = page.locator("#tree"), page.locator("#explorer")
+            selected = tree.get_by_role("button", name="entry-080.txt", exact=True)
+            target = tree.get_by_role("button", name="entry-081.txt", exact=True)
+            selected.click()
+            expect(page.locator("#content pre.code")).to_have_text("80")
+            target.focus()
+            before = explorer.evaluate("el => el.scrollTop")
+            assert before > 0
+
+            def sync():
+                target.press("Shift+F10")
+                page.get_by_role("menuitem", name="最新に同期").press("Enter")
+                expect(page.locator("body")).to_have_attribute("aria-busy", "false")
+
+            sync()
+            expect(target).to_be_focused()
+            expect(explorer).to_have_js_property("scrollTop", before)
+            expect(selected).to_have_attribute("aria-current", "true")
+            expect(page.locator("#content pre.code")).to_have_text("80")
+
+            # A newer action during a real pending refresh owns focus.
+            held = []
+
+            def hold(route):
+                if (route.request.post_data_json or {}).get("op") == "refresh" and not held:
+                    held.append(route)
+                else:
+                    route.continue_()
+            page.route("**/api", hold)
+            target.click(button="right")
+            page.get_by_role("menuitem", name="最新に同期").click()
+            expect(page.locator("body")).to_have_attribute("aria-busy", "true")
+            page.locator("#settings-toggle").click()
+            assert held
+            held[0].continue_()
+            expect(page.locator("body")).to_have_attribute("aria-busy", "false")
+            expect(target).not_to_be_focused()
+            expect(page.locator("#settings-panel")).to_be_visible()
+            assert page.evaluate("""() => document.activeElement === document.querySelector("#settings-toggle")
+                || document.querySelector("#settings-panel").contains(document.activeElement)""")
+            page.locator("#settings-close").click()
+
+            # No similarly named row may inherit focus when the origin disappears.
+            (root / "entry-081.txt").unlink()
+            sync()
+            expect(target).to_have_count(0)
+            expect(page.locator("#folder-name")).to_be_focused()
+            expect(selected).to_have_attribute("aria-current", "true")
+        finally:
+            page.close()
+
+
+def check_folder_retry_notice(browser, url, home):
+    with tempfile.TemporaryDirectory(dir=home) as directory:
+        root = Path(directory)
+        for name in ("first", "other", "healthy", "pending"):
+            (root / name).mkdir()
+            (root / name / f"{name}.txt").write_text(name, encoding="utf-8")
+        page = browser.new_page()
+        try:
+            page.goto(url)
+            page.get_by_role("button", name=root.name, exact=True).click(button="right")
+            page.get_by_role("menuitem", name="ここをトップにして表示").click()
+            tree = page.locator("#tree")
+            status = page.locator("#status")
+            first = tree.get_by_role("button", name="first", exact=True)
+            other = tree.get_by_role("button", name="other", exact=True)
+            expect(first).to_be_visible()
+            error = "この項目を読み込めません。"
+            decisions = []
+            held = []
+
+            def control(route):
+                if (route.request.post_data_json or {}).get("op") != "list" or not decisions:
+                    return route.continue_()
+                if decisions.pop(0) == "hold":
+                    held.append(route)
+                else:
+                    route.fulfill(status=422, json={"error": error})
+
+            page.route(url + "/api", control)
+
+            def deny(row):
+                decisions.append("deny")
+                with page.expect_response(lambda r: r.url == url + "/api" and r.status == 422):
+                    row.press("Enter")
+                expect(row).to_have_attribute("aria-expanded", "false")
+                expect(status).to_have_text(error)
+
+            deny(first)
+            deny(first)
+            tree.get_by_role("button", name="healthy", exact=True).press("Enter")
+            expect(tree.get_by_role("button", name="healthy.txt", exact=True)).to_be_visible()
+            expect(status).to_have_text(error)
+            # A delayed successful retry must not clear a newer, even identical sibling error.
+            decisions.append("hold")
+            with page.expect_request(lambda q: q.url == url + "/api" and q.post_data_json.get("op") == "list"):
+                first.press("Enter")
+            deny(other)
+            assert len(held) == 1
+            held.pop().continue_()
+            expect(tree.get_by_role("button", name="first.txt", exact=True)).to_be_visible()
+            expect(status).to_have_text(error)
+            other.press("Enter")
+            expect(tree.get_by_role("button", name="other.txt", exact=True)).to_be_visible()
+            expect(status).to_be_empty()
+
+            # Sibling operations above leave a live list alone; replacing the tree cancels it.
+            decisions.append("hold")
+            with page.expect_request(lambda q: q.url == url + "/api" and q.post_data_json.get("op") == "list"):
+                tree.get_by_role("button", name="pending", exact=True).press("Enter")
+            request = held[0].request
+            tree.get_by_role("button", name="healthy", exact=True).press("Shift+F10")
+            with page.expect_event("requestfailed", predicate=lambda q: q == request):
+                page.get_by_role("menuitem", name="ここをトップにして表示").press("Enter")
+            assert re.search(r"abort|cancel", request.failure or "", re.IGNORECASE)
+            expect(tree.get_by_role("button", name="healthy.txt", exact=True)).to_be_visible()
+            expect(tree.get_by_role("button", name="pending.txt", exact=True)).to_have_count(0)
+        finally:
+            for route in held:
+                route.fallback()
+            page.close()
+
+
+def check_directory_display_order(browser, url, home, git_env):
+    with tempfile.TemporaryDirectory(dir=home) as temporary:
+        folder = Path(temporary).resolve()
+        files = ["a.txt", "ä.txt", "z.txt"]
+        (folder / "zzz-folder").mkdir()
+        server_order = ["zzz-folder", *files]
+        browser_order = ["zzz-folder", "a.txt", "z.txt", "ä.txt"]
+        for name in files:
+            (folder / name).write_text(name, encoding="utf-8")
+        for args in (["init", "--quiet"], ["add", "--", *files]):
+            subprocess.run(["git", "-C", str(folder), *args], env=git_env, check=True)
+        page = browser.new_page(locale="sv-SE")
+        supplied_orders = []
+        try:
+            # Keep real file IDs and Git changes; make server order independent of the CI host.
+            def serve_listing(route):
+                body = route.request.post_data_json or {}
+                if body.get("op") != "list" or (body.get("context") or {}).get("root") != str(folder):
+                    route.continue_()
+                    return
+                response = route.fetch()
+                result = response.json()
+                result["entries"].sort(key=lambda entry: server_order.index(entry["name"]))
+                supplied_orders.append([entry["name"] for entry in result["entries"]])
+                route.fulfill(response=response, json=result)
+            page.route(url + "/api", serve_listing)
+            page.goto(url)
+            page.get_by_role("button", name=folder.name, exact=True).dblclick(delay=15)
+            labels = page.locator("#tree .tree-label")
+            expect(labels).to_have_text(browser_order)
+            assert supplied_orders and all(order == server_order for order in supplied_orders), supplied_orders
+            (folder / "ä.txt").unlink()
+            sync_from_heading_in(page, keyboard=True)
+            expect(page.locator("#tree .tree-entry.deleted .tree-label")).to_have_text("ä.txt")
+            expect(labels).to_have_text(browser_order)
+        finally:
+            page.close()
 
 
 def check_filesystem_first_tree(browser, url, folder):
@@ -384,16 +898,24 @@ def check_filesystem_first_tree(browser, url, folder):
         expect(row).to_be_focused()
         row.evaluate("(element) => { window.plainTreeSelected = element; }")
         read_count = sum(item.get("op") == "read" for item in requests)
-        # A failed state request has not replaced the visible tree.
-        for fail_state_operation in ("refresh", "parent"):
+        # A failed state request keeps the selected file and returns focus to the initiating control.
+        heading = probe.locator("#folder-name")
+        parent = probe.get_by_role("button", name="親を一段表示", exact=True)
+        child = probe.get_by_role("button", name="nested", exact=True)
+        for fail_state_operation, trigger in (("refresh", heading), ("parent", parent), ("top", child)):
             if fail_state_operation == "refresh":
-                sync_from_heading_in(probe)
+                sync_from_heading_in(probe, keyboard=True)
+            elif fail_state_operation == "parent":
+                trigger.press("Enter")
             else:
-                probe.locator("#parent").click()
+                trigger.press("Shift+F10")
+                menu = probe.get_by_role("menu", name="フォルダの操作")
+                menu.get_by_role("menuitem", name="ここをトップにして表示").press("Enter")
             expect(probe.locator("#status")).to_have_text("requested folder operation failed")
             expect(probe.locator("body")).to_have_attribute("aria-busy", "false")
-            expect(probe.locator("#folder-name")).to_have_text("workspace")
+            expect(heading).to_have_text("workspace")
             expect(row).to_have_attribute("aria-current", "true")
+            expect(trigger).to_be_focused()
         fail_state_operation = None
         row.focus()
         pause_git = False
@@ -403,6 +925,86 @@ def check_filesystem_first_tree(browser, url, folder):
         expect(row).to_be_focused()
         assert row.evaluate("(element) => element === window.plainTreeSelected")
         assert sum(item.get("op") == "read" for item in requests) == read_count
+
+        # If Git catches up with a file deleted after the ordinary listing,
+        # a keyboard menu built for the live file must not offer stale actions.
+        pause_git = True
+        with probe.expect_request(lambda request: scoped(request, "tree-git")):
+            sync_from_heading_in(probe, keyboard=True)
+        expect(probe.locator("body")).to_have_attribute("aria-busy", "false")
+        readme = probe.locator("#tree .tree-entry").filter(
+            has=probe.locator(".tree-label", has_text=re.compile(r"^readme\.md$"))
+        )
+        file_menu = probe.get_by_role("menu", name="ファイルの操作")
+        readme.press("Shift+F10")
+        expect(file_menu.get_by_role("menuitem", name="編集する")).to_be_visible()
+        readme.evaluate("(element) => { window.menuRowBeforeGit = element; }")
+        readme_path = folder / "readme.md"
+        original_readme = readme_path.read_bytes()
+        selected_path = folder / "test.txt"
+        original_selected = selected_path.read_bytes()
+        expect(probe.locator("#content")).not_to_have_attribute("aria-busy", "true")
+        diffs_before = sum(item.get("op") == "diff" for item in requests)
+        try:
+            readme_path.unlink()
+            selected_path.unlink()
+            pause_git = False
+            held_git.pop().continue_()
+            expect(readme).to_have_attribute("aria-label", re.compile("削除済み"))
+            expect(probe.locator("#context-menu")).to_be_hidden()
+            expect(readme).to_be_focused()
+            assert readme.evaluate("(element) => element === window.menuRowBeforeGit")
+            expect(row).to_have_attribute("aria-current", "true")
+            expect(row).to_have_attribute("aria-label", re.compile("削除済み"))
+            # Confirmed deletion disables unavailable views, not the existing pane.
+            expect(probe.locator("[data-mode=preview]")).to_be_disabled()
+            expect(probe.locator("[data-mode=code]")).to_be_disabled()
+            diff = probe.locator("[data-mode=diff]")
+            expect(diff).to_be_enabled()
+            expect(diff).to_have_attribute("aria-pressed", "false")
+            expect(probe.locator("#diff-options")).to_be_hidden()
+            expect(probe.locator("#content")).to_contain_text("unstaged")
+            assert sum(item.get("op") == "diff" for item in requests) == diffs_before
+            readme.press("Shift+F10")
+            expect(file_menu.get_by_role("menuitem", name="パスをコピー")).to_be_focused()
+            expect(file_menu.get_by_role("menuitem", name="編集する")).to_have_count(0)
+            expect(file_menu.get_by_role("menuitem", name="ファイルマネージャーで表示")).to_have_count(0)
+            probe.keyboard.press("Escape")
+            expect(readme).to_be_focused()
+        finally:
+            readme_path.write_bytes(original_readme)
+            selected_path.write_bytes(original_selected)
+
+        # A volume root has no parent, but still offers its other folder actions.
+        def no_parent(route):
+            if not scoped(route.request, "refresh"):
+                route.fallback()
+                return
+            response = route.fetch()
+            state = response.json()
+            state["root"]["canParent"] = False
+            route.fulfill(response=response, json=state)
+
+        probe.route(endpoint, no_parent)
+        try:
+            sync_from_heading_in(probe, keyboard=True)
+            expect(parent).to_be_disabled()
+            expect(probe.locator("body")).to_have_attribute("aria-busy", "false")
+            heading.press("Shift+F10")
+            menu = probe.get_by_role("menu", name="フォルダの操作")
+            expect(menu.get_by_role("menuitem", name="親を一段表示")).to_have_count(0)
+            expect(menu.get_by_role("menuitem", name="ファイルマネージャーで表示")).to_be_focused()
+            probe.keyboard.press("Escape")
+            expect(heading).to_be_focused()
+            expect(row).to_have_attribute("aria-current", "true")
+        finally:
+            probe.unroute(endpoint, no_parent)
+        sync_from_heading_in(probe, keyboard=True)
+        expect(parent).to_be_enabled()
+        expect(probe.locator("body")).to_have_attribute("aria-busy", "false")
+        heading.press("Shift+F10")
+        expect(menu.get_by_role("menuitem", name="親を一段表示")).to_be_focused()
+        probe.keyboard.press("Escape")
 
         # Fire the latest input's real debounce while refresh is held, then fail refresh.
         probe.get_by_role("button", name="絞り込み", exact=True).click()
@@ -437,6 +1039,37 @@ def check_filesystem_first_tree(browser, url, folder):
         probe.locator("#tree-query").press("Escape")
         expect(probe.locator("#tree")).to_contain_text("readme.md")
         expect(row.locator(".change-dot")).to_be_visible()
+
+        # An unmatched filter does not mean the real directory is empty.
+        probe.get_by_role("button", name="絞り込み", exact=True).click()
+        query = probe.locator("#tree-query")
+        empty = probe.locator("#tree .tree-empty")
+        query.fill("このツリーに存在しない名前")
+        expect(empty).to_have_text("一致する項目はありません")
+        expect(probe.locator("#status")).to_have_text("一致する項目はありません")
+        expect(query).to_be_focused()
+
+        def truncate_empty_search(route):
+            if not scoped(route.request, "tree-search"):
+                route.fallback()
+                return
+            response = route.fetch()
+            results = response.json()
+            assert not results["entries"]
+            results["truncated"] = True
+            route.fulfill(response=response, json=results)
+
+        probe.route(endpoint, truncate_empty_search)
+        try:
+            query.fill("このツリーに存在しない別の名前")
+            expect(empty).to_have_text("検索は途中までです")
+            expect(probe.locator("#status")).to_have_text("すべての検索結果を確認できませんでした。")
+            expect(query).to_be_focused()
+        finally:
+            probe.unroute(endpoint, truncate_empty_search)
+        query.fill("")
+        expect(probe.locator("#tree")).to_contain_text("readme.md")
+        query.press("Escape")
 
         # Later expansion asks only for the child. A partial Git reply keeps its filesystem rows.
         nested = probe.locator("#tree .tree-entry").filter(has=probe.locator(".tree-label", has_text=re.compile("^nested$")))
@@ -484,10 +1117,23 @@ def check_filesystem_first_tree(browser, url, folder):
                 expect(probe.locator("#stage")).to_have_value("staged")
                 expect(probe.locator(".diff-side").last).to_contain_text("staged")
 
-        # The late ordinary overlay must not decorate a superseded filter view.
-        pause_git = True
-        with probe.expect_request(lambda request: scoped(request, "tree-git")):
-            probe.reload(wait_until="domcontentloaded")
+        # Hold a completed, real overlay before delivery: even a reply that wins the
+        # network race must not decorate the replacement tree.
+        stale_message = "obsolete overlay must stay out of the current tree"
+        probe.evaluate("""message => {
+          const original = window.fetch;
+          window.fetch = async (url, init) => {
+            if (url !== "/api" || JSON.parse(init.body).op !== "tree-git") return original(url, init);
+            window.fetch = original;
+            const result = await (await original(url, init)).json();
+            init.signal.addEventListener("abort", () => document.body.dataset.overlay = "cancelled", {once:true});
+            document.body.dataset.overlay = "pending";
+            return new Promise(resolve => window.releaseOverlay = () =>
+              resolve(Response.json({...result, gitMessage: message})));
+          };
+        }""", stale_message)
+        sync_from_heading_in(probe)
+        expect(probe.locator("body")).to_have_attribute("data-overlay", "pending")
         for control, forbidden in [("changedOnly", "readme.md"), ("excludeIgnored", "ignored.skip")]:
             probe.get_by_role("button", name="絞り込み", exact=True).click()
             selector = "#changed-only" if control == "changedOnly" else "#exclude-ignored"
@@ -515,16 +1161,11 @@ def check_filesystem_first_tree(browser, url, folder):
             expect(probe.locator("#tree")).to_contain_text("test.txt")
             expect(probe.locator("#tree")).not_to_contain_text(forbidden)
 
-            if held_git:
-                old = held_git.pop()
-                actual = old.fetch()
-                stale = actual.json()
-                stale["gitMessage"] = "obsolete overlay must stay out of the current tree"
-                pause_git = False
-                with probe.expect_response(lambda response: scoped(response.request, "tree-git")):
-                    old.fulfill(response=actual, json=stale)
+            if control == "changedOnly":
+                expect(probe.locator("body")).to_have_attribute("data-overlay", "cancelled")
+                probe.evaluate("window.releaseOverlay()")
                 probe.evaluate("async () => { await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); }")
-                expect(probe.locator("#status")).not_to_contain_text(stale["gitMessage"])
+                expect(probe.locator("#status")).not_to_contain_text(stale_message)
             assert forbidden not in probe.evaluate("window.appearedTreeRows")
             probe.evaluate("window.treeRowObserver.disconnect()")
             toggle.uncheck()
@@ -554,6 +1195,87 @@ def check_filesystem_first_tree(browser, url, folder):
             probe.locator("#tree-query").fill("test.txt")
         assert body(search.value)["context"]["selected"] is None
         expect(row).not_to_have_attribute("aria-current", "true")
+
+        # A pending debounce must not read the intermediate Japanese conversion text.
+        query = probe.locator("#tree-query")
+        filter_queries = []
+
+        def record_filter(request):
+            if scoped(request, "tree-search"):
+                filter_queries.append(body(request)["query"])
+
+        probe.on("request", record_filter)
+        try:
+            query.evaluate("""async el => {
+              el.value = "prefix";
+              el.dispatchEvent(new InputEvent("input"));
+              el.dispatchEvent(new CompositionEvent("compositionstart"));
+              el.value = "prefixにほん";
+              el.dispatchEvent(new InputEvent("input", {isComposing: true}));
+              await new Promise(resolve => setTimeout(resolve, 300));
+            }""")
+            assert filter_queries == []
+            query.evaluate("""el => {
+              el.value = "child.txt";
+              el.dispatchEvent(new CompositionEvent("compositionend"));
+            }""")
+            expect(probe.locator("#tree")).to_contain_text("nested/child.txt")
+            assert filter_queries == ["child.txt"]
+        finally:
+            probe.remove_listener("request", record_filter)
+
+        # Conversion also cancels a search that has already reached the transport.
+        probe.evaluate("""() => {
+          const original = window.fetch;
+          window.fetch = (url, init) => {
+            if (url !== "/api" || JSON.parse(init.body).op !== "tree-search") return original(url, init);
+            window.fetch = original;
+            document.body.dataset.filterSearch = "pending";
+            return new Promise((_, reject) => init.signal.addEventListener("abort", () => {
+              document.body.dataset.filterSearch = "cancelled"; reject(init.signal.reason);
+            }, {once: true}));
+          };
+        }""")
+        query.fill("first pending")
+        expect(probe.locator("body")).to_have_attribute("data-filter-search", "pending")
+        query.dispatch_event("compositionstart")
+        expect(probe.locator("body")).to_have_attribute("data-filter-search", "cancelled")
+        query.evaluate("""el => {
+          el.value = "test.txt";
+          el.dispatchEvent(new CompositionEvent("compositionend"));
+        }""")
+        expect(probe.locator("#tree")).to_contain_text("test.txt")
+        query.fill("")
+        expect(probe.locator("#tree")).to_contain_text("readme.md")
+
+        # Hold an already completed reply independently of transport cancellation.
+        probe.evaluate("""() => {
+          const original = window.fetch;
+          window.fetch = async (url, init) => {
+            if (url !== "/api" || JSON.parse(init.body).op !== "tree-search") return original(url, init);
+            window.fetch = original;
+            const value = await (await original(url, init)).json();
+            document.body.dataset.previousFilter = "pending";
+            init.signal.addEventListener("abort", () => document.body.dataset.previousFilter = "cancelled", {once: true});
+            return new Promise(resolve => window.releasePreviousFilter = () => resolve(Response.json(value)));
+          };
+        }""")
+        query.fill("readme")
+        expect(probe.locator("body")).to_have_attribute("data-previous-filter", "pending")
+        probe.locator("#parent").click()
+        expect(probe.locator("#folder-name")).to_have_text(folder.parent.name)
+        expect(probe.locator("body")).to_have_attribute("aria-busy", "false")
+        probe.get_by_role("button", name="絞り込み", exact=True).click()
+        expect(query).to_have_value("")
+        query.fill("child.txt")
+        # Don't release the previous top's response until the latest result is visible.
+        child_path = f"{folder.name}/nested/child.txt"
+        expect(probe.locator("#tree")).to_contain_text(child_path)
+        expect(probe.locator("body")).to_have_attribute("data-previous-filter", "cancelled")
+        probe.evaluate("window.releasePreviousFilter()")
+        probe.evaluate("async () => { await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); }")
+        expect(probe.locator("#tree")).to_contain_text(child_path)
+        expect(probe.locator("#tree")).not_to_contain_text("readme.md")
     finally:
         context.close()
 
@@ -616,11 +1338,11 @@ class Receiver(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_args):
         pass
 
-receiver = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver)
-threading.Thread(target=receiver.serve_forever, daemon=True).start()
-external = f"http://127.0.0.1:{receiver.server_port}"
-
-with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
+with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
+        ExitStack() as resources, tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
+    threading.Thread(target=receiver.serve_forever, daemon=True).start()
+    resources.callback(receiver.shutdown)
+    external = f"http://127.0.0.1:{receiver.server_port}"
     home = Path(temp) / "home"
     home.mkdir(mode=0o700)
     # Fixture setup and viewer share a disposable Git context, even when the
@@ -637,13 +1359,12 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
     # Use the build under test even if this checkout has an activated local generation.
     build = Path(temp) / "viewer-build"
     shutil.copytree(ROOT / "dist", build)
-    process = subprocess.Popen(["node", str(build / "cli.mjs"), "--foreground"], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    try:
-        first = process.stdout.readline()
-        url = re.search(r"http://localhost:\d+", first).group(0)
-        with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(**({"executable_path": os.environ["CHROMIUM_PATH"]} if "CHROMIUM_PATH" in os.environ else {"executable_path": "/usr/bin/chromium"} if Path("/usr/bin/chromium").exists() else {}), headless=True, args=["--no-sandbox"])
+    with foreground(build, env) as url:
+        with sync_playwright() as playwright, ExitStack() as diagnostics:
+            browser = playwright.chromium.launch(executable_path=chromium_executable(os.environ), headless=True, args=["--no-sandbox"])
             page = browser.new_page(viewport={"width": 1440, "height": 1000}, color_scheme="light")
+            diagnostics.push(lambda kind, _error, _trace:
+                             save_smoke_failure(kind, page, url, home, FAILURE_IMAGE))
             page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=url)
             def check_copied_path(row, expected):
                 row.click(button="right")
@@ -771,7 +1492,10 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             settings.press("Enter")
             expect(settings).to_have_attribute("aria-expanded", "true")
             expect(panel.locator("#version-value")).to_have_count(0)
-            expect(page.locator("footer #version-value")).to_have_text(re.compile(r"^v\d+\.\d+\.\d+( · [a-f0-9]{8,40})?$"))
+            version = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"]
+            expect(page.locator("footer #version-value")).to_have_text(
+                re.compile(rf"^v{re.escape(version)}(?: · [a-f0-9]{{8,64}})?$")
+            )
             expect(page.locator("#settings-title")).to_be_focused()
             expect(page.locator(".viewer #settings-panel")).to_be_visible()
             expect(page.locator("#file-pane")).to_be_hidden()
@@ -842,6 +1566,13 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             expect(sidebar).to_have_css("width", "478px")
             page.set_viewport_size({"width": 760, "height": 800})
             expect(sidebar).to_have_css("width", "440px")
+            # Focusing the divider and pressing against the temporary maximum do not resize it.
+            splitter.click()
+            expect(splitter).to_be_focused()
+            assert page.evaluate("localStorage.getItem('miru.explorer-width')") == "478"
+            splitter.press("ArrowRight")
+            expect(sidebar).to_have_css("width", "440px")
+            assert page.evaluate("localStorage.getItem('miru.explorer-width')") == "478"
             page.set_viewport_size({"width": 360, "height": 800})
             expect(sidebar).to_have_css("width", "210px")
             check_footer_alignment()
@@ -871,7 +1602,7 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             page.mouse.move(x + 100, y, steps=4)
             page.mouse.up()
             expect(sidebar).to_have_css("width", "300px")
-            page.locator(".skip-link").focus()
+            page.get_by_role("link", name="ファイルの内容へ移動", exact=True).focus()
             page.keyboard.press("Enter")
             expect(page.locator("#content")).to_be_focused()
             workspace_row = page.get_by_role("button", name="workspace", exact=True)
@@ -900,6 +1631,12 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             expect(page.locator("aside #repo")).to_have_count(0)
             expect(page.locator("aside")).to_have_css("scrollbar-width", "thin")
             expect(page.locator("aside")).not_to_contain_text("件の変更（表示範囲内）")
+            check_long_file_heading(browser, build, home, env)
+            check_filtered_empty_tree(browser, url, home, env)
+            check_expand_all_row_budget(browser, url, home)
+            check_explorer_sync_position(browser, url, home)
+            check_folder_retry_notice(browser, url, home)
+            check_directory_display_order(browser, url, home, env)
             check_filesystem_first_tree(browser, url, folder)
             check_dependency_folders(browser, url, home)
             check_diff_navigation(browser, url, home, env)
@@ -1072,6 +1809,16 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             folder_query.press("Escape")
             expect(filter_panel).to_be_hidden()
             expect(filter_toggle).to_be_focused()
+            # Backtab may move through the trigger, then out of the entire filter group.
+            filter_toggle.press("Enter")
+            expect(folder_query).to_be_focused()
+            page.keyboard.press("Shift+Tab")
+            expect(filter_toggle).to_be_focused()
+            expect(filter_panel).to_be_visible()
+            page.keyboard.press("Shift+Tab")
+            expect(page.locator("#folder-name")).to_be_focused()
+            expect(filter_panel).to_be_hidden()
+            expect(filter_toggle).to_have_attribute("aria-expanded", "false")
             expect(page.locator("#tree")).to_contain_text("ignored.skip")
             expect(page.locator("#tree")).to_contain_text("readme.md")
             expect(page.locator("#tree .tree-entry:not([aria-expanded]) + .tree-children")).to_have_count(0)
@@ -1112,12 +1859,53 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             choose("large.html")
             expect(page.locator("#content .message")).to_have_text("大きすぎるため表示できません（上限 2 MiB）。")
             expect(page.locator("#external")).to_be_visible()
+            choose("sized-images.md")
+            sized = page.frame_locator("iframe.document-preview")
+            expect(page.locator("iframe.document-preview")).to_have_attribute("sandbox", "")
+            expect(sized.get_by_alt_text("wide")).to_have_count(1)
+            saved_viewport = page.viewport_size
+            try:
+                for viewport_width in (900, 1200):
+                    page.set_viewport_size({"width": viewport_width, "height": 650})
+                    dimensions = sized.locator("img").evaluate_all("""async images => {
+                      await Promise.all(images.map(img => img.decode()));
+                      return images.map(img => {
+                        const {width, height} = img.getBoundingClientRect();
+                        return [width, height];
+                      });
+                    }""")
+                    (width, height), square, flat, zero = dimensions
+                    assert 0 < width < 1600 and abs(width - 2 * height) < 1
+                    assert square == [80, 80] and flat == [80, 20] and zero == [80, 0]
+            finally:
+                page.set_viewport_size(saved_viewport)
             choose("allowed.MDOWN")
             frame = page.frame_locator("iframe.document-preview")
             expect(page.locator("iframe.document-preview")).to_have_attribute("sandbox", "")
             expect(frame.locator("details > summary")).to_have_text("Summary")
             expect(frame.locator("details[open] strong")).to_have_text("Inside the details")
-            frame.locator("summary").press("Enter")
+            summary = frame.locator("summary")
+            # Focus crosses into an opaque, scriptless document. Both searches
+            # must dismiss without moving focus back or discarding the query.
+            for field, search_popup, trigger in (
+                (folder_query, filter_panel, filter_toggle),
+                (page.locator("#query"), page.locator("#search-panel"), None),
+            ):
+                if trigger:
+                    trigger.click()
+                field.fill("allowed")
+                expect(search_popup).to_be_visible()
+                summary.click()
+                expect(search_popup).to_be_hidden()
+                expect(summary).to_be_focused()
+                if trigger:
+                    expect(search_popup.get_by_role("searchbox", include_hidden=True)).to_have_value("allowed")
+                    expect(trigger).to_have_attribute("aria-expanded", "false")
+                    trigger.click()
+                expect(field).to_have_value("allowed")
+                field.fill("")
+                field.press("Escape")
+            summary.press("Enter")
             expect(frame.locator("details[open]")).to_have_count(0)
             frame.locator("summary").press("Space")
             expect(frame.locator("details[open] kbd")).to_have_text("Esc")
@@ -1180,6 +1968,10 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             expect(skeleton).to_have_count(0)
             expect(preview).not_to_have_attribute("aria-busy", "true")
             expect(md.locator("table")).to_contain_text("GFM")
+            # Explicit alignment applies to both rows; an unmarked column keeps the browser default.
+            assert md.locator("table tr").evaluate_all(
+                "rows => rows.map(row => Array.from(row.cells, cell => getComputedStyle(cell).textAlign))"
+            ) == [["left", "center", "right", "center"], ["left", "center", "right", "start"]]
             expect(md.locator("td details[open]")).to_contain_text("Ready")
             md.locator("td summary").press("Enter")
             expect(md.locator("td details")).not_to_have_attribute("open", "")
@@ -1210,8 +2002,10 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             fresh_settings_page.close()
             expect(page.frame_locator("iframe.document-preview").locator("body")).to_have_css("color", "rgb(240, 246, 252)")
             expect(md.locator("pre.syntax-highlighted span").first).to_have_css("color", "rgb(249, 117, 131)")
+            check_theme_restore_retry(browser, url, home)
             settings_action("#theme")
             expect(page.frame_locator("iframe.document-preview").locator("body")).to_have_css("color", "rgb(31, 35, 40)")
+            check_settings_recovery(browser, url, home)
             for filename, source in fixture.source_files.items():
                 file_row = page.locator("#tree .tree-entry").filter(has=page.get_by_text(filename, exact=True))
                 icon_kind = "document" if filename.endswith((".md", ".mdown")) else "code"
@@ -1253,25 +2047,33 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             language_fences = page.frame_locator("iframe.document-preview")
             expect(language_fences.locator("h1")).to_have_text("Python と YAML")
             fences = language_fences.locator("pre")
-            expect(fences).to_have_count(3)
+            expect(fences).to_have_count(6)
+            mixed_display = 'text = "東京 🐈"\nenabled = True\r\n# 覚え書き\n'
             assert fences.all_text_contents() == [
                 PYTHON_SOURCE + "\r\n", INCOMPLETE_PYTHON_SOURCE + "\r\n", YAML_SOURCE + "\r\n",
+                mixed_display, mixed_display, mixed_display,
             ]
             check_python_tokens(fences.first)
-            check_yaml_tokens(fences.last)
+            check_yaml_tokens(fences.nth(2))
+            expect(fences.nth(3).locator(".token-literal")).to_have_text("True")
+            expect(fences.nth(4).locator("span")).to_have_count(0)
+            expect(fences.nth(5).locator("span")).to_have_count(0)
             page.locator("[data-mode=code]").click()
             raw_fences = page.locator("#content pre.syntax-highlighted")
             expect(raw_fences).to_be_visible()
-            assert raw_fences.text_content() == LANGUAGE_FENCES
+            assert raw_fences.text_content() == re.sub(r"\r(?!\n)", "\n", LANGUAGE_FENCES)
             check_python_tokens(raw_fences)
-            check_yaml_tokens(raw_fences)
+            check_yaml_tokens(raw_fences, tokyo_line_prefixes=("name: ", "text = "))
             check_extended_highlighting(page, choose, fixture)
             check_pending_highlight(page, choose)
-            choose("sample.unknown")
-            plain = page.locator("#content pre.code")
-            expect(plain).to_be_visible()
-            assert plain.text_content() == PYTHON_SOURCE + "\r\n"
-            expect(plain.locator("span")).to_have_count(0)
+            for filename in ("sample.unknown", "go", "md", "svg"):
+                row = page.locator("#tree .tree-entry").filter(has=page.get_by_text(filename, exact=True))
+                expect(row.locator(".tree-icon-file")).to_have_count(1)
+                choose(filename)
+                plain = page.locator("#content pre.code")
+                expect(plain).to_be_visible()
+                assert plain.text_content() == PYTHON_SOURCE + "\r\n"
+                expect(plain.locator("span")).to_have_count(0)
             choose("reference-index.md")
             reference_index = page.frame_locator("iframe.document-preview")
             expect(reference_index.locator("h1")).to_have_text("Reference index")
@@ -1287,11 +2089,26 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             choose("decorated-depth.md")
             expect(page.locator("#content .message")).to_contain_text("原文を表示")
             expect(page.locator("#content pre")).to_contain_text("const x = 1;")
+            check_markdown_worker_recovery(page, choose)
             check_mermaid_previews(page, choose, settings_action, url, requested_paths)
             check_pending_diff(page, choose)
             choose("pixel.png")
-            expect(page.locator(".image-preview img")).to_be_visible()
+            pixel = page.locator(".image-preview img")
+            expect(pixel).to_be_visible()
+            assert pixel.evaluate("async image => { await image.decode(); return [image.naturalWidth, image.naturalHeight]; }") == [1, 1]
             check_css_only_theme_change(page.locator(".image-preview"), "background-image")
+            choose("corrupt-raster.png")
+            preview = page.locator("#content")
+            expect(preview.locator(".message")).to_have_text(
+                "画像を表示できません。ファイルの内容または画像形式を確認してください。"
+            )
+            expect(preview.locator("img")).to_have_count(0)
+            choose("empty-raster.png")
+            expect(preview.locator(".message")).to_have_text("画像ファイルが空です。")
+            expect(preview.locator("img")).to_have_count(0)
+            page.locator("[data-mode=code]").press("Enter")
+            expect(preview.locator("pre.code")).to_have_text("この画像・バイナリのソースは表示できません。")
+            expect(preview.locator(".code-range-gutter")).to_have_count(0)
             pdf_ops = []
             def intercept_pdf(route):
                 payload = route.request.post_data_json
@@ -1346,6 +2163,25 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             expect(opener).to_be_enabled()
             expect(page.locator("#status")).to_have_text("既定のアプリに開くよう依頼しました。")
             assert set(pending_opens) == {"html", "pdf"}
+            # A newer search result belongs to the user even when the selected PDF did not change.
+            query = page.locator("#query")
+            for status_code, search_after_open in [(422, False), (200, True), (422, True)]:
+                pending_opens.clear()
+                with page.expect_request(lambda request: (request.post_data_json or {}).get("expectedKind") == "pdf"):
+                    opener.press("Enter")
+                expect(opener).to_be_disabled()
+                if search_after_open:
+                    query.fill(f"missing-external-notice-{status_code}")
+                    expect(page.locator("#search-summary")).to_have_text("0件")
+                    expect(page.locator("#status")).to_have_text("0件")
+                pending_opens["pdf"].fulfill(
+                    status=status_code, json={"ok": True} if status_code == 200 else {"error": old_error},
+                )
+                expect(opener).to_be_enabled()
+                expect(page.locator("#status")).to_have_text("0件" if search_after_open else old_error)
+                if search_after_open:
+                    expect(query).to_be_focused()
+                    query.press("Escape")
             page.unroute(url + "/api", delay_external)
             choose("test.txt")
             selected_row = page.locator("#tree .tree-entry.selected")
@@ -1384,6 +2220,22 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             unchanged_row.hover()
             hover_background = unchanged_row.evaluate("(row) => getComputedStyle(row).backgroundColor")
             assert hover_background not in (active_selection, inactive_selection)
+            # System colors can erase the painted selection background, not the outline.
+            page.emulate_media(forced_colors="active")
+            expect(selected_row).to_have_css("outline-style", "dashed")
+            expect(unchanged_row).to_have_css("outline-style", "none")
+            # Forced colors preserve a visible shape, not just an accessible Git label.
+            dot = selected_row.locator(".change-dot")
+            expect(dot).to_have_css("background-color", selected_row.evaluate("row => getComputedStyle(row).color"))
+            assert dot.evaluate("el => getComputedStyle(el).backgroundColor !== getComputedStyle(el.parentElement).backgroundColor")
+            expect(unchanged_row.locator(".change-dot")).to_have_count(0)
+            page.keyboard.press("Shift+Tab")
+            selected_row.focus()
+            expect(selected_row).to_have_css("outline-style", "solid")
+            page.locator("#content").focus()
+            expect(selected_row).to_have_css("outline-style", "dashed")
+            page.emulate_media(forced_colors="none")
+            expect(selected_row).to_have_css("outline-style", "none")
             page.get_by_role("button", name="差分", exact=True).click()
             expect(page.locator(".diff-side").first).to_contain_text("staged")
             expect(page.locator(".diff-side").last).to_contain_text("unstaged")
@@ -1416,22 +2268,27 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             expect(folder_button).to_have_css("height", "24px")
             expect(folder_button).to_have_css("font-size", "13px")
             root_file = page.locator("#tree .tree-entry").filter(has=page.locator(".tree-label", has_text=re.compile("^test.txt$")))
-            expect(root_file.locator(".tree-chevron")).to_be_hidden()
+            expect(root_file.locator(".tree-chevron")).to_have_count(0)
             assert root_file.locator(".tree-label").bounding_box()["x"] == folder_button.locator(".tree-label").bounding_box()["x"]
             before_reveal = page.locator("#file-name").text_content()
             file_actions = []
+            delayed_reveals = []
+            hold_reveal = False
             def capture_file_action(route):
                 body = route.request.post_data_json
                 if body.get("op") not in ("reveal", "edit", "open-folder"):
                     route.continue_()
                     return
                 file_actions.append(body)
+                if hold_reveal and body["op"] == "reveal":
+                    delayed_reveals.append(route)
+                    return
                 route.fulfill(status=200, content_type="application/json", body='{"ok":true}')
             page.route(url + "/api", capture_file_action)
             root_file.focus()
             expect(root_file).to_be_focused()
             page.keyboard.press("Shift+F10")
-            reveal = page.get_by_role("menuitem", name="エクスプローラーで開く")
+            reveal = page.get_by_role("menuitem", name="ファイルマネージャーで表示")
             expect(reveal).to_be_focused()
             expect(page.locator("#context-menu")).to_have_attribute("data-keyboard", "")
             expect(reveal).to_have_css("font-size", "13px")
@@ -1463,7 +2320,7 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             assert [action["op"] for action in file_actions] == ["reveal", "edit"]
             assert isinstance(file_actions[0]["id"], str) and file_actions[0]["id"] == file_actions[1]["id"]
             expect(page.locator(".file-bar")).not_to_contain_text("編集する")
-            expect(page.locator(".file-bar")).not_to_contain_text("エクスプローラーで開く")
+            expect(page.locator(".file-bar")).not_to_contain_text("ファイルマネージャーで表示")
             folder_button.click(button="right")
             expect(page.get_by_role("menuitem", name="サブフォルダをすべて展開")).to_be_visible()
             expect(edit).to_have_count(0)
@@ -1478,10 +2335,55 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             expect(page.locator("#context-menu")).to_be_hidden()
             assert [action["op"] for action in file_actions] == ["reveal", "edit", "open-folder", "open-folder"]
             assert len({file_actions[0]["id"], file_actions[2]["id"], file_actions[3]["id"]}) == 3
+            # An older clipboard result must not erase the latest action's status.
+            page.evaluate("""() => {
+                const clipboard = navigator.clipboard;
+                const write = clipboard.writeText;
+                clipboard.writeText = () => new Promise((_resolve, reject) => {
+                    window.rejectPreviousPathCopy = reject;
+                });
+                window.restorePathWriter = () => { clipboard.writeText = write; };
+            }""")
+            try:
+                root_file.press("Shift+F10")
+                page.get_by_role("menuitem", name="パスをコピー", exact=True).press("Enter")
+                page.wait_for_function("typeof window.rejectPreviousPathCopy === 'function'")
+                expect(root_file).to_be_focused()
+                root_file.press("Shift+F10")
+                reveal.press("Enter")
+                expect(page.locator("#status")).to_have_text("ファイルの場所を表示しました。")
+                page.evaluate("""async () => {
+                    window.rejectPreviousPathCopy(new Error('test rejection'));
+                    await Promise.resolve();
+                }""")
+                expect(page.locator("#status")).to_have_text("ファイルの場所を表示しました。")
+                expect(root_file).to_be_focused()
+            finally:
+                page.evaluate("window.restorePathWriter()")
+            # Conversely a file action started first must not replace a newer copy, even on error.
+            hold_reveal = True
+            for http_status, payload in ((200, '{"ok":true}'), (422, '{"error":"previous reveal failed"}')):
+                root_file.press("Shift+F10")
+                with page.expect_request(
+                    lambda r: r.url == url + "/api" and r.post_data_json.get("op") == "reveal"
+                ):
+                    reveal.press("Enter")
+                check_copied_path(root_file, folder / "test.txt")
+                assert len(delayed_reveals) == 1
+                with page.expect_response(
+                    lambda r: r.url == url + "/api" and r.request.post_data_json.get("op") == "reveal"
+                ) as completed:
+                    delayed_reveals.pop().fulfill(status=http_status, content_type="application/json", body=payload)
+                completed.value.finished()
+                page.evaluate("() => new Promise(requestAnimationFrame)")
+                expect(page.locator("#status")).to_have_text("パスをコピーしました。")
             page.unroute(url + "/api", capture_file_action)
             check_copied_path(root_file, folder / "test.txt")
             check_copied_path(folder_button, folder / "nested")
-            check_copied_path(page.locator("#folder-name"), folder)
+            folder_heading = page.locator("#folder-name")
+            expect(folder_heading).to_have_accessible_description(str(folder))
+            expect(folder_heading).to_have_attribute("aria-keyshortcuts", "Shift+F10")
+            check_copied_path(folder_heading, folder)
             expect(page.locator("#file-name")).to_have_text(before_reveal)
             folder_button.focus()
             page.keyboard.press("Shift+F10")
@@ -1539,7 +2441,8 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             page.locator("#folder-name").click(button="right")
             page.get_by_role("menuitem", name="親を一段表示").click()
             expect(page.locator("#folder-name")).to_have_text("workspace")
-            search = page.locator("header #query")
+            search = page.get_by_role("searchbox", name="ファイルを検索", exact=True)
+            expect(search).to_have_attribute("placeholder", "ファイルを検索（2文字以上）")
             search.fill("outside-secret")
             expect(page.locator("#status")).to_have_text("0件")
             expect(page.locator("#results")).to_be_hidden()
@@ -1629,9 +2532,26 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             edited_file.write_text("first version", encoding="utf-8")
             sync_from_heading()
             expect(edited_row).to_be_visible()
-            edited_row.click()
+            search.fill("this-workspace-has-no-such-file")
+            expect(page.locator("#status")).to_have_text("0件")
+            edited_row.press("Enter")
+            expect(page.locator("#search-panel")).to_be_hidden()
             expect(page.locator("#content")).to_contain_text("first version")
+            expect(page.locator("#status")).to_be_empty()
+
+            # The selected row can outlive an ordinary local file until it is read again.
+            edited_file.unlink()
+            edited_row.press("Enter")
+            failure = "この項目は見つかりません。フォルダを更新してください。"
+            expect(page.locator("#content .message")).to_have_text(failure)
+            expect(page.locator("#status")).to_have_text(failure)
+            expect(edited_row).to_be_focused()
+
             edited_file.write_text("second version", encoding="utf-8")
+            edited_row.press("Enter")
+            expect(page.locator("#content")).to_contain_text("second version")
+            expect(page.locator("#status")).to_be_empty()
+            expect(edited_row).to_be_focused()
             sync_from_heading_in(page, keyboard=True)
             expect(page.locator("#content")).to_contain_text("second version")
             expect(page.locator("#folder-name")).to_be_focused()
@@ -1650,24 +2570,27 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
             check_code_location(browser, build, home, env)
             check_content_search(browser, build, home, env)
 
-            diff_process = subprocess.Popen(
-                ["node", str(build / "cli.mjs"), "--foreground", "diff"],
-                cwd=folder, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-            )
-            try:
-                diff_url = re.search(r"http://localhost:\d+", diff_process.stdout.readline()).group(0)
+            with foreground(build, env, folder, "diff") as diff_url:
                 diff_page = browser.new_page()
                 diff_page.goto(diff_url)
                 expect(diff_page.locator("#tree")).to_contain_text("test.txt")
                 expect(diff_page.locator("#tree")).not_to_contain_text("readme.md")
                 diff_page.locator("#tree .tree-entry").filter(has_text="test.txt").click()
                 expect(diff_page.locator(".diff-side").last).to_contain_text("unstaged")
+
+                # Opening a clean search result leaves diff browsing and reveals it in the tree.
+                diff_page.locator("#query").fill("readme.md")
+                diff_page.locator("#results").get_by_role(
+                    "button", name="· readme.md", exact=True,
+                ).click()
+                expect(diff_page.locator("#file-name")).to_have_text("readme.md")
+                readme_row = diff_page.locator("#tree").get_by_role("button", name="readme.md", exact=True)
+                expect(readme_row).to_have_attribute("aria-current", "true")
+                expect(diff_page.locator("#changed-only")).not_to_be_checked()
                 diff_page.close()
-            finally:
-                diff_process.send_signal(signal.SIGINT)
-                diff_process.wait(timeout=10)
             expect(page.locator(".launcher")).to_have_count(0)
-            time.sleep(0.25)
+            # Let Playwright deliver late events before checking the listeners.
+            page.wait_for_timeout(250)
             assert not requests, f"Preview leaked external traffic: {requests}"
             assert not unexpected_requests, f"Preview attempted cross-origin HTTP requests: {unexpected_requests}"
             assert not sockets, f"Preview opened WebSockets: {sockets}"
@@ -1731,7 +2654,3 @@ with tempfile.TemporaryDirectory(prefix="ev-browser-") as temp:
                     resident_command("stop")
             browser.close()
         print("PASS: real Chromium previews, no external traffic, explicit PDF opening, diffs, tree, refresh, search, context menus, unchanged index")
-    finally:
-        process.send_signal(signal.SIGINT)
-        process.wait(timeout=10)
-        receiver.shutdown()

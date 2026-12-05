@@ -1,6 +1,6 @@
-import { type Inline, type Mark, type Range, type SourceSegment } from "./ast.ts";
-import { decodeCharacterReferences, escapeable, punctuation, whitespace } from "./characters.ts";
-import { extendedLink, filterTags } from "./gfm.ts";
+import type { Inline, Mark, Range, SourceSegment } from "./ast.ts";
+import { decodeCharacterReferences, escapeable, isPunctuation, whitespace } from "./characters.ts";
+import { extendedLink, tagFilterMetadata } from "./gfm.ts";
 import { originalRanges, subsections } from "./lines.ts";
 import { inlineDestination, labelAt, labelKey, type Destination } from "./references.ts";
 
@@ -14,6 +14,8 @@ const auto =
   /^<(?:([a-zA-Z][a-zA-Z0-9+.-]{1,31}:[^<>\u0000-\u0020\u007f]*)|([a-zA-Z0-9.!#$%&'*+/=?^_\x60{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*))>/u;
 interface Delimiter {
   char: string;
+  // The rule of three uses the whole source run, even after a pair consumes part of it.
+  readonly originalLength: number;
   start: number;
   end: number;
   open: boolean;
@@ -22,9 +24,8 @@ interface Delimiter {
 interface Piece {
   node: Inline;
   plain?: boolean;
-  delimiter?: Delimiter;
-  previous?: Piece;
-  next?: Piece;
+  delimiter: Delimiter | undefined;
+  next: Piece | undefined;
 }
 interface Bracket {
   at: number;
@@ -33,6 +34,7 @@ interface Bracket {
   piece: Piece;
   delimiterIndex: number;
   active: boolean;
+  provisionalAutolink: boolean;
 }
 
 export function parseInlines(
@@ -43,12 +45,10 @@ export function parseInlines(
   extendedAutolinks: boolean,
   tagFilter: boolean,
 ): Inline[] {
-  const sentinel = {} as Piece;
-  let last = sentinel;
+  let first: Piece | undefined;
+  let last: Piece | undefined;
   const delimiters: Piece[] = [];
   const brackets: Bracket[] = [];
-  let activeLink = -1;
-  let lastProvisionalAutolink = -1;
   const span = (from: number, to: number): Range => {
     const parts = originalRanges(map, from, to);
     return {
@@ -65,8 +65,9 @@ export function parseInlines(
     marks: [],
   });
   function append(node: Inline, delimiter?: Delimiter) {
-    const piece = { node, delimiter, previous: last };
-    last.next = piece;
+    const piece: Piece = { node, delimiter, next: undefined };
+    if (last) last.next = piece;
+    else first = piece;
     last = piece;
     if (delimiter) delimiters.push(piece);
     return piece;
@@ -74,7 +75,7 @@ export function parseInlines(
   function appendText(from: number, to: number, value?: string) {
     value ??= source.slice(from, to);
     const node = literal(from, to, value);
-    if (last.plain && last.node.kind === "text" && last.node.range.to === node.range.from) {
+    if (last?.plain && last.node.kind === "text" && last.node.range.to === node.range.from) {
       last.node.value += value;
       last.node.range.to = node.range.to;
     } else {
@@ -108,20 +109,17 @@ export function parseInlines(
       const close = closer.delimiter;
       if (!close?.close) continue;
       const size = close.end - close.start;
-      const key = close.char + Number(close.open) + (size % 3);
+      const key = close.char + Number(close.open) + (close.originalLength % 3);
       let oi = ci - 1;
       for (; oi >= Math.max(bottom, floor.get(key) ?? bottom); oi--) {
         const open = delimiters[oi].delimiter;
         if (!open?.open || open.char !== close.char) continue;
-        const len = open.end - open.start;
         if (
-          close.char === "~"
-            ? len === size
-            : !(
-                (open.close || close.open) &&
-                (len + size) % 3 === 0 &&
-                (len % 3 !== 0 || size % 3 !== 0)
-              )
+          !(
+            (open.close || close.open) &&
+            (open.originalLength + close.originalLength) % 3 === 0 &&
+            (open.originalLength % 3 !== 0 || close.originalLength % 3 !== 0)
+          )
         )
           break;
       }
@@ -131,6 +129,11 @@ export function parseInlines(
       }
       const opener = delimiters[oi];
       const open = opener.delimiter!;
+      if (close.char === "~" && open.end - open.start !== size) {
+        // A selected unequal GFM pair stays literal, rather than joining more distant runs.
+        for (let i = oi; i <= ci; i++) delimiters[i].delimiter = undefined;
+        continue;
+      }
       const length = close.char === "~" ? size : Math.min(2, size, open.end - open.start);
       const from = open.end - length;
       const to = close.start + length;
@@ -144,9 +147,7 @@ export function parseInlines(
           ...marker("emphasisDelimiter", close.start, to),
         ],
       };
-      const piece: Piece = { node, previous: opener, next: closer };
-      opener.next = piece;
-      closer.previous = piece;
+      opener.next = { node, delimiter: undefined, next: closer };
       open.end = from;
       close.start = to;
       opener.node = literal(open.start, open.end);
@@ -216,11 +217,12 @@ export function parseInlines(
       const link = auto.exec(rest);
       if (link) {
         const end = i + link[0].length;
+        const value = decodeCharacterReferences(link[1] ?? link[2]);
         append({
           kind: "link",
           range: span(i, end),
-          children: [literal(i + 1, end - 1)],
-          destination: link[1] ?? "mailto:" + link[2],
+          children: [literal(i + 1, end - 1, value)],
+          destination: link[1] === undefined ? "mailto:" + value : value,
           title: null,
           marks: marker("linkLabel", i + 1, end - 1),
         });
@@ -241,7 +243,7 @@ export function parseInlines(
         append({
           kind: "rawHtml",
           value,
-          filteredValue: tagFilter ? filterTags(value) : undefined,
+          ...(tagFilter && tagFilterMetadata(value)),
           range: span(i, end),
           marks: [],
           sourceMap: subsections(map, i, end),
@@ -261,17 +263,15 @@ export function parseInlines(
         piece,
         delimiterIndex: delimiters.length,
         active: true,
+        provisionalAutolink: false,
       });
-      if (!image) activeLink = brackets.length - 1;
       i = content;
       continue;
     }
     if (c === "]" && brackets.length) {
       const b = brackets.pop()!;
-      if (activeLink >= brackets.length)
-        activeLink = brackets.findLastIndex((it) => !it.image && it.active);
       if (b.active) {
-        let target = inlineDestination(source, i + 1);
+        let target = inlineDestination(source, i + 1, gfm);
         if (!target) {
           const next = labelAt(source, i + 1);
           const shortcut = next?.value ? undefined : labelAt(source, b.content - 1);
@@ -281,19 +281,18 @@ export function parseInlines(
         }
         if (target) {
           emphasis(b.delimiterIndex);
-          // Keep autolinks after literal brackets. A resolved link's label
-          // uses the original inline syntax with extended autolinks disabled.
-          const children =
-            !b.image && lastProvisionalAutolink >= b.content
-              ? parseInlines(
-                  source.slice(b.content, i),
-                  subsections(map, b.content, i),
-                  definitions,
-                  gfm,
-                  false,
-                  tagFilter,
-                )
-              : nodesBetween(b.piece.next);
+          // A resolved label is inline Markdown, not an extended URL containing its closing
+          // bracket. Reparse only the bracket that owns provisional autolinks.
+          const children = b.provisionalAutolink
+            ? parseInlines(
+                source.slice(b.content, i),
+                subsections(map, b.content, i),
+                definitions,
+                gfm,
+                false,
+                tagFilter,
+              )
+            : nodesBetween(b.piece.next);
           const marks = [
             ...marker("linkDelimiter", b.at, b.content),
             ...marker("linkLabel", b.content, i),
@@ -312,12 +311,14 @@ export function parseInlines(
           last = b.piece;
           if (!b.image) {
             for (const earlier of brackets) if (!earlier.image) earlier.active = false;
-            activeLink = -1;
           }
           i = target.end;
           continue;
         }
       }
+      // An unresolved bracket stays literal; its contents now belong to the parent.
+      const parent = brackets.at(-1);
+      if (parent && b.provisionalAutolink) parent.provisionalAutolink = true;
     }
     if (c === "*" || c === "_" || (gfm && c === "~")) {
       let end = i + 1;
@@ -325,18 +326,19 @@ export function parseInlines(
       if (c !== "~" || end - i <= 2) {
         const before = Array.from(source.slice(Math.max(0, i - 2), i)).at(-1) ?? " ";
         const after = String.fromCodePoint(source.codePointAt(end) ?? 32);
-        const left =
-          !whitespace.test(after) &&
-          (!punctuation.test(after) || whitespace.test(before) || punctuation.test(before));
-        const right =
-          !whitespace.test(before) &&
-          (!punctuation.test(before) || whitespace.test(after) || punctuation.test(after));
+        const spaceBefore = whitespace.test(before);
+        const spaceAfter = whitespace.test(after);
+        const punctBefore = isPunctuation(before, gfm);
+        const punctAfter = isPunctuation(after, gfm);
+        const left = !spaceAfter && (!punctAfter || spaceBefore || punctBefore);
+        const right = !spaceBefore && (!punctBefore || spaceAfter || punctAfter);
         append(literal(i, end), {
           char: c,
+          originalLength: end - i,
           start: i,
           end,
-          open: left && (c !== "_" || !right || punctuation.test(before)),
-          close: right && (c !== "_" || !left || punctuation.test(after)),
+          open: left && (c !== "_" || !right || punctBefore),
+          close: right && (c !== "_" || !left || punctAfter),
         });
       } else appendText(i, end);
       i = end;
@@ -364,10 +366,11 @@ export function parseInlines(
       }
     }
     if (gfm && extendedAutolinks) {
-      const ext = extendedLink(source, i, activeLink >= 0);
+      const bracket = brackets.at(-1);
+      const ext = extendedLink(source, i, bracket !== undefined);
       if (ext) {
         const end = i + ext.text.length;
-        if (activeLink >= 0) lastProvisionalAutolink = i;
+        if (bracket) bracket.provisionalAutolink = true;
         append({
           kind: "link",
           children: [literal(i, end)],
@@ -391,5 +394,5 @@ export function parseInlines(
     i = end;
   }
   emphasis(0);
-  return nodesBetween(sentinel.next);
+  return nodesBetween(first);
 }

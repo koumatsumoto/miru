@@ -1,3 +1,11 @@
+import {
+  builtHtmlAssetReferences,
+  isReadingWorkerAsset,
+  isWebAssetPath,
+} from "./web-asset-path.js";
+import { isRecord } from "../shared/viewer-api.js";
+import { readFilePrefix } from "./bounded-read.js";
+import { nodeErrorCode } from "./node-errors.js";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
@@ -25,15 +33,6 @@ const POINTER = "active.json";
 const CACHE = ".cache";
 const BUILDS = "miru-builds";
 const uid = process.getuid?.();
-
-function errorCode(error: unknown): string | undefined {
-  return typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    typeof error.code === "string"
-    ? error.code
-    : undefined;
-}
 
 async function ordinaryFile(filename: string, limit = Number.MAX_SAFE_INTEGER) {
   const info = await lstat(filename);
@@ -63,10 +62,9 @@ async function readSmallFile(
     if (privateFile && uid !== undefined && (info.uid !== uid || (info.mode & 0o077) !== 0))
       throw new Error("The active Miru build marker is not private.");
     // A bounded read, including if another build replaces/grows the file after lstat.
-    const data = Buffer.alloc(limit + 1);
-    const { bytesRead } = await file.read(data, 0, data.length, 0);
-    if (bytesRead > limit) throw new Error("A Miru build file exceeds its size limit.");
-    return data.toString("utf8", 0, bytesRead);
+    const data = await readFilePrefix(file, limit + 1);
+    if (data.length > limit) throw new Error("A Miru build file exceeds its size limit.");
+    return data.toString("utf8");
   } finally {
     await file.close();
   }
@@ -97,8 +95,12 @@ async function sourceRoot(originalEntry: string): Promise<string | undefined> {
     if (!root) return;
     const info = await requiredDirectory(root);
     if (uid !== undefined && (info.uid !== uid || (info.mode & 0o022) !== 0)) return;
-    const manifest = JSON.parse(await readSmallFile(path.join(root, "package.json"), 64 * 1024));
-    if (manifest?.name !== PACKAGE_NAME || manifest.bin?.miru !== "dist/cli.mjs") return;
+    const manifest: unknown = JSON.parse(
+      await readSmallFile(path.join(root, "package.json"), 64 * 1024),
+    );
+    if (!isRecord(manifest)) return;
+    const { name, bin } = manifest;
+    if (name !== PACKAGE_NAME || !isRecord(bin) || bin["miru"] !== "dist/cli.mjs") return;
     await Promise.all([
       ordinaryFile(path.join(root, "vite.config.ts")),
       ordinaryFile(path.join(root, "src", "cli.ts")),
@@ -122,7 +124,7 @@ async function stateDirectory(root: string, create: boolean): Promise<string> {
       try {
         await mkdir(directory, { mode: 0o700 });
       } catch (error) {
-        if (errorCode(error) !== "EEXIST") throw error;
+        if (nodeErrorCode(error) !== "EEXIST") throw error;
       }
     }
     const info = await requiredDirectory(directory);
@@ -149,31 +151,31 @@ async function validateBuild(directory: string): Promise<Build> {
   if (html.split("__EV_SESSION__").length !== 2)
     throw new Error("The staged viewer is missing its session marker.");
   const referenced = [];
-  for (const [, reference] of html.matchAll(/(?:src|href)="\/assets\/([^"]+)"/gu)) {
-    if (!validAsset("web/assets/" + reference))
-      throw new Error("The staged viewer has an invalid asset path.");
-    referenced.push("web/assets/" + reference);
+  for (const reference of builtHtmlAssetReferences(html)) {
+    const file = "web" + reference;
+    if (!validAsset(file)) throw new Error("The staged viewer has an invalid asset path.");
+    referenced.push(file);
   }
   const metadata = await readSmallFile(
     path.join(directory, "build-manifest.json"),
     1024 * 1024,
   ).catch((error: unknown) => {
-    if (errorCode(error) === "ENOENT") return undefined;
+    if (nodeErrorCode(error) === "ENOENT") return undefined;
     throw error;
   });
   if (metadata !== undefined) {
-    const { format, entries, webAssets } = JSON.parse(metadata);
+    const record: unknown = JSON.parse(metadata);
+    const { format, entries, webAssets } = isRecord(record) ? record : {};
     if (
       (format !== 2 && format !== 3) ||
-      entries?.cli !== CLI_NAME ||
-      entries.index !== index ||
-      entries.licenses !== licenses ||
-      (format === 2 ? entries.mermaid !== mermaid : Object.hasOwn(entries, "mermaid")) ||
-      typeof entries.worker !== "string" ||
-      !/^web\/assets\/reading-worker-[\w-]+\.js$/u.test(entries.worker) ||
-      !Array.isArray(webAssets) ||
-      !webAssets.every(validAsset) ||
-      webAssets.some((file: string, i: number) => i > 0 && file <= webAssets[i - 1])
+      !isRecord(entries) ||
+      entries["cli"] !== CLI_NAME ||
+      entries["index"] !== index ||
+      entries["licenses"] !== licenses ||
+      (format === 2 ? entries["mermaid"] !== mermaid : Object.hasOwn(entries, "mermaid")) ||
+      typeof entries["worker"] !== "string" ||
+      !isReadingWorkerAsset(entries["worker"]) ||
+      !sortedAssets(webAssets)
     ) {
       throw new Error("The staged viewer has an invalid build manifest.");
     }
@@ -182,10 +184,15 @@ async function validateBuild(directory: string): Promise<Build> {
       throw new Error("The staged viewer contains the obsolete Mermaid Tiny bundle.");
     const legacy = format === 2 ? [mermaid] : [];
     if (
-      ![...legacy, entries.worker, ...referenced].every((file) => listed.has(file)) ||
+      ![...legacy, entries["worker"], ...referenced].every((file) => listed.has(file)) ||
       !referenced.some((file) => file.endsWith(".js"))
     )
       throw new Error("The staged viewer is missing required manifest entries.");
+    if (
+      format === 3 &&
+      webAssets.some((file) => file !== entries["worker"] && isReadingWorkerAsset(file))
+    )
+      throw new Error("The staged viewer contains multiple reading workers.");
     // Check lazy chunks as well as entries. Match the actual directory to catch
     // a manifest that accidentally omits a write or was left by another build.
     const actual = await readdir(assets, { recursive: true, withFileTypes: true });
@@ -221,22 +228,34 @@ async function validateBuild(directory: string): Promise<Build> {
   return { entry: cli, format: 1 };
 }
 
+function sortedAssets(value: unknown): value is string[] {
+  if (!Array.isArray(value)) return false;
+  let previous: string | undefined;
+  for (const file of value) {
+    if (!validAsset(file) || (previous !== undefined && file <= previous)) return false;
+    previous = file;
+  }
+  return true;
+}
+
 function validAsset(value: unknown): value is string {
   return (
     typeof value === "string" &&
-    /^web\/assets\/(?:[\w.-]+\/)*[\w.-]+$/u.test(value) &&
-    !value.split("/").some((part) => part === "." || part === "..")
+    value.startsWith("web/assets/") &&
+    isWebAssetPath(value.slice("web/assets/".length))
   );
 }
 
 async function activeBuild(builds: string): Promise<(Build & { revision?: string }) | undefined> {
   try {
-    const marker = JSON.parse(await readSmallFile(path.join(builds, POINTER), 2048, true));
-    if (typeof marker?.build !== "string" || !BUILD_ID.test(marker.build)) return;
-    const build = await validateBuild(path.join(builds, marker.build));
+    const marker: unknown = JSON.parse(await readSmallFile(path.join(builds, POINTER), 2048, true));
+    if (!isRecord(marker)) return;
+    const { build: id, revision } = marker;
+    if (typeof id !== "string" || !BUILD_ID.test(id)) return;
+    const build = await validateBuild(path.join(builds, id));
     return {
       ...build,
-      revision: typeof marker.revision === "string" ? marker.revision : undefined,
+      ...(typeof revision === "string" && { revision }),
     };
   } catch {
     // Missing, unsafe, or incomplete generations never redirect the launcher.
@@ -295,6 +314,7 @@ type UpdateResult = {
   warning?: string;
   revision?: string;
   migrated?: boolean;
+  freshStart?: boolean;
 };
 
 class MarkerRecoveryError extends Error {}
@@ -330,7 +350,7 @@ async function publishBuild(builds: string, marker: string, publishServer: () =>
       await link(active, backup);
       backedUp = true;
     } catch (error) {
-      if (errorCode(error) !== "ENOENT") throw error;
+      if (nodeErrorCode(error) !== "ENOENT") throw error;
     }
     await rename(marker, active);
     try {
@@ -369,12 +389,13 @@ export async function updateLocalBuild(
   const root = await sourceRoot(originalEntry);
   if (!root)
     throw new Error(
-      "miru update needs a local source checkout registered with npm link. A packed install cannot build itself.",
+      "miru update needs a Miru source checkout owned by the current user and not writable by group or others. " +
+        "For a packed install, run miru stop, install the new tarball, then open a fresh view.",
     );
   const builds = await stateDirectory(root, true);
   const lockPath = path.join(builds, "update.lock");
   const lock = await open(lockPath, "wx", 0o600).catch((error: unknown) => {
-    if (errorCode(error) === "EEXIST")
+    if (nodeErrorCode(error) === "EEXIST")
       throw new Error(
         "A Miru update is running, or an interrupted update left update.lock in the build cache.",
       );
@@ -388,7 +409,7 @@ export async function updateLocalBuild(
         const result = await activate(active.entry, (publishServer) =>
           advanceAndPublish(upstream, publishServer),
         );
-        return { ...result, revision };
+        return revision === undefined ? result : { ...result, revision };
       }
       console.log(
         `Miru: building official main ${upstream.revision.slice(0, 12)} in an isolated checkout…`,
@@ -418,7 +439,7 @@ export async function updateLocalBuild(
           build.format
       )
         throw new Error(
-          "Rebuild the linked launcher before activating this version. In your clean main checkout, run git pull --ff-only origin main, npm ci, npm run build, then node ./dist/cli.mjs update --local.",
+          "Rebuild the linked launcher before activating this version. In your clean main checkout, run git pull --ff-only origin main, npm ci --include=dev --include=optional --ignore-scripts, npm run build, then node ./dist/cli.mjs update --local.",
         );
       const staged = await stageActiveBuild(builds, path.basename(directory), revision);
       marker = staged;
@@ -426,7 +447,7 @@ export async function updateLocalBuild(
         advanceAndPublish(upstream, () => publishBuild(builds, staged, publishServer)),
       );
       activated = true;
-      return { ...result, revision };
+      return revision === undefined ? result : { ...result, revision };
     } catch (error) {
       // A failed runtime rollback can wrap the original marker rollback failure.
       for (

@@ -1,5 +1,6 @@
 """Synthetic local files and Git history for browser acceptance checks."""
 import base64
+import os
 from dataclasses import dataclass
 from pathlib import Path
 import subprocess
@@ -82,6 +83,7 @@ YAML_SOURCE = (
     "retries: 3"
 )
 INCOMPLETE_PYTHON_SOURCE = 'answer = "未閉じ\r\n# 次の行'
+MIXED_FENCE_SOURCE = 'text = "東京 🐈"\renabled = True\r\n# 覚え書き\n'
 LANGUAGE_FENCES = (
     "# Python と YAML\r\n\r\n"
     "> ~~~Py example\r\n"
@@ -90,7 +92,15 @@ LANGUAGE_FENCES = (
     + INCOMPLETE_PYTHON_SOURCE
     + "\r\n~~~\r\n\r\n~~~YML configuration\r\n"
     + YAML_SOURCE
-    + "\r\n~~~\r\n"
+    + "\r\n~~~\r\n\r\n"
+    + "".join(
+        "~~~" + info + "\r" + MIXED_FENCE_SOURCE + "~~~\n\n"
+        for info in ("python", "not-a-language", "")
+    )
+)
+MARKDOWN_RETRY_SOURCE = (
+    "# 作業途中 *資料* `v2`\r\r書きかけの [リンク\r\r"
+    "## 再開 🐈\r\n\r\n~~~txt\rまだ閉じていません\r"
 )
 ENV_SOURCE = 'MIRU_DEMO_VALUE="合成値 🐈 # = KEEP_IN_MEMORY"\r\n'
 CSV_SOURCE = '名,,数\r\n"青,赤",🐈\r\n"複数\r\n行",\r\n'
@@ -116,6 +126,9 @@ EXTENDED_SOURCES = {
     "table.csv": CSV_SOURCE,
     "table.tsv": TSV_SOURCE,
 }
+if os.name == "posix":
+    EXTENDED_SOURCES[r"notes\.env.sample.json"] = '{"example": true}\n'
+
 EXTENDED_FENCES = (
     "# 追加のソース形式\r\n\r\n"
     "~~~csv\r\n" + CSV_SOURCE + "~~~\r\n\r\n"
@@ -173,9 +186,11 @@ def build_workspace(home: Path, external: str, git_env: dict[str, str]) -> Brows
     long_name = "long-" + "illustration-" * 14 + "name.txt"
     (folder / "nested" / long_name).write_text("long label")
     (folder / "local.css").write_text(f'body{{color:rgb(10,20,30)}} @import "{external}/css-import"; .x{{background:url({external}/css-image)}}')
-    (folder / "pixel.png").write_bytes(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="))
+    (folder / "pixel.png").write_bytes(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII="))
+    (folder / "empty-raster.png").touch()
+    (folder / "corrupt-raster.png").write_bytes(b"not PNG bytes")
     (home / "outside-secret.png").write_bytes((folder / "pixel.png").read_bytes())
-    (folder / "readme.md").write_text(f'# Safe Markdown\n\n![Local](pixel.png)\n\n![Outside]({external}/markdown)\n\n<script>parent.pwned=true</script>\n\n| Name | Value |\n| --- | --- |\n| GFM | <details open><summary>Log</summary>Ready</details> |\n\n- [x] Done\n- [ ] Next\n- Reference\n\n```ts\nconst readOnly = true;\n```\n')
+    (folder / "readme.md").write_text(f'# Safe Markdown\n\n![Local](pixel.png)\n\n![Outside]({external}/markdown)\n\n<script>parent.pwned=true</script>\n\n| Name | State | Count | Notes |\n| :--- | :---: | ---: | --- |\n| GFM | Ready | 12 | <details open><summary>Log</summary>Ready</details> |\n\n- [x] Done\n- [ ] Next\n- Reference\n\n```ts\nconst readOnly = true;\n```\n')
     (folder / "reference-index.md").write_text(
         "# Reference index\n\nSee [doc-16999].\n\n"
         + "\n".join(f"[doc-{i}]: references/{i}.md" for i in range(17_000)),
@@ -211,14 +226,22 @@ def build_workspace(home: Path, external: str, git_env: dict[str, str]) -> Brows
     (folder / "source.svg").write_bytes(svg_source.encode())
     (folder / "extended-fences.md").write_bytes(EXTENDED_FENCES.encode())
     (folder / "wide-table.tsv").write_bytes(WIDE_TSV_SOURCE.encode())
-    (folder / "sample.unknown").write_bytes((PYTHON_SOURCE + "\r\n").encode())
+    for filename in ("sample.unknown", "go", "md", "svg"):
+        (folder / filename).write_bytes((PYTHON_SOURCE + "\r\n").encode())
     (folder / "language-fences.md").write_bytes(LANGUAGE_FENCES.encode())
+    (folder / "preview-recovery.md").write_bytes(MARKDOWN_RETRY_SOURCE.encode())
     (folder / "oversized.json").write_text('"' + ("a" * 1024) + '"')
     (folder / "code-fallback.md").write_text(
         'Unknown: `inline`\n\n```not-a-language\n<script>parent.pwned = true</script>\n```\n'
         + "```json\n" + ("a" * 1024) + "\n```\n"
     )
     (folder / "page.html").write_text(f'''<link rel="stylesheet" href="local.css"><h1>Isolated HTML</h1><img src="pixel.png"><img src="{external}/image"><iframe src="{external}/frame"></iframe><script>fetch('{external}/script');parent.pwned=true</script><form action="{external}/form"><input><button>Submit</button></form><style>.y{{background:u\\72l({external}/escaped)}} @font-face{{font-family:x;src:url({external}/font)}}</style><a href="{external}/navigate">Disabled link</a>''')
+    (folder / "sized-images.md").write_text(
+        '<img src="pixel.png" alt="wide" width="1600" height="800">\n\n'
+        '<img src="pixel.png" alt="square" width="80" height="80">\n\n'
+        '<img src="pixel.png" alt="flat" width="80" height="20" style="height: 5px">\n\n'
+        '<img src="pixel.png" alt="zero" width="80" height="0">\n'
+    )
     (folder / "allowed.MDOWN").write_text(f"""
 <details open><summary>Summary</summary>
 

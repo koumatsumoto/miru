@@ -4,16 +4,28 @@ const space = /[\t\n\f\r ]/u;
 const nameStart = /(?:[_a-z\u0080-\u{10ffff}]|-(?=[-_a-z\u0080-\u{10ffff}\\])|\\[^\r\n\f])/iuy;
 const name =
   /(?:[-_a-z0-9\u0080-\u{10ffff}]|\\(?:[0-9a-f]{1,6}(?:\r\n|[\t\n\f\r ])?|[^\r\n\f]))+/iuy;
+const hexEscape = /[0-9a-fA-F]{1,6}(?:\r\n|[\t\n\f\r ])?/y;
 const number = /[+-]?(?:[0-9]*\.[0-9]+|[0-9]+)(?:[eE][+-]?[0-9]+)?/y;
 const hexColor = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/iu;
+// CSS page-margin boxes contain declarations when directly inside @page.
+const pageMarginBox =
+  /^(?:(?:top|bottom)-(?:center|(?:left|right)(?:-corner)?)|(?:left|right)-(?:top|middle|bottom))$/u;
 const declarationAtRules = new Set([
   "counter-style",
   "font-face",
   "font-palette-values",
-  "page",
   "position-try",
   "property",
   "view-transition",
+]);
+// These groups admit direct declarations only when they inherit a style-rule context.
+const nestedStyleGroupAtRules = new Set([
+  "container",
+  "layer",
+  "media",
+  "scope",
+  "starting-style",
+  "supports",
 ]);
 
 function matchEnd(pattern: RegExp, source: string, from: number) {
@@ -28,20 +40,24 @@ function identifierEnd(source: string, from: number) {
 // Match ASCII keywords after escaping, without changing original source ranges.
 function keywordName(value: string) {
   if (value.includes("\\")) {
-    value = value.replace(/\\(?:([0-9a-f]{1,6})(?:\r\n|[\t\n\f\r ])?|(.))/giu, (_, hex, letter) => {
-      if (!hex) return letter;
-      const code = Number.parseInt(hex, 16);
-      return code <= 0x7f ? String.fromCharCode(code) : "\ufffd";
-    });
+    value = value.replace(
+      /\\(?:([0-9a-f]{1,6})(?:\r\n|[\t\n\f\r ])?|(.))/giu,
+      (_, hex: string | undefined, letter: string = "") => {
+        if (!hex) return letter;
+        const code = Number.parseInt(hex, 16);
+        return code <= 0x7f ? String.fromCharCode(code) : "\ufffd";
+      },
+    );
   }
   return value.toLowerCase();
 }
 
 // Quoted arguments use the ordinary string scanner. Unquoted URLs (including a
 // partial URL at EOF) are opaque until their first unescaped closing parenthesis.
-function unquotedUrlEnd(source: string, open: number) {
+function unquotedUrlEnd(source: string, from: number, open: number) {
+  if (keywordName(source.slice(from, open)) !== "url") return open;
   let i = open + 1;
-  while (i < source.length && space.test(source[i])) i++;
+  while (i < source.length && space.test(source.charAt(i))) i++;
   if (source[i] === "'" || source[i] === '"') return open;
   while (i < source.length && source[i] !== ")") {
     if (source[i] === "\\" && i + 1 < source.length) i++;
@@ -57,7 +73,11 @@ function stringEnd(source: string, from: number) {
     const c = source[i++];
     if (c === quote) return i;
     if (c === "\r" || c === "\n" || c === "\f") return i - 1;
-    if (c === "\\" && i < source.length) i += source.startsWith("\r\n", i) ? 2 : 1;
+    if (c === "\\" && i < source.length) {
+      // The single whitespace after a hex escape may be a newline.
+      const end = matchEnd(hexEscape, source, i);
+      i = end > i ? end : i + (source.startsWith("\r\n", i) ? 2 : 1);
+    }
   }
   return i;
 }
@@ -70,22 +90,51 @@ function commentEnd(source: string, from: number) {
 function colonAfterTrivia(source: string, from: number) {
   let at = from;
   while (at < source.length) {
-    if (space.test(source[at])) at++;
+    if (space.test(source.charAt(at))) at++;
     else if (source.startsWith("/*", at)) at = commentEnd(source, at);
     else return source[at] === ":" ? at : -1;
   }
   return -1;
 }
 
+// A top-level block after a value prefix belongs to a nested selector, not a declaration.
+function ruleBlockAfterColon(source: string, from: number) {
+  let brackets = 0;
+  let hasValue = false;
+  for (let i = from; i < source.length;) {
+    const c = source.charAt(i++);
+    if (space.test(c)) continue;
+    if (c === "/" && source[i] === "*") {
+      i = commentEnd(source, i - 1);
+      continue;
+    }
+    if (!brackets && (c === ";" || c === "}")) return false;
+    if (!brackets && c === "{") return hasValue;
+    hasValue = true;
+    if (c === "'" || c === '"') i = stringEnd(source, i - 1);
+    else if (c === "(" || c === "[") brackets++;
+    else if ((c === ")" || c === "]") && brackets) brackets--;
+    else {
+      const start = i - 1;
+      const end = matchEnd(name, source, start);
+      if (end > start) {
+        const close = source[end] === "(" ? unquotedUrlEnd(source, start, end) : end;
+        i = close > end ? Math.min(close + 1, source.length) : end;
+      }
+    }
+  }
+  return false;
+}
+
 function scan({ source, emit }: ScanContext) {
-  const blocks: ("declarations" | "rules")[] = [];
+  const blocks: ("style" | "descriptors" | "page" | "rules")[] = [];
   let brackets = 0;
   let head = true;
   let value = false;
   let atRule = "";
   let propertyColon = -1;
   for (let i = Number(source.charCodeAt(0) === 0xfeff); i < source.length;) {
-    const c = source[i];
+    const c = source.charAt(i);
     if (space.test(c)) {
       i++;
       continue;
@@ -102,73 +151,86 @@ function scan({ source, emit }: ScanContext) {
       value = true;
       continue;
     }
+    const wasHead = head;
+    head = false;
     const wordEnd =
       c === "@" ? identifierEnd(source, i + 1) : c === "#" ? matchEnd(name, source, i + 1) : i;
     if (c === '"' || c === "'") {
       const end = stringEnd(source, i);
       emit(i, end, "string");
       i = end;
-    } else if (wordEnd > i + 1) {
+      continue;
+    }
+    if (wordEnd > i + 1) {
       if (c === "@") {
-        if (head && !brackets) atRule = keywordName(source.slice(i + 1, wordEnd));
+        if (wasHead && !brackets) atRule = keywordName(source.slice(i + 1, wordEnd));
         emit(i, wordEnd, "keyword");
       } else if (!value && !atRule) emit(i, wordEnd, "attribute");
       else if (value && hexColor.test(source.slice(i, wordEnd))) emit(i, wordEnd, "literal");
       i = wordEnd;
-    } else {
-      const numeric = matchEnd(number, source, i);
-      if (numeric > i) {
-        const end = source[numeric] === "%" ? numeric + 1 : identifierEnd(source, numeric);
-        emit(i, end, "number");
-        i = end;
-      } else {
-        const start = c === "." && !value ? i + 1 : i;
-        const end = identifierEnd(source, start);
-        if (end > start) {
-          if (head && !brackets && blocks.at(-1) === "declarations" && c !== ".") {
-            propertyColon = colonAfterTrivia(source, end);
-            if (propertyColon >= 0) {
-              emit(i, end, "property");
-              i = end;
-              head = false;
-              continue;
-            }
-          }
-          if (c === "." && !value) emit(i, end, "attribute");
-          else if (source[end] === "(") {
-            emit(i, end, "function");
-            if (keywordName(source.slice(i, end)) === "url") {
-              const close = unquotedUrlEnd(source, end);
-              if (close > end) {
-                emit(end, end + 1, "punctuation");
-                if (close > end + 1) emit(end + 1, close, "string");
-                if (close < source.length) emit(close, close + 1, "punctuation");
-                i = Math.min(close + 1, source.length);
-                head = false;
-                continue;
-              }
-            }
-          } else if (!value && !atRule) emit(i, end, "tag");
+      continue;
+    }
+    const numeric = matchEnd(number, source, i);
+    if (numeric > i) {
+      const end = source[numeric] === "%" ? numeric + 1 : identifierEnd(source, numeric);
+      emit(i, end, "number");
+      i = end;
+      continue;
+    }
+    const start = c === "." && !value ? i + 1 : i;
+    const end = identifierEnd(source, start);
+    if (end > start) {
+      const block = blocks.at(-1);
+      if (wasHead && !brackets && block && block !== "rules" && c !== ".") {
+        const colon = colonAfterTrivia(source, end);
+        if (
+          colon >= 0 &&
+          (block !== "style" ||
+            source.startsWith("--", i) ||
+            !ruleBlockAfterColon(source, colon + 1) ||
+            keywordName(source.slice(i, end)).startsWith("--"))
+        ) {
+          propertyColon = colon;
+          emit(i, end, "property");
           i = end;
-        } else {
-          if (c === "(" || c === "[") brackets++;
-          else if ((c === ")" || c === "]") && brackets > 0) brackets--;
-          else if (!brackets && c === "{") {
-            blocks.push(atRule && !declarationAtRules.has(atRule) ? "rules" : "declarations");
-          } else if (!brackets && c === "}") blocks.pop();
-          if (/[{}:;,()[\]=>+~]/u.test(c)) emit(i, i + 1, "punctuation");
-          if (!brackets && (c === "{" || c === "}" || c === ";")) {
-            head = true;
-            value = false;
-            atRule = "";
-            i++;
-            continue;
-          }
-          i++;
+          continue;
         }
       }
+      if (c === "." && !value) emit(i, end, "attribute");
+      else if (source[end] === "(") {
+        emit(i, end, "function");
+        const close = unquotedUrlEnd(source, i, end);
+        if (close > end) {
+          emit(end, end + 1, "punctuation");
+          if (close > end + 1) emit(end + 1, close, "string");
+          if (close < source.length) emit(close, close + 1, "punctuation");
+          i = Math.min(close + 1, source.length);
+          continue;
+        }
+      } else if (!value && !atRule) emit(i, end, "tag");
+      i = end;
+      continue;
     }
-    head = false;
+    if (c === "(" || c === "[") brackets++;
+    else if ((c === ")" || c === "]") && brackets > 0) brackets--;
+    else if (!brackets && c === "{") {
+      if (!atRule || (blocks.at(-1) === "style" && nestedStyleGroupAtRules.has(atRule)))
+        blocks.push("style");
+      else if (atRule === "page") blocks.push("page");
+      else
+        blocks.push(
+          declarationAtRules.has(atRule) || (blocks.at(-1) === "page" && pageMarginBox.test(atRule))
+            ? "descriptors"
+            : "rules",
+        );
+    } else if (!brackets && c === "}") blocks.pop();
+    if (/[{}:;,()[\]=>+~]/u.test(c)) emit(i, i + 1, "punctuation");
+    if (!brackets && (c === "{" || c === "}" || c === ";")) {
+      head = true;
+      value = false;
+      atRule = "";
+    }
+    i++;
   }
 }
 

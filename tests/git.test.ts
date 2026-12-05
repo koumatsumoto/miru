@@ -1,11 +1,32 @@
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vite-plus/test";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, writeFile, readFile, rename, rm, stat, readdir } from "node:fs/promises";
+import {
+  chmod,
+  mkdtemp,
+  mkdir,
+  writeFile,
+  readFile,
+  rename,
+  rm,
+  stat,
+  symlink,
+  readdir,
+  realpath,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { detectRepository, getStatus, ignoredNames, readDiff } from "../src/server/git";
-import { listDirectory } from "../src/server/files";
+import {
+  detectRepository,
+  getStatus,
+  ignoredNames,
+  readDiff,
+  repositoryState,
+} from "../src/server/git";
+import { searchContents } from "../src/server/content-search";
+import { changedChildren, listDirectory, readContent } from "../src/server/files";
+import { listTree } from "../src/server/tree-operations";
 import { Workspace } from "../src/server/workspace";
+import { createViewerOperation } from "../src/server/viewer-operations";
 const dirs: string[] = [];
 // Fixtures must not inherit runner/user filters (Git LFS is preinstalled on CI).
 // The product still checks all configuration; a separate test verifies global filters.
@@ -21,7 +42,7 @@ function git(root: string, ...args: string[]) {
   });
 }
 async function repo() {
-  const root = await mkdtemp(path.join(os.tmpdir(), "ev-git-"));
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "ev-git-")));
   dirs.push(root);
   git(root, "init", "-q");
   git(root, "config", "user.name", "EV test");
@@ -31,6 +52,78 @@ async function repo() {
 afterEach(async () => {
   await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
+it("keeps a disconnected linked worktree distinct from an ordinary folder, then resumes its Git view", async () => {
+  const root = await repo();
+  const home = await realpath(await mkdtemp(path.join(os.tmpdir(), "ev-linked-view-")));
+  dirs.push(home);
+  const linked = path.join(home, "work");
+  const moved = path.join(home, "relocated");
+  const name = "daily.md";
+  await writeFile(path.join(root, name), "original report\n");
+  git(root, "add", name);
+  git(root, "commit", "-qm", "report");
+  git(root, "worktree", "add", "-q", "--detach", linked);
+  const file = path.join(linked, name);
+  await writeFile(file, "updated report\n");
+  const workspace = new Workspace(home, Buffer.alloc(32, 1));
+  await workspace.open(linked);
+  const diagnostic =
+    "Gitの管理情報が見つかりません。リポジトリや作業ツリーの移動先を確認してください。通常のファイル閲覧は利用できます。";
+  expect(await detectRepository(home)).toBeNull();
+  await rename(root, moved);
+  try {
+    expect(await repositoryState(linked)).toMatchObject({ repo: null, gitMessage: diagnostic });
+    await expect(searchContents(workspace, "report")).rejects.toThrow(diagnostic);
+    expect((await readContent(file, linked)).text).toBe("updated report\n");
+    await expect(detectRepository(linked, AbortSignal.abort())).rejects.toMatchObject({
+      name: "AbortError",
+    });
+  } finally {
+    await rename(moved, root);
+  }
+  expect((await repositoryState(linked)).gitMessage).toBeNull();
+  expect(await searchContents(workspace, "report")).toMatchObject({
+    truncated: false,
+    results: [{ displayPath: name, line: 1, snippet: "updated report" }],
+  });
+});
+
+it.skipIf(process.platform !== "linux")(
+  "reports that Git changes are unavailable instead of inventing a name for non-UTF-8 paths",
+  async () => {
+    const root = await repo();
+    const supported = "日本�.txt";
+    await writeFile(path.join(root, supported), "UTF-8 name with a real replacement character");
+    // A Japanese file imported with a CP932-encoded basename ("日本.txt").
+    const legacy = Buffer.concat([
+      Buffer.from(root + "/"),
+      Buffer.from([0x93, 0xfa, 0x96, 0x7b]),
+      Buffer.from(".txt"),
+    ]);
+    await writeFile(legacy, "legacy file");
+    const workspace = new Workspace(root);
+    await workspace.open(root);
+    const list = () =>
+      listTree(workspace, { id: workspace.id(root), excludeGit: true, changedOnly: true });
+    const blocked = await list();
+    expect(blocked).toMatchObject({
+      git: "error",
+      gitMessage: "UTF-8でないファイル名があるため、Gitの変更一覧を取得できません。",
+      filters: {
+        applied: { changedOnly: false },
+        unavailable: { changedOnly: blocked.gitMessage },
+      },
+    });
+    expect(blocked.entries.find((entry) => entry.name === supported)).toBeDefined();
+    expect(blocked.entries.some((entry) => entry.changed)).toBe(false);
+    await rm(legacy);
+    expect(await list()).toMatchObject({
+      git: "ready",
+      filters: { applied: { changedOnly: true }, unavailable: {} },
+      entries: [{ name: supported, changed: true }],
+    });
+  },
+);
 it("reads staged/unstaged/rename/deletion/untracked/Japanese paths without changing index", async () => {
   const root = await repo();
   await mkdir(path.join(root, "sub"));
@@ -83,6 +176,142 @@ it("reads staged/unstaged/rename/deletion/untracked/Japanese paths without chang
   expect(await readFile(path.join(root, ".git", "index"))).toEqual(indexBefore);
   expect((await stat(path.join(root, ".git", "index"))).mtimeMs).toBe(mtime);
 });
+it("projects a shared Git snapshot into the root and each complete folder name", async () => {
+  const root = await repo();
+  const draft = path.join(root, "下書き");
+  const published = path.join(root, "下書き済み");
+  await mkdir(draft);
+  await mkdir(published);
+  await writeFile(path.join(draft, "旧稿.md"), "old draft");
+  git(root, "add", ".");
+  git(root, "commit", "-qm", "draft");
+  await rm(path.join(draft, "旧稿.md"));
+  await writeFile(path.join(published, "清書.md"), "finished draft");
+  const changes = await getStatus(root, root);
+
+  expect([...changedChildren(draft, changes)]).toEqual([
+    { name: "旧稿.md", directory: false, removed: true },
+  ]);
+  expect([...changedChildren(published, changes)]).toEqual([
+    { name: "清書.md", directory: false, removed: false },
+  ]);
+  expect([...changedChildren(root, changes)].map(({ name }) => name).sort()).toEqual([
+    "下書き",
+    "下書き済み",
+  ]);
+  // The native volume root already ends with a separator. Project only the fixture snapshot.
+  const volume = path.parse(root).root;
+  const first = path.relative(volume, root).split(path.sep)[0];
+  expect([...changedChildren(volume, changes)].map(({ name }) => name)).toEqual([first, first]);
+});
+it("names path-only moves and copies without inventing text changes in another stage", async () => {
+  const root = await realpath(await repo());
+  const visible = path.join(root, "visible");
+  await mkdir(visible);
+  git(root, "config", "status.renames", "copies");
+  const copyText = "Copy source\nA draft\nA timeline\n";
+  const movedText = "Moved text\nA decision\n";
+  const examples = [
+    ["original.txt", "移動後.txt", movedText, "R", "移動・名前変更"],
+    ["empty.txt", "空の移動.txt", "", "R", "移動・名前変更"],
+    ["source.txt", "コピー.txt", copyText, "C", "コピー"],
+  ] as const;
+  for (const [original, , body] of examples) await writeFile(path.join(visible, original), body);
+  git(root, "add", "visible");
+  git(root, "commit", "-qm", "Original");
+  for (const [original, destination, body, status] of examples) {
+    if (status === "R") git(root, "mv", "visible/" + original, "visible/" + destination);
+    else {
+      await writeFile(path.join(visible, destination), body);
+      await writeFile(path.join(visible, original), body + "Revised original\n");
+      git(root, "add", "visible/" + original, "visible/" + destination);
+    }
+  }
+
+  const changes = await getStatus(root, visible);
+  for (const [original, destination, body, status, action] of examples) {
+    const target = path.join(visible, destination);
+    expect(changes.find(({ path }) => path === target)).toMatchObject({
+      indexStatus: status,
+      worktreeStatus: " ",
+      originalPath: path.join(visible, original),
+    });
+    expect(await readDiff(root, target, "staged", changes, visible)).toEqual({
+      before: body,
+      after: body,
+      binary: false,
+      notice: `${action}: ${original} → ${destination}（本文の変更なし）`,
+    });
+    expect(await readDiff(root, target, "unstaged", changes, visible)).toEqual({
+      before: body,
+      after: body,
+      binary: false,
+    });
+  }
+});
+it("keeps a real unresolved merge read-only and resumes comparisons after resolution", async () => {
+  const root = await realpath(await repo());
+  const name = "draft.txt";
+  const file = path.join(root, name);
+  const commit = async (body: string) => {
+    await writeFile(file, body);
+    git(root, "add", name);
+    git(root, "commit", "-qm", body.trim());
+  };
+  await commit("base draft\n");
+  const original = git(root, "branch", "--show-current").trim();
+  git(root, "switch", "-qc", "review-draft");
+  await commit("review draft\n");
+  git(root, "switch", "-q", original);
+  await commit("working draft\n");
+  expect(() => git(root, "merge", "--no-edit", "review-draft")).toThrow();
+  const index = path.join(root, ".git", "index");
+  const conflictedIndex = await readFile(index);
+  const conflictedSource = await readFile(file, "utf8");
+  expect(conflictedSource).toContain("<<<<<<<");
+  expect(await getStatus(root, root)).toContainEqual({
+    path: file,
+    indexStatus: "U",
+    worktreeStatus: "U",
+  });
+
+  const key = Buffer.alloc(32, 21);
+  const workspace = new Workspace(root, key);
+  await workspace.open(root);
+  const id = workspace.id(file);
+  const context = { root, selected: id, diffMode: true };
+  const operation = createViewerOperation({ home: root }, key);
+  const diff = (stage: "staged" | "unstaged") => operation({ op: "diff", context, id, stage });
+  for (const stage of ["staged", "unstaged"] as const)
+    await expect(diff(stage)).resolves.toEqual({
+      before: "",
+      after: "",
+      binary: false,
+      message: "競合が未解決です。Miruの外で解決してください。",
+    });
+  await expect(operation({ op: "read", context, id })).resolves.toMatchObject({
+    text: conflictedSource,
+    binary: false,
+  });
+  expect(await readFile(index)).toEqual(conflictedIndex);
+  expect(await readFile(file, "utf8")).toBe(conflictedSource);
+
+  await writeFile(file, "resolved draft\n");
+  git(root, "add", name);
+  const resolvedIndex = await readFile(index);
+  await expect(diff("staged")).resolves.toEqual({
+    before: "working draft\n",
+    after: "resolved draft\n",
+    binary: false,
+  });
+  await expect(diff("unstaged")).resolves.toEqual({
+    before: "resolved draft\n",
+    after: "resolved draft\n",
+    binary: false,
+  });
+  expect(await readFile(index)).toEqual(resolvedIndex);
+});
+
 it("handles unborn HEAD, binary and Git-free folders", async () => {
   const root = await repo();
   await writeFile(path.join(root, "first"), "first\n");
@@ -100,6 +329,280 @@ it("handles unborn HEAD, binary and Git-free folders", async () => {
   dirs.push(other);
   expect(await detectRepository(other)).toBeNull();
 });
+it("distinguishes an ignored file, an untracked file, and an empty tracked file in each stage", async () => {
+  const root = await realpath(await repo());
+  const ignored = path.join(root, "ignored.log");
+  const tracked = path.join(root, "tracked.log");
+  const untracked = path.join(root, "untracked.log");
+  await writeFile(path.join(root, ".gitignore"), "ignored.log\ntracked.log\n");
+  await writeFile(ignored, "ignored text\n");
+  await writeFile(tracked, "");
+  git(root, "add", ".gitignore");
+  git(root, "add", "-f", "tracked.log");
+  git(root, "commit", "-qm", "Track an empty file despite the ignore pattern");
+  await writeFile(untracked, "ordinary untracked text\n");
+
+  const changes = await getStatus(root, root);
+  expect(changes.map(({ path }) => path)).toEqual([untracked]);
+  for (const stage of ["staged", "unstaged"] as const) {
+    expect(await readDiff(root, ignored, stage, changes, root)).toEqual({
+      before: "",
+      after: "",
+      binary: false,
+      message: "このファイルはGitの比較対象ではありません。通常のファイル表示で確認できます。",
+    });
+    expect(await readDiff(root, tracked, stage, changes, root)).toEqual({
+      before: "",
+      after: "",
+      binary: false,
+    });
+  }
+  expect(await readDiff(root, untracked, "staged", changes, root)).toEqual({
+    before: "",
+    after: "",
+    binary: false,
+    message: "未追跡のファイルにはステージ済みの差分がありません。「未ステージ」で確認できます。",
+  });
+  expect(await readDiff(root, untracked, "unstaged", changes, root)).toEqual({
+    before: "",
+    after: "ordinary untracked text\n",
+    binary: false,
+  });
+  expect(await readContent(ignored, root)).toMatchObject({ text: "ignored text\n" });
+});
+it("names empty file additions and removals in only the comparison stage where they occur", async () => {
+  const root = await repo();
+  const file = path.join(root, ".gitkeep");
+  const plain = { before: "", after: "", binary: false };
+  const added = { ...plain, notice: "空のファイルを追加（本文の変更なし）" };
+  const removed = { ...plain, notice: "空のファイルを削除（本文の変更なし）" };
+  async function stages() {
+    const changes = await getStatus(root, root);
+    return Promise.all(
+      (["staged", "unstaged"] as const).map((stage) => readDiff(root, file, stage, changes, root)),
+    );
+  }
+  await writeFile(file, "");
+  expect((await stages())[1]).toEqual(added);
+  git(root, "add", "-N", "--", ".gitkeep");
+  expect(await stages()).toEqual([plain, added]);
+  git(root, "add", "--", ".gitkeep");
+  expect(await stages()).toEqual([added, plain]);
+  git(root, "commit", "-qm", "Keep the directory");
+  expect(await stages()).toEqual([plain, plain]);
+  await rm(file);
+  expect(await stages()).toEqual([plain, removed]);
+  git(root, "add", "-u", "--", ".gitkeep");
+  expect(await stages()).toEqual([removed, plain]);
+});
+
+it.skipIf(process.platform === "win32")(
+  "shows a Git change with identical text only in the selected comparison stage",
+  async () => {
+    const root = await repo();
+    git(root, "config", "core.filemode", "true");
+    const [working, staged, binary, edited] = [
+      "worktree.sh",
+      "staged.sh",
+      "binary.dat",
+      "edited.sh",
+    ] as const;
+    const body = "echo ready\n";
+    const file = (name: string) => path.join(root, name);
+    for (const name of [working, staged, binary, edited]) {
+      await writeFile(file(name), name === binary ? Buffer.from([0, 1, 2]) : body);
+      await chmod(file(name), 0o644);
+    }
+    git(root, "add", "--", working, staged, binary, edited);
+    git(root, "commit", "-qm", "Track normal files");
+    for (const name of [working, staged, binary]) await chmod(file(name), 0o755);
+    git(root, "add", "--", staged);
+    await writeFile(file(edited), "echo changed\n");
+
+    const changes = await getStatus(root, root);
+    const diff = (name: string, stage: "staged" | "unstaged") =>
+      readDiff(root, file(name), stage, changes, root);
+    const plain = { before: body, after: body, binary: false };
+    const modeOnly = { ...plain, notice: "Gitの変更あり（本文の変更なし）" };
+    expect(await diff(working, "staged")).toEqual(plain);
+    expect(await diff(working, "unstaged")).toEqual(modeOnly);
+    expect(await diff(staged, "staged")).toEqual(modeOnly);
+    expect(await diff(staged, "unstaged")).toEqual(plain);
+    expect(await diff(edited, "unstaged")).toEqual({ ...plain, after: "echo changed\n" });
+    expect(await diff(binary, "unstaged")).toEqual({
+      before: "",
+      after: "",
+      binary: true,
+      message: "バイナリまたはUTF-8以外のテキストの差分は表示できません。",
+    });
+  },
+);
+it.skipIf(process.platform === "win32")(
+  "shows a symlink-to-file type change with identical text only in the changed comparison stage",
+  async () => {
+    const root = await repo();
+    git(root, "config", "core.symlinks", "true");
+    const name = "changed.txt";
+    const file = path.join(root, name);
+    const body = "link-target.txt";
+    await writeFile(path.join(root, body), "The target is not the blob being compared.\n");
+    await symlink(body, file);
+    git(root, "add", "--", name, body);
+    git(root, "commit", "-qm", "Track the symlink");
+
+    await rm(file);
+    await writeFile(file, body);
+    const plain = { before: body, after: body, binary: false };
+    const typeChange = { ...plain, notice: "Gitの変更あり（本文の変更なし）" };
+    async function stages() {
+      const changes = await getStatus(root, root);
+      return Promise.all(
+        (["staged", "unstaged"] as const).map((stage) =>
+          readDiff(root, file, stage, changes, root),
+        ),
+      );
+    }
+
+    expect(await stages()).toEqual([plain, typeChange]);
+    git(root, "add", "--", name);
+    expect(await stages()).toEqual([typeChange, plain]);
+  },
+);
+it("shows the staged addition when a file replaces a directory at the same path", async () => {
+  const root = await repo();
+  const top = path.join(root, "visible");
+  const file = path.join(top, "entry.txt");
+  await mkdir(file, { recursive: true });
+  await writeFile(path.join(file, "old.txt"), "Removed directory child.\n");
+  git(root, "add", "--", "visible/entry.txt/old.txt");
+  git(root, "commit", "-qm", "Track a directory child");
+
+  await rm(file, { recursive: true });
+  const body = "Completely new file contents.\n";
+  await writeFile(file, body);
+  git(root, "add", "--", "visible/entry.txt");
+  expect((await getStatus(root, top)).find((change) => change.path === file)).toMatchObject({
+    indexStatus: "A",
+    worktreeStatus: " ",
+  });
+
+  const key = Buffer.alloc(32, 41);
+  const workspace = new Workspace(root, key);
+  await workspace.open(top);
+  const id = workspace.id(file);
+  const context = { root: top, selected: id, diffMode: true };
+  const operation = createViewerOperation({ home: root }, key);
+  const diff = (stage: "staged" | "unstaged") => operation({ op: "diff", context, id, stage });
+  expect(await diff("staged")).toEqual({ before: "", after: body, binary: false });
+  expect(await diff("unstaged")).toEqual({ before: body, after: body, binary: false });
+
+  await rm(file);
+  expect(await diff("staged")).toEqual({ before: "", after: body, binary: false });
+  expect(await diff("unstaged")).toEqual({ before: body, after: "", binary: false });
+});
+it("shows deletion in the right stage when a selected file becomes a directory", async () => {
+  const root = await repo();
+  const name = "chapter.txt";
+  const file = path.join(root, name);
+  const body = "Original chapter.\n";
+  const modified = "Working draft.\n";
+  await writeFile(file, body);
+  git(root, "add", "--", name);
+  git(root, "commit", "-qm", "Track the chapter");
+  await writeFile(file, modified);
+
+  const operation = createViewerOperation(
+    { home: root, target: file, diff: true },
+    Buffer.alloc(32),
+  );
+  const opened = await operation({ op: "state" });
+  if (!("root" in opened) || !opened.root || !opened.selected)
+    throw new Error("Expected an open file");
+  const { id } = opened.selected;
+  const context = { root: opened.root.displayPath, selected: id, diffMode: true };
+  const diff = (stage: "staged" | "unstaged") => operation({ op: "diff", context, id, stage });
+  const deletion = { before: body, after: "", binary: false };
+  const unchanged = { before: body, after: body, binary: false };
+
+  expect(await diff("unstaged")).toEqual({ ...unchanged, after: modified });
+  await rm(file);
+  await mkdir(file);
+  await writeFile(path.join(file, "part.txt"), "A new part.\n");
+  expect(await diff("staged")).toEqual(unchanged);
+  expect(await diff("unstaged")).toEqual(deletion);
+
+  git(root, "add", "--", name);
+  const index = path.join(root, ".git", "index");
+  const beforeRead = await readFile(index);
+  expect(await diff("staged")).toEqual(deletion);
+  expect(await diff("unstaged")).toEqual({ before: "", after: "", binary: false });
+  expect(await readFile(index)).toEqual(beforeRead);
+});
+it.each(["変更前", "変更後"] as const)(
+  "explains an oversized Git %s without blocking ordinary file reading",
+  async (side) => {
+    const root = await repo();
+    const name = "large-generated.txt";
+    const target = path.join(root, name);
+    const oversized = "x".repeat(2 * 1024 * 1024 + 1);
+    const current = "current file\n";
+    const exceedsBefore = side === "変更前";
+    await writeFile(target, exceedsBefore ? oversized : "previous file\n");
+    git(root, "add", name);
+    git(root, "commit", "-qm", "initial text");
+    await writeFile(target, exceedsBefore ? current : oversized);
+    git(root, "add", name);
+    if (!exceedsBefore) await writeFile(target, current);
+    const index = path.join(root, ".git", "index");
+    const unchanged = await readFile(index);
+    const changes = await getStatus(root, root);
+    await expect(readDiff(root, target, "staged", changes, root)).rejects.toThrow(
+      `Gitの${side}が大きすぎるため差分表示できません（上限 2 MiB）。`,
+    );
+    expect(await readContent(target, root)).toMatchObject({ text: current });
+    expect(await readFile(index)).toEqual(unchanged);
+  },
+);
+it.each([
+  ["NUL bytes", Buffer.from([0, 1]), Buffer.from([0, 2])],
+  ["non-UTF-8 bytes", Buffer.from([255]), Buffer.from([254])],
+  // "旧資料" and "新資料", with CRLF, as stored by a Windows Japanese editor.
+  ["CP932 text", Buffer.from("8b8c8e9197bf0d0a", "hex"), Buffer.from("90568e9197bf0d0a", "hex")],
+  [
+    "UTF-16LE text",
+    Buffer.from("\uFEFF旧資料\r\n", "utf16le"),
+    Buffer.from("\uFEFF新資料\r\n", "utf16le"),
+  ],
+] as const)(
+  "explains an unsupported text diff only in the changed stage for %s",
+  async (_, original, edited) => {
+    const root = await repo();
+    const file = path.join(root, "asset.bin");
+    const quiet = { before: "", after: "", binary: false };
+    const changed = {
+      before: "",
+      after: "",
+      binary: true,
+      message: "バイナリまたはUTF-8以外のテキストの差分は表示できません。",
+    };
+    async function stages() {
+      const changes = await getStatus(root, root);
+      return Promise.all(
+        (["staged", "unstaged"] as const).map((stage) =>
+          readDiff(root, file, stage, changes, root),
+        ),
+      );
+    }
+    await writeFile(file, original);
+    git(root, "add", "asset.bin");
+    git(root, "commit", "-qm", "Track a binary asset");
+    await writeFile(file, edited);
+    expect(await stages()).toEqual([quiet, changed]);
+    git(root, "add", "asset.bin");
+    expect(await stages()).toEqual([changed, quiet]);
+  },
+);
+
 it("uses metadata for PDF renames and only reports changes in the selected stage", async () => {
   const root = await repo();
   const pdf = "%PDF-1.4\n% ASCII-only PDF fixture\n%%EOF\n";
@@ -122,7 +625,12 @@ it("uses metadata for PDF renames and only reports changes in the selected stage
     before: "",
     after: "",
   });
-  expect(await diff("untracked.pdf", "staged")).toEqual({ binary: false, before: "", after: "" });
+  expect(await diff("untracked.pdf", "staged")).toEqual({
+    binary: false,
+    before: "",
+    after: "",
+    message: "未追跡のファイルにはステージ済みの差分がありません。「未ステージ」で確認できます。",
+  });
   const edited = pdf + "Review complete.\n";
   await writeFile(path.join(root, "renamed.txt"), edited);
   const updated = await getStatus(root, root);
@@ -315,6 +823,28 @@ it.skipIf(process.platform === "win32")(
     );
   },
 );
+
+it("preserves nested directory candidates with unignored or tracked contents", async () => {
+  const root = await repo();
+  const hidden = "left/generated";
+  const mixed = "right/generated";
+  const tracked = "other/generated";
+  const candidates = [hidden, mixed, tracked];
+  await writeFile(
+    path.join(root, ".gitignore"),
+    candidates.map((name) => `/${name}/*\n`).join("") + `!/${mixed}/keep.txt\n`,
+  );
+  for (const name of candidates) {
+    await mkdir(path.join(root, name), { recursive: true });
+    await writeFile(path.join(root, name, "ignored.txt"), "ignored");
+  }
+  await writeFile(path.join(root, mixed, "keep.txt"), "unignored");
+  await writeFile(path.join(root, tracked, "versioned.txt"), "tracked");
+  git(root, "add", "-f", `${tracked}/versioned.txt`);
+  expect(await ignoredNames(root, root, candidates, new Set(candidates))).toEqual(
+    new Set([hidden]),
+  );
+});
 
 it("checks a large NUL-delimited batch without an argv or Git output overflow", async () => {
   const root = await repo();

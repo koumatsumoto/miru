@@ -1,6 +1,6 @@
 import type { Language, ScanContext, TokenKind } from "../index.ts";
 
-type Line = { start: number; first: number; end: number; indent: number };
+type Line = { row: number; start: number; first: number; end: number; indent: number };
 type Flow = { close: "]" | "}"; key: boolean };
 
 const space = (char: string | undefined) => char === " " || char === "\t";
@@ -18,6 +18,9 @@ function trimSpace(source: string, at: number, end: number) {
   while (end > at && space(source[end - 1])) end--;
   return end;
 }
+function nextLineStart(source: string, end: number) {
+  return end + (source.startsWith("\r\n", end) ? 2 : 1);
+}
 function physicalLines(source: string): Line[] {
   const lines: Line[] = [];
   for (let offset = 0; offset < source.length;) {
@@ -26,8 +29,14 @@ function physicalLines(source: string): Line[] {
     while (end < source.length && source[end] !== "\r" && source[end] !== "\n") end++;
     let spaces = start;
     while (spaces < end && source[spaces] === " ") spaces++;
-    lines.push({ start, first: skipSpace(source, spaces, end), end, indent: spaces - start });
-    offset = end + (source.startsWith("\r\n", end) ? 2 : 1);
+    lines.push({
+      row: lines.length,
+      start,
+      first: skipSpace(source, spaces, end),
+      end,
+      indent: spaces - start,
+    });
+    offset = nextLineStart(source, end);
   }
   return lines;
 }
@@ -45,7 +54,8 @@ function colon(source: string, at: number, end: number, inFlow: boolean, adjacen
   return (
     at < end &&
     source[at] === ":" &&
-    (separated(source, at + 1, end) || (inFlow && (adjacent || flowMarks.has(source[at + 1]))))
+    (separated(source, at + 1, end) ||
+      (inFlow && (adjacent || flowMarks.has(source.charAt(at + 1)))))
   );
 }
 function plainContinuationEnd(
@@ -56,35 +66,44 @@ function plainContinuationEnd(
   explicitKey: boolean,
 ) {
   const { first, end, indent } = line;
-  const c = source[first];
+  const c = source.charAt(first);
   // After a plain scalar has begun, the grammar is plain-char, not plain-first.
   if (indent <= floor || documentMarker(source, line) || c === "#" || (inFlow && flowMarks.has(c)))
     return undefined;
   for (let at = first; at < end; at++) {
-    if ((inFlow && flowMarks.has(source[at])) || (source[at] === "#" && space(source[at - 1])))
+    if (
+      (inFlow && flowMarks.has(source.charAt(at))) ||
+      (source[at] === "#" && space(source[at - 1]))
+    )
       return at;
     if (colon(source, at, end, inFlow)) return inFlow && explicitKey && at > first ? at : undefined;
   }
   return end;
 }
-function quoteEnd(source: string, lines: Line[], row: number, at: number, floor: number) {
+function quoteEnd(source: string, lines: Line[], line: Line, at: number, floor: number) {
   const quote = source[at++];
   for (;;) {
-    const { end } = lines[row];
+    const { end } = line;
     for (; at < end; at++) {
       const c = source[at];
       if (quote === '"' && c === "\\") at++;
       else if (c === quote) {
         if (quote === "'" && at + 1 < end && source[at + 1] === "'") at++;
-        else return { row, end: at + 1, closed: true };
+        else return { line, end: at + 1, closed: true };
       }
     }
-    const next = lines[row + 1];
+    const next = lines[line.row + 1];
+    const rawStart = nextLineStart(source, end);
     // A broken quote may color its own continuation, not a dedented neighbor or a new document.
-    if (!next || documentMarker(source, next) || (next.first !== next.end && next.indent <= floor))
-      return { row, end, closed: false };
-    row++;
-    at = next.start;
+    // Inside a quote the BOM is content, so a marker after it is not at column zero.
+    if (
+      !next ||
+      (next.start === rawStart && documentMarker(source, next)) ||
+      (next.first !== next.end && next.indent <= floor)
+    )
+      return { line, end, closed: false };
+    line = next;
+    at = rawStart;
   }
 }
 function propertyEnd(source: string, start: number, end: number) {
@@ -94,7 +113,7 @@ function propertyEnd(source: string, start: number, end: number) {
     while (tag < end && !space(source[tag]) && source[tag] !== ">") tag++;
     if (tag < end && source[tag] === ">") return tag + 1;
   }
-  while (at < end && !space(source[at]) && !flowMarks.has(source[at])) at++;
+  while (at < end && !space(source[at]) && !flowMarks.has(source.charAt(at))) at++;
   return at;
 }
 
@@ -102,20 +121,28 @@ function scan({ source, emit }: ScanContext) {
   const lines = physicalLines(source);
   const flow: Flow[] = [];
   let flowFloor = -1;
+  let atDocumentStart = true;
   let pending: { floor: number; tagged: boolean; explicitKey?: boolean } | undefined;
-  let block: { floor: number; indent?: number } | undefined;
-  for (let row = 0; row < lines.length; row++) {
+  let block: { floor: number; indent: number | undefined } | undefined;
+  for (let row = 0; ; row++) {
     let line = lines[row];
-    if (line.first === line.end) continue;
+    if (!line) break;
     const boundary = documentMarker(source, line);
     if (block) {
+      // Only spaces are indentation. A tab is content even when the rest of the
+      // line is blank, and can establish the scalar's indentation on its own.
+      const spacesOnly = line.start + line.indent === line.end;
+      if (spacesOnly && block.indent === undefined) continue;
       if (!boundary && line.indent >= (block.indent ?? block.floor)) {
         block.indent ??= line.indent;
-        emit(line.start + block.indent, line.end, "string");
+        const content = line.start + block.indent;
+        if (content < line.end) emit(content, line.end, "string");
         continue;
       }
+      if (spacesOnly) continue;
       block = undefined;
     }
+    if (line.first === line.end) continue;
 
     if (source[line.first] === "#") {
       emit(line.first, line.end, "comment");
@@ -124,11 +151,13 @@ function scan({ source, emit }: ScanContext) {
 
     let i = line.first;
     if (pending && line.indent <= pending.floor) pending = undefined;
-    let nodeFloor = pending?.floor ?? line.indent - 1;
+    // A document root has no block parent, even on a line with leading spaces.
+    let nodeFloor = pending?.floor ?? (atDocumentStart ? -1 : line.indent - 1);
     let explicitKey = pending?.explicitKey ?? false;
     let tagged = pending?.tagged ?? false;
 
     if (boundary) {
+      atDocumentStart = true;
       flow.length = 0;
       pending = undefined;
       nodeFloor = line.indent - 1;
@@ -161,7 +190,11 @@ function scan({ source, emit }: ScanContext) {
       flow.length = 0;
     }
 
+    // Block keys can start with properties before the scalar itself.
+    let propertyColumn: number | undefined;
     while ((i = skipSpace(source, i, line.end)) < line.end) {
+      const column = propertyColumn ?? i - line.start;
+      propertyColumn = undefined;
       const c = source[i];
       const collection = flow.at(-1);
       const inFlow = collection !== undefined;
@@ -169,6 +202,7 @@ function scan({ source, emit }: ScanContext) {
         emit(i, line.end, "comment");
         break;
       }
+      atDocumentStart = false;
       if (c === "[" || c === "{") {
         if (!inFlow) flowFloor = nodeFloor;
         flow.push({ close: c === "[" ? "]" : "}", key: c === "{" });
@@ -210,6 +244,7 @@ function scan({ source, emit }: ScanContext) {
         if (end > i + 1 || c === "!") {
           emit(i, end, c === "!" ? "tag" : "attribute");
           if (c === "!") tagged = true;
+          if (!inFlow && c !== "*") propertyColumn = column;
           // Properties can occupy separate physical lines before their actual value.
           pending =
             c === "*" ? undefined : { floor: inFlow ? flowFloor : nodeFloor, tagged, explicitKey };
@@ -239,19 +274,19 @@ function scan({ source, emit }: ScanContext) {
       let quoted = false;
       let closed = true;
       if (c === '"' || c === "'") {
-        const span = quoteEnd(source, lines, row, i, inFlow ? flowFloor : nodeFloor);
+        const span = quoteEnd(source, lines, line, i, inFlow ? flowFloor : nodeFloor);
         quoted = true;
         closed = span.closed;
         i = span.end;
-        row = span.row;
-        line = lines[row];
+        line = span.line;
+        row = line.row;
       } else {
         do i++;
         while (
           i < line.end &&
           !(source[i] === "#" && space(source[i - 1])) &&
           !colon(source, i, line.end, inFlow) &&
-          !(inFlow && flowMarks.has(source[i]))
+          !(inFlow && flowMarks.has(source.charAt(i)))
         );
       }
       const next = skipSpace(source, i, line.end);
@@ -259,8 +294,9 @@ function scan({ source, emit }: ScanContext) {
       const startRow = row;
       // Blank folding belongs to the scalar only when followed by its content.
       if (!key && !quoted && i === line.end) {
-        for (let candidate = row + 1; candidate < lines.length; candidate++) {
+        for (let candidate = row + 1; ; candidate++) {
           const nextLine = lines[candidate];
+          if (!nextLine) break;
           if (nextLine.first === nextLine.end) continue;
           const continuation = plainContinuationEnd(
             source,
@@ -293,7 +329,7 @@ function scan({ source, emit }: ScanContext) {
       if (key) {
         if (collection) collection.key = false;
         else {
-          nodeFloor = start - line.start;
+          nodeFloor = column;
           pending = { floor: nodeFloor, tagged: false };
         }
         emit(next, next + 1, "punctuation");

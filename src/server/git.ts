@@ -1,9 +1,10 @@
+import { missingPath, nodeErrorCode } from "./node-errors.js";
 import type { GitDiff } from "../shared/viewer-api.js";
 import { execFile } from "node:child_process";
 import path from "node:path";
-import { lstat } from "node:fs/promises";
+import { lstat, realpath } from "node:fs/promises";
 import { isUtf8 } from "node:buffer";
-import { externalKind, readRegular } from "./files.js";
+import { externalKind, isTextContent, readRegular } from "./files.js";
 import { inside, UserError } from "./workspace.js";
 export interface GitChange {
   path: string;
@@ -13,13 +14,20 @@ export interface GitChange {
 }
 const LIMIT = 2 * 1024 * 1024;
 import { checkoutEnvironment } from "./git-environment.js";
-async function git(
+type GitBounds = { timeout?: number; signal?: AbortSignal };
+
+async function gitOutput(
   repo: string,
   args: string[],
   input?: Buffer,
-  bounds?: { timeout: number; signal?: AbortSignal },
-): Promise<Buffer> {
+  bounds?: GitBounds,
+  partial?: "nul-paths",
+): Promise<{ stdout: Buffer; incomplete: boolean }> {
+  bounds?.signal?.throwIfAborted();
   const checkIgnore = args[0] === "check-ignore";
+  const discovering =
+    args[0] === "rev-parse" &&
+    (args[1] === "--show-toplevel" || args[1] === "--is-inside-work-tree");
   return new Promise((resolve, reject) => {
     const child = execFile(
       "git",
@@ -52,7 +60,7 @@ async function git(
         windowsHide: true,
         env: {
           ...checkoutEnvironment(),
-          ...(bounds ? { LC_ALL: "C", LANG: "C" } : {}),
+          ...(discovering || bounds?.timeout !== undefined ? { LC_ALL: "C", LANG: "C" } : {}),
           GIT_OPTIONAL_LOCKS: "0",
           GIT_NO_LAZY_FETCH: "1",
           // Defense in depth for Git versions/configuration that still attempt a fetch.
@@ -67,8 +75,29 @@ async function git(
           GIT_ICASE_PATHSPECS: "0",
         },
       },
-      (error, stdout) =>
-        error && !(checkIgnore && error.code === 1) ? reject(error) : resolve(stdout),
+      (error, stdout, stderr) => {
+        if (!error || (checkIgnore && error.code === 1)) {
+          resolve({ stdout, incomplete: (stderr?.length ?? 0) > 0 });
+        } else if (
+          discovering &&
+          error.code === 128 &&
+          /^fatal: (?:not a git repository|gitfile does not point to a valid repository): /mu.test(
+            stderr?.toString("utf8") ?? "",
+          )
+        ) {
+          // A reported gitdir path is not Git's ordinary "no repository in parent directories".
+          reject(new GitDiscoveryUnavailable("metadata"));
+        } else if (
+          partial === "nul-paths" &&
+          error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" &&
+          stdout.length === LIMIT &&
+          stderr?.length === 0 &&
+          !bounds?.signal?.aborted
+        ) {
+          // execFile retains the byte prefix. A partial UTF-8 character or path is never a record.
+          resolve({ stdout: stdout.subarray(0, stdout.lastIndexOf(0) + 1), incomplete: true });
+        } else reject(error);
+      },
     );
     if (input !== undefined) {
       child.stdin?.on("error", reject);
@@ -76,12 +105,35 @@ async function git(
     }
   });
 }
-export async function detectRepository(top: string): Promise<string | null> {
+async function git(
+  repo: string,
+  args: string[],
+  input?: Buffer,
+  bounds?: GitBounds,
+): Promise<Buffer> {
+  return (await gitOutput(repo, args, input, bounds)).stdout;
+}
+export class GitDiscoveryUnavailable extends UserError {
+  constructor(reason: "executable" | "metadata") {
+    super(
+      reason === "metadata"
+        ? "Gitの管理情報が見つかりません。リポジトリや作業ツリーの移動先を確認してください。通常のファイル閲覧は利用できます。"
+        : "Gitコマンドが見つかりません。Gitをインストールし、PATHを確認してください。通常のファイル閲覧は利用できます。",
+    );
+  }
+}
+
+export async function detectRepository(top: string, signal?: AbortSignal): Promise<string | null> {
   try {
-    return (await git(top, ["rev-parse", "--show-toplevel"]))
+    return (
+      await git(top, ["rev-parse", "--show-toplevel"], undefined, signal ? { signal } : undefined)
+    )
       .toString("utf8")
       .replace(/\r?\n$/u, "");
-  } catch {
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (error instanceof GitDiscoveryUnavailable) throw error;
+    if (nodeErrorCode(error) === "ENOENT") throw new GitDiscoveryUnavailable("executable");
     return null;
   }
 }
@@ -90,7 +142,7 @@ export async function detectRepository(top: string): Promise<string | null> {
 export async function searchWorktreePaths(
   top: string,
   signal: AbortSignal,
-): Promise<string[] | null> {
+): Promise<{ paths: string[]; incomplete: boolean } | null> {
   const bounds = { timeout: 750, signal };
   try {
     const insideWorktree = await git(
@@ -99,52 +151,72 @@ export async function searchWorktreePaths(
       undefined,
       bounds,
     );
-    if (insideWorktree.toString("utf8").trim() !== "true") return [];
+    if (insideWorktree.toString("utf8").trim() !== "true") return { paths: [], incomplete: false };
   } catch (error) {
     // A non-repository or unavailable Git permits a normal filesystem browse,
     // but don't treat timing out or cancelling Git as permission to scan its ignored files.
-    const failure = error as NodeJS.ErrnoException & { killed?: boolean; code?: string | number };
-    if (signal.aborted || failure.killed || failure.code === "ABORT_ERR") throw error;
-    if (Number(failure.code) === 128 && /not a git repository/iu.test(failure.message)) return null;
-    if (failure.code === "ENOENT") {
+    if (signal.aborted || typeof error !== "object" || error === null) throw error;
+    const code = nodeErrorCode(error);
+    if (("killed" in error && error.killed) || code === "ABORT_ERR") throw error;
+    if (
+      Number(code) === 128 &&
+      "message" in error &&
+      typeof error.message === "string" &&
+      /not a git repository/iu.test(error.message)
+    )
+      return null;
+    if (code === "ENOENT") {
       // No Git binary: only a genuinely ordinary folder may skip Git ignore rules.
       for (let parent = top; !signal.aborted; parent = path.dirname(parent)) {
-        const metadata = await lstat(path.join(parent, ".git")).catch(
-          (problem: NodeJS.ErrnoException) => {
-            if (problem.code !== "ENOENT") throw problem;
-            return null;
-          },
-        );
-        if (metadata) throw error;
+        const metadata = await lstat(path.join(parent, ".git")).catch((problem: unknown) => {
+          if (!missingPath(problem)) throw problem;
+          return null;
+        });
+        if (metadata) throw new GitDiscoveryUnavailable("executable");
         if (parent === path.dirname(parent)) return null;
       }
     }
     throw error;
   }
-  const data = await git(
-    top,
-    [
-      "ls-files",
-      "-z",
-      "--cached",
-      "--others",
-      "--exclude-standard",
-      // Prune ordinary untracked dependencies before Git lists their contents.
-      "--exclude=node_modules/",
-      "--exclude=.venv/",
-      "--exclude=**/.nuget/packages/",
-      "--exclude=.env",
-      "--exclude=.env.*",
-      "--exclude=.env-*",
-      "--exclude=.env_*",
-      "--",
-      ".",
-    ],
-    undefined,
-    bounds,
-  );
-  if (!isUtf8(data)) throw new UserError("ファイル名を読み取れません。");
-  return data.toString("utf8").split("\0").filter(Boolean);
+  const inventory = (sparse: boolean) =>
+    gitOutput(
+      top,
+      [
+        "ls-files",
+        ...(sparse ? ["--sparse"] : []),
+        "-z",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+        // Prune ordinary untracked dependencies before Git lists their contents.
+        "--exclude=node_modules/",
+        "--exclude=.venv/",
+        "--exclude=**/.nuget/packages/",
+        "--exclude=.env",
+        "--exclude=.env.*",
+        "--exclude=.env-*",
+        "--exclude=.env_*",
+        "--",
+        ".",
+      ],
+      undefined,
+      bounds,
+      "nul-paths",
+    );
+  // Keep absent sparse directories as single entries instead of spending the search budget
+  // expanding their tracked files. Older Git does not know this ls-files option.
+  const { stdout, incomplete } = await inventory(true).catch((error: unknown) => {
+    if (
+      signal.aborted ||
+      nodeErrorCode(error) !== 129 ||
+      !(error instanceof Error && /^error: unknown option [`']sparse'$/mu.test(error.message))
+    )
+      throw error;
+    return inventory(false);
+  });
+  if (!isUtf8(stdout)) throw new UserError("ファイル名を読み取れません。");
+  // Git can return the readable paths and warn about skipped directories even on success.
+  return { paths: stdout.toString("utf8").split("\0").filter(Boolean), incomplete };
 }
 
 // Never pass directory contents as a shell command or one unbounded argument
@@ -165,14 +237,16 @@ function* nameBatches(names: Iterable<string>, byteLimit: number) {
   if (batch.length) yield batch;
 }
 
-// Only the names just listed from this canonical directory are supplied.
+// Candidates are literal paths relative to this canonical directory.
 // Running inside it lets Git select the correct nested repository/submodule.
 export async function ignoredNames(
   repo: string,
   directory: string,
   names: string[],
   directories: ReadonlySet<string> = new Set(),
+  signal?: AbortSignal,
 ) {
+  const bounds = signal ? { signal } : undefined;
   const ignored = new Set<string>();
   if (!names.length) return ignored;
   const parts = path.relative(repo, directory).split(path.sep);
@@ -182,6 +256,16 @@ export async function ignoredNames(
   const cwd = metadata < 0 ? directory : path.join(repo, ...parts.slice(0, metadata));
   const relative = path.relative(cwd, directory).split(path.sep).join("/");
   const prefix = relative ? `${relative}/` : "";
+  function* coveringNames(value: string) {
+    if (!value.startsWith(prefix)) return;
+    // A batched candidate can be at any depth below cwd. Protect that
+    // directory as well as its parents when Git returns a visible descendant.
+    let end = value.length - Number(value.endsWith("/"));
+    while (end > prefix.length) {
+      yield value.slice(prefix.length, end);
+      end = value.lastIndexOf("/", end - 1);
+    }
+  }
   const literalIndexChecks: string[] = [];
   const ignoredContents = new Set<string>();
   const ordinary: string[] = [];
@@ -205,6 +289,7 @@ export async function ignoredNames(
           cwd,
           ["check-ignore", "-z", "--stdin", ...(noIndex ? ["--no-index"] : [])],
           Buffer.from(batch.join("\0") + "\0"),
+          bounds,
         );
         for (const value of result.toString("utf8").split("\0")) {
           if (!value) continue;
@@ -221,59 +306,70 @@ export async function ignoredNames(
     const contentsCandidates = [...ignoredContents].filter((name) => !ignored.has(name));
     const contentsPaths = contentsCandidates.map((name) => "./" + prefix + name + "/");
     for (const batch of nameBatches(contentsPaths, 12 * 1024)) {
-      const visible = await git(cwd, [
-        "ls-files",
-        "--cached",
-        "--others",
-        "--exclude-standard",
-        "--directory",
-        "--no-empty-directory",
-        "-z",
-        "--",
-        ...batch,
-      ]);
+      const visible = await git(
+        cwd,
+        [
+          "ls-files",
+          "--cached",
+          "--others",
+          "--exclude-standard",
+          "--directory",
+          "--no-empty-directory",
+          "-z",
+          "--",
+          ...batch,
+        ],
+        undefined,
+        bounds,
+      );
       for (const value of visible.toString("utf8").split("\0"))
-        if (value) ignoredContents.delete(value.slice(prefix.length).split("/")[0]);
+        for (const name of coveringNames(value)) ignoredContents.delete(name);
     }
     // Keep tracked files and directories with any tracked descendants, even
     // when an ignore rule now matches them. Keep argv below Windows' limit.
     for (const batch of nameBatches(literalIndexChecks, 12 * 1024)) {
-      const tracked = await git(cwd, ["ls-files", "--cached", "-z", "--", ...batch]);
+      const tracked = await git(
+        cwd,
+        ["ls-files", "--cached", "-z", "--", ...batch],
+        undefined,
+        bounds,
+      );
       for (const value of tracked.toString("utf8").split("\0"))
-        if (value) {
-          const name = value.slice(prefix.length).split("/")[0];
+        for (const name of coveringNames(value)) {
           ignored.delete(name);
           ignoredContents.delete(name);
         }
     }
   } catch {
+    signal?.throwIfAborted();
     throw new UserError("Gitの除外設定を読み込めません。除外フィルターをオフにして表示できます。");
   }
   for (const name of ignoredContents) ignored.add(name);
   return ignored;
 }
-export async function getStatus(repo: string, top: string): Promise<GitChange[]> {
+async function readStatus(repo: string, top: string, signal?: AbortSignal) {
+  const bounds = signal ? { signal } : undefined;
   // status can run clean/process filters merely to compare working files, including
   // filters inherited from user/system config. Do not execute status in such repos.
   // Inspecting config reads values only; no filter commands are ever evaluated here.
   try {
-    const filters = await git(repo, [
-      "config",
-      "--null",
-      "--name-only",
-      "--get-regexp",
-      "^filter\\..*\\.(clean|process)$",
-    ]);
+    const filters = await git(
+      repo,
+      ["config", "--null", "--name-only", "--get-regexp", "^filter\\..*\\.(clean|process)$"],
+      undefined,
+      bounds,
+    );
     if (filters.length)
       throw new UserError(
         "外部Gitフィルターが設定されているため、Git状態の取得を停止しました。通常のファイル閲覧は利用できます。",
       );
   } catch (error) {
-    if ((error as { code?: number }).code !== 1) throw error;
+    if (nodeErrorCode(error) !== 1) throw error;
   }
   const relative = path.relative(repo, top).split(path.sep).join("/") || ".";
-  const records = (
-    await git(repo, [
+  const { stdout, incomplete } = await gitOutput(
+    repo,
+    [
       "status",
       "--porcelain=v1",
       "-z",
@@ -281,89 +377,130 @@ export async function getStatus(repo: string, top: string): Promise<GitChange[]>
       "--ignore-submodules=all",
       "--",
       relative,
-    ])
-  )
-    .toString("utf8")
-    .split("\0");
+    ],
+    undefined,
+    bounds,
+  );
+  if (!isUtf8(stdout))
+    throw new UserError("UTF-8でないファイル名があるため、Gitの変更一覧を取得できません。");
+  const records = stdout.toString("utf8").split("\0").values();
   const result: GitChange[] = [];
-  for (let i = 0; i < records.length; i++) {
-    const record = records[i];
+  for (const record of records) {
     if (!record) continue;
+    if (record.length < 4 || record[2] !== " ")
+      throw new UserError("Gitの状態データを読み取れません。");
     const target = path.resolve(repo, record.slice(3));
-    const change: GitChange = { path: target, indexStatus: record[0], worktreeStatus: record[1] };
-    if ("RC".includes(record[0]) || "RC".includes(record[1]))
-      change.originalPath = path.resolve(repo, records[++i]);
+    const indexStatus = record.charAt(0),
+      worktreeStatus = record.charAt(1);
+    const change: GitChange = { path: target, indexStatus, worktreeStatus };
+    if ("RC".includes(indexStatus) || "RC".includes(worktreeStatus)) {
+      const original = records.next().value;
+      if (!original) throw new UserError("Gitの変更元パスを読み取れません。");
+      change.originalPath = path.resolve(repo, original);
+    }
     if (inside(top, target)) result.push(change);
     // A rename leaving the subtree still needs a deleted source entry.
     if (change.originalPath && inside(top, change.originalPath) && !inside(top, target))
       result.push({ ...change, path: change.originalPath, indexStatus: "D" });
   }
-  return result;
+  // Git may omit unreadable directories while still returning a usable status.
+  return { changes: result, incomplete };
 }
-async function hasHead(repo: string): Promise<boolean> {
+
+export async function getStatus(
+  repo: string,
+  top: string,
+  signal?: AbortSignal,
+): Promise<GitChange[]> {
+  return (await readStatus(repo, top, signal)).changes;
+}
+
+async function hasHead(repo: string, bounds?: GitBounds): Promise<boolean> {
   try {
-    await git(repo, ["rev-parse", "--verify", "--quiet", "HEAD"]);
+    await git(repo, ["rev-parse", "--verify", "--quiet", "HEAD"], undefined, bounds);
     return true;
   } catch (error) {
-    if ((error as { code?: number }).code !== 1) throw error;
+    if (nodeErrorCode(error) !== 1) throw error;
     // Only a symbolic HEAD whose branch ref does not exist is an unborn branch.
     // A damaged/missing referenced object is not an empty side of the diff.
-    const ref = (await git(repo, ["symbolic-ref", "--quiet", "HEAD"])).toString("utf8").trim();
+    const ref = (await git(repo, ["symbolic-ref", "--quiet", "HEAD"], undefined, bounds))
+      .toString("utf8")
+      .trim();
     try {
-      await git(repo, ["show-ref", "--verify", "--quiet", ref]);
+      await git(repo, ["show-ref", "--verify", "--quiet", ref], undefined, bounds);
     } catch (refError) {
-      if ((refError as { code?: number }).code === 1) return false;
+      if (nodeErrorCode(refError) === 1) return false;
       throw refError;
     }
     throw error;
   }
 }
-async function blob(repo: string, rev: string, target: string): Promise<Buffer> {
+async function blob(
+  repo: string,
+  rev: string,
+  target: string,
+  side: "変更前" | "変更後",
+  bounds?: GitBounds,
+  stagedAddition = false,
+): Promise<Buffer | undefined> {
   const relative = path.relative(repo, target).split(path.sep).join("/");
   if (!inside(repo, target)) throw new Error("Path outside repository.");
-  if (rev && !(await hasHead(repo))) return Buffer.alloc(0);
+  if (rev && !(await hasHead(repo, bounds))) return;
   const records = (
     await git(
       repo,
       rev
         ? ["ls-tree", "-z", "HEAD", "--", relative]
         : ["ls-files", "--stage", "-z", "--", relative],
+      undefined,
+      bounds,
     )
   )
     .toString("utf8")
     .split("\0");
   const record = records.find((entry) => entry.slice(entry.indexOf("\t") + 1) === relative);
-  if (!record) return Buffer.alloc(0); // A genuinely absent path, not a missing blob.
+  if (!record) return; // A genuinely absent path, not an empty file or missing blob.
   const metadata = record.slice(0, record.indexOf("\t")).split(" ");
   const [mode, second, third] = metadata;
   if (mode === "160000") throw new UserError("サブモジュールの内容は差分表示できません。");
+  // A staged file replacing a directory has no old file at this path.
+  if (rev && stagedAddition && mode === "040000" && second === "tree") return;
   if ((!rev && third !== "0") || (rev && second !== "blob"))
     throw new UserError("このGitエントリは通常のファイルではありません。");
   const oid = rev ? third : second;
-  if (!/^[a-f0-9]{40,64}$/u.test(oid)) throw new UserError("Gitオブジェクトを確認できません。");
+  if (!oid || !/^[a-f0-9]{40,64}$/u.test(oid))
+    throw new UserError("Gitオブジェクトを確認できません。");
   try {
-    return await git(repo, ["cat-file", "blob", oid]);
+    return await git(repo, ["cat-file", "blob", oid], undefined, bounds);
   } catch (error) {
-    if ((error as { code?: number }).code === 128 || (error as { code?: number }).code === 1)
+    const code = nodeErrorCode(error);
+    if (code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
+      throw new UserError(
+        `Gitの${side}が大きすぎるため差分表示できません（上限 ${LIMIT / 1024 / 1024} MiB）。`,
+      );
+    if (code === 128 || code === 1)
       throw new UserError(
         "Gitオブジェクトがローカルにないか破損しています。自動取得はしません。通常のファイル閲覧を利用してください。",
       );
     throw error;
   }
 }
-export async function repositoryState(root: string) {
-  const repo = await detectRepository(root);
+export async function repositoryState(root: string, signal?: AbortSignal) {
+  let repo: string | null = null;
   let changes: GitChange[] = [];
   let gitMessage: string | null = null;
+  let incomplete = false;
   try {
-    if (repo) changes = await getStatus(repo, root);
+    repo = await detectRepository(root, signal);
+    if (repo) ({ changes, incomplete } = await readStatus(repo, root, signal));
   } catch (error) {
+    signal?.throwIfAborted();
     gitMessage =
       error instanceof UserError
         ? error.message
         : "Git状態を取得できません。ファイル閲覧は利用できます。";
   }
-  return { repo, changes, gitMessage };
+  return { repo, changes, gitMessage, ...(incomplete ? { incomplete } : {}) };
 }
 
 export async function readDiff(
@@ -372,7 +509,10 @@ export async function readDiff(
   stage: "staged" | "unstaged",
   changes: GitChange[],
   root?: string,
+  signal?: AbortSignal,
 ): Promise<GitDiff> {
+  signal?.throwIfAborted();
+  const bounds = signal ? { signal } : undefined;
   const boundary = root ?? repo;
   if (!inside(boundary, file)) throw new UserError("比較対象が表示範囲外です。");
   const staged = stage === "staged";
@@ -392,13 +532,20 @@ export async function readDiff(
       before: "",
       after: "",
       binary: false,
-      message: "競合が未解決です。MIRUの外で解決してください。",
+      message: "競合が未解決です。Miruの外で解決してください。",
     };
   // Git records a rename at the destination. Its source can still be
   // selectable, for example when the working copy was recreated.
   const sourceRemoved =
     !selectedChange && changes.some((item) => item.originalPath === file && statusAt(item) === "R");
   const status = sourceRemoved ? "D" : statusAt(change);
+  if (staged && status === "?")
+    return {
+      before: "",
+      after: "",
+      binary: false,
+      message: "未追跡のファイルにはステージ済みの差分がありません。「未ステージ」で確認できます。",
+    };
   const source = status === "R" || status === "C" ? (change?.originalPath ?? file) : file;
   const changed = hasChange(status);
   if (
@@ -410,29 +557,75 @@ export async function readDiff(
       ? { before: "", after: "", binary: true, message: "バイナリの差分はテキスト表示できません。" }
       : { before: "", after: "", binary: false };
   }
-  let before: Buffer, after: Buffer;
+  let before: Buffer | undefined, after: Buffer | undefined;
   let notice: string | undefined;
   if (!inside(boundary, source)) {
-    before = Buffer.alloc(0);
     notice = "移動元が表示範囲外のため、変更前は読み込まず追加として表示します。";
-  } else if (!staged && change?.indexStatus === "?") before = Buffer.alloc(0);
-  else before = await blob(repo, staged ? "HEAD" : "", source);
-  if (staged) after = await blob(repo, "", file);
-  else {
+  } else if (staged || change?.indexStatus !== "?") {
+    before = await blob(
+      repo,
+      staged ? "HEAD" : "",
+      source,
+      "変更前",
+      bounds,
+      staged && status === "A",
+    );
+  }
+  if (staged) after = await blob(repo, "", file, "変更後", bounds);
+  else if (change || before !== undefined) {
     try {
-      after = await readRegular(file, LIMIT, root);
+      signal?.throwIfAborted();
+      // A directory at a deleted file's path has no working-tree file contents.
+      const replacedByDirectory =
+        (status === "D" || change?.indexStatus === "D") &&
+        (await lstat(file)).isDirectory() &&
+        path.relative(file, await realpath(file)) === "";
+      if (!replacedByDirectory) after = await readRegular(file, LIMIT, root, false, signal);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") after = Buffer.alloc(0);
-      else throw error;
+      if (!missingPath(error)) throw error;
     }
   }
-  if (before.includes(0) || after.includes(0) || !isUtf8(before) || !isUtf8(after))
+  signal?.throwIfAborted();
+  // An untracked file omitted by Git status (for example, ignored source)
+  // is not a new addition. A tracked empty file still has a blob.
+  if (!change && before === undefined && after === undefined)
+    return {
+      before: "",
+      after: "",
+      binary: false,
+      message: "このファイルはGitの比較対象ではありません。通常のファイル表示で確認できます。",
+    };
+  if (
+    !notice &&
+    source !== file &&
+    (status === "R" || status === "C") &&
+    before !== undefined &&
+    after !== undefined &&
+    before.equals(after)
+  ) {
+    const action = status === "R" ? "移動・名前変更" : "コピー";
+    const relative = (target: string) => path.relative(boundary, target).split(path.sep).join("/");
+    notice = `${action}: ${relative(source)} → ${relative(file)}（本文の変更なし）`;
+  }
+  if (!notice && !before?.length && !after?.length) {
+    if ((status === "A" || status === "?") && after !== undefined)
+      notice = "空のファイルを追加（本文の変更なし）";
+    else if (status === "D" && before !== undefined && after === undefined)
+      notice = "空のファイルを削除（本文の変更なし）";
+  }
+  if (!notice && (status === "M" || status === "T") && before && after && before.equals(after))
+    notice = "Gitの変更あり（本文の変更なし）";
+  before ??= Buffer.alloc(0);
+  after ??= Buffer.alloc(0);
+  if (!isTextContent(before) || !isTextContent(after)) {
+    if (!changed && before.equals(after)) return { before: "", after: "", binary: false };
     return {
       before: "",
       after: "",
       binary: true,
-      message: "バイナリの差分はテキスト表示できません。",
+      message: "バイナリまたはUTF-8以外のテキストの差分は表示できません。",
     };
+  }
   return {
     before: before.toString("utf8"),
     after: after.toString("utf8"),

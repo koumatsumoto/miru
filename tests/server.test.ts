@@ -1,11 +1,52 @@
-import { afterEach, expect, it, vi } from "vite-plus/test";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vite-plus/test";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, readFile, writeFile, rm, symlink, rename } from "node:fs/promises";
+import {
+  mkdtemp,
+  mkdir,
+  readFile,
+  realpath,
+  writeFile,
+  rm,
+  symlink,
+  rename,
+} from "node:fs/promises";
 import os from "node:os";
 import { request } from "node:http";
 import path from "node:path";
-import { startServer } from "../src/server/server";
+import { loadWebAssets, startServer } from "../src/server/server";
 import { randomBytes } from "node:crypto";
+import { isNavigationState } from "../src/shared/viewer-api";
+
+const fileOpen = vi.hoisted(() => ({
+  afterOpen: undefined as ((target: string) => Promise<void>) | undefined,
+}));
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    open: async (...args: Parameters<typeof actual.open>) => {
+      const handle = await actual.open(...args);
+      const afterOpen = fileOpen.afterOpen;
+      if (!afterOpen || typeof args[0] !== "string") return handle;
+      try {
+        await afterOpen(args[0]);
+        return handle;
+      } catch (error) {
+        await handle.close();
+        throw error;
+      }
+    },
+  };
+});
+
+// The fixture setup and Miru's Git subprocesses must see the same plain configuration.
+beforeAll(() => {
+  vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+  vi.stubEnv("GIT_CONFIG_GLOBAL", os.devNull);
+});
+afterAll(() => vi.unstubAllEnvs());
+
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
   for (const action of cleanup.splice(0).reverse()) await action();
@@ -13,6 +54,7 @@ afterEach(async () => {
 type Snapshot = {
   root: { displayPath: string };
   selected: { id: string } | null;
+  pendingSelection?: string;
   diffMode: boolean;
 };
 function tabClient(url: string, headers: Record<string, string>) {
@@ -30,7 +72,7 @@ function tabClient(url: string, headers: Record<string, string>) {
       const result = (await response.clone().json()) as Snapshot;
       context = {
         root: result.root.displayPath,
-        selected: result.selected?.id ?? null,
+        selected: result.selected?.id ?? result.pendingSelection ?? null,
         diffMode: result.diffMode,
       };
     }
@@ -38,7 +80,7 @@ function tabClient(url: string, headers: Record<string, string>) {
   };
 }
 async function fixture(withTarget = true) {
-  const root = await mkdtemp(path.join(os.tmpdir(), "ev-http-"));
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "ev-http-")));
   cleanup.push(() => rm(root, { recursive: true, force: true }));
   await mkdir(path.join(root, "web"));
   await mkdir(path.join(root, "web", "assets"));
@@ -55,7 +97,7 @@ async function fixture(withTarget = true) {
   const foldersOpened: string[] = [];
   const edited: string[] = [];
   const server = await startServer({
-    target: withTarget ? path.join(root, "files") : undefined,
+    ...(withTarget && { target: path.join(root, "files") }),
     home: root,
     webRoot: path.join(root, "web"),
     editor: async (target) => {
@@ -78,6 +120,63 @@ async function fixture(withTarget = true) {
   const newTab = () => tabClient(server.url, headers);
   return { root, server, headers, api: newTab(), newTab, opened, revealed, foldersOpened, edited };
 }
+const incompleteBundleNotice =
+  "表示用ファイルが不完全です。ソース版は再ビルドし、配布版は再インストールしてください。";
+
+it("gives recovery steps for missing installed viewer files without confusing other IO errors", async () => {
+  const web = await mkdtemp(path.join(os.tmpdir(), "miru-incomplete-install-"));
+  cleanup.push(() => rm(web, { recursive: true, force: true }));
+  await expect(loadWebAssets(web)).rejects.toMatchObject({ message: incompleteBundleNotice });
+  await writeFile(path.join(web, "index.html"), "__EV_SESSION__");
+  await expect(loadWebAssets(web)).rejects.toMatchObject({ message: incompleteBundleNotice });
+  const assets = path.join(web, "assets");
+  await writeFile(assets, "not a directory");
+  await expect(loadWebAssets(web)).rejects.toMatchObject({ code: "ENOTDIR" });
+  await rm(assets);
+  await mkdir(assets);
+  await expect(loadWebAssets(web)).resolves.toMatchObject({ index: "__EV_SESSION__" });
+});
+
+it("requires exactly one session marker to load the built viewer", async () => {
+  const web = await mkdtemp(path.join(os.tmpdir(), "miru-built-viewer-"));
+  cleanup.push(() => rm(web, { recursive: true, force: true }));
+  await mkdir(path.join(web, "assets"));
+  const index = path.join(web, "index.html");
+  const template = (markers: number) =>
+    `<meta name="ev-session" content="${"__EV_SESSION__".repeat(markers)}">`;
+  for (const markers of [0, 2]) {
+    await writeFile(index, template(markers));
+    await expect(loadWebAssets(web)).rejects.toThrow(incompleteBundleNotice);
+  }
+  await writeFile(index, template(1));
+  expect((await loadWebAssets(web)).index).toBe(template(1));
+});
+
+it("loads the viewer only when all assets declared by the built HTML are present and nonempty", async () => {
+  const web = await mkdtemp(path.join(os.tmpdir(), "miru-declared-assets-"));
+  cleanup.push(() => rm(web, { recursive: true, force: true }));
+  const assets = path.join(web, "assets");
+  await mkdir(path.join(assets, "scripts"), { recursive: true });
+  const entry = path.join(assets, "scripts", "app.js");
+  const style = path.join(assets, "theme.css");
+  await writeFile(
+    path.join(web, "index.html"),
+    '<meta name="ev-session" content="__EV_SESSION__"><link href="/assets/theme.css" rel="stylesheet"><script type="module" src="/assets/scripts/app.js"></script>',
+  );
+  await writeFile(style, ".visible {}");
+  await expect(loadWebAssets(web)).rejects.toThrow(incompleteBundleNotice);
+  await writeFile(entry, "");
+  await expect(loadWebAssets(web)).rejects.toThrow(incompleteBundleNotice);
+  await writeFile(entry, "export {};");
+  await writeFile(style, "");
+  await expect(loadWebAssets(web)).rejects.toThrow(incompleteBundleNotice);
+  await writeFile(style, ".visible {}");
+  await writeFile(path.join(assets, "unused.txt"), "");
+  const loaded = await loadWebAssets(web);
+  expect(loaded.assets.get("/assets/scripts/app.js")?.toString()).toBe("export {};");
+  expect(loaded.assets.get("/assets/theme.css")?.toString()).toBe(".visible {}");
+});
+
 it("writes theme only to the authenticated server home preference, independent of the active folder", async () => {
   const { root, server, headers, api, newTab } = await fixture();
   const settings = path.join(root, ".miru", "settings.json");
@@ -169,106 +268,95 @@ it("excludes only Git-ignored entries on request, retaining changed or deleted r
   const { root, api } = await fixture();
   const directory = path.join(root, "files");
   const git = (...args: string[]) => execFileSync("git", ["-C", directory, ...args]);
-  // Ignore CI's unrelated global clean filters when constructing this fixture.
-  vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
-  vi.stubEnv("GIT_CONFIG_GLOBAL", os.devNull);
-  try {
-    await writeFile(
-      path.join(directory, ".gitignore"),
-      "*.log\ngone/\nignored-contents/*\nignored-deep/**\nmixed/*\n!mixed/keep.txt\n",
-    );
-    for (const name of ["ignored-contents", "ignored-deep", "mixed"]) {
-      await mkdir(path.join(directory, name));
-      await writeFile(path.join(directory, name, "untracked.txt"), "ignored");
-    }
-    await writeFile(path.join(directory, "mixed", "keep.txt"), "explicitly unignored");
-    await writeFile(path.join(directory, "ignored.log"), "ignored");
-    let state = await (await api("state")).json();
-    const list = async (id: string, excludeIgnored?: boolean) => {
-      const response = await api("list", { id, excludeIgnored });
-      expect(response.status).toBe(200);
-      return (await response.json()) as {
-        entries: { id: string; name: string; changed: boolean; deleted: boolean }[];
-        gitMessage?: string;
-      };
-    };
-    expect((await list(state.root.id, true)).entries.map((e) => e.name)).toContain("ignored.log");
-
-    git("init", "-q");
-    await mkdir(path.join(directory, "gone"));
-    await writeFile(path.join(directory, "gone", "tracked.log"), "before");
-    git("add", "-f", "gone/tracked.log", "test.md");
-    git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "base");
-    git("rm", "-q", "gone/tracked.log");
-    state = await (await api("refresh")).json();
-    const all = await list(state.root.id);
-    const visible = await list(state.root.id, true);
-    expect(visible.gitMessage).toBeUndefined();
-    expect(visible.entries).toEqual(
-      all.entries.filter(
-        (e) => !["ignored.log", "ignored-contents", "ignored-deep"].includes(e.name),
-      ),
-    );
-    expect(visible.entries.map((e) => e.name)).toContain(".git");
-    const gone = visible.entries.find((e) => e.name === "gone")!;
-    expect(gone).toMatchObject({ changed: true, deleted: true });
-    expect((await list(gone.id, true)).entries).toMatchObject([
-      { name: "tracked.log", changed: true, deleted: true },
-    ]);
-    expect(await list(state.root.id, false)).toEqual(all);
-    expect((await api("list", { id: state.root.id, excludeIgnored: "true" })).status).toBe(400);
-
-    const filters = { excludeGit: true, excludeIgnored: true, changedOnly: true };
-    const filtered = await (await api("list", { id: state.root.id, ...filters })).json();
-    expect(filtered.filters).toEqual({ applied: filters, unavailable: {} });
-    expect(filtered.entries).toEqual(visible.entries.filter((entry) => entry.changed));
-    const ids = [state.root.id, gone.id, "invalid"];
-    const batch = async () => (await api("list-batch", { ids, ...filters })).json();
-    const firstBatch = await batch();
-    expect(firstBatch.filters).toEqual(filtered.filters);
-    expect(firstBatch.folders[state.root.id].entries).toEqual(filtered.entries);
-    expect(firstBatch.folders[gone.id].entries).toEqual((await list(gone.id, true)).entries);
-    expect(firstBatch.folders.invalid.error).toContain("表示範囲");
-    await writeFile(path.join(directory, "test.md"), "external edit");
-    await api("refresh");
-    expect((await batch()).folders[state.root.id].entries).toContainEqual(
-      expect.objectContaining({ name: "test.md", changed: true }),
-    );
-    git("restore", "test.md");
-    expect((await api("list-batch", { ids: Array(33).fill(gone.id), ...filters })).status).toBe(
-      400,
-    );
-    const deleted = await (await api("tree-search", { query: "tracked.log", ...filters })).json();
-    expect(deleted.filters).toEqual(filtered.filters);
-    expect(deleted.entries).toMatchObject([{ name: "tracked.log", changed: true, deleted: true }]);
-    const metadata = await (
-      await api("tree-search", { query: ".git/config", ...filters, changedOnly: false })
-    ).json();
-    expect(metadata.entries).toEqual([]);
-    expect((await api("list", { id: state.root.id, changedOnly: "true" })).status).toBe(400);
-
-    // A list made after a config change reports the live status failure; the
-    // independent check-ignore operation still works without invoking a filter.
-    git("config", "filter.unused.clean", "must-not-run");
-    const blocked = await list(state.root.id, true);
-    expect(blocked.gitMessage).toContain("外部Gitフィルター");
-    expect(blocked.entries.map((e) => e.name)).not.toContain("ignored.log");
-    expect(blocked.entries.map((e) => e.name)).not.toContain("ignored-contents");
-    expect(blocked.entries.map((e) => e.name)).toContain("mixed");
-    const fallback = await (await api("list", { id: state.root.id, ...filters })).json();
-    expect(fallback.filters).toEqual({
-      applied: { ...filters, changedOnly: false },
-      unavailable: { changedOnly: blocked.gitMessage },
-    });
-    expect(fallback.entries).toEqual(blocked.entries.filter((entry) => entry.name !== ".git"));
-    const fallbackSearch = await (
-      await api("tree-search", { query: "test.md", ...filters })
-    ).json();
-    expect(fallbackSearch.filters).toEqual(fallback.filters);
-    expect(fallbackSearch.entries).toMatchObject([{ name: "test.md", changed: false }]);
-  } finally {
-    vi.unstubAllEnvs();
+  await writeFile(
+    path.join(directory, ".gitignore"),
+    "*.log\ngone/\nignored-contents/*\nignored-deep/**\nmixed/*\n!mixed/keep.txt\n",
+  );
+  for (const name of ["ignored-contents", "ignored-deep", "mixed"]) {
+    await mkdir(path.join(directory, name));
+    await writeFile(path.join(directory, name, "untracked.txt"), "ignored");
   }
+  await writeFile(path.join(directory, "mixed", "keep.txt"), "explicitly unignored");
+  await writeFile(path.join(directory, "ignored.log"), "ignored");
+  let state = await (await api("state")).json();
+  const list = async (id: string, excludeIgnored?: boolean) => {
+    const response = await api("list", { id, excludeIgnored });
+    expect(response.status).toBe(200);
+    return (await response.json()) as {
+      entries: { id: string; name: string; changed: boolean; deleted: boolean }[];
+      gitMessage?: string;
+    };
+  };
+  expect((await list(state.root.id, true)).entries.map((e) => e.name)).toContain("ignored.log");
+
+  git("init", "-q");
+  await mkdir(path.join(directory, "gone"));
+  await writeFile(path.join(directory, "gone", "tracked.log"), "before");
+  git("add", "-f", "gone/tracked.log", "test.md");
+  git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "base");
+  git("rm", "-q", "gone/tracked.log");
+  state = await (await api("refresh")).json();
+  const all = await list(state.root.id);
+  const visible = await list(state.root.id, true);
+  expect(visible.gitMessage).toBeUndefined();
+  expect(visible.entries).toEqual(
+    all.entries.filter(
+      (e) => !["ignored.log", "ignored-contents", "ignored-deep"].includes(e.name),
+    ),
+  );
+  expect(visible.entries.map((e) => e.name)).toContain(".git");
+  const gone = visible.entries.find((e) => e.name === "gone")!;
+  expect(gone).toMatchObject({ changed: true, deleted: true });
+  expect((await list(gone.id, true)).entries).toMatchObject([
+    { name: "tracked.log", changed: true, deleted: true },
+  ]);
+  expect(await list(state.root.id, false)).toEqual(all);
+  expect((await api("list", { id: state.root.id, excludeIgnored: "true" })).status).toBe(400);
+
+  const filters = { excludeGit: true, excludeIgnored: true, changedOnly: true };
+  const filtered = await (await api("list", { id: state.root.id, ...filters })).json();
+  expect(filtered.filters).toEqual({ applied: filters, unavailable: {} });
+  expect(filtered.entries).toEqual(visible.entries.filter((entry) => entry.changed));
+  const ids = [state.root.id, gone.id, "invalid"];
+  const batch = async () => (await api("list-batch", { ids, ...filters })).json();
+  const firstBatch = await batch();
+  expect(firstBatch.filters).toEqual(filtered.filters);
+  expect(firstBatch.folders[state.root.id].entries).toEqual(filtered.entries);
+  expect(firstBatch.folders[gone.id].entries).toEqual((await list(gone.id, true)).entries);
+  expect(firstBatch.folders.invalid.error).toContain("表示範囲");
+  await writeFile(path.join(directory, "test.md"), "external edit");
+  await api("refresh");
+  expect((await batch()).folders[state.root.id].entries).toContainEqual(
+    expect.objectContaining({ name: "test.md", changed: true }),
+  );
+  git("restore", "test.md");
+  expect((await api("list-batch", { ids: Array(33).fill(gone.id), ...filters })).status).toBe(400);
+  const deleted = await (await api("tree-search", { query: "tracked.log", ...filters })).json();
+  expect(deleted.filters).toEqual(filtered.filters);
+  expect(deleted.entries).toMatchObject([{ name: "tracked.log", changed: true, deleted: true }]);
+  const metadata = await (
+    await api("tree-search", { query: ".git/config", ...filters, changedOnly: false })
+  ).json();
+  expect(metadata.entries).toEqual([]);
+  expect((await api("list", { id: state.root.id, changedOnly: "true" })).status).toBe(400);
+
+  // A list made after a config change reports the live status failure; the
+  // independent check-ignore operation still works without invoking a filter.
+  git("config", "filter.unused.clean", "must-not-run");
+  const blocked = await list(state.root.id, true);
+  expect(blocked.gitMessage).toContain("外部Gitフィルター");
+  expect(blocked.entries.map((e) => e.name)).not.toContain("ignored.log");
+  expect(blocked.entries.map((e) => e.name)).not.toContain("ignored-contents");
+  expect(blocked.entries.map((e) => e.name)).toContain("mixed");
+  const fallback = await (await api("list", { id: state.root.id, ...filters })).json();
+  expect(fallback.filters).toEqual({
+    applied: { ...filters, changedOnly: false },
+    unavailable: { changedOnly: blocked.gitMessage },
+  });
+  expect(fallback.entries).toEqual(blocked.entries.filter((entry) => entry.name !== ".git"));
+  const fallbackSearch = await (await api("tree-search", { query: "test.md", ...filters })).json();
+  expect(fallbackSearch.filters).toEqual(fallback.filters);
+  expect(fallbackSearch.entries).toMatchObject([{ name: "test.md", changed: false }]);
 });
 it("searches under the current top, revalidates results and refuses symlink escapes", async () => {
   const { root, api } = await fixture();
@@ -354,6 +442,236 @@ it("serves scoped Markdown raster bytes and opens HTML only on explicit request"
   expect((await api("read", { id: markdown.id })).status).toBe(200);
 });
 
+it("preserves ordinary UTF-8 source and withholds bytes and line paths for unsupported text", async () => {
+  const { root, api } = await fixture();
+  const text = "\uFEFF週報 🐈\r\n次の行";
+  const files = [
+    ["report.unknown", Buffer.from(text, "utf8")],
+    ["utf16.txt", Buffer.from(text, "utf16le")],
+    ["latin1.txt", Buffer.from("café", "latin1")],
+  ] as const;
+  for (const [name, bytes] of files) await writeFile(path.join(root, "files", name), bytes);
+  const state = await (await api("state")).json();
+  const { entries } = (await (await api("list", { id: state.root.id })).json()) as {
+    entries: { name: string; id: string }[];
+  };
+  for (const [name] of files) {
+    const read = await api("read", { id: entries.find((entry) => entry.name === name)?.id });
+    expect(read.status).toBe(200);
+    expect(await read.json()).toEqual(
+      name === "report.unknown"
+        ? { mime: "text/plain", binary: false, text, data: "", relativePath: name }
+        : { mime: "text/plain", binary: true, text: "", data: "" },
+    );
+  }
+});
+
+it("recovers the same selection across two refreshes when a file disappears and returns", async () => {
+  const { root, api } = await fixture();
+  const target = path.join(root, "files", "test.md");
+  const opened: unknown = await (await api("state", { target })).json();
+  if (!isNavigationState(opened) || !opened.selected)
+    throw new Error("Expected the selected test file");
+  await rm(target);
+  expect(await (await api("refresh")).json()).toMatchObject({
+    selected: null,
+    pendingSelection: opened.selected.id,
+  });
+  await writeFile(target, "Revised");
+  expect(await (await api("refresh")).json()).toMatchObject({ selected: opened.selected });
+});
+
+it("reports a stale selected file consistently if its former parent is now a file", async () => {
+  const { root, api } = await fixture();
+  const current = path.join(root, "files");
+  const former = path.join(current, "drafts");
+  const archived = path.join(current, "archive");
+  await mkdir(former);
+  await writeFile(path.join(former, "guide.txt"), "Notes");
+  const { root: top } = await (await api("state")).json();
+  async function entries(id: string) {
+    return (
+      (await (await api("list", { id, phase: "plain", excludeGit: true })).json()) as {
+        entries: { name: string; id: string }[];
+      }
+    ).entries;
+  }
+  const folder = (await entries(top.id)).find(({ name }) => name === "drafts")!;
+  const file = (await entries(folder.id))[0];
+  await rename(former, archived);
+  await writeFile(former, "Drafts moved into archive");
+  const stale = await api("read", { id: file.id });
+  expect(stale.status).toBe(400);
+  expect(await stale.json()).toEqual({
+    error: "この項目は見つかりません。フォルダを更新してください。",
+  });
+
+  expect((await api("refresh")).status).toBe(200);
+  const moved = (await entries(top.id)).find(({ name }) => name === "archive")!;
+  const recovered = await api("read", { id: (await entries(moved.id))[0].id });
+  expect(recovered.status).toBe(200);
+  expect(await recovered.json()).toMatchObject({
+    text: "Notes",
+    relativePath: "archive/guide.txt",
+  });
+});
+
+it.skipIf(process.platform !== "linux").each([
+  { style: "atomic replacement", keepBackup: false },
+  { style: "rename to backup", keepBackup: true },
+])(
+  "reports a file replaced during an ordinary save ($style) rather than showing a deletion",
+  async ({ keepBackup }) => {
+    const { root, api } = await fixture();
+    const directory = path.join(root, "files");
+    const file = path.join(directory, "test.md");
+    const replacement = path.join(directory, "test-next.md");
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: directory });
+    git("init", "-q", "--template=");
+    git("add", "--", "test.md");
+    git(
+      "-c",
+      "user.name=Miru test",
+      "-c",
+      "user.email=local-test@example.test",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "-qm",
+      "Original text",
+    );
+    await writeFile(file, "Working text");
+    const { selected } = (await (await api("state", { target: file })).json()) as Snapshot;
+    const id = selected!.id;
+    const read = (op: "read" | "diff") =>
+      op === "read" ? api("read", { id }) : api("diff", { id, stage: "unstaged" });
+
+    try {
+      for (const op of ["read", "diff"] as const) {
+        const newText = `Saved during ${op}`;
+        await writeFile(replacement, newText);
+        fileOpen.afterOpen = async (target) => {
+          if (target !== file) return;
+          fileOpen.afterOpen = undefined;
+          if (keepBackup) await rename(file, file + ".backup");
+          await rename(replacement, file);
+        };
+        const response = await read(op);
+        expect(await readFile(file, "utf8")).toBe(newText);
+        expect(response.status).toBe(400);
+        expect(await response.json()).toEqual({
+          error: "ファイルが変わりました。更新して再度選んでください。",
+        });
+
+        const refreshed = await read(op);
+        expect(refreshed.status).toBe(200);
+        expect(await refreshed.json()).toMatchObject(
+          op === "read" ? { text: newText } : { before: "# Local", after: newText },
+        );
+      }
+    } finally {
+      fileOpen.afterOpen = undefined;
+    }
+
+    await rm(file);
+    const removed = await read("diff");
+    expect(removed.status).toBe(200);
+    expect(await removed.json()).toMatchObject({ before: "# Local", after: "" });
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "keeps viewing a file through its link without comparing the link target instead",
+  async () => {
+    const { root, api } = await fixture();
+    const top = path.join(root, "files");
+    const link = path.join(top, "latest.txt");
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: top, encoding: "utf8" });
+    await writeFile(path.join(top, "before.txt"), "First draft\n");
+    await writeFile(path.join(top, "after.txt"), "Next draft\n");
+    await symlink("before.txt", link);
+    git("init", "-q", "--template=");
+    git("add", "--", "before.txt", "after.txt", "latest.txt");
+    git(
+      "-c",
+      "user.name=Miru test",
+      "-c",
+      "user.email=local-test@example.test",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "-qm",
+      "Track the two drafts and the link",
+    );
+    await rm(link);
+    await symlink("after.txt", link);
+
+    const { root: viewed } = (await (await api("state")).json()) as {
+      root: { id: string; displayPath: string };
+    };
+    const { entries } = (await (
+      await api("list", { id: viewed.id, phase: "plain", excludeGit: true })
+    ).json()) as { entries: { name: string; id: string; symlink: boolean }[] };
+    const entry = entries.find(({ name }) => name === "latest.txt");
+    if (!entry) throw new Error("Expected the tracked link in the displayed tree");
+    expect(entry.symlink).toBe(true);
+    const context = { root: viewed.displayPath, selected: entry.id, diffMode: true };
+    const restored = await api("refresh", { context });
+    expect(await restored.json()).toMatchObject({
+      selected: { name: "latest.txt", id: entry.id },
+    });
+    expect(await (await api("read", { context, id: entry.id })).json()).toMatchObject({
+      text: "Next draft\n",
+      relativePath: "latest.txt",
+    });
+
+    const unavailable = async (stage: "staged" | "unstaged") => {
+      const response = await api("diff", { context, id: entry.id, stage });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        before: "",
+        after: "",
+        binary: false,
+        message:
+          "シンボリックリンク自体の差分は表示できません。リンク先は通常のファイル表示で確認できます。",
+      });
+    };
+    expect(git("status", "--porcelain=v1", "--", "latest.txt")).toBe(" M latest.txt\n");
+    await unavailable("unstaged");
+    git("add", "--", "latest.txt");
+    expect(git("status", "--porcelain=v1", "--", "latest.txt")).toBe("M  latest.txt\n");
+    await unavailable("staged");
+  },
+);
+
+it("reads UTF-8 SVG source and reports unsupported SVG encodings as binary", async () => {
+  const { root, api } = await fixture();
+  const source =
+    '\uFEFF<?xml version="1.0" encoding="UTF-8"?>\r\n<svg><text>週報🐈</text></svg>\r\n';
+  const valid = Buffer.from(source, "utf8");
+  const unsupported = Buffer.from(source.replace("UTF-8", "UTF-16"), "utf16le");
+  await writeFile(path.join(root, "files", "report.svg"), valid);
+  await writeFile(path.join(root, "files", "legacy.svg"), unsupported);
+  const state = await (await api("state")).json();
+  const { entries } = (await (await api("list", { id: state.root.id })).json()) as {
+    entries: { name: string; id: string }[];
+  };
+  const id = (name: string) => entries.find((entry) => entry.name === name)?.id;
+  expect(await (await api("read", { id: id("report.svg") })).json()).toEqual({
+    mime: "image/svg+xml",
+    binary: false,
+    text: "",
+    data: valid.toString("base64"),
+    relativePath: "report.svg",
+  });
+  expect(await (await api("read", { id: id("legacy.svg") })).json()).toEqual({
+    mime: "image/svg+xml",
+    binary: true,
+    text: "",
+    data: "",
+  });
+});
+
 it("selects and explicitly opens a large PDF without returning document bytes", async () => {
   const { root, api, opened } = await fixture();
   const file = path.join(root, "files", "資料 #%.PDF");
@@ -396,7 +714,7 @@ it("rejects missing or incorrect API credentials before changing scope or invoki
   const withoutToken: Record<string, string> = { ...headers };
   delete withoutToken["X-EV-Session"];
   const withoutOrigin: Record<string, string> = { ...headers };
-  delete withoutOrigin.Origin;
+  delete withoutOrigin["Origin"];
   const incorrectToken =
     (headers["X-EV-Session"][0] === "0" ? "1" : "0") + headers["X-EV-Session"].slice(1);
   for (const attempted of [
@@ -438,6 +756,26 @@ it("rejects malformed and oversized API bodies without breaking subsequent autho
   expect(await (await api("state")).json()).toEqual(initial);
 });
 
+it("rejects malformed UTF-8 without confusing it with a real replacement character in a filename", async () => {
+  const { root, server, headers, api } = await fixture();
+  const name = "資料-\uFFFD.txt";
+  const target = path.join(root, "files", name);
+  await writeFile(target, "日本語");
+  const request = JSON.stringify({ op: "state", target });
+  const split = request.indexOf("\uFFFD");
+  const malformed = Uint8Array.from([
+    ...Buffer.from(request.slice(0, split)),
+    0x80, // A lone continuation byte is not the encoded replacement character.
+    ...Buffer.from(request.slice(split + 1)),
+  ]);
+  const response = await fetch(server.url + "/api", { method: "POST", headers, body: malformed });
+  expect(response.status).toBe(400);
+  expect(await response.json()).toEqual({ error: "JSON形式が不正です。" });
+  const valid = await api("state", { target });
+  expect(valid.status).toBe(200);
+  expect(await valid.json()).toMatchObject({ selected: { name } });
+});
+
 it("revalidates a listed HTML file before reading or opening after a symlink replacement", async () => {
   const { root, api, opened } = await fixture();
   const file = path.join(root, "files", "page.html");
@@ -455,6 +793,33 @@ it("revalidates a listed HTML file before reading or opening after a symlink rep
     expect(await response.text()).not.toContain(secret);
   }
   expect(opened).toEqual([]);
+});
+
+it("serves each bundled asset with its MIME and exact bytes, including empty files", async () => {
+  const cases = [
+    ["app.js", "text/javascript"],
+    ["chunk.mjs", "text/javascript"],
+    ["style.css", "text/css"],
+    ["module.wasm", "application/wasm"],
+    ["icon.svg", "image/svg+xml"],
+    ["empty.bin", "application/octet-stream"],
+  ] as const;
+  const bytes = Buffer.from([0, 128, 255]);
+  const assets = new Map(
+    cases.map(([name]) => ["/assets/" + name, name === "empty.bin" ? Buffer.alloc(0) : bytes]),
+  );
+  const server = await startServer({ loadedAssets: { index: "__EV_SESSION__", assets } });
+  cleanup.push(() => server.close());
+  for (const [name, mime] of cases) {
+    const response = await fetch(server.url + "/assets/" + name);
+    expect(response.status, name).toBe(200);
+    expect(response.headers.get("content-type"), name).toBe(mime);
+    expect(Buffer.from(await response.arrayBuffer()), name).toEqual(assets.get("/assets/" + name));
+  }
+  const missing = await fetch(server.url + "/assets/absent.bin");
+  expect(missing.status).toBe(404);
+  expect(missing.headers.get("Content-Type")).toBe("text/plain; charset=utf-8");
+  expect(await missing.text()).toBe("このリクエストは拒否されました。");
 });
 
 it("does not serve the retired renderer or asset and keeps the main page policy", async () => {

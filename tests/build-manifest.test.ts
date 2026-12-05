@@ -1,0 +1,294 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, it } from "vite-plus/test";
+
+const buildManifest = fileURLToPath(new URL("../scripts/build-manifest.mjs", import.meta.url));
+const outputs = [
+  "cli.mjs",
+  "web/index.html",
+  "THIRD_PARTY_LICENSES.txt",
+  "web/assets/z-reader.css",
+  "web/assets/reading-worker-Test_9.js",
+  "web/assets/chunks/reader.js",
+];
+
+const sessionMarker = '<meta name="ev-session" content="__EV_SESSION__">';
+const builtHtml =
+  sessionMarker +
+  '<script type="module" src="/assets/chunks/reader.js"></script><link rel="stylesheet" href="/assets/z-reader.css">';
+
+interface Mutation {
+  extraAsset?: string;
+  missing?: string;
+  directory?: string;
+  empty?: string;
+  html?: string;
+  previous?: string;
+}
+
+function generate({
+  extraAsset,
+  missing,
+  directory,
+  empty,
+  html = builtHtml,
+  previous,
+}: Mutation = {}) {
+  const root = mkdtempSync(path.join(os.tmpdir(), "miru-build-manifest-"));
+  try {
+    for (const output of extraAsset === undefined ? outputs : [...outputs, extraAsset]) {
+      if (output === missing) continue;
+      const target = path.join(root, output);
+      mkdirSync(path.dirname(target), { recursive: true });
+      if (output === directory) mkdirSync(target);
+      else
+        writeFileSync(
+          target,
+          output === empty ? "" : output === "web/index.html" ? html : "fixture\n",
+        );
+    }
+    const manifestPath = path.join(root, "build-manifest.json");
+    if (previous !== undefined) writeFileSync(manifestPath, previous);
+    const processResult = spawnSync(process.execPath, [buildManifest], {
+      encoding: "utf8",
+      env: { ...process.env, MIRU_BUILD_DIR: root },
+    });
+    return {
+      status: processResult.status,
+      error: processResult.stderr,
+      manifest: existsSync(manifestPath) ? readFileSync(manifestPath, "utf8") : undefined,
+    };
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+it("records the local build entries and sorted assets only after they exist", () => {
+  const result = generate();
+  expect(result.status, result.error).toBe(0);
+  expect(JSON.parse(result.manifest ?? "")).toEqual({
+    format: 3,
+    entries: {
+      cli: "cli.mjs",
+      index: "web/index.html",
+      licenses: "THIRD_PARTY_LICENSES.txt",
+      worker: "web/assets/reading-worker-Test_9.js",
+    },
+    webAssets: [
+      "web/assets/chunks/reader.js",
+      "web/assets/reading-worker-Test_9.js",
+      "web/assets/z-reader.css",
+    ],
+  });
+});
+
+it.each(["cli.mjs", "web/index.html", "THIRD_PARTY_LICENSES.txt"])(
+  "does not write a manifest when the build omits %s",
+  (missing) => {
+    const result = generate({ missing });
+    expect(result.status).not.toBe(0);
+    expect(result.error).toContain(path.basename(missing));
+    expect(result.manifest).toBeUndefined();
+  },
+);
+
+it.each(["web/assets/chunks/reader.js", "web/assets/z-reader.css"])(
+  "retains the last manifest if the built HTML refers to missing %s",
+  (missing) => {
+    const result = generate({ missing, previous: "last build" });
+    expect(result.status).not.toBe(0);
+    expect(result.error).toContain(missing);
+    expect(result.manifest).toBe("last build");
+  },
+);
+
+it.each(outputs)("does not certify an empty build artifact: %s", (empty) => {
+  const result = generate({ empty, previous: "last build" });
+  expect(result.status).not.toBe(0);
+  expect(result.error).toContain(empty);
+  expect(result.manifest).toBe("last build");
+});
+
+it.each([
+  ["missing", builtHtml.replace(sessionMarker, "")],
+  ["duplicate", builtHtml + sessionMarker],
+] as const)(
+  "retains the last manifest when the built HTML has a %s session marker",
+  (_kind, html) => {
+    const previous = generate().manifest ?? "";
+    expect(previous).toContain("reading-worker-Test_9.js");
+    const result = generate({ html, previous });
+    expect(result.status).not.toBe(0);
+    expect(result.error).toContain("session marker");
+    expect(result.manifest).toBe(previous);
+  },
+);
+
+it("requires a JavaScript entry in the HTML, not just an unreferenced JavaScript asset", () => {
+  const result = generate({
+    html: sessionMarker + '<link rel="stylesheet" href="/assets/z-reader.css">',
+  });
+  expect(result.status).not.toBe(0);
+  expect(result.error).toContain("JavaScript");
+  expect(result.manifest).toBeUndefined();
+});
+
+it("does not record a directory in place of the built HTML file", () => {
+  const result = generate({ directory: "web/index.html" });
+  expect(result.status).not.toBe(0);
+  expect(result.error).toContain("web/index.html");
+  expect(result.manifest).toBeUndefined();
+});
+
+it("does not overwrite the previous manifest when the next build is incomplete", () => {
+  const previous = (generate().manifest ?? "").replaceAll(
+    "reading-worker-Test_9.js",
+    "reading-worker-Previous.js",
+  );
+  expect(previous).toContain("reading-worker-Previous.js");
+  const result = generate({ missing: "cli.mjs", previous });
+  expect(result.status).not.toBe(0);
+  expect(result.manifest).toBe(previous);
+});
+
+it("builds dist for a tarball even when a local update has a different staging directory", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "miru-package-build-"));
+  const staged = path.join(root, "staged 日本語");
+  const dist = path.join(root, "dist");
+  function write(filename: string, contents: string) {
+    const target = path.join(root, filename);
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(target, contents);
+  }
+
+  try {
+    for (const file of [
+      "scripts/build.mjs",
+      "scripts/build-manifest.mjs",
+      "scripts/licenses.mjs",
+      "src/server/web-asset-path.ts",
+    ]) {
+      write(file, readFileSync(new URL("../" + file, import.meta.url), "utf8"));
+    }
+    for (const notice of ["SOURCES.md", "UNICODE-LICENSE.txt"]) {
+      write("packages/markdown/src/data/" + notice, "fixture notice\n");
+    }
+    write("node_modules/vite-plus/package.json", '{"type":"module"}');
+    const webFiles = outputs.filter((name) => name.startsWith("web/"));
+    write(
+      "node_modules/vite-plus/bin/vp",
+      `import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+const output = process.env.MIRU_BUILD_DIR ?? "dist";
+const files = process.argv[2] === "pack" ? ["cli.mjs"] : ${JSON.stringify(webFiles)};
+for (const file of files) {
+  const target = path.join(output, file);
+  mkdirSync(path.dirname(target), { recursive: true });
+  writeFileSync(target, file === "web/index.html" ? ${JSON.stringify(builtHtml)} : process.env.MIRU_TEST_BUILD_GENERATION);
+}`,
+    );
+    function build(args: string[], generation: string) {
+      return spawnSync(process.execPath, ["scripts/build.mjs", ...args], {
+        cwd: root,
+        env: { ...process.env, MIRU_BUILD_DIR: staged, MIRU_TEST_BUILD_GENERATION: generation },
+        encoding: "utf8",
+      });
+    }
+
+    const update = build([], "staged");
+    expect(update.status, update.stderr).toBe(0);
+    expect(readFileSync(path.join(staged, "cli.mjs"), "utf8")).toBe("staged");
+    expect(existsSync(path.join(dist, "build-manifest.json"))).toBe(false);
+
+    const release = build(["--package"], "release");
+    expect(release.status, release.stderr).toBe(0);
+    expect(readFileSync(path.join(dist, "cli.mjs"), "utf8")).toBe("release");
+    expect(existsSync(path.join(dist, "build-manifest.json"))).toBe(true);
+    expect(readFileSync(path.join(staged, "cli.mjs"), "utf8")).toBe("staged");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it.each(["web/assets/画面 icon-CNTElF79.svg", "web/assets/font family/regular.woff2"])(
+  "rejects a bundled filename the viewer cannot serve: %s",
+  (extraAsset) => {
+    const result = generate({ extraAsset, previous: "previous manifest" });
+    expect(result.status).not.toBe(0);
+    expect(result.error).toContain(extraAsset);
+    expect(result.manifest).toBe("previous manifest");
+  },
+);
+
+it("keeps the previous bundled notices when either source notice is blank", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "miru-license-notices-"));
+  const source = path.join(root, "packages/markdown/src/data");
+  const output = path.join(root, "dist");
+  const bundled = path.join(output, "THIRD_PARTY_LICENSES.txt");
+  const producer = fileURLToPath(new URL("../scripts/licenses.mjs", import.meta.url));
+  const names = ["SOURCES.md", "UNICODE-LICENSE.txt"];
+  const attribution = "Attribution\n";
+  const terms = "Terms\n";
+  const generate = () =>
+    spawnSync(process.execPath, [producer], {
+      cwd: root,
+      env: { ...process.env, MIRU_BUILD_DIR: output },
+      encoding: "utf8",
+    });
+  try {
+    mkdirSync(source, { recursive: true });
+    for (const filename of names) {
+      writeFileSync(path.join(source, "SOURCES.md"), attribution);
+      writeFileSync(path.join(source, "UNICODE-LICENSE.txt"), terms);
+      const valid = generate();
+      expect(valid.status, valid.stderr).toBe(0);
+      const previous = readFileSync(bundled, "utf8");
+      expect(previous).toBe("# Bundled third-party data notices\n\n" + attribution + "\n" + terms);
+      for (const blank of ["", " \n\t"]) {
+        writeFileSync(path.join(source, filename), blank);
+        const invalid = generate();
+        expect(invalid.status).not.toBe(0);
+        expect(invalid.stderr).toContain(filename);
+        expect(readFileSync(bundled, "utf8")).toBe(previous);
+      }
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("bundles the referenced viewer logo without copying an unused public design asset", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "miru-web-build-"));
+  try {
+    const logo = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><circle r="3"/></svg>';
+    writeFileSync(path.join(root, "index.html"), '<img src="./reading.svg" alt="Reading">');
+    writeFileSync(path.join(root, "reading.svg"), logo);
+    mkdirSync(path.join(root, "public", "assets"), { recursive: true });
+    writeFileSync(path.join(root, "public", "assets", "retired.svg"), logo);
+    const result = spawnSync(
+      process.execPath,
+      [
+        fileURLToPath(new URL("../node_modules/vite-plus/bin/vp", import.meta.url)),
+        "build",
+        root,
+        "--config",
+        fileURLToPath(new URL("../vite.config.ts", import.meta.url)),
+        "--outDir",
+        path.join(root, "dist"),
+      ],
+      { encoding: "utf8" },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    const dist = path.join(root, "dist");
+    const html = readFileSync(path.join(dist, "index.html"), "utf8");
+    const referenced = /src="(\/assets\/reading-[\w-]+\.svg)"/u.exec(html)?.[1];
+    if (!referenced) throw new Error("The viewer logo was not emitted as a bundled asset");
+    expect(readFileSync(path.join(dist, referenced), "utf8")).toBe(logo);
+    expect(existsSync(path.join(dist, "assets", "retired.svg"))).toBe(false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

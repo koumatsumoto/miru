@@ -6,15 +6,23 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const vp = path.join(root, "node_modules", "vite-plus", "bin", "vp");
+// npm packs the checkout's dist even when a staged build uses another directory.
+const env =
+  process.argv[2] === "--package"
+    ? { ...process.env, MIRU_BUILD_DIR: path.join(root, "dist") }
+    : process.env;
 try {
   await access(vp);
 } catch {
-  throw new Error("Vite+ is not installed in this checkout. Run npm ci first.");
+  throw new Error(
+    "Vite+ is not installed in this checkout. Run npm ci --include=dev --include=optional --ignore-scripts first.",
+  );
 }
 
 async function run(file, args = []) {
   const child = spawn(process.execPath, [file, ...args], {
     cwd: root,
+    env,
     stdio: "inherit",
     windowsHide: true,
   });

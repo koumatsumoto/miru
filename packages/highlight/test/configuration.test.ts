@@ -29,20 +29,16 @@ function expectTokens(
   const r = tokenize(registry, language, source, options);
   if (r.status !== "ok") throw new Error(r.reason);
   expect(validTokens(source, r.tokens)).toBe(true);
-  let from = 0;
-  const parts: string[] = [];
   const spans = new Map<TokenKind, string[]>();
   for (const token of r.tokens) {
     const text = source.slice(token.from, token.to);
-    parts.push(source.slice(from, token.from), text);
-    from = token.to;
     const values = spans.get(token.kind) ?? [];
     values.push(text);
     spans.set(token.kind, values);
   }
-  expect(parts.join("") + source.slice(from)).toBe(source);
   for (const [kind, values] of Object.entries(expected))
     expect(spans.get(kind as TokenKind) ?? [], kind).toEqual(values);
+  return r.tokens;
 }
 
 describe("configuration language routing", () => {
@@ -81,7 +77,7 @@ describe("configuration source intervals", () => {
     const key = '"🐋"';
     const from = source.indexOf(key);
     expect(r.tokens).toContainEqual({ from, to: from + key.length, kind: "property" });
-    expect(source.slice(0, r.tokens[0].from)).toBe("\uFEFF");
+    expect(r.tokens[0]).toMatchObject({ from: "\uFEFF".length });
     expect(source.slice(r.tokens.at(-1)?.to)).toBe("\r\n");
     let cursor = 0;
     const rebuilt = r.tokens.map(({ from, to }) => {
@@ -111,37 +107,58 @@ describe("configuration source intervals", () => {
 });
 
 describe("JSON and JSONC", () => {
+  const blockComment = '/* "fake": null */';
+  const lineComment = "// exported";
+  const scalarComment = "/* before a value */";
+  const arrayComment = "/* comment */";
   const comments = crlf(
-    '{"report": "a // b", /* "fake": null */',
-    '  "ready": true, // exported',
-    '  "last": 4,}',
+    '{"report": "a // b", ' + blockComment,
+    '  "ready": true, ' + lineComment,
+    `  "last": ${scalarComment}4, "amounts": [${arrayComment}-3.1e+2],}`,
   );
 
   it("classifies repeated object keys, raw Unicode escapes, and numbers without conversion", () => {
-    expectTokens(json, String.raw`{"date":"\uD83D\uDC2C","date":[-0,7.4e+309,false,null]}`, {
+    const source = String.raw`{"date":["date"],"date":["\uD83D\uDC2C",-0,7.4e+309,false,null]}`;
+    const tokens = expectTokens(json, source, {
       property: ['"date"', '"date"'],
-      string: [String.raw`"\uD83D\uDC2C"`],
+      string: ['"date"', String.raw`"\uD83D\uDC2C"`],
       number: ["-0", "7.4e+309"],
       literal: ["false", "null"],
-      punctuation: ["{", ":", ",", ":[", ",", ",", ",", "]}"],
+      punctuation: ["{", ":[", "],", ":[", ",", ",", ",", ",", "]}"],
     });
+    expect(tokens.filter(({ from, to }) => source.slice(from, to) === '"date"')).toEqual([
+      { from: 1, to: 7, kind: "property" },
+      { from: 9, to: 15, kind: "string" },
+      { from: 17, to: 23, kind: "property" },
+    ]);
   });
 
   it("leaves comments and their apparent keys and values uncolored in JSON", () => {
-    expectTokens(json, comments, {
-      property: ['"report"', '"ready"', '"last"'],
+    const tokens = expectTokens(json, comments, {
+      property: ['"report"', '"ready"', '"last"', '"amounts"'],
+      number: ["4", "-3.1e+2"],
       string: ['"a // b"'],
       literal: ["true"],
       comment: [],
     });
+    for (const comment of [blockComment, lineComment, scalarComment, arrayComment]) {
+      const from = comments.indexOf(comment);
+      const to = from + comment.length;
+      expect(from, comment).toBeGreaterThanOrEqual(0);
+      expect(
+        tokens.find((token) => token.from < to && from < token.to),
+        comment,
+      ).toBeUndefined();
+    }
   });
 
   it("keeps JSONC comments separate from strings and object keys", () => {
     expectTokens(jsonc, comments, {
-      property: ['"report"', '"ready"', '"last"'],
+      property: ['"report"', '"ready"', '"last"', '"amounts"'],
+      number: ["4", "-3.1e+2"],
       string: ['"a // b"'],
       literal: ["true"],
-      comment: ['/* "fake": null */', "// exported"],
+      comment: [blockComment, lineComment, scalarComment, arrayComment],
     });
   });
 });

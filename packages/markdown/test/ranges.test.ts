@@ -65,6 +65,45 @@ it("maps the original code value after mixed line endings, partial tabs and virt
   expect(original(value.indexOf("最後"), value.length + 1)).toEqual(["最後,行"]);
 });
 
+it.each(["\n", "\r\n"])("excludes list indentation from blank fenced code lines (%j)", (eol) => {
+  const source = [
+    "- note",
+    "",
+    "  ~~~csv",
+    '  "東京😀',
+    " ",
+    "  ",
+    "",
+    "    ",
+    "\t",
+    "  \t",
+    '  続き",欄',
+    "  ~~~",
+    "",
+  ].join(eol);
+  const expectedLines = ['"東京😀', "", "", "", "  ", "  ", "\t", '続き",欄', ""];
+  for (const dialect of ["commonmark", "gfm"] as const) {
+    const [list] = parseMarkdown(source, { dialect }).children;
+    if (list?.kind !== "list") throw new Error("list missing");
+    const code = list.children[0]?.children[1];
+    if (code?.kind !== "codeBlock") throw new Error("list fence missing");
+    expect(code.value).toBe(expectedLines.join("\n"));
+    const original = originalCodeWithMap(code, source);
+    expect(original.value).toBe(expectedLines.join(eol));
+    expect(originalCodeText(code, source)).toBe(original.value);
+    expect(code.marks.map(({ range }) => source.slice(range.from, range.to))).toEqual([
+      "~~~",
+      "csv",
+      "~~~",
+    ]);
+    expect(
+      originalRanges(original.sourceMap, 0, original.value.length).map(({ from, to }) =>
+        source.slice(from, to),
+      ),
+    ).toEqual(['"東京😀', eol, eol, eol, eol, "  ", eol, "\t", eol, "\t", eol, '続き",欄', eol]);
+  }
+});
+
 it("recognizes block markers at a short logical tab indent inside quotes", () => {
   const match = (source: string, dialect: "commonmark" | "gfm") => {
     const quoted = parseMarkdown(source, { dialect }).children[0];
@@ -259,6 +298,70 @@ it("keeps original positions across a wide quoted table with tabs, emoji and emp
   expect(pipes.every(({ range }) => source.slice(range.from, range.to) === "|")).toBe(true);
 });
 
+it.each([
+  ["a vertical tab", "\v"],
+  ["a form feed", "\f"],
+])("treats %s as link whitespace only in GFM, including reference definitions", (_label, space) => {
+  const inline = `[inline](${space}guide.md${space}"Guide"${space})`;
+  const definition = `[ref]:${space}help.md${space}"Help"${space}`;
+  const source = [inline, definition, "[ref]"].join("\r\n\r\n");
+  expect(parseMarkdown(source, { dialect: "gfm" }).children).toMatchObject([
+    {
+      kind: "paragraph",
+      children: [
+        {
+          kind: "link",
+          destination: "guide.md",
+          title: "Guide",
+          range: { from: 0, to: inline.length },
+        },
+      ],
+    },
+    { kind: "definition", destination: "help.md", title: "Help" },
+    { kind: "paragraph", children: [{ kind: "link", destination: "help.md", title: "Help" }] },
+  ]);
+  expect(parseMarkdown(source, { dialect: "commonmark" }).children).toMatchObject(
+    [inline, definition, "[ref]"].map((value) => ({
+      kind: "paragraph",
+      children: [{ kind: "text", value }],
+    })),
+  );
+});
+
+it.each(["commonmark", "gfm"] as const)(
+  "%s drops continuation indentation from a named link title without moving its source marks",
+  (dialect) => {
+    const source =
+      "> 猫🐈 [案内][GUIDE\r\n> \tREF]\r\n>\r\n" +
+      '> [guide\r\n>   ref]: <manual install.md> "  最初 &NewLine;  残す \\"引用\\"\r\n' +
+      '>     次の  行  \r\n>   "\r\n';
+    const title = '  最初 \n  残す "引用"\n次の  行  \n';
+    const [quote] = parseMarkdown(source, { dialect }).children;
+    if (quote?.kind !== "blockQuote") throw new Error("Quoted reference missing");
+    const [paragraph, definition] = quote.children;
+    if (paragraph?.kind !== "paragraph" || definition?.kind !== "definition")
+      throw new Error("Missing link or definition block");
+    const link = paragraph.children.find((node) => node.kind === "link");
+    if (!link) throw new Error("Named link missing");
+
+    expect(link).toMatchObject({ destination: "manual install.md", title });
+    expect(definition).toMatchObject({
+      label: "guide ref",
+      destination: "manual install.md",
+      title,
+    });
+    expect(source.slice(link.range.from, link.range.to)).toBe("[案内][GUIDE\r\n> \tREF]");
+    const text = ({ range }: { range: { from: number; to: number } }) =>
+      source.slice(range.from, range.to);
+    expect(link.marks.filter(({ role }) => role === "linkDestination").map(text)).toEqual([
+      "[GUIDE",
+      "\r\n",
+      "REF]",
+    ]);
+    expect(definition.marks.map(text)).toEqual(["guide", "\r\n", "  ref"]);
+  },
+);
+
 it("limits the original reference label to 999 Unicode code points before case folding", () => {
   for (const dialect of ["commonmark", "gfm"] as const) {
     for (const label of ["🐈".repeat(999), "ß".repeat(999)]) {
@@ -363,6 +466,68 @@ it("keeps GFM autolinks inside literal brackets and avoids nesting within links"
   expect(
     renderSpecHtml(parseMarkdown("[https://docs.example.org/**bold** label](/docs)", options)),
   ).toBe('<p><a href="/docs">https://docs.example.org/<strong>bold</strong> label</a></p>\n');
+});
+
+it.each([
+  ["https://docs.example.org/v1", "(local.png)", "https://docs.example.org/v1"],
+  ["www.example.org/dir\\[x\\]", "[図]", "www.example.org/dir[x]"],
+  ["https://docs.example.org/**old** label", "(local.png)", "https://docs.example.org/old label"],
+  [
+    "参考 [https://docs.example.org/**旧章**] を使う",
+    "(local.png)",
+    "参考 [https://docs.example.org/旧章] を使う",
+  ],
+])("keeps the local image when its label contains %s", (label, target, alt) => {
+  const authored = "![" + label + "]" + target;
+  const source = "図🐈 " + authored + " / 終\r\n\r\n[図]: local.png";
+  const doc = parseMarkdown(source, { dialect: "gfm" });
+  const paragraph = doc.children[0];
+  if (paragraph.kind !== "paragraph") throw new Error("paragraph missing");
+  const image = paragraph.children[1];
+  if (image.kind !== "image") throw new Error("local image missing");
+  expect(image.destination).toBe("local.png");
+  expect(source.slice(image.range.from, image.range.to)).toBe(authored);
+  expect(image.marks.map(({ role, range }) => [role, source.slice(range.from, range.to)])).toEqual([
+    ["linkDelimiter", "!["],
+    ["linkLabel", label],
+    ["linkDelimiter", "]"],
+    ["linkDestination", target],
+  ]);
+  expect(renderSpecHtml(doc)).toBe('<p>図🐈 <img src="local.png" alt="' + alt + '" /> / 終</p>\n');
+});
+
+it("keeps an unresolved image literal without consuming the following text or link", () => {
+  const source = "![see https://docs.example.org/v1] absent; https://reader.example.org/a[1]";
+  const [paragraph] = parseMarkdown(source, { dialect: "gfm" }).children;
+  if (paragraph.kind !== "paragraph") throw new Error("paragraph missing");
+  expect(
+    paragraph.children.map((node) => [node.kind, source.slice(node.range.from, node.range.to)]),
+  ).toEqual([
+    ["text", "![see "],
+    ["link", "https://docs.example.org/v1"],
+    ["text", "] absent; "],
+    ["link", "https://reader.example.org/a[1]"],
+  ]);
+});
+
+it.each([
+  ["\\[日🐈\\]", "[日🐈]"],
+  ["\\]", "]"],
+  ["\\\\[day]", "\\[day]"],
+  ["\\\\\\[day\\]", "\\[day]"],
+] as const)("keeps escaped brackets in a GFM link's URL-like label (%s)", (raw, value) => {
+  const label = "https://docs.example.invalid/guide" + raw;
+  const markup = "[" + label + " now](#guide)";
+  const source = "確認 " + markup + "。";
+  const [paragraph] = parseMarkdown(source, { dialect: "gfm" }).children;
+  if (paragraph.kind !== "paragraph") throw new Error("paragraph missing");
+  const links = paragraph.children.filter((node) => node.kind === "link");
+  expect(links).toHaveLength(1);
+  expect(links[0]).toMatchObject({
+    destination: "#guide",
+    children: [{ kind: "text", value: "https://docs.example.invalid/guide" + value + " now" }],
+  });
+  expect(source.slice(links[0].range.from, links[0].range.to)).toBe(markup);
 });
 
 it("ends block quotes and list items before unprefixed fenced code continuation", () => {
@@ -601,5 +766,94 @@ it("keeps an actual ASCII DEL literal out of URI autolinks but accepts the encod
       nonAscii,
     ]);
     expect(paragraph.children[0]).toMatchObject({ kind: "text", value: bad + " " });
+  }
+});
+
+it.each([
+  ["*foo***bar*", "<em>foo</em>*<em>bar</em>", [0, 4, 6, 10]],
+  ["a*foo *bar**", "a*foo <em>bar</em>*", [6, 10]],
+  ["_one:___!two_", "<em>one:</em>_<em>!two</em>", [0, 5, 7, 12]],
+] as const)(
+  "pairs %s using the original delimiter runs and marks only consumed characters",
+  (source, html, offsets) => {
+    for (const dialect of ["commonmark", "gfm"] as const) {
+      const document = parseMarkdown(source, { dialect });
+      expect(renderSpecHtml(document)).toBe("<p>" + html + "</p>\n");
+      const paragraph = document.children[0];
+      if (paragraph.kind !== "paragraph") throw new Error("paragraph missing");
+      const marks = paragraph.children.flatMap((node) => node.marks);
+      expect(marks).toEqual(
+        offsets.map((from) => ({ role: "emphasisDelimiter", range: { from, to: from + 1 } })),
+      );
+    }
+  },
+);
+
+it.each([
+  ["an emoji before emphasis", "🚧_準備中_", "🚧<em>準備中</em>", "_準備中_", "emphasis"],
+  [
+    "a currency sign after strong emphasis",
+    "__合計__￥",
+    "<strong>合計</strong>￥",
+    "__合計__",
+    "strong",
+  ],
+] as const)("treats %s as punctuation only in CommonMark", (_name, source, html, marked, kind) => {
+  const gfm = parseMarkdown(source, { dialect: "gfm" });
+  expect(gfm.children).toMatchObject([
+    {
+      kind: "paragraph",
+      children: [{ kind: "text", value: source, range: { from: 0, to: source.length }, marks: [] }],
+    },
+  ]);
+
+  const commonmark = parseMarkdown(source, { dialect: "commonmark" });
+  const from = source.indexOf(marked);
+  const paragraph = commonmark.children[0];
+  if (paragraph.kind !== "paragraph") throw new Error("paragraph missing");
+  const style = paragraph.children.find((node) => node.kind === kind);
+  expect(style?.range).toEqual({ from, to: from + marked.length });
+  const delimiter = kind === "emphasis" ? "_" : "__";
+  expect(style?.marks.map(({ range }) => source.slice(range.from, range.to))).toEqual([
+    delimiter,
+    delimiter,
+  ]);
+  expect(renderSpecHtml(commonmark)).toBe("<p>" + html + "</p>\n");
+});
+
+it.each([
+  ["asterisks", "経路*🚧*", "経路<em>🚧</em>"],
+  ["tildes", "最新~~✨~~", "最新<del>✨</del>"],
+] as const)("uses GFM's symbol rule with %s next to a letter", (_name, source, html) => {
+  expect(renderSpecHtml(parseMarkdown(source, { dialect: "gfm" }))).toBe("<p>" + html + "</p>\n");
+  expect(renderSpecHtml(parseMarkdown(source, { dialect: "commonmark" }))).toBe(
+    "<p>" + source + "</p>\n",
+  );
+});
+
+it("keeps ASCII and Japanese punctuation and spaced symbols valid before underscores", () => {
+  const source = "$_合計_$ 「_例_」 🚧 _準備中_";
+  const expected = "<p>$<em>合計</em>$ 「<em>例</em>」 🚧 <em>準備中</em></p>\n";
+  for (const dialect of ["commonmark", "gfm"] as const)
+    expect(renderSpecHtml(parseMarkdown(source, { dialect }))).toBe(expected);
+});
+
+it("rejects NaN limits instead of silently parsing with that bound disabled", () => {
+  for (const dialect of ["commonmark", "gfm"] as const) {
+    const empty = parseMarkdown("", { dialect });
+    for (const limits of [
+      { maxNodes: NaN, maxDepth: 0 },
+      { maxNodes: 1, maxDepth: NaN },
+    ]) {
+      expect(() => parseMarkdown("", { dialect, limits })).toThrow(MarkdownLimitError);
+    }
+    expect(parseMarkdown("", { dialect, limits: { maxNodes: 1, maxDepth: 0 } })).toEqual(empty);
+    expect(() => parseMarkdown("", { dialect, limits: { maxNodes: 0, maxDepth: 0 } })).toThrow(
+      MarkdownLimitError,
+    );
+    const source = "> test";
+    expect(
+      parseMarkdown(source, { dialect, limits: { maxNodes: Infinity, maxDepth: Infinity } }),
+    ).toEqual(parseMarkdown(source, { dialect }));
   }
 });

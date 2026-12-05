@@ -1,3 +1,4 @@
+import { exceptionErrno } from "./node-errors.js";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdir, realpath, rename, rm, rmdir, writeFile } from "node:fs/promises";
@@ -32,14 +33,8 @@ const transitionTime = 12_000;
 const requestTime = 3_000;
 const openTime = 25_000;
 
-function errorCode(error: unknown): string | undefined {
-  if (error instanceof Error && "code" in error && typeof error.code === "string")
-    return error.code;
-  return undefined;
-}
-
 function endpointMissing(error: unknown): boolean {
-  const code = errorCode(error);
+  const code = exceptionErrno(error);
   return code === "ENOENT" || code === "ECONNREFUSED";
 }
 
@@ -50,8 +45,8 @@ function nonce(): string {
 async function runtimeDirectory(): Promise<string> {
   const uid = process.getuid?.();
   if (uid === undefined) throw new Error("Miru's resident server requires WSL, Linux, or macOS.");
-  const override = process.env.MIRU_RUNTIME_DIR;
-  const xdg = process.platform === "linux" ? process.env.XDG_RUNTIME_DIR : undefined;
+  const override = process.env["MIRU_RUNTIME_DIR"];
+  const xdg = process.platform === "linux" ? process.env["XDG_RUNTIME_DIR"] : undefined;
   let directory = override
     ? path.resolve(override)
     : xdg && path.isAbsolute(xdg) && Buffer.byteLength(path.join(xdg, "miru")) < 75
@@ -71,7 +66,7 @@ async function runtimeDirectory(): Promise<string> {
   try {
     await mkdir(directory, { mode: 0o700 });
   } catch (error) {
-    if (errorCode(error) !== "EEXIST") throw error;
+    if (exceptionErrno(error) !== "EEXIST") throw error;
   }
   await assertPrivateDaemonDirectory(directory);
   return directory;
@@ -96,7 +91,7 @@ async function locked<T>(directory: string, task: () => Promise<T>): Promise<T> 
       await mkdir(lock, { mode: 0o700 });
       break;
     } catch (error) {
-      if (errorCode(error) !== "EEXIST") throw error;
+      if (exceptionErrno(error) !== "EEXIST") throw error;
       if (Date.now() >= deadline) {
         throw new Error(
           "Miru's server transition is locked. If no Miru CLI is running, remove the empty transition.lock directory and try again.",
@@ -148,13 +143,10 @@ function controlResponse(value: unknown): DaemonResponse {
       pid: value.pid,
       views: value.views,
       ...fixed,
-      generation:
-        "generation" in value &&
+      ...("generation" in value &&
         typeof value.generation === "string" &&
-        /^[0-9a-f]{64}$/u.test(value.generation)
-          ? value.generation
-          : undefined,
-      url: "url" in value && typeof value.url === "string" ? value.url : undefined,
+        /^[0-9a-f]{64}$/u.test(value.generation) && { generation: value.generation }),
+      ...("url" in value && typeof value.url === "string" && { url: value.url }),
     };
   }
   throw new Error("Miru's server sent an invalid response.");
@@ -240,7 +232,7 @@ async function boot(
     daemon.once("exit", (code, signal) => {
       exited = true;
       failure = new Error(
-        `Miru の常駐サーバーが起動時に終了しました（${signal ?? code ?? "不明"}）。`,
+        `Miru の常駐サーバーが起動時に終了しました（${signal ?? code ?? "不明"}）。現在のフォルダを開くには miru --foreground . を試してください。`,
       );
       resolve();
     });
@@ -405,7 +397,9 @@ export async function stopResident(): Promise<boolean> {
 export async function replaceResident(
   entryPath: string,
   commit: (publishServer: () => Promise<void>) => Promise<void>,
-): Promise<DaemonStatus & { warning?: string; unchanged?: boolean; migrated?: boolean }> {
+): Promise<
+  DaemonStatus & { warning?: string; unchanged?: boolean; migrated?: boolean; freshStart?: boolean }
+> {
   const directory = await runtimeDirectory();
   return locked(directory, async () => {
     const old = await readPublishedDaemon(directory);
@@ -416,7 +410,7 @@ export async function replaceResident(
       return { ...running, unchanged: true };
     }
     const port =
-      process.env.MIRU_PORT === undefined && status?.port !== undefined
+      process.env["MIRU_PORT"] === undefined && status?.port !== undefined
         ? status.port
         : residentPort();
     if (status?.port !== undefined && status.port !== port) {
@@ -465,6 +459,7 @@ export async function replaceResident(
 
     const result = {
       ...(running ?? current.status),
+      freshStart: status === undefined,
       migrated: Boolean(status && status.port === undefined),
     };
     if (!old) return result;

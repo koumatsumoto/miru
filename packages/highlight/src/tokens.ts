@@ -30,7 +30,9 @@ function valid(source: string, from: number, to: number, kind: TokenKind, floor:
 }
 export function validTokens(source: string, tokens: readonly Token[]): boolean {
   let end = 0;
-  for (const { from, to, kind } of tokens) {
+  for (const token of tokens) {
+    if (token === null || typeof token !== "object") return false;
+    const { from, to, kind } = token;
     if (!valid(source, from, to, kind, end)) return false;
     end = to;
   }
@@ -52,6 +54,8 @@ export function tokenize(
   options: { maxTokens: number; maxEmbeddedDepth: number },
 ): TokenResult {
   if (!language) return { status: "plain", reason: "unknown-language" };
+  if (Number.isNaN(options.maxTokens) || Number.isNaN(options.maxEmbeddedDepth))
+    return { status: "plain", reason: "limit" };
   function scan(def: Language, input: string, stack: readonly string[], budget: number): Token[] {
     const tokens: Token[] = [];
     let count = 0;

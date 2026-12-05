@@ -114,6 +114,67 @@ describe("flowchart shapes and edge strokes", () => {
   });
 });
 
+it.each(["LR", "RL", "TB", "BT"] as const)(
+  "keeps the dotted and thick routes of separate crossing links distinct in %s",
+  (direction) => {
+    const diagram = parseDiagram(
+      "flowchart " +
+        direction +
+        "\n" +
+        "A[East Feed]; B[West Feed]; C[West Sink]; D[East Sink]; " +
+        "A -.->|archive| D; B ==>|publish| C",
+    );
+    const { boxes, paths } = layoutDiagram(diagram, (text) => text.length * 8);
+    const cross = direction === "LR" || direction === "RL" ? "y" : "x";
+    const main = cross === "y" ? "x" : "y";
+    const stem = ({ points }: (typeof paths)[number]) =>
+      points.slice(1).flatMap((to, i) => {
+        const from = points[i];
+        if (from[main] !== to[main] || from[cross] === to[cross]) return [];
+        return [
+          {
+            main: from[main],
+            low: Math.min(from[cross], to[cross]),
+            high: Math.max(from[cross], to[cross]),
+          },
+        ];
+      });
+    expect(paths.map(({ caption }) => caption?.label.lines)).toEqual([["archive"], ["publish"]]);
+    expect(paths.map(({ dashed, strokeWidth }) => [dashed, strokeWidth])).toEqual([
+      [true, undefined],
+      [false, 3],
+    ]);
+    expect(paths.map(({ points }) => [points[0][cross], points.at(-1)![cross]])).toEqual([
+      [boxes[0][cross], boxes[3][cross]],
+      [boxes[1][cross], boxes[2][cross]],
+    ]);
+    expect(
+      stem(paths[0]).some((a) =>
+        stem(paths[1]).some((b) => a.main === b.main && a.low < b.high && b.low < a.high),
+      ),
+    ).toBe(false);
+  },
+);
+
+it("routes a crossing link outside the nodes when all bends between two ranks are occupied", () => {
+  const routes = Array.from({ length: 6 }, (_, i) => i);
+  const diagram = flow(
+    [
+      ...routes.map((i) => "From" + i),
+      ...routes.map((i) => "To" + i),
+      ...routes.map((i) => "From" + i + " --> To" + (routes.length - 1 - i)),
+    ].join("; "),
+  );
+  const { boxes, paths } = layoutDiagram(diagram, (text) => text.length * 8);
+  const top = Math.min(...boxes.map((box) => box.y - box.height / 2));
+  expect(paths).toHaveLength(routes.length);
+  expect(paths.some(({ points }) => points.some(({ y }) => y < top))).toBe(true);
+  for (const [i, path] of paths.entries()) {
+    expect(path.points[0].y).toBe(boxes[i].y);
+    expect(path.points.at(-1)!.y).toBe(boxes[boxes.length - 1 - i].y);
+  }
+});
+
 describe("flowchart node outlines", () => {
   it("keeps a circle round and connects off-center parallel links to its circumference", () => {
     const result = flow("Mark((合図)) --> Out; Mark ==> Out; Mark -.-> Out");

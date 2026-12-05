@@ -9,6 +9,7 @@ it("uses the five library APIs outside the Miru application", () => {
   try {
     const scope = path.join(root, "node_modules", "@koumatsumoto");
     mkdirSync(scope, { recursive: true });
+    const covered: string[] = [];
     for (const name of ["markdown", "highlight", "highlight-markdown", "diff", "diagram"]) {
       const library = path.join(root, "packages", name);
       const source = new URL("../packages/" + name + "/", import.meta.url);
@@ -26,9 +27,37 @@ it("uses the five library APIs outside the Miru application", () => {
           ? ["@koumatsumoto/miru-highlight", "@koumatsumoto/miru-markdown"]
           : [],
       );
+      covered.push(manifest.name);
       cpSync(manifestPath, path.join(library, "package.json"));
       symlinkSync(library, path.join(scope, "miru-" + name), "junction");
     }
+    // The lockfile/devDependencies can still link an omitted workspace. Use npm's
+    // registration, not directory discovery, to check this independent consumer.
+    const args = [
+      "pkg",
+      "get",
+      "name",
+      "--workspaces",
+      "--json",
+      "--offline",
+      "--no-update-notifier",
+    ];
+    const npmCli =
+      process.env["npm_execpath"] ??
+      (process.platform === "win32"
+        ? path.join(path.dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js")
+        : undefined);
+    const registered = spawnSync(
+      npmCli ? process.execPath : "npm",
+      npmCli ? [npmCli, ...args] : args,
+      {
+        cwd: new URL("../", import.meta.url),
+        timeout: 10_000,
+        encoding: "utf8",
+      },
+    );
+    expect(registered.status, registered.error?.message ?? registered.stderr).toBe(0);
+    expect(Object.keys(JSON.parse(registered.stdout)).sort()).toEqual(covered.sort());
     // These source workspaces can be consumed without the application, not installed
     // as npm registry packages. Junctions keep Node's TypeScript sources outside node_modules.
     const usePackages = spawnSync(
@@ -40,7 +69,7 @@ it("uses the five library APIs outside the Miru application", () => {
           import assert from "node:assert/strict";
           import { parseMarkdown } from "@koumatsumoto/miru-markdown";
           import { createRegistry, tokenize } from "@koumatsumoto/miru-highlight";
-          import { javascript, python, yaml, gitignore, gitattributes, dotenv, toml, shell, sql, html, xml, css, csv, tsv } from "@koumatsumoto/miru-highlight/languages";
+          import { javascript, csharp, python, yaml, gitignore, gitattributes, dotenv, toml, shell, sql, html, xml, css, csv, tsv } from "@koumatsumoto/miru-highlight/languages";
           import { markdownLanguage } from "@koumatsumoto/miru-highlight-markdown";
           import { diffLines } from "@koumatsumoto/miru-diff";
           import * as diagram from "@koumatsumoto/miru-diagram";
@@ -52,7 +81,7 @@ it("uses the five library APIs outside the Miru application", () => {
             aliases: ["example"],
             scan(ctx) { ctx.emit(0, 1, "number"); },
           };
-          const registry = createRegistry([javascript, markdownLanguage, toy, python, yaml, gitignore, gitattributes, dotenv, toml, shell, sql, html, xml, css, csv, tsv]);
+          const registry = createRegistry([javascript, markdownLanguage, toy, csharp, python, yaml, gitignore, gitattributes, dotenv, toml, shell, sql, html, xml, css, csv, tsv]);
           const options = { maxTokens: 100, maxEmbeddedDepth: 1 };
           const standalone = tokenize(registry, registry.forFilename("a.toy"), "1", options);
           assert.deepEqual(standalone, { status: "ok", tokens: [{ from: 0, to: 1, kind: "number" }] });
@@ -90,6 +119,20 @@ it("uses the five library APIs outside the Miru application", () => {
             const choice = registry.forFilename(filename);
             assert(choice && choice === registry.forFence(fence), filename);
             assert(tokenize(registry, choice, snippet, options).tokens?.length, filename);
+          }
+
+          const csharpSource = "// 🐈\r\npublic record /* note */ class Reader(int Count);";
+          const csharpFile = registry.forFilename("C:\\work\\Script.CSX");
+          assert.equal(csharpFile, csharp);
+          assert.equal(registry.forFence("C# example"), csharpFile);
+          assert.equal(registry.forFilename("Script.CSX.bak"), undefined);
+          const csharpResult = tokenize(registry, csharpFile, csharpSource, options);
+          assert.equal(csharpResult.status, "ok");
+          for (const word of ["record", "class"]) {
+            const from = csharpSource.indexOf(word);
+            assert(csharpResult.tokens.some(t =>
+              t.kind === "keyword" && t.from === from && t.to === from + word.length
+            ), word);
           }
 
           assert.deepEqual(diffLines("same\nold\n", "same\nnew\n", () => false), [

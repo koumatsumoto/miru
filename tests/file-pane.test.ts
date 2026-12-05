@@ -1,0 +1,373 @@
+import { afterEach, expect, it, vi } from "vite-plus/test";
+import type { Content, Resource, ViewContext, ViewerOperation } from "../src/shared/viewer-api";
+import type { ViewerClient } from "../src/web/api";
+import { createCodeRangeGutter } from "../src/web/reading/code-range-gutter";
+import { createFilePane } from "../src/web/file-pane";
+import { notify } from "../src/web/dom";
+import type { TabView } from "../src/web/tab-view";
+
+vi.mock("../src/web/diff", () => ({
+  renderDiff: async (_before: string, after: string) => rendered(after).element,
+}));
+
+vi.mock("../src/web/preview/document", () => ({
+  disposePreview: () => {},
+  renderSource: async (file: Content) =>
+    file.binary ? rendered("Non-text content") : { ...rendered(file.text), source: file.text },
+  renderPreview: async (
+    file: Content,
+    _theme: string,
+    _name: string,
+    resource: (reference: string) => Promise<Resource>,
+  ) => {
+    if (file.mime === "text/markdown") await resource("image.png");
+    return rendered(file.text);
+  },
+}));
+
+vi.mock("../src/web/reading/code-range-gutter", () => ({
+  createCodeRangeGutter: vi.fn(),
+}));
+vi.mock("../src/web/theme", () => ({ currentTheme: () => "light" }));
+
+function rendered(text: string) {
+  const element = document.createElement("div");
+  element.textContent = text;
+  return { element };
+}
+
+function stubElement() {
+  const attributes = new Map<string, string>();
+  return {
+    textContent: "",
+    hidden: false,
+    disabled: false,
+    classList: { toggle: () => false },
+    replaceChildren(...children: { textContent: string }[]) {
+      this.textContent = children.map((child) => child.textContent).join("");
+    },
+    append() {},
+    setAttribute: (name: string, value: string) => attributes.set(name, value),
+    getAttribute: (name: string) => attributes.get(name),
+    removeAttribute: (name: string) => attributes.delete(name),
+  };
+}
+
+interface Request {
+  op: ViewerOperation;
+  signal: AbortSignal | undefined;
+  respond(value: unknown): void;
+  fail(reason: Error): void;
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: Error) => void;
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
+function fixture() {
+  const content = stubElement();
+  const fileName = stubElement();
+  const status = stubElement();
+  const diffOptions = stubElement();
+  const buttons = {
+    preview: { ...stubElement(), dataset: { mode: "preview" } },
+    code: { ...stubElement(), dataset: { mode: "code" } },
+    diff: { ...stubElement(), dataset: { mode: "diff" } },
+  };
+  const elements = new Map([
+    ["content", content],
+    ["file-bar", stubElement()],
+    ["file-name", fileName],
+    ["external", stubElement()],
+    ["diff-options", diffOptions],
+    ["status", status],
+  ]);
+  vi.stubGlobal("document", {
+    getElementById: (id: string) => elements.get(id) ?? null,
+    querySelectorAll: () => Object.values(buttons),
+    createElement: stubElement,
+  });
+
+  // A simulated transport can still settle after abort; the pane must ignore it.
+  const requests: Request[] = [];
+  let waiting: ((request: Request) => void) | undefined;
+  const api = (
+    op: ViewerOperation,
+    _input: unknown,
+    _context?: ViewContext | null,
+    signal?: AbortSignal,
+  ) => {
+    const { promise, resolve, reject } = deferred<unknown>();
+    const request = { op, signal, respond: resolve, fail: reject };
+    const release = waiting;
+    waiting = undefined;
+    if (release) release(request);
+    else requests.push(request);
+    return promise;
+  };
+  function next() {
+    const request = requests.shift();
+    if (request) return Promise.resolve(request);
+    const wait = deferred<Request>();
+    waiting = wait.resolve;
+    return wait.promise;
+  }
+  return {
+    pane: createFilePane(api as unknown as ViewerClient),
+    next,
+    content,
+    fileName,
+    status,
+    buttons,
+    diffOptions,
+  };
+}
+
+const entry = (name: string) => ({ name, id: name });
+const text = (text: string, mime = "text/plain"): Content => ({
+  text,
+  mime,
+  data: "",
+  binary: false,
+});
+function view(mode: TabView["mode"] = "preview"): TabView {
+  return {
+    context: { root: "/view", selected: null, diffMode: mode === "diff" },
+    stage: "unstaged",
+    mode,
+    expanded: [],
+  };
+}
+afterEach(() => vi.unstubAllGlobals());
+
+it("aborts an obsolete file read without clearing the replacement's loading state", async () => {
+  const { pane, next, content, fileName, status } = fixture();
+  const previous = pane.show(entry("old.txt"), view());
+  const old = await next();
+  const current = pane.show(entry("new.txt"), view());
+  const fresh = await next();
+
+  old.fail(new Error("stale read"));
+  await previous;
+  const busyBeforeCompletion = content.getAttribute("aria-busy");
+  fresh.respond(text("new text"));
+  await current;
+
+  expect(old.op).toBe("read");
+  expect(old.signal?.aborted).toBe(true);
+  expect(fresh.signal?.aborted).toBe(false);
+  expect(busyBeforeCompletion).toBe("true");
+  expect(content.getAttribute("aria-busy")).toBeUndefined();
+  expect(fileName.textContent).toBe("new.txt");
+  expect(content.textContent).toBe("new text");
+  expect(status.textContent).toBe("");
+});
+
+it("aborts a pending diff when the pane's selection is cleared", async () => {
+  const { pane, next, content, fileName } = fixture();
+  const previous = pane.show(entry("old.txt"), view("diff"));
+  const diff = await next();
+  await pane.show(null, view());
+  diff.respond({ before: "before", after: "obsolete diff", binary: false });
+  await previous;
+
+  expect(diff.op).toBe("diff");
+  expect(diff.signal?.aborted).toBe(true);
+  expect(content.textContent).toBe("");
+  expect(fileName.textContent).toBe("");
+  expect(content.getAttribute("aria-busy")).toBeUndefined();
+});
+
+it("aborts an obsolete Markdown image with its selection's read signal", async () => {
+  const { pane, next, content } = fixture();
+  const previous = pane.show(entry("old.md"), view());
+  const markdown = await next();
+  markdown.respond(text("old document", "text/markdown"));
+  const image = await next();
+
+  const current = pane.show(entry("new.txt"), view());
+  const fresh = await next();
+  fresh.respond(text("latest pane"));
+  await current;
+  image.respond({ mime: "image/png", data: "example" });
+  await previous;
+
+  expect(image.op).toBe("resource");
+  expect(image.signal).toBe(markdown.signal);
+  expect(image.signal?.aborted).toBe(true);
+  expect(fresh.signal?.aborted).toBe(false);
+  expect(content.textContent).toBe("latest pane");
+});
+
+it("still reports the active read's error and clears it on the next selection", async () => {
+  const { pane, next, content, status } = fixture();
+  const failing = pane.show(entry("gone.txt"), view());
+  (await next()).fail(new Error("Cannot read this file"));
+  await failing;
+  expect(content.textContent).toBe("Cannot read this file");
+  expect(status.textContent).toBe("Cannot read this file");
+
+  const current = pane.show(entry("new.txt"), view());
+  (await next()).respond(text("recovered"));
+  await current;
+  expect(content.textContent).toBe("recovered");
+  expect(status.textContent).toBe("");
+});
+
+it("disables removed file modes without switching the pane", async () => {
+  const { pane, next, content, buttons, diffOptions } = fixture();
+  const file = entry("old.txt");
+  pane.updateControls(file, false);
+  const reading = pane.show(file, view());
+  const read = await next();
+  expect(buttons.preview.disabled).toBe(false);
+  expect(buttons.code.disabled).toBe(false);
+  expect(buttons.preview.getAttribute("aria-pressed")).toBe("true");
+
+  const deleted = { ...file, deleted: true };
+  pane.updateControls(deleted, false);
+  expect(buttons.preview.disabled).toBe(true);
+  expect(buttons.code.disabled).toBe(true);
+  expect(buttons.diff.disabled).toBe(false);
+  expect(buttons.preview.getAttribute("aria-pressed")).toBe("true");
+  expect(buttons.diff.getAttribute("aria-pressed")).toBe("false");
+  expect(diffOptions.hidden).toBe(true);
+
+  read.fail(new Error("Cannot read the removed file"));
+  await reading;
+  expect(content.textContent).toBe("Cannot read the removed file");
+  expect(content.getAttribute("aria-busy")).toBeUndefined();
+  expect(buttons.code.disabled).toBe(true);
+  expect(buttons.diff.getAttribute("aria-pressed")).toBe("false");
+
+  const compare = pane.show(deleted, view("diff"));
+  const diff = await next();
+  expect(diff.op).toBe("diff");
+  diff.respond({ before: "before", after: "", binary: false });
+  await compare;
+  expect(buttons.preview.getAttribute("aria-pressed")).toBe("false");
+  expect(buttons.diff.getAttribute("aria-pressed")).toBe("true");
+  expect(diffOptions.hidden).toBe(false);
+});
+
+function mockGutter(outOfRange = false) {
+  return vi
+    .mocked(createCodeRangeGutter)
+    .mockClear()
+    .mockImplementation(() => ({
+      element: document.createElement("div"),
+      locationOutOfRange: outOfRange,
+      selection: () => undefined,
+      reveal() {},
+      dispose() {},
+    }));
+}
+
+it.each([
+  { name: "same-file sync", nextFile: "read.ts", newer: undefined, expected: { from: 2, to: 3 } },
+  { name: "another file", nextFile: "other.ts", newer: undefined, expected: undefined },
+  {
+    name: "a new explicit location",
+    nextFile: "read.ts",
+    newer: { from: 1, to: 1 },
+    expected: { from: 1, to: 1 },
+  },
+])(
+  "keeps only the applicable pending source range across $name",
+  async ({ nextFile, newer, expected }) => {
+    const { pane, next } = fixture();
+    const makeGutter = mockGutter();
+    const opened = pane.show(entry("read.ts"), view("code"), false, { from: 2, to: 3 });
+    const original = await next();
+    const first = pane.show(entry(nextFile), view("code"), nextFile === "read.ts", newer);
+    const firstRead = await next();
+    const last = pane.show(entry(nextFile), view("code"), true);
+    const lastRead = await next();
+    const fileContent = { ...text("one\r\ntwo\r\nthree"), relativePath: nextFile };
+    lastRead.respond(fileContent);
+    await last;
+    firstRead.respond(fileContent);
+    original.respond(fileContent);
+    await Promise.all([opened, first]);
+    expect(makeGutter).toHaveBeenCalledTimes(1);
+    expect(makeGutter.mock.calls[0]?.[1].location).toEqual(expected);
+
+    // A new page owns a new pane. Re-reading the same file must not replay the old hint.
+    const reload = fixture();
+    const reread = reload.pane.show(entry(nextFile), view("code"), true);
+    (await reload.next()).respond(fileContent);
+    await reread;
+    expect(makeGutter).toHaveBeenCalledTimes(2);
+    expect(makeGutter.mock.calls[1]?.[1].location).toBeUndefined();
+  },
+);
+
+it.each([
+  { nextFile: "read.ts", nextMode: "code" as const, sameView: true, expected: { from: 2, to: 3 } },
+  { nextFile: "other.ts", nextMode: "code" as const, sameView: false, expected: undefined },
+  { nextFile: "read.ts", nextMode: "preview" as const, sameView: false, expected: undefined },
+])(
+  "recovers only an unread explicit range on a manual sync: $nextFile $nextMode",
+  async ({ nextFile, nextMode, sameView, expected }) => {
+    const { pane, next, content, status } = fixture();
+    const makeGutter = mockGutter();
+    const location = { from: 2, to: 3 };
+    const opened = pane.show(entry("read.ts"), view("code"), false, location);
+    (await next()).fail(new Error("Unreadable"));
+    await opened;
+    expect(content.textContent).toBe("Unreadable");
+    expect(makeGutter).not.toHaveBeenCalled();
+    const reopened = pane.show(entry(nextFile), view(nextMode), sameView);
+    const file = { ...text("one\ntwo\nthree"), relativePath: nextFile };
+    (await next()).respond(file);
+    await reopened;
+    expect(status.textContent).toBe("");
+    if (nextMode === "code") {
+      expect(makeGutter).toHaveBeenCalledTimes(1);
+      expect(makeGutter.mock.calls[0]?.[1].location).toEqual(expected);
+    } else {
+      expect(makeGutter).not.toHaveBeenCalled();
+    }
+    // A successful display consumes the old hint. Future syncs follow the reader, not the CLI.
+    const synced = pane.show(entry(nextFile), view("code"), nextMode === "code");
+    (await next()).respond(file);
+    await synced;
+    expect(makeGutter.mock.lastCall?.[1].location).toBeUndefined();
+  },
+);
+
+it.each([
+  { name: "short.txt", text: "指定された行はファイルの範囲外です。", newer: false },
+  { name: "data.bin", text: "行番号はUTF-8のコード表示でのみ指定できます。", newer: false },
+  { name: "manual.pdf", text: "行番号はUTF-8のコード表示でのみ指定できます。", newer: false },
+  { name: "short.txt", text: "指定された行はファイルの範囲外です。", newer: true },
+])("clears only the old location notice for $name, newer notice: $newer", async (scenario) => {
+  const { pane, next, content, status } = fixture();
+  const file = entry(scenario.name);
+  mockGutter(scenario.name === "short.txt");
+  const opened = pane.show(file, view("code"), false, { from: 88, to: 88 });
+  if (scenario.name !== "manual.pdf") {
+    (await next()).respond({
+      ...text("short"),
+      binary: scenario.name === "data.bin",
+      relativePath: scenario.name,
+    });
+  }
+  await opened;
+  expect(status.textContent).toBe(scenario.text);
+  // A control update for the file on screen is not a new pane.
+  pane.updateControls(file, false);
+  expect(status.textContent).toBe(scenario.text);
+  if (scenario.newer) notify(scenario.text); // Even identical text may belong to a different action.
+  const latest = pane.show(entry("other.txt"), view("code"));
+  (await next()).respond(text("valid other file"));
+  await latest;
+  expect(content.textContent).toBe("valid other file");
+  expect(status.textContent).toBe(scenario.newer ? scenario.text : "");
+});

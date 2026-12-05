@@ -1,10 +1,36 @@
-import { afterEach, expect, it } from "vite-plus/test";
+import { compareTreeEntries } from "../src/shared/tree-order.js";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vite-plus/test";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  lstat,
+  mkdtemp,
+  mkdir,
+  readdir,
+  realpath,
+  rm,
+  symlink,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { parseTreeQuery, searchTree as preparedSearchTree } from "../src/server/tree-search.js";
+import { createViewerOperation } from "../src/server/viewer-operations.js";
 import { Workspace } from "../src/server/workspace.js";
+import type {
+  ViewContext,
+  ViewerInput,
+  ViewerOperation,
+  ViewerOutput,
+} from "../src/shared/viewer-api.js";
+
+// The fixture setup and Miru's Git subprocesses must see the same plain configuration.
+beforeAll(() => {
+  vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+  vi.stubEnv("GIT_CONFIG_GLOBAL", os.devNull);
+});
+afterAll(() => vi.unstubAllEnvs());
 
 const tempRoots: string[] = [];
 afterEach(async () => {
@@ -39,12 +65,7 @@ function git(root: string, ...args: string[]) {
     "git",
     ["-C", root, "-c", "user.name=MIRU test", "-c", "user.email=test@example.test", ...args],
     {
-      env: {
-        ...process.env,
-        GIT_CONFIG_NOSYSTEM: "1",
-        GIT_CONFIG_GLOBAL: os.devNull,
-        GIT_CONFIG_COUNT: "0",
-      },
+      env: { ...process.env, GIT_CONFIG_COUNT: "0" },
       encoding: "utf8",
     },
   );
@@ -54,7 +75,7 @@ it("matches file names and relative paths recursively without reading content or
   const { home, root, workspace } = await setup();
   await put(root, "src/NESTED/資料.md");
   await put(root, "top.txt", "nested/資料");
-  await put(home, "src/NESTED/outside.md");
+  await put(home, "src/NESTED/資料-外側.md");
   await mkdir(path.join(root, "src", "NESTED", "empty"));
   const result = await searchTree(workspace, " nested\\資 ", defaultOptions);
   expect(result).toEqual({
@@ -168,10 +189,19 @@ it("composes ignore and changed-only filters, preserving tracked files and remov
     ["scoped/static-hit.log", false, false],
     ["scoped/work-hit.ts", true, false],
   ]);
+  const changed = await searchTree(workspace, "hit", {
+    ...opts,
+    excludeIgnored: true,
+    changedOnly: true,
+  });
   expect(
-    (await searchTree(workspace, "hit", { ...opts, excludeIgnored: true, changedOnly: true }))
-      .entries,
-  ).toHaveLength(3);
+    changed.entries.map(({ displayPath, changed, deleted }) => [displayPath, changed, deleted]),
+  ).toEqual([
+    ["scoped/gone/hit.log", true, true],
+    ["scoped/keep-hit.log", true, false],
+    ["scoped/work-hit.ts", true, false],
+  ]);
+  expect(changed.truncated).toBe(false);
 });
 
 it.skipIf(process.platform === "win32")(
@@ -215,6 +245,154 @@ it("batches repository-relative candidates without mixing parent and submodule r
   ).toEqual(["module/blocked-hit.ts"]);
 });
 
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "marks a changed-path search partial when matching evidence is unavailable, not merely missing",
+  async () => {
+    const { root, workspace } = await setup();
+    await put(root, "shared/hit-note.txt");
+    await put(root, "hit-visible.txt");
+    const blocked = path.join(root, "shared", "hit-note.txt");
+    const visible = path.join(root, "hit-visible.txt");
+    const options = {
+      ...defaultOptions,
+      repo: root,
+      changedOnly: true,
+      changes: [blocked, visible].map((path) => ({ path, indexStatus: " ", worktreeStatus: "M" })),
+    };
+    await chmod(path.dirname(blocked), 0);
+    try {
+      await expect(lstat(blocked)).rejects.toHaveProperty("code", "EACCES");
+      const partial = await searchTree(workspace, "hit", options);
+      expect(partial.entries.map(({ displayPath }) => displayPath)).toEqual(["hit-visible.txt"]);
+      expect(partial.truncated).toBe(true);
+    } finally {
+      await chmod(path.dirname(blocked), 0o700);
+    }
+    await unlink(blocked);
+    const complete = await searchTree(workspace, "hit", options);
+    expect(complete.entries.map(({ displayPath }) => displayPath)).toEqual(["hit-visible.txt"]);
+    expect(complete.truncated).toBe(false);
+  },
+);
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "keeps known changes and marks Git status incomplete when a directory cannot be read",
+  async () => {
+    const { home, root } = await setup();
+    await put(root, "visible-note.txt", "ordinary staged edit");
+    await put(root, "access/hidden-note.txt", "ordinary untracked note");
+    git(root, "init", "-q");
+    git(root, "add", "--", "visible-note.txt");
+
+    const handle = createViewerOperation({ home }, Buffer.alloc(32, 7));
+    const state = (await handle({ op: "state", target: root })) as ViewerOutput<"state">;
+    if (!state.root) throw new Error("Missing fixture root");
+    const id = state.root.id;
+    const context: ViewContext = { root, selected: null, diffMode: false };
+    const filters = { excludeGit: true, excludeIgnored: false, changedOnly: true };
+    async function api<K extends ViewerOperation>(op: K, body: ViewerInput<NoInfer<K>>) {
+      return (await handle({ op, ...body, context })) as ViewerOutput<K>;
+    }
+
+    const initial = await api("tree-search", { query: "note", ...filters });
+    expect(initial.truncated).toBe(false);
+    const hidden = initial.entries.find(
+      ({ displayPath }) => displayPath === "access/hidden-note.txt",
+    );
+    const visible = initial.entries.find(({ displayPath }) => displayPath === "visible-note.txt");
+    if (!hidden || !visible) throw new Error("Missing fixture matches");
+    context.selected = hidden.id;
+
+    const denied = path.join(root, "access");
+    await chmod(denied, 0);
+    try {
+      await expect(lstat(path.join(denied, "hidden-note.txt"))).rejects.toHaveProperty(
+        "code",
+        "EACCES",
+      );
+      const partial = await api("tree-search", { query: "note", ...filters });
+      expect(partial).toMatchObject({
+        git: "ready",
+        filters: { applied: filters, unavailable: {} },
+        truncated: true,
+      });
+      expect(partial.entries.map(({ id }) => id)).toEqual([visible.id]);
+      expect(partial).not.toHaveProperty("selected");
+      expect(await api("tree-search", { query: "hidden-note", ...filters })).toMatchObject({
+        entries: [],
+        truncated: true,
+      });
+      const overlay = await api("tree-git", { ids: [id], excludeGit: true });
+      expect(overlay).toMatchObject({
+        git: "ready",
+        gitMessage: "Gitの変更を一部確認できませんでした。アクセス権を確認してください。",
+        folders: { [id]: { changedIds: [visible.id], deleted: [] } },
+      });
+      expect(overlay).not.toHaveProperty("selected");
+      expect(await api("read", { id: visible.id })).toMatchObject({ text: "ordinary staged edit" });
+    } finally {
+      await chmod(denied, 0o700);
+    }
+
+    const complete = await api("tree-search", { query: "note", ...filters });
+    expect(complete.entries.map(({ id }) => id)).toEqual([hidden.id, visible.id]);
+    expect(complete).toMatchObject({ truncated: false, selected: { id: hidden.id } });
+    expect(complete).not.toHaveProperty("gitMessage");
+  },
+);
+
+it("sorts equally collated but distinct names by their original spelling after folders", () => {
+  const rows = ["café.txt", "cafe\u0301.txt", "z.txt", "a.txt"].map((name) => ({
+    name,
+    directory: false,
+  }));
+  const folder = { name: "z-dir", directory: true };
+  const expected = ["z-dir", "a.txt", "cafe\u0301.txt", "café.txt", "z.txt"];
+  expect([folder, ...rows].sort(compareTreeEntries).map(({ name }) => name)).toEqual(expected);
+  expect([...rows.toReversed(), folder].sort(compareTreeEntries).map(({ name }) => name)).toEqual(
+    expected,
+  );
+});
+
+it("keeps the same two Git names in the same order before and after either file is deleted", async ({
+  skip,
+}) => {
+  const { home, root } = await setup();
+  const names = ["ab.txt", "a\u00adb.txt"];
+  for (const name of names) await put(root, name);
+  skip((await readdir(root)).length !== 2, "This filesystem does not preserve both names.");
+  git(root, "init", "-q");
+  git(root, "add", "--", ".");
+  git(root, "commit", "-qm", "two distinct names");
+  const handle = createViewerOperation({ home }, Buffer.alloc(32, 7));
+  const state = (await handle({ op: "state", target: root })) as ViewerOutput<"state">;
+  if (!state.root) throw new Error("Missing fixture root");
+  const id = state.root.id;
+  const context: ViewContext = { root, selected: null, diffMode: false };
+  const filters = { context, excludeGit: true, excludeIgnored: false, changedOnly: false };
+  const listing = async () =>
+    (await handle({ op: "list", id, ...filters })) as ViewerOutput<"list">;
+  const expected = (await listing()).entries;
+  expect(new Set(expected.map(({ name }) => name))).toEqual(new Set(names));
+  for (const deleted of names) {
+    git(root, "restore", "--", ".");
+    await unlink(path.join(root, deleted));
+    const current = await listing();
+    const filtered = (await handle({
+      op: "tree-search",
+      query: ".txt",
+      ...filters,
+    })) as ViewerOutput<"tree-search">;
+    const expectedIds = expected.map(({ id }) => id);
+    expect(current.entries.map(({ id }) => id)).toEqual(expectedIds);
+    expect(filtered.entries.map(({ id }) => id)).toEqual(expectedIds);
+    expect(filtered.entries.filter((entry) => entry.deleted).map(({ name }) => name)).toEqual([
+      deleted,
+    ]);
+    expect(filtered.truncated).toBe(false);
+  }
+});
+
 it("limits large results while keeping a complete short result untruncated", async () => {
   const { root, workspace } = await setup();
   for (let i = 0; i < 170; i++) await put(root, `batch/hit-${i}.txt`);
@@ -225,3 +403,37 @@ it("limits large results while keeping a complete short result untruncated", asy
   expect(small.truncated).toBe(false);
   expect(small.entries).toHaveLength(1);
 });
+
+it.each([false, true])(
+  "stops an abandoned filter walk rather than publishing finished results (changed only: %s)",
+  async (changedOnly) => {
+    const { root, workspace } = await setup();
+    const files = [path.join(root, "one.txt"), path.join(root, "two.txt")];
+    for (const file of files) await writeFile(file, "normal text");
+    const control = new AbortController();
+    const id = workspace.id.bind(workspace);
+    // Cancel immediately after the first validated candidate, without relying on filesystem ordering or wall time.
+    const issued = vi.spyOn(workspace, "id").mockImplementation((file) => {
+      const result = id(file);
+      control.abort();
+      return result;
+    });
+    const query = parseTreeQuery(".txt");
+    const opts = {
+      ...defaultOptions,
+      changedOnly,
+      changes: files.map((file) => ({ path: file, worktreeStatus: "M", indexStatus: " " })),
+    };
+    try {
+      await expect(
+        preparedSearchTree(workspace, query, opts, control.signal),
+      ).rejects.toMatchObject({ name: "AbortError" });
+      expect(issued).toHaveBeenCalledTimes(1);
+    } finally {
+      issued.mockRestore();
+    }
+    expect(
+      (await preparedSearchTree(workspace, query, opts)).entries.map((entry) => entry.name),
+    ).toEqual(["one.txt", "two.txt"]);
+  },
+);

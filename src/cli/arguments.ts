@@ -7,11 +7,11 @@ type PublicCommand =
 
 function drivePrefixLength(target: string) {
   const start = target.startsWith("\\\\?\\") ? 4 : 0;
-  return /^[a-z]:/iu.test(target.slice(start)) ? start + 2 : 0;
+  return /^[A-Za-z]:/u.test(target.slice(start)) ? start + 2 : 0;
 }
 
 function pathAndLocation(target: string | undefined, literal: boolean, windows: boolean) {
-  if (!target) return { target: undefined };
+  if (!target) return {};
   const driveEnd = windows ? drivePrefixLength(target) : 0;
   const colon = target.lastIndexOf(":");
   const directoryEnd = Math.max(target.lastIndexOf("/"), windows ? target.lastIndexOf("\\") : -1);
@@ -64,7 +64,7 @@ export function parsePublicCommand(
   const args = foreground ? argv.slice(1) : argv;
   const literal = args[0] === "--";
   const paths = literal ? args.slice(1) : args;
-  if (paths.length > 1 || (literal && paths.length !== 1))
+  if (paths.length > 1 || (literal && (paths.length !== 1 || paths[0] === "")))
     throw new Error("使い方: miru [path | diff | server | status | stop | update]");
   const diff = !literal && paths[0] === "diff";
   return {

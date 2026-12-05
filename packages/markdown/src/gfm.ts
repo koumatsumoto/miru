@@ -1,4 +1,4 @@
-import type { Alignment, SourceSegment } from "./ast.ts";
+import type { Alignment, RawHtml, SourceSegment } from "./ast.ts";
 import { mapped, sliceLine, sourceOffset, trimIndent, trimLineEnd, type Line } from "./lines.ts";
 
 export function tableRow(line: Line) {
@@ -86,6 +86,13 @@ export function extendedLink(source: string, at: number, inLabel: boolean) {
       .every((s) => !s.includes("_"))
   ) {
     let value = url[0];
+    const following = source[at + value.length];
+    if (inLabel && (following === "[" || following === "]")) {
+      // A provisional link must leave the escape with its Markdown bracket.
+      let end = value.length;
+      while (value[end - 1] === "\\") end--;
+      if ((value.length - end) % 2 === 1) value = value.slice(0, -1);
+    }
     const parens = Array.from(value).reduce(
       (count, c) => count + Number(c === "(") - Number(c === ")"),
       0,
@@ -108,12 +115,13 @@ export function extendedLink(source: string, at: number, inLabel: boolean) {
     const path = mail[1] === "xmpp:" ? (resource.exec(source)?.[0] ?? "") : "";
     return { text: mail[0] + path, destination: mail[1] ? mail[0] + path : "mailto:" + mail[2] };
   }
+  return undefined;
 }
 
-export function filterTags(value: string): string | undefined {
+export function tagFilterMetadata(value: string): Pick<RawHtml, "filteredValue"> {
   const result = value.replace(
     /<(?=\/?(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?=[ />\t\n]))/giu,
     "&lt;",
   );
-  return result === value ? undefined : result;
+  return result === value ? {} : { filteredValue: result };
 }

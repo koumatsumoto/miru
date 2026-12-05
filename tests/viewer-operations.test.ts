@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rename, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createViewerOperation } from "../src/server/viewer-operations";
@@ -24,12 +24,31 @@ async function fixture() {
   return { home, folder, file, opener, operation };
 }
 
-it("keeps preferences and HOME navigation available after a tab directory vanishes", async () => {
-  const { home, operation } = await fixture();
-  const context = { root: path.join(home, "removed"), selected: null, diffMode: true };
-  await expect(operation({ op: "refresh", context })).rejects.toThrow();
+it("directs a tab to reopen a renamed or replaced directory without disabling preferences", async () => {
+  const { home, folder, operation } = await fixture();
+  const nested = path.join(folder, "nested");
+  await mkdir(nested);
+  const context = { root: nested, selected: null, diffMode: true };
+  await expect(operation({ op: "state", context })).resolves.toMatchObject({
+    root: { displayPath: nested },
+  });
+
+  const moved = path.join(home, "moved");
+  await rename(folder, moved);
+  const reopen = "ターミナルから miru <path> で開き直してください。";
+  await expect(operation({ op: "state", context })).rejects.toThrow(reopen);
+  await expect(operation({ op: "refresh", context })).rejects.toThrow(reopen);
+  await expect(operation({ op: "search", query: "page", context })).rejects.toThrow(reopen);
+
+  // A parent component may now be an ordinary file rather than a directory.
+  await writeFile(folder, "new file");
+  await expect(operation({ op: "state", context })).rejects.toThrow(reopen);
+  await expect(
+    operation({ op: "state", target: path.join(moved, "nested") }),
+  ).resolves.toMatchObject({
+    root: { displayPath: path.join(moved, "nested") },
+  });
   await expect(operation({ op: "preferences", context })).resolves.toEqual({});
-  await expect(operation({ op: "search", query: "page", context })).rejects.toThrow();
   await expect(operation({ op: "home", context })).resolves.toMatchObject({
     root: { displayPath: home },
     diffMode: false,
@@ -63,6 +82,117 @@ it("keeps the launch default, entry validation and opener dispatch request-local
   await expect(operation({ op: "external", id, context })).resolves.toEqual({ ok: true });
   expect(opener).toHaveBeenCalledExactlyOnceWith(file);
   expect(await operation({ op: "refresh", context })).toEqual(initial);
+});
+
+it("reports missing explicit launch paths without changing an existing file view", async () => {
+  const { folder, file, operation } = await fixture();
+  const { selected } = (await operation({ op: "state" })) as {
+    selected: { id: string };
+  };
+  const context = { root: folder, selected: selected.id, diffMode: false };
+
+  for (const target of [path.join(folder, "missing.txt"), path.join(file, "child.txt")]) {
+    await expect(operation({ op: "state", target })).rejects.toThrow(
+      "指定されたファイル・フォルダが見つかりません。",
+    );
+  }
+  await expect(operation({ op: "read", id: selected.id, context })).resolves.toMatchObject({
+    text: "<h1>Local</h1>",
+  });
+});
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "reports a genuinely unreadable explicit launch path as a permission error",
+  async () => {
+    const { folder, operation } = await fixture();
+    const inaccessible = path.join(folder, "restricted");
+    const target = path.join(inaccessible, "report.txt");
+    await mkdir(inaccessible);
+    await writeFile(target, "draft");
+    try {
+      await chmod(inaccessible, 0);
+      await expect(operation({ op: "state", target })).rejects.toThrow("開く権限がありません。");
+    } finally {
+      await chmod(inaccessible, 0o700);
+    }
+    await expect(operation({ op: "state", target })).resolves.toMatchObject({
+      root: { displayPath: inaccessible },
+      selected: { name: "report.txt" },
+    });
+  },
+);
+
+it("reserves source-line paths for text and SVG, not for an empty raster", async () => {
+  const { folder, operation } = await fixture();
+  for (const [name, mime, source] of [
+    ["empty", "text/plain", true],
+    ["empty.svg", "image/svg+xml", true],
+    ["empty.png", "image/png", false],
+  ] as const) {
+    const file = path.join(folder, name);
+    await writeFile(file, "");
+    const { selected } = (await operation({ op: "state", target: file })) as {
+      selected: { id: string };
+    };
+    const context = { root: folder, selected: selected.id, diffMode: false };
+    const content = await operation({ op: "read", id: selected.id, context });
+    expect(content).toMatchObject({ mime, binary: false, text: "", data: "" });
+    if (source) expect(content).toHaveProperty("relativePath", name);
+    else expect(content).not.toHaveProperty("relativePath");
+  }
+});
+
+it("reports stale Explorer actions when a folder ancestor becomes an ordinary file", async () => {
+  const { home, folder, file } = await fixture();
+  const team = path.join(folder, "team");
+  const reports = path.join(team, "reports");
+  const report = path.join(reports, "report.html");
+  await mkdir(reports, { recursive: true });
+  await writeFile(report, "<p>Draft</p>");
+  const openFolder = vi.fn(async (_target: string) => {});
+  const reveal = vi.fn(async (_target: string) => {});
+  const operation = createViewerOperation(
+    { home, target: file, directoryOpener: openFolder, revealer: reveal },
+    Buffer.alloc(32, 7),
+  );
+  const initial = (await operation({ op: "state" })) as {
+    root: { id: string };
+    selected: { id: string };
+  };
+  const context = { root: folder, selected: initial.selected.id, diffMode: false };
+  async function entry(folderId: string | undefined, name: string) {
+    const listing = (await operation({
+      op: "list",
+      context,
+      id: folderId,
+      phase: "plain",
+    })) as { entries: Array<{ id: string; name: string }> };
+    return listing.entries.find((item) => item.name === name)?.id;
+  }
+  const teamId = await entry(initial.root.id, "team");
+  const reportsId = await entry(teamId, "reports");
+  const reportId = await entry(reportsId, "report.html");
+  await expect(operation({ op: "open-folder", id: reportsId, context })).resolves.toEqual({
+    ok: true,
+  });
+  expect(openFolder).toHaveBeenCalledExactlyOnceWith(reports);
+
+  const archive = path.join(folder, "archive");
+  await rename(team, archive);
+  await writeFile(team, "A regular file with the previous folder name");
+  const stale = "この項目は見つかりません。フォルダを更新してください。";
+  await expect(operation({ op: "open-folder", id: reportsId, context })).rejects.toThrow(stale);
+  await expect(operation({ op: "reveal", id: reportId, context })).rejects.toThrow(stale);
+  expect(openFolder).toHaveBeenCalledExactlyOnceWith(reports);
+  expect(reveal).not.toHaveBeenCalled();
+  await expect(operation({ op: "read", id: initial.selected.id, context })).resolves.toMatchObject({
+    text: "<h1>Local</h1>",
+  });
+
+  await rm(team);
+  await rename(archive, team);
+  await expect(operation({ op: "reveal", id: reportId, context })).resolves.toEqual({ ok: true });
+  expect(reveal).toHaveBeenCalledExactlyOnceWith(report);
 });
 
 it("dispatches only declared viewer operations", async () => {

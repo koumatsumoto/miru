@@ -9,9 +9,10 @@ function commentEnd(source: string, start: number) {
   }
   if (source.startsWith("//", start)) {
     let at = start + 2;
-    while (at < source.length && !lineTerminator.test(source[at])) at++;
+    while (at < source.length && !lineTerminator.test(source.charAt(at))) at++;
     return at;
   }
+  return undefined;
 }
 
 function skipTrivia(
@@ -21,7 +22,7 @@ function skipTrivia(
 ): number {
   let at = start;
   while (at < source.length) {
-    if (/\s/u.test(source[at])) at++;
+    if (/\s/u.test(source.charAt(at))) at++;
     else {
       const end = commentEnd(source, at);
       if (end === undefined) break;
@@ -73,11 +74,22 @@ function typeArgumentEnd(source: string, from: number) {
   if (source[from] !== "<") return;
   const end = Math.min(source.length, from + 4096);
   const grouped: string[] = [];
-  const close: Record<string, string> = { "(": ")", "[": "]", "{": "}" };
+  const close = { "(": ")", "[": "]", "{": "}" } as const;
   let angle = 1;
   for (let at = from + 1; at < end; at++) {
     const char = source[at];
-    if (char === "'" || char === '"' || char === "\x60") {
+    const delimiter = grouped.at(-1);
+    // Template text can contain angle brackets. Interpolations can in turn
+    // contain templates; treat the backticks and replacement braces as groups.
+    if (delimiter === "\x60") {
+      if (char === delimiter) grouped.pop();
+      else if (char === "\\") at++;
+      else if (char === "$" && source[at + 1] === "{") {
+        grouped.push("}");
+        at++;
+      }
+    } else if (char === "\x60") grouped.push(char);
+    else if (char === "'" || char === '"') {
       at++;
       while (at < end && source[at] !== char) at += source[at] === "\\" ? 2 : 1;
     } else if (source.startsWith("/*", at)) {
@@ -85,15 +97,16 @@ function typeArgumentEnd(source: string, from: number) {
       if (stop < 0 || stop >= end) return;
       at = stop + 1;
     } else if (source.startsWith("//", at)) {
-      while (at + 1 < end && !lineTerminator.test(source[at + 1])) at++;
-    } else if (Object.hasOwn(close, char)) grouped.push(close[char]);
-    else if (char === grouped.at(-1)) grouped.pop();
+      while (at + 1 < end && !lineTerminator.test(source.charAt(at + 1))) at++;
+    } else if (char === "(" || char === "[" || char === "{") grouped.push(close[char]);
+    else if (char === delimiter) grouped.pop();
     else if (grouped.length === 0) {
       if (char === "<") angle++;
       else if (char === ">" && source[at - 1] !== "=" && --angle === 0) return at + 1;
       else if (char === "/" || char === ";") return;
     }
   }
+  return undefined;
 }
 interface JSXContext {
   source: string;
@@ -102,11 +115,15 @@ interface JSXContext {
 export function scanJsx(
   context: JSXContext,
   start: number,
-  expression: (start: number) => number,
+  maxAttributeDepth: number,
+  expression: (start: number, attributeDepth: number) => number,
   typeArguments?: (start: number, end: number) => void,
+  attributeDepth = 0,
 ): number {
   const { source, emit } = context;
-  const tagName = /[$_\p{ID_Start}][$\p{ID_Continue}.:-]*/uy;
+  const tagPart = /[$_\p{ID_Start}][$\p{ID_Continue}-]*/uy;
+  const attributeName = /[$_\p{ID_Start}][$\p{ID_Continue}.:-]*/uy;
+  const emitComment = (from: number, to: number) => emit(from, to, "comment");
   let i = start;
   let elements = 0;
   while (i < source.length) {
@@ -114,23 +131,31 @@ export function scanJsx(
       const closing = source[i + 1] === "/" && source[i + 2] !== "*" && source[i + 2] !== "/";
       const openerEnd = i + (closing ? 2 : 1);
       let next = skipTrivia(source, openerEnd);
-      tagName.lastIndex = next;
-      const name = tagName.exec(source);
+      tagPart.lastIndex = next;
+      const name = tagPart.test(source);
       if (!name && source[next] !== ">") {
         i++;
         continue;
       }
       emit(i, openerEnd, "punctuation");
-      if (next > openerEnd) skipTrivia(source, openerEnd, (from, to) => emit(from, to, "comment"));
+      if (next > openerEnd) skipTrivia(source, openerEnd, emitComment);
       if (name) {
-        emit(next, tagName.lastIndex, "tag");
-        next = tagName.lastIndex;
+        // A JSX member or namespace separator may have trivia on either side.
+        do {
+          emit(next, tagPart.lastIndex, "tag");
+          next = skipTrivia(source, tagPart.lastIndex, emitComment);
+          if (source[next] !== "." && source[next] !== ":") break;
+          emit(next, next + 1, "tag");
+          next = skipTrivia(source, next + 1, emitComment);
+          tagPart.lastIndex = next;
+        } while (tagPart.test(source));
       }
       let pendingTypeArguments = name && !closing ? typeArguments : undefined;
       let selfClosed = false;
+      let awaitingAttributeValue = false;
       while (next < source.length) {
         const at = next;
-        const char = source[next++];
+        const char = source.charAt(next++);
         if (/\s/u.test(char)) continue;
         // Unlike JSX child text, a tag's trivia can contain JS comments.
         const comment = char === "/" ? commentEnd(source, at) : undefined;
@@ -148,6 +173,8 @@ export function scanJsx(
             continue;
           }
         }
+        const directValue = awaitingAttributeValue && char === "<";
+        awaitingAttributeValue = char === "=";
         if (char === ">" || char === "/") {
           emit(at, next, "punctuation");
           if (char === ">") break;
@@ -157,18 +184,28 @@ export function scanJsx(
           continue;
         }
         selfClosed = false;
-        if (char === "{") {
+        // A direct element or fragment is one value of the surrounding tag.
+        if (directValue && attributeDepth < maxAttributeDepth && jsxOpening(source, at, false))
+          next = scanJsx(
+            context,
+            at,
+            maxAttributeDepth,
+            expression,
+            typeArguments,
+            attributeDepth + 1,
+          );
+        else if (char === "{") {
           emit(at, next, "punctuation");
-          next = expression(next);
+          next = expression(next, attributeDepth);
         } else if (char === "'" || char === '"') {
           const end = source.indexOf(char, next);
           next = end < 0 ? source.length : end + 1;
           emit(at, next, "string");
         } else if (char === "=") emit(at, next, "operator");
         else {
-          tagName.lastIndex = at;
-          if (tagName.exec(source)) {
-            next = tagName.lastIndex;
+          attributeName.lastIndex = at;
+          if (attributeName.exec(source)) {
+            next = attributeName.lastIndex;
             emit(at, next, "attribute");
           }
         }
@@ -179,7 +216,7 @@ export function scanJsx(
       if (elements <= 0) return i;
     } else if (source[i] === "{") {
       emit(i, i + 1, "punctuation");
-      i = expression(i + 1);
+      i = expression(i + 1, attributeDepth);
     } else {
       i++;
     }

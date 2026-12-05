@@ -1,5 +1,6 @@
 import { expect, it } from "vite-plus/test";
 import { parsePublicCommand } from "../src/cli/arguments";
+import { locationReference } from "../src/web/reading/source-locations";
 
 it("recognizes commands only as complete invocations", () => {
   for (const kind of ["server", "status", "stop"]) {
@@ -22,9 +23,9 @@ it("keeps HOME, relative paths and diff distinct in both view modes", () => {
       [["--local"], "--local", false],
       [["diff"], ".", true],
     ] as const) {
-      expect(parsePublicCommand([...prefix, ...args])).toEqual({
+      expect(parsePublicCommand([...prefix, ...args])).toStrictEqual({
         kind: "view",
-        target,
+        ...(target !== undefined && { target }),
         diff,
         foreground,
       });
@@ -32,7 +33,7 @@ it("keeps HOME, relative paths and diff distinct in both view modes", () => {
   }
 });
 
-it("treats literal command or flag names as paths, never resident operations", () => {
+it.each(["linux", "win32"] as const)("opens a literal command or flag name on %s", (platform) => {
   for (const target of [
     "diff",
     "update",
@@ -45,7 +46,7 @@ it("treats literal command or flag names as paths, never resident operations", (
   ]) {
     for (const foreground of [false, true]) {
       const prefix = foreground ? ["--foreground", "--"] : ["--"];
-      expect(parsePublicCommand([...prefix, target])).toEqual({
+      expect(parsePublicCommand([...prefix, target], platform)).toEqual({
         kind: "view",
         target,
         diff: false,
@@ -53,7 +54,7 @@ it("treats literal command or flag names as paths, never resident operations", (
       });
     }
   }
-  expect(parsePublicCommand(["--foreground", "update"])).toEqual({
+  expect(parsePublicCommand(["--foreground", "update"], platform)).toEqual({
     kind: "view",
     target: "update",
     diff: false,
@@ -76,6 +77,15 @@ it("rejects missing literal paths and extra arguments instead of running a parti
     expect(() => parsePublicCommand(args)).toThrow("使い方: miru");
   }
 });
+
+it.each([false, true])(
+  "requires a nonempty literal path after -- (foreground: %s)",
+  (foreground) => {
+    const prefix = foreground ? ["--foreground"] : [];
+    expect(() => parsePublicCommand([...prefix, "--", ""])).toThrow("使い方: miru");
+    expect(parsePublicCommand([...prefix, "--", " "], "linux")).toMatchObject({ target: " " });
+  },
+);
 
 it("opens an inclusive line or range at the end of a path in either startup mode", () => {
   for (const foreground of [false, true]) {
@@ -147,6 +157,11 @@ it("preserves native drive and UNC separators and does not interpret other colon
       location: { from: 2, to: 3 },
     });
   }
+  expect(parsePublicCommand(["--foreground", ".\\diff"], "win32")).toMatchObject({
+    target: ".\\diff",
+    foreground: true,
+    diff: false,
+  });
   expect(parsePublicCommand(["C:42"], "win32")).toEqual({
     kind: "view",
     foreground: false,
@@ -156,3 +171,30 @@ it("preserves native drive and UNC separators and does not interpret other colon
   for (const argv of [["C:\\file.txt:media"], ["C:\\file.txt:media:42"], ["--", "C:\\file.txt:42"]])
     expect(() => parsePublicCommand(argv, "win32")).toThrow("Windowsのファイル名");
 });
+
+it.each([
+  ["a", "./a"],
+  ["Z", "./Z"],
+  ["K", "K"],
+  ["ſ", "ſ"],
+  ["src/a", "src/a"],
+  ["folder/資料.ts", "folder/資料.ts"],
+] as const)(
+  "reopens the copied line or range for %s on all supported platforms",
+  (filename, target) => {
+    for (const platform of ["win32", "linux", "darwin"] as const) {
+      for (const to of [2, 3]) {
+        const location = { from: 2, to };
+        const reference = locationReference(filename, location);
+        expect(reference).toBe(target + (to === 2 ? ":2" : ":2-3"));
+        expect(parsePublicCommand([reference], platform)).toEqual({
+          kind: "view",
+          diff: false,
+          foreground: false,
+          target,
+          location,
+        });
+      }
+    }
+  },
+);

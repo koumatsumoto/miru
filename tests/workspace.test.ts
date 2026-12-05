@@ -1,13 +1,33 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { mkdtemp, mkdir, writeFile, symlink, rm, readFile, rename } from "node:fs/promises";
+import { Dirent } from "node:fs";
+import {
+  chmod,
+  opendir,
+  mkdtemp,
+  mkdir,
+  writeFile,
+  symlink,
+  rm,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+} from "node:fs/promises";
+import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { Workspace } from "../src/server/workspace";
+import { listBatch } from "../src/server/tree-operations";
 import { listDirectory, openSearchResult, readRegular, searchInRoot } from "../src/server/files";
 import { localResource } from "../src/server/preview-resources";
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...fs, realpath: vi.fn(fs.realpath), opendir: vi.fn(fs.opendir) };
+});
+
 const dirs: string[] = [];
 async function fixture() {
-  const root = await mkdtemp(path.join(os.tmpdir(), "ev-scope-"));
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "ev-scope-")));
   dirs.push(root);
   await mkdir(path.join(root, "visible"));
   await mkdir(path.join(root, "outside"));
@@ -33,6 +53,12 @@ describe("explicit scope and bounded files", () => {
     await ws.parent();
     await expect(ws.resolve(old)).rejects.toThrow();
     expect(ws.root).toBe(root);
+  });
+  it("round-trips the current root for both folder entries and search results", async () => {
+    const { root, ws } = await fixture();
+    const top = await realpath(path.join(root, "visible"));
+    expect(ws.entryPath(ws.id(top))).toBe(top);
+    expect(ws.searchPath(top, ws.searchId(top, top))).toBe(top);
   });
   it("supports file entry, outside-HOME explicit targets, parent and top", async () => {
     const { root } = await fixture();
@@ -76,6 +102,40 @@ describe("explicit scope and bounded files", () => {
     expect(data.toString("utf8")).toBe("hello");
     expect(data.buffer.byteLength).toBeLessThan(16 * 1024);
   });
+  it("closes an abandoned batch directory before inspecting further entries", async () => {
+    const { ws } = await fixture();
+    const top = ws.root!;
+    await writeFile(path.join(top, "next.md"), "second");
+    const id = ws.id(top);
+    const body = {
+      ids: [id],
+      excludeGit: true,
+      excludeIgnored: false,
+      changedOnly: false,
+      phase: "plain",
+    } as const;
+    const directory = await opendir(top);
+    vi.mocked(opendir).mockResolvedValueOnce(directory);
+    const controller = new AbortController();
+    const reason = new Error("superseded batch");
+    const isDirectory = Dirent.prototype.isDirectory;
+    const inspected = vi.spyOn(Dirent.prototype, "isDirectory").mockImplementation(function (
+      this: Dirent,
+    ) {
+      controller.abort(reason);
+      return isDirectory.call(this);
+    });
+    try {
+      await expect(listBatch(ws, body, controller.signal)).rejects.toBe(reason);
+      expect(inspected).toHaveBeenCalledTimes(1);
+      await expect(directory.read()).rejects.toMatchObject({ code: "ERR_DIR_CLOSED" });
+    } finally {
+      inspected.mockRestore();
+    }
+    await expect(listBatch(ws, body)).resolves.toMatchObject({
+      folders: { [id]: { entries: [{ name: "file.md" }, { name: "next.md" }] } },
+    });
+  });
   it("lists exactly ten thousand entries but refuses a larger directory", async () => {
     const { ws } = await fixture();
     const top = ws.root!;
@@ -90,6 +150,28 @@ describe("explicit scope and bounded files", () => {
     await writeFile(path.join(top, "last.txt"), "");
     await expect(listDirectory(ws, top, [])).rejects.toThrow("1万件を超える");
   });
+  it("applies the folder limit to both live files and Git-deleted entries", async () => {
+    const { ws } = await fixture();
+    const top = ws.root!;
+    const deleted = (name: string) => ({
+      path: path.join(top, name),
+      indexStatus: "D",
+      worktreeStatus: " ",
+    });
+    const changes = [
+      deleted("file.md"), // A live file recreated at a Git-deleted path counts once.
+      ...Array.from({ length: 9_999 }, (_, i) => deleted("archived-" + i + ".md")),
+    ];
+    const entries = await listDirectory(ws, top, changes);
+    expect(entries).toHaveLength(10_000);
+    expect(entries.find(({ name }) => name === "file.md")).toMatchObject({
+      changed: true,
+      deleted: false,
+    });
+    await expect(listDirectory(ws, top, [...changes, deleted("last.md")])).rejects.toThrow(
+      "1万件を超える",
+    );
+  });
   it("resolves local raster only inside scope, never external URLs or SVG", async () => {
     const { root, ws } = await fixture();
     await writeFile(path.join(root, "visible", "style.css"), "body {color:red}");
@@ -97,6 +179,7 @@ describe("explicit scope and bounded files", () => {
     await expect(localResource(ws, id, "style.css")).rejects.toThrow();
     await writeFile(path.join(root, "visible", "pic.png"), "image bytes");
     expect((await localResource(ws, id, "pic.png")).mime).toBe("image/png");
+    expect((await localResource(ws, id, "pic.png?size=large#figure")).mime).toBe("image/png");
     for (const reference of [
       "https://example.com/x",
       "//example.com/x",
@@ -156,6 +239,51 @@ it("binds search results to the current top without a server-side result map", a
   expect(ws.selected).toBe(path.join(root, "outside", "secret"));
   await expect(openSearchResult(ws, found.results[0].id)).rejects.toThrow("表示範囲から外れました");
 });
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "labels accessible filename matches as partial until every folder can be read",
+  async () => {
+    const { ws } = await fixture();
+    const blocked = path.join(ws.root!, "reports");
+    await mkdir(blocked);
+    await writeFile(path.join(blocked, "report-file.md"), "");
+    await chmod(blocked, 0);
+    try {
+      await expect(readdir(blocked)).rejects.toHaveProperty("code", "EACCES");
+      const partial = await searchInRoot(ws, "file.md");
+      expect(partial.results.map(({ name }) => name)).toEqual(["file.md"]);
+      expect(partial.truncated).toBe(true);
+      expect(await searchInRoot(ws, "not-present")).toEqual({ results: [], truncated: true });
+    } finally {
+      await chmod(blocked, 0o700);
+    }
+    const complete = await searchInRoot(ws, "file.md");
+    expect(complete.results.map(({ name }) => name).sort()).toEqual(["file.md", "report-file.md"]);
+    expect(complete.truncated).toBe(false);
+  },
+);
+
+it("does not open a directory if resolving it consumes the filename-search budget", async () => {
+  const { ws } = await fixture();
+  if (!ws.root) throw new Error("Expected an open fixture root.");
+  const canonicalRoot = await realpath(ws.root);
+  let now = 0;
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+  vi.mocked(opendir).mockClear();
+  vi.mocked(realpath)
+    .mockClear()
+    .mockImplementationOnce(async () => {
+      now = 1800;
+      return canonicalRoot;
+    });
+  try {
+    await expect(searchInRoot(ws, "file")).resolves.toEqual({ results: [], truncated: true });
+    expect(realpath).toHaveBeenCalledWith(canonicalRoot);
+    expect(opendir).not.toHaveBeenCalled();
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 it("reports a time-truncated search even when interrupted in the last directory", async () => {
   const home = await mkdtemp(path.join(os.tmpdir(), "ev-search-limit-"));
   dirs.push(home);
@@ -163,14 +291,21 @@ it("reports a time-truncated search even when interrupted in the last directory"
   await writeFile(path.join(home, "entry-two.txt"), "two");
   const ws = new Workspace(home);
   await ws.openHome();
-  let now = 0;
-  const clock = vi.spyOn(Date, "now").mockImplementation(() => (now += 1000));
+  const firstMatch = vi.spyOn(ws, "searchId");
+  const wall = vi
+    .spyOn(Date, "now")
+    .mockImplementation(() => (firstMatch.mock.calls.length ? 0 : 60_000));
+  const clock = vi
+    .spyOn(performance, "now")
+    .mockImplementation(() => (firstMatch.mock.calls.length ? 1800 : 0));
   try {
     const result = await searchInRoot(ws, "entry");
     expect(result.results).toHaveLength(1);
     expect(result.truncated).toBe(true);
   } finally {
     clock.mockRestore();
+    wall.mockRestore();
+    firstMatch.mockRestore();
   }
 });
 
@@ -181,13 +316,33 @@ it("enforces the search time budget even for directories containing only exclude
   await symlink(home, path.join(home, "link-two"));
   const ws = new Workspace(home);
   await ws.openHome();
-  let now = 0;
-  const clock = vi.spyOn(Date, "now").mockImplementation(() => (now += 1000));
+  const inspected = vi.spyOn(Dirent.prototype, "isSymbolicLink");
+  const clock = vi
+    .spyOn(performance, "now")
+    .mockImplementation(() => (inspected.mock.calls.length ? 1800 : 0));
   try {
     const result = await searchInRoot(ws, "link");
     expect(result.results).toEqual([]);
     expect(result.truncated).toBe(true);
   } finally {
     clock.mockRestore();
+    inspected.mockRestore();
   }
 });
+
+it.skipIf(process.platform === "win32")(
+  "keeps only openable files and folders in path search when a local tool has a named pipe",
+  async () => {
+    const { ws } = await fixture();
+    const visible = ws.root!;
+    await writeFile(path.join(visible, "service.txt"), "configuration");
+    await mkdir(path.join(visible, "service-docs"));
+    execFileSync("mkfifo", [path.join(visible, "service.fifo")]);
+    const { results, truncated } = await searchInRoot(ws, "service");
+    expect(truncated).toBe(false);
+    expect(results.map(({ name }) => name).sort()).toEqual(["service-docs", "service.txt"]);
+    const file = results.find(({ name }) => name === "service.txt")!;
+    await openSearchResult(ws, file.id);
+    expect(ws.selected).toBe(path.join(visible, "service.txt"));
+  },
+);

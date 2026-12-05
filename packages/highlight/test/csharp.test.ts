@@ -116,12 +116,247 @@ describe("C# names and expressions", () => {
     );
   });
 
+  it.each([
+    ["a block comment", " /* data shape 🐈 */ ", "/* data shape 🐈 */"],
+    ["a line comment", " // data shape\r\n ", "// data shape"],
+    ["a Unicode line break", "\u0085", ""],
+  ])("colors explicit record declarations across %s", (_name, trivia, comment) => {
+    const source = [
+      `public record${trivia}class Report(int Count);`,
+      `public readonly record${trivia}struct Coordinate(int X);`,
+    ].join("\r\n");
+    const comments = comment ? [[comment, "comment"] as const] : [];
+    expectSpans(source, [
+      ["record", "keyword"],
+      ...comments,
+      ["class", "keyword"],
+      ["record", "keyword"],
+      ...comments,
+      ["struct", "keyword"],
+    ]);
+  });
+
+  it("keeps a record alias plain in a switch type pattern across a comment", () => {
+    const source = [
+      "using @record = System.String;",
+      'object value = "text";',
+      "switch (value) {",
+      "  case record /* alias type */ text: _ = text.Length; break;",
+      "}",
+    ].join("\n");
+    expectSpans(source, [
+      ["@record", "plain"],
+      ["case", "keyword"],
+      ["record", "plain"],
+      ["/* alias type */", "comment"],
+      ["text", "plain"],
+    ]);
+  });
+
+  it("does not infer an explicit record across a directive or an unfinished comment", () => {
+    expectSpans(
+      "record\r\n#if OPTIONAL\r\nclass Report(int Count);\r\n#endif\r\nrecord /* unfinished struct",
+      [
+        ["record", "plain"],
+        ["#if", "keyword"],
+        ["class", "keyword"],
+        ["#endif", "keyword"],
+        ["record", "plain"],
+        ["/* unfinished struct", "comment"],
+      ],
+    );
+  });
+
   it("keeps an ambiguous getter-like lambda name plain without hiding plain accessors", () => {
     expectSpans("new Func<int, int>[] { get => get + 1 }; int Value { get; set; }", [
       ["get", "plain"],
       ["get", "plain"],
       ["get", "keyword"],
       ["set", "keyword"],
+    ]);
+  });
+
+  it("keeps restricted property accessors highlighted and similarly named fields plain", () => {
+    const source = [
+      "class Account {",
+      "  public int Balance { get; private /* restricted */ set; }",
+      "  public int Limit { protected internal get => 1; set { } }",
+      "  public int Opening { get; private protected init; }",
+      "  private int set;",
+      "  int Read() => this.set;",
+      "}",
+    ].join("\n");
+    expectSpans(source, [
+      ["get", "keyword"],
+      ["/* restricted */", "comment"],
+      ["set", "keyword"],
+      ["get", "keyword"],
+      ["set", "keyword"],
+      ["get", "keyword"],
+      ["init", "keyword"],
+      ["set", "plain"],
+      ["set", "plain"],
+    ]);
+  });
+
+  it.each(["\n", "\r\n", "\r", "\u0085", "\u2028", "\u2029"])(
+    "colors accessor keywords across a line break %j and keeps lambda parameters plain",
+    (newline) => {
+      const source = [
+        "class Review {",
+        "  private int count;",
+        "  public int 件数 {",
+        "    get",
+        "    { return count; }",
+        "    set // 価格 🐈",
+        "    { count = value; }",
+        "  }",
+        "  public int 更新 { get;",
+        "    init /* initial value 🐾 */",
+        "      ;",
+        "  }",
+        "  System.Func<int, int>[] Readers = {",
+        "    get /* lambda parameter */",
+        "      => get + 1",
+        "  };",
+        "}",
+      ].join(newline);
+
+      expectSpans(source, [
+        ["get", "keyword"],
+        ["return", "keyword"],
+        ["set", "keyword"],
+        ["// 価格 🐈", "comment"],
+        ["get", "keyword"],
+        ["init", "keyword"],
+        ["/* initial value 🐾 */", "comment"],
+        ["get", "plain"],
+        ["/* lambda parameter */", "comment"],
+        ["=>", "operator"],
+        ["get", "plain"],
+      ]);
+    },
+  );
+
+  it.each([
+    ["a block comment", " /* 説明 🐈 */ ", "/* 説明 🐈 */"],
+    ["a line comment", " // description\r\n ", "// description"],
+    ["a Unicode line break", "\u0085", ""],
+  ])("keeps existing contextual token pairs across %s", (_name, trivia, comment) => {
+    const source = [
+      "global" + trivia + "using System;",
+      "class Report {",
+      "  global" + trivia + "::System.String Caption => System.String.Empty;",
+      "  System.Collections.Generic.IEnumerable<int> Values() {",
+      "    yield" + trivia + "return 42;",
+      "    yield" + trivia + "break;",
+      "  }",
+      "  async System.Threading.Tasks.Task Read(System.IAsyncDisposable item,",
+      "      System.Collections.Generic.IAsyncEnumerable<int> rows) {",
+      "    await" + trivia + "using (item) { }",
+      "    await" + trivia + "foreach (int row in rows) { }",
+      "  }",
+      "}",
+    ].join("\r\n");
+    const pieces = (kind: TokenKind) =>
+      highlighted(source)
+        .filter((token) => token.kind === kind)
+        .map(({ from, to }) => source.slice(from, to));
+    expect(pieces("keyword").filter((word) => ["global", "yield", "await"].includes(word))).toEqual(
+      ["global", "global", "yield", "yield", "await", "await"],
+    );
+    expect(pieces("comment")).toEqual(comment ? Array(6).fill(comment) : []);
+  });
+
+  it.each(["\n", "\r\n", "\r", "\u0085", "\u2028", "\u2029"])(
+    "keeps partial and file type modifiers across code trivia with %j",
+    (newline) => {
+      const source = [
+        "partial /* declaration 🐈 */ class Report { }",
+        "file // local to this source",
+        "  class Filter { }",
+        "class State { int partial; int @file;",
+        "  int Read() => this.partial + @file;",
+        "}",
+        "partial",
+        "#if OPTIONAL",
+        "class Preview { }",
+        "#endif",
+        "file /* unfinished comment",
+      ].join(newline);
+      expectSpans(source, [
+        ["partial", "keyword"],
+        ["/* declaration 🐈 */", "comment"],
+        ["class", "keyword"],
+        ["file", "keyword"],
+        ["// local to this source", "comment"],
+        ["class", "keyword"],
+        ["partial", "plain"],
+        ["@file", "plain"],
+        ["this", "keyword"],
+        ["partial", "plain"],
+        ["@file", "plain"],
+        ["partial", "plain"],
+        ["#if", "keyword"],
+        ["#endif", "keyword"],
+        ["file", "plain"],
+        ["/* unfinished comment", "comment"],
+      ]);
+    },
+  );
+
+  it("colors an explicit generic constraint after a type or parameter list", () => {
+    expectSpans(
+      "interface Box<T> where T : class { T Copy<U>(U item) " +
+        "where /* parameter */ U /* bound */ : T; }",
+      [
+        ["where", "keyword"],
+        ["where", "keyword"],
+      ],
+    );
+    expectSpans("class Container<@class> where @class : class {}", [["where", "keyword"]]);
+    expectSpans("interface Missing<T> where true : class {}", [["where", "plain"]]);
+  });
+
+  it("keeps where plain as a pattern type, label, member or escaped name", () => {
+    expectSpans("int Pick(int where, int x) => x > where ? (int)where : 0;", [
+      ["where", "plain"],
+      ["where", "plain"],
+      ["where", "plain"],
+    ]);
+    expectSpans(
+      "class where {} class C { void M(object x) { " +
+        "switch (x) { case where T: break; } where: if (x is where) goto where; " +
+        "var item = (C)x; item.where(); } void @where() {} }",
+      [
+        ["where", "plain"],
+        ["where", "plain"],
+        ["where", "plain"],
+        ["where", "plain"],
+        ["where", "plain"],
+        ["where", "plain"],
+        ["@where", "plain"],
+      ],
+    );
+  });
+
+  it("leaves contextual-looking identifiers plain outside supported token pairs", () => {
+    expectSpans(
+      "class Row { int global; int yield; int @await; " +
+        "int Read() => this.global + yield + @await; }",
+      [
+        ["global", "plain"],
+        ["yield", "plain"],
+        ["@await", "plain"],
+        ["this", "keyword"],
+        ["global", "plain"],
+        ["yield", "plain"],
+        ["@await", "plain"],
+      ],
+    );
+    expectSpans("global /* using is part of the unfinished comment", [
+      ["global", "plain"],
+      ["/* using is part of the unfinished comment", "comment"],
     ]);
   });
 
@@ -389,4 +624,21 @@ describe("C# trivia and incomplete documents", () => {
       expect(validTokens(input, result.tokens)).toBe(true);
     } else expect(result.reason).toBe("limit");
   });
+});
+
+it("resumes each enclosing interpolated literal after a nested formatted field ends", () => {
+  const source = '$$"""outer {{Format($"inner {value,3:X2} end"):D3}} tail"""; return 7;';
+  expectSpans(source, [
+    ["outer ", "string"],
+    ["{{", "punctuation"],
+    ["inner ", "string"],
+    ["3", "number"],
+    ["X2", "string"],
+    [" end", "string"],
+    ["D3", "string"],
+    ["}}", "punctuation"],
+    [" tail", "string"],
+    ["return", "keyword"],
+    ["7", "number"],
+  ]);
 });

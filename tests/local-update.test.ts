@@ -13,7 +13,25 @@ import os from "node:os";
 import path from "node:path";
 import { expect, it } from "vite-plus/test";
 import { preferredEntry, updateLocalBuild } from "../src/server/local-update";
-import { linkedLauncher, writeUpdateSources } from "./fixtures/update-source";
+import { fixturePackage, linkedLauncher, writeUpdateSources } from "./fixtures/update-source";
+
+it("points a packed install to the new tarball without starting an update", async () => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-packed-update-test-")));
+  try {
+    await writeFile(path.join(root, "package.json"), JSON.stringify(fixturePackage));
+    const entry = await linkedLauncher(root, 3);
+    const activate = async () => {
+      throw new Error("A packed install must not activate a build.");
+    };
+    for (const mode of ["upstream", "local"] as const)
+      await expect(updateLocalBuild(entry, mode, activate)).rejects.toThrow(
+        "For a packed install, run miru stop, install the new tarball, then open a fresh view.",
+      );
+    await expect(access(path.join(root, ".cache"))).rejects.toHaveProperty("code", "ENOENT");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 it("rolls back a failed server publication; preserves backup and both builds if rollback itself fails", async () => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-publish-test-")));
@@ -67,6 +85,7 @@ it("rolls back a failed server publication; preserves backup and both builds if 
 
 it.each([
   [1, 2],
+  [1, 3],
   [2, 3],
 ] as const)("migrates a linked checkout from active format %i to format %i", async (from, to) => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-layout-test-")));
@@ -85,7 +104,7 @@ it.each([
 
     await writeUpdateSources(root, to);
     await expect(updateLocalBuild(entry, "local", activate)).rejects.toThrow(
-      "Rebuild the linked launcher",
+      /Rebuild the linked launcher.+npm ci --include=dev --include=optional --ignore-scripts/u,
     );
     expect(await readFile(marker, "utf8")).toBe(previous);
     expect(await preferredEntry(entry, true)).toBe(legacy);
@@ -145,6 +164,117 @@ it("rejects the old Mermaid Tiny asset and manifest role in format 3", async () 
     await writeFile(
       manifest,
       JSON.stringify({ ...layout, entries: { ...layout.entries, mermaid } }),
+    );
+    expect(await preferredEntry(entry)).toBe(entry);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("keeps the previous build when a candidate contains two reading workers, but accepts unrelated chunks", async () => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-reading-worker-")));
+  try {
+    await writeUpdateSources(root, 3);
+    const entry = await linkedLauncher(root, 3);
+    const activate: Parameters<typeof updateLocalBuild>[2] = async (_, publish) => {
+      await publish(async () => {});
+      return {};
+    };
+    await updateLocalBuild(entry, "local", activate);
+    const previous = await preferredEntry(entry);
+    expect(previous).not.toBe(entry);
+    const marker = path.join(root, ".cache/miru-builds/active.json");
+    const pointer = await readFile(marker, "utf8");
+
+    await writeUpdateSources(root, 3, "reading-worker-previous.js");
+    await expect(updateLocalBuild(entry, "local", activate)).rejects.toMatchObject({
+      cause: { message: "The staged viewer contains multiple reading workers." },
+    });
+    expect(await readFile(marker, "utf8")).toBe(pointer);
+    expect(await preferredEntry(entry)).toBe(previous);
+
+    await writeUpdateSources(root, 3, "other-worker-chunk.js");
+    await updateLocalBuild(entry, "local", activate);
+    const current = await preferredEntry(entry);
+    expect(current).not.toBe(previous);
+    await access(path.join(path.dirname(current), "web/assets/other-worker-chunk.js"));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("requires a strictly ordered, duplicate-free asset list before activating the staged viewer", async () => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-assets-order-")));
+  try {
+    await writeUpdateSources(root, 3);
+    const entry = await linkedLauncher(root, 3);
+    await updateLocalBuild(entry, "local", async (_, publish) => {
+      await publish(async () => {});
+      return {};
+    });
+    const active = await preferredEntry(entry);
+    expect(active).not.toBe(entry);
+    const manifest = path.join(path.dirname(active), "build-manifest.json");
+    const original = await readFile(manifest, "utf8");
+    const layout: { webAssets: string[] } = JSON.parse(original);
+    for (const webAssets of [
+      layout.webAssets.toReversed(),
+      [...layout.webAssets, ...layout.webAssets].sort(),
+    ]) {
+      await writeFile(manifest, JSON.stringify({ ...layout, webAssets }));
+      expect(await preferredEntry(entry)).toBe(entry);
+    }
+    await writeFile(manifest, original);
+    expect(await preferredEntry(entry)).toBe(active);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("refuses malformed build records without replacing a valid active launcher", async () => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-update-record-")));
+  try {
+    await writeUpdateSources(root, 3);
+    const entry = await linkedLauncher(root, 3);
+    await updateLocalBuild(entry, "local", async (_, publish) => {
+      await publish(async () => {});
+      return {};
+    });
+    const active = await preferredEntry(entry);
+    expect(active).not.toBe(entry);
+    const builds = path.join(root, ".cache/miru-builds");
+    const files = (await readdir(builds)).sort();
+    const marker = path.join(builds, "active.json");
+    const previous = await readFile(marker, "utf8");
+    const builder = path.join(root, "scripts/build.mjs");
+    const script = await readFile(builder, "utf8");
+    for (const invalid of [null, [], { format: 3, entries: null, webAssets: [] }]) {
+      await writeFile(
+        builder,
+        script +
+          '\nawait writeFile(path.join(root,"build-manifest.json"),' +
+          JSON.stringify(JSON.stringify(invalid)) +
+          ");",
+      );
+      await expect(
+        updateLocalBuild(entry, "local", async () => {
+          throw new Error("An invalid candidate reached activation");
+        }),
+      ).rejects.toMatchObject({
+        message:
+          "The local Miru build failed or is incomplete; the existing background server was not changed.",
+        cause: { message: "The staged viewer has an invalid build manifest." },
+      });
+      expect(await readFile(marker, "utf8")).toBe(previous);
+      expect(await preferredEntry(entry)).toBe(active);
+      expect((await readdir(builds)).sort()).toEqual(files);
+    }
+    await writeFile(marker, "null");
+    expect(await preferredEntry(entry)).toBe(entry);
+    await writeFile(marker, previous);
+    await writeFile(
+      path.join(root, "package.json"),
+      JSON.stringify({ ...fixturePackage, bin: [] }),
     );
     expect(await preferredEntry(entry)).toBe(entry);
   } finally {

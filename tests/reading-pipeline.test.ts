@@ -25,6 +25,34 @@ describe("the reading pipeline", () => {
     expect(registry.forFence("unknown")).toBeUndefined();
   });
 
+  it("colors project config comments as JSONC without changing ordinary JSON", () => {
+    const source = '{ /* options */ "compilerOptions": { "strict": true } } // project notes';
+    const accepted = appLanguages.forFence("JSONC example");
+    expect(accepted).toBe(jsonc);
+    for (const filename of ["work/tsconfig.json", "C:\\work\\JSCONFIG.JSON", "other.JSONC"]) {
+      const language = appLanguages.forFilename(filename);
+      expect(language).toBe(accepted);
+      const result = tokenize(appLanguages, language, source, budget);
+      if (result.status !== "ok") throw new Error(result.reason);
+      expect(
+        result.tokens
+          .filter(({ kind }) => kind === "comment")
+          .map(({ from, to }) => source.slice(from, to)),
+      ).toEqual(["/* options */", "// project notes"]);
+    }
+    for (const language of [
+      appLanguages.forFilename("data/tsconfig.test.json"),
+      appLanguages.forFilename("public/site.webmanifest"),
+      appLanguages.forFence("JSON example"),
+    ]) {
+      expect(language).toBe(json);
+      const result = tokenize(appLanguages, language, source, budget);
+      if (result.status !== "ok") throw new Error(result.reason);
+      expect(result.tokens.some(({ kind }) => kind === "comment")).toBe(false);
+    }
+    expect(appLanguages.forFilename(".env.tsconfig.json")).toBe(dotenv);
+  });
+
   it("selects C# files and fence labels without claiming related project or template formats", () => {
     for (const path of ["src/Report.g.cs", "C:\\work\\Script.CSX"]) {
       expect(appLanguages.forFilename(path)).toBe(csharp);

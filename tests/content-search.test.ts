@@ -1,13 +1,32 @@
-import { afterEach, expect, it } from "vite-plus/test";
-import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { afterEach, expect, it, vi } from "vite-plus/test";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  open,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { searchContents } from "../src/server/content-search";
+import { readContent, searchInRoot } from "../src/server/files";
 import { searchWorktreePaths } from "../src/server/git";
+import { parseTreeQuery, searchTree } from "../src/server/tree-search";
 import { createViewerOperation } from "../src/server/viewer-operations";
 import { Workspace } from "../src/server/workspace";
 import type { ContentSearch } from "../src/shared/viewer-api";
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...fs, open: vi.fn(fs.open) };
+});
 
 const homes: string[] = [];
 afterEach(async () => {
@@ -56,6 +75,217 @@ it("searches literal Unicode text, counts CRLF lines like the code pane, and pro
   await expect(searchContents(workspace, "two\nlines")).rejects.toThrow("1行");
 });
 
+it.each(["ordinary folder", "Git worktree"] as const)(
+  "keeps local variable files out of full text but available by name in a %s",
+  async (scope) => {
+    const { root, workspace } = await fixture();
+    const excluded = [
+      ".dev.vars",
+      ".DEV.VARS.local",
+      ".dev.vars.example",
+      ".dev.vars-backup",
+      ".dev.vars_old",
+      ".env.example",
+    ];
+    for (const name of [...excluded, ".dev.varsity"]) await put(root, name, "FixtureMarker");
+    if (scope === "Git worktree") {
+      git(root, "init", "-q");
+      git(root, "add", "--", ".dev.vars", ".dev.vars.example", ".env.example");
+    }
+    vi.mocked(open).mockClear();
+    const body = await searchContents(workspace, "FixtureMarker");
+    expect(body.truncated).toBe(false);
+    expect(body.results.map(({ displayPath }) => displayPath)).toEqual([".dev.varsity"]);
+    const opened = vi.mocked(open).mock.calls.map(([target]) => String(target));
+    expect(opened).toContain(path.join(root, ".dev.varsity"));
+    for (const name of excluded) expect(opened).not.toContain(path.join(root, name));
+
+    const names = await searchInRoot(workspace, ".dev.vars");
+    const chosen = names.results.find(({ displayPath }) => displayPath === ".dev.vars");
+    if (!chosen) throw new Error("Expected the explicitly searched filename");
+    const selected = workspace.searchPath(root, chosen.id);
+    expect((await readContent(selected, root)).text).toBe("FixtureMarker");
+  },
+);
+
+it("distinguishes an excluded top folder from a completed search with no matches", async () => {
+  const { root, workspace } = await fixture();
+  for (const folder of [
+    "node_modules/pkg",
+    ".venv/lib",
+    ".nuget/packages/lib",
+    ".env.test/nested",
+  ]) {
+    const file = path.join(folder, "example.txt");
+    await put(root, file, "VisibleMarker");
+    await workspace.open(path.join(root, folder));
+    vi.mocked(open).mockClear();
+    expect(await searchContents(workspace, "VisibleMarker")).toEqual({
+      results: [],
+      truncated: false,
+      skipped: "excluded-root",
+    });
+    expect(open).not.toHaveBeenCalled();
+  }
+
+  await put(root, ".venv-example/example.txt", "VisibleMarker");
+  await workspace.open(path.join(root, ".venv-example"));
+  expect(await searchContents(workspace, "NotPresent")).toEqual({ results: [], truncated: false });
+  expect((await searchContents(workspace, "VisibleMarker")).results).toHaveLength(1);
+});
+
+it("stops a cancelled filename walk without checking the remaining matches", async () => {
+  const { root, workspace } = await fixture();
+  for (const folder of ["a", "b", "c"]) await put(root, folder + "/report.txt", "");
+  const cancel = new AbortController();
+  const identify = workspace.searchId.bind(workspace);
+  const issued = vi.spyOn(workspace, "searchId").mockImplementation((scope, target) => {
+    cancel.abort();
+    return identify(scope, target);
+  });
+  const partial = await searchInRoot(workspace, "report", cancel.signal);
+  expect(partial.truncated).toBe(true);
+  expect(partial.results).toHaveLength(1);
+  expect(issued).toHaveBeenCalledTimes(1);
+  expect(await searchInRoot(workspace, "report", cancel.signal)).toEqual({
+    results: [],
+    truncated: true,
+  });
+  issued.mockRestore();
+  const fresh = await searchInRoot(workspace, "report");
+  expect(fresh.truncated).toBe(false);
+  expect(fresh.results).toHaveLength(3);
+});
+
+it("matches all Greek sigma forms in names and text without rewriting the source", async () => {
+  const { root, workspace } = await fixture();
+  const first = "ΛΟΓΟΣ 2026.txt";
+  const second = "ΛΟΓΟΣ.txt";
+  await put(root, first, "not a hit\r\nΛΟΓΟΣ 2026\r\n");
+  await put(root, second, "not a hit\r\nλογοσ.\r\n");
+  const options = { repo: null, changes: [], excludeIgnored: false, changedOnly: false };
+
+  for (const needle of ["ΛΟΓΟΣ", "λογοσ", "λογος", "λογοζ"]) {
+    const misses = needle === "λογοζ";
+    const paths = misses ? [] : [first, second];
+    const body = await searchContents(workspace, needle);
+    const header = await searchInRoot(workspace, needle);
+    const tree = await searchTree(workspace, parseTreeQuery(needle), options);
+    expect([body.truncated, header.truncated, tree.truncated]).toEqual([false, false, false]);
+    expect(header.results.map(({ displayPath }) => displayPath).sort()).toEqual(paths);
+    expect(tree.entries.map(({ displayPath }) => displayPath).sort()).toEqual(paths);
+    const hits = body.results.map(({ displayPath, line, snippet }) => [displayPath, line, snippet]);
+    expect(hits.sort()).toEqual(
+      misses
+        ? []
+        : [
+            [first, 2, "ΛΟΓΟΣ 2026"],
+            [second, 2, "λογοσ."],
+          ],
+    );
+  }
+});
+
+it("uses consistent locale-neutral matching for ASCII case in Unicode names and text", async () => {
+  const { root, workspace } = await fixture();
+  const name = "INDEX_資料.txt";
+  await put(root, name, "INDEX 資料");
+
+  const header = await searchInRoot(workspace, "index");
+  const tree = await searchTree(workspace, parseTreeQuery("index"), {
+    repo: null,
+    changes: [],
+    excludeIgnored: false,
+    changedOnly: false,
+  });
+  const body = await searchContents(workspace, "index");
+
+  expect(header.results.map(({ displayPath }) => displayPath)).toEqual([name]);
+  expect(tree.entries.map(({ displayPath }) => displayPath)).toEqual([name]);
+  expect(body.results.map(({ snippet }) => snippet)).toEqual(["INDEX 資料"]);
+});
+
+it("counts bare CR in search and confines snippets to the matching source line", async () => {
+  const { root, workspace } = await fixture();
+  const filename = "bare-cr.txt";
+  await put(root, filename, "x".repeat(200) + "\rNeedle 🐈\r\rmore needle text\r");
+  const id = workspace.searchId(root, path.join(root, filename));
+  expect(await searchContents(workspace, "needle")).toEqual({
+    results: [
+      { id, displayPath: filename, line: 2, snippet: "Needle 🐈" },
+      { id, displayPath: filename, line: 4, snippet: "more needle text" },
+    ],
+    truncated: false,
+  });
+});
+
+it("requires two original Unicode code points for both name and full-text search", async () => {
+  const { root, workspace } = await fixture();
+  const name = "𠮷野-İz-か\u3099.txt";
+  await put(root, name, name);
+  for (const search of [searchInRoot, searchContents]) {
+    for (const single of [" 𠮷 ", "İ", "か"]) {
+      expect(await search(workspace, single)).toEqual({ results: [], truncated: false });
+    }
+    // A combining mark is a second code point, not a normalization instruction.
+    for (const pair of [" 𠮷野 ", "İz", "か\u3099"]) {
+      expect((await search(workspace, pair)).results.map(({ displayPath }) => displayPath)).toEqual(
+        [name],
+      );
+    }
+    await expect(search(workspace, "x".repeat(257))).rejects.toThrow();
+  }
+});
+
+it("limits the original search text, not its expanded case-folded spelling", async () => {
+  const { root, workspace } = await fixture();
+  // Both filesystem components stay short; each dotted capital I folds to two UTF-16 units.
+  const name = "İ".repeat(64) + "/" + "İ".repeat(65) + ".txt";
+  const boundary = "İ" + "x".repeat(255);
+  await put(root, name, name.toLowerCase() + "\n" + boundary.toLowerCase());
+  const options = { repo: null, changes: [], excludeIgnored: false, changedOnly: false };
+  for (const [query, paths, lines] of [
+    [name, [name], [1]],
+    ["  " + boundary + "  ", [], [2]],
+  ] as const) {
+    expect((await searchInRoot(workspace, query)).results.map((hit) => hit.displayPath)).toEqual(
+      paths.map((file) => path.normalize(file)),
+    );
+    expect(
+      (await searchTree(workspace, parseTreeQuery(query), options)).entries.map(
+        (hit) => hit.displayPath,
+      ),
+    ).toEqual(paths);
+    expect((await searchContents(workspace, query)).results.map((hit) => hit.line)).toEqual(lines);
+  }
+  // The same 257-unit spelling is rejected when it is the actual input.
+  const over = boundary.toLowerCase();
+  await expect(searchInRoot(workspace, over)).rejects.toThrow("長すぎ");
+  expect(() => parseTreeQuery(over)).toThrow("長すぎ");
+  await expect(searchContents(workspace, over)).rejects.toThrow("256");
+});
+
+it("keeps each matching body paired with its file and line after another file is skipped", async () => {
+  const { root, workspace } = await fixture();
+  await put(root, "a.txt", "Marker on first");
+  await put(root, "b.dat", Buffer.from("Marker\0"));
+  await put(root, "nested/c.txt", "line one\nMarker on second");
+  const { results } = await searchContents(workspace, "Marker");
+  expect(
+    results
+      .map(({ displayPath, id, line, snippet }) => [
+        displayPath,
+        workspace.searchPath(root, id),
+        line,
+        snippet,
+      ])
+      .sort(),
+  ).toEqual([
+    ["a.txt", path.join(root, "a.txt"), 1, "Marker on first"],
+    ["nested/c.txt", path.join(root, "nested", "c.txt"), 2, "Marker on second"],
+  ]);
+});
+
 it("honors the top folder in a Git worktree and skips ignored, tracked secret, dependency and binary bodies", async () => {
   const { root, home, workspace } = await fixture();
   git(home, "init", "-q");
@@ -73,9 +303,12 @@ it("honors the top folder in a Git worktree and skips ignored, tracked secret, d
   await put(root, "oversize.txt", "ContentMarker".repeat(55_000));
   git(home, "add", "scope/code.ts", "scope/.env.local");
   const inventory = await searchWorktreePaths(root, AbortSignal.timeout(1_000));
-  expect(inventory).not.toEqual(expect.arrayContaining(["node_modules/pkg/index.js"]));
-  expect(inventory).not.toEqual(expect.arrayContaining([".venv/lib/code.py"]));
-  expect(inventory).not.toEqual(expect.arrayContaining([".nuget/packages/folder/manifest.txt"]));
+  if (!inventory) throw new Error("Expected the Git worktree inventory");
+  expect(inventory.incomplete).toBe(false);
+  expect(inventory.paths).toContain("code.ts");
+  expect(inventory.paths).not.toContain("node_modules/pkg/index.js");
+  expect(inventory.paths).not.toContain(".venv/lib/code.py");
+  expect(inventory.paths).not.toContain(".nuget/packages/folder/manifest.txt");
   const result = await searchContents(workspace, "ContentMarker");
   expect(result.truncated).toBe(false);
   expect(result.results.map(({ displayPath }) => displayPath).sort()).toEqual([
@@ -154,6 +387,209 @@ it("reuses root-bound search IDs and the existing one-time opening hint", async 
   ).rejects.toThrow("範囲");
 });
 
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "reports a partial search when a regular file cannot be read, without discarding visible matches",
+  async () => {
+    const { home, root } = await fixture();
+    const blocked = path.join(root, "unreadable.txt");
+    await put(root, "unreadable.txt", "SearchMarker");
+    await put(root, "readable.txt", "SearchMarker");
+    const operation = createViewerOperation({ home }, Buffer.alloc(32, 12));
+    const request = {
+      op: "content-search",
+      context: { root, selected: null, diffMode: false },
+      query: "SearchMarker",
+    };
+    await chmod(blocked, 0);
+    try {
+      await expect(readFile(blocked)).rejects.toHaveProperty("code", "EACCES");
+      const partial = (await operation(request)) as ContentSearch;
+      expect(partial.results.map(({ displayPath }) => displayPath)).toEqual(["readable.txt"]);
+      expect(partial.truncated).toBe(true);
+    } finally {
+      await chmod(blocked, 0o600);
+    }
+    const complete = (await operation(request)) as ContentSearch;
+    expect(complete.results.map(({ displayPath }) => displayPath).sort()).toEqual([
+      "readable.txt",
+      "unreadable.txt",
+    ]);
+    expect(complete.truncated).toBe(false);
+  },
+);
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "keeps queued and sibling matches when a folder cannot be read",
+  async () => {
+    const { root, workspace } = await fixture();
+    const blocked = path.join(root, "blocked");
+    await put(root, "top.txt", "SearchMarker");
+    await put(root, "blocked/private.txt", "SearchMarker");
+    await put(root, "reports/readable.txt", "SearchMarker");
+    await chmod(blocked, 0);
+    try {
+      const result = await searchContents(workspace, "SearchMarker");
+      expect(result.results.map(({ displayPath }) => displayPath).sort()).toEqual([
+        "reports/readable.txt",
+        "top.txt",
+      ]);
+      expect(result.truncated).toBe(true);
+    } finally {
+      await chmod(blocked, 0o700);
+    }
+  },
+);
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "labels readable matches as partial when Git cannot list an untracked folder",
+  async () => {
+    const { root, workspace } = await fixture();
+    const blocked = path.join(root, "blocked");
+    git(root, "init", "-q");
+    await put(root, ".gitignore", "*.ignored\n");
+    await put(root, "readable.txt", "SearchMarker");
+    await put(root, "blocked/archive.txt", "SearchMarker");
+    await put(root, "scratch.ignored", "SearchMarker");
+    await chmod(blocked, 0);
+    try {
+      await expect(readFile(path.join(blocked, "archive.txt"))).rejects.toHaveProperty(
+        "code",
+        "EACCES",
+      );
+      const partial = await searchContents(workspace, "SearchMarker");
+      expect(partial.results.map(({ displayPath }) => displayPath)).toEqual(["readable.txt"]);
+      expect(partial.truncated).toBe(true);
+    } finally {
+      await chmod(blocked, 0o700);
+    }
+    const complete = await searchContents(workspace, "SearchMarker");
+    expect(complete.results.map(({ displayPath }) => displayPath).sort()).toEqual([
+      "blocked/archive.txt",
+      "readable.txt",
+    ]);
+    expect(complete.truncated).toBe(false);
+  },
+);
+
+it("keeps other matches without falling back inside a nested Git folder whose inventory fails", async () => {
+  const { root, workspace } = await fixture();
+  const nested = path.join(root, "nested");
+  await put(root, "top.txt", "SearchMarker");
+  await put(root, "reports/readable.txt", "SearchMarker");
+  await put(root, "nested/private.txt", "SearchMarker");
+  git(nested, "init", "-q");
+  await put(nested, ".git/config", "[corrupt");
+  const result = await searchContents(workspace, "SearchMarker");
+  expect(result.results.map(({ displayPath }) => displayPath).sort()).toEqual([
+    "reports/readable.txt",
+    "top.txt",
+  ]);
+  expect(result.truncated).toBe(true);
+});
+
+it.skipIf(process.platform === "win32")(
+  "keeps normally deleted Git paths from marking the search partial",
+  async () => {
+    const { root, workspace } = await fixture();
+    git(root, "init", "-q");
+    await put(root, "removed.txt", "SearchMarker");
+    await put(root, "retired/report.txt", "SearchMarker");
+    git(root, "add", "removed.txt", "retired/report.txt");
+    await rm(path.join(root, "removed.txt"));
+    await rm(path.join(root, "retired"), { recursive: true });
+    await put(root, "retired", "no match");
+    await put(root, "readable.txt", "SearchMarker");
+    await expect(lstat(path.join(root, "removed.txt"))).rejects.toHaveProperty("code", "ENOENT");
+    await expect(lstat(path.join(root, "retired/report.txt"))).rejects.toHaveProperty(
+      "code",
+      "ENOTDIR",
+    );
+    const result = await searchContents(workspace, "SearchMarker");
+    expect(result.results.map(({ displayPath }) => displayPath)).toEqual(["readable.txt"]);
+    expect(result.truncated).toBe(false);
+  },
+);
+
+it("does not spend the worktree search budget on an omitted sparse directory", async ({ skip }) => {
+  const { root, workspace } = await fixture();
+  await put(root, "work/report.tsv", "SparseMarker");
+  git(root, "init", "-q");
+  const support = spawnSync("git", ["-C", root, "ls-files", "--sparse"], {
+    encoding: "utf8",
+    env: { ...process.env, LC_ALL: "C", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: os.devNull },
+  });
+  skip(
+    support.status === 129 && /^error: unknown option [`']sparse'$/mu.test(support.stderr),
+    "This Git does not support sparse directory inventories.",
+  );
+  expect(support.status).toBe(0);
+  git(root, "add", "work/report.tsv");
+  const blob = execFileSync("git", ["-C", root, "rev-parse", ":work/report.tsv"], {
+    encoding: "utf8",
+  }).trim();
+  const entries = Array.from({ length: 10_000 }, (_, i) => `100644 ${blob}\tarchive/${i}.ts\n`);
+  execFileSync("git", ["-C", root, "update-index", "--index-info"], { input: entries.join("") });
+  git(
+    root,
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.invalid",
+    "commit",
+    "-qm",
+    "source",
+  );
+  git(root, "sparse-checkout", "init", "--cone", "--sparse-index");
+  git(root, "sparse-checkout", "set", "work");
+  await expect(lstat(path.join(root, "archive"))).rejects.toHaveProperty("code", "ENOENT");
+  const found = await searchContents(workspace, "SparseMarker");
+  expect(found.truncated).toBe(false);
+  expect(found.results.map(({ displayPath }) => displayPath)).toEqual(["work/report.tsv"]);
+});
+
+it("counts excluded Git inventory entries toward the scan limit", async () => {
+  const { root, workspace } = await fixture();
+  await put(root, "visible.txt", "BudgetMarker");
+  git(root, "init", "-q");
+  git(root, "add", "visible.txt");
+  const blob = execFileSync("git", ["-C", root, "rev-parse", ":visible.txt"], {
+    encoding: "utf8",
+  }).trim();
+  // Add only index entries, not ten thousand files: tracked dependencies still
+  // occur in Git's candidate list even though their bodies must never be opened.
+  const entries = Array.from(
+    { length: 10_000 },
+    (_, index) => `100644 ${blob}\tnode_modules/pkg/${index}.js\n`,
+  );
+  execFileSync("git", ["-C", root, "update-index", "--index-info"], { input: entries.join("") });
+  expect(await searchContents(workspace, "BudgetMarker")).toEqual({ results: [], truncated: true });
+
+  git(root, "update-index", "--force-remove", "--", "node_modules/pkg/0.js");
+  const complete = await searchContents(workspace, "BudgetMarker");
+  expect(complete.truncated).toBe(false);
+  expect(complete.results.map(({ displayPath }) => displayPath)).toEqual(["visible.txt"]);
+});
+
+it("keeps the available search prefix when a tracked path inventory exceeds Git's byte cap", async () => {
+  const { root, workspace } = await fixture();
+  await put(root, "000-readme.txt", "InventoryMarker");
+  git(root, "init", "-q");
+  git(root, "add", "000-readme.txt");
+  const blob = execFileSync("git", ["-C", root, "rev-parse", ":000-readme.txt"], {
+    encoding: "utf8",
+  }).trim();
+  // Long dependency names occur in real tracked indexes. No dependency bodies need to exist.
+  const entries = Array.from(
+    { length: 9300 },
+    (_, i) =>
+      `100644 ${blob}\tnode_modules/graph/${i.toString().padStart(5, "0")}-${"x".repeat(210)}.ts\n`,
+  );
+  execFileSync("git", ["-C", root, "update-index", "--index-info"], { input: entries.join("") });
+  const result = await searchContents(workspace, "InventoryMarker");
+  expect(result.truncated).toBe(true);
+  expect(result.results.map(({ displayPath }) => displayPath)).toEqual(["000-readme.txt"]);
+});
+
 it("caps the result list and excerpt, and doesn't continue a cancelled request", async () => {
   const { root, workspace } = await fixture();
   await put(
@@ -167,10 +603,68 @@ it("caps the result list and excerpt, and doesn't continue a cancelled request",
   expect(result.results[149]).toMatchObject({ line: 150 });
   expect(result.results[149].snippet).toContain("ContentMarker");
   expect(result.results[149].snippet.length).toBeLessThan(164);
+  await put(root, "large.txt", "ContentMarker\n".repeat(150));
+  const complete = await searchContents(workspace, "ContentMarker");
+  expect(complete.results).toHaveLength(150);
+  expect(complete.truncated).toBe(false);
   expect(await searchContents(workspace, "ContentMarker", AbortSignal.abort())).toEqual({
     results: [],
     truncated: true,
   });
+});
+
+it("closes an in-flight file without reading its body or opening more files after cancellation", async () => {
+  const { root, workspace } = await fixture();
+  for (let i = 0; i < 9; i++) await put(root, `file-${i}.txt`, "line one\nDataMarker\n");
+
+  const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  let onOpen!: () => void;
+  let resume!: () => void;
+  const opened = new Promise<void>((resolve) => {
+    onOpen = resolve;
+  });
+  const paused = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  let held: Awaited<ReturnType<typeof open>> | undefined;
+  const fileOpen = vi.mocked(open).mockClear();
+  fileOpen.mockImplementationOnce(async (...args) => {
+    const handle = await fs.open(...args);
+    held = handle;
+    vi.spyOn(handle, "read");
+    onOpen();
+    await paused;
+    return handle;
+  });
+
+  const cancel = new AbortController();
+  let finished = false;
+  const search = searchContents(workspace, "DataMarker", cancel.signal).then((result) => {
+    finished = true;
+    return result;
+  });
+  try {
+    expect(await Promise.race([opened.then(() => true), search.then(() => false)])).toBe(true);
+    const inFlight = fileOpen.mock.calls.length;
+    expect(inFlight).toBeLessThan(9);
+    cancel.abort();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(finished).toBe(false);
+
+    resume();
+    expect(await search).toEqual({ results: [], truncated: true });
+    expect(fileOpen).toHaveBeenCalledTimes(inFlight);
+    expect(held?.fd).toBe(-1);
+    expect(held?.read).not.toHaveBeenCalled();
+  } finally {
+    resume();
+    fileOpen.mockReset();
+    try {
+      await search;
+    } finally {
+      await held?.close();
+    }
+  }
 });
 
 it("uses nested repository ignore rules when the displayed top itself is not a repository", async () => {
@@ -194,6 +688,57 @@ it("keeps the match in the excerpt after Unicode case folding expands earlier ch
   const { results } = await searchContents(workspace, "resultmarker");
   expect(results).toHaveLength(1);
   expect(results[0].snippet).toContain("ResultMarker");
+});
+
+it("gives up only enough leading context to show a match that fits the excerpt", async () => {
+  const { root, workspace } = await fixture();
+  for (const [length, leading] of [
+    [124, 36],
+    [125, 35],
+    [160, 0],
+    [161, 36],
+  ] as const) {
+    const match = "M".repeat(length);
+    await put(root, "long.txt", "x".repeat(80) + match + "z".repeat(80));
+    const { results } = await searchContents(workspace, match.toLowerCase());
+    expect(results.map(({ snippet }) => snippet)).toEqual([
+      "…" + "x".repeat(leading) + match.slice(0, 160 - leading) + "…",
+    ]);
+  }
+});
+
+it("measures a folded match in source characters, including partial matches of expanded letters", async () => {
+  const { root, workspace } = await fixture();
+  const middle = "M".repeat(140);
+  const sourceMatch = "İ" + middle + "İ";
+  await put(root, "folded.txt", "İ".repeat(80) + sourceMatch + "z".repeat(80));
+  // The first combining dot and the last i each match only part of an original İ.
+  const { results } = await searchContents(workspace, "\u0307" + middle.toLowerCase() + "i");
+  expect(results.map(({ snippet }) => snippet)).toEqual(["…" + "İ".repeat(18) + sourceMatch + "…"]);
+});
+
+it("preserves a fitting match and leaves complete emoji at the new excerpt boundaries", async () => {
+  const { root, workspace } = await fixture();
+  const match = "M".repeat(157) + "🌲";
+  await put(root, "unicode.txt", "x".repeat(80) + "🐈" + match + "🦀" + "z".repeat(80));
+  const { results } = await searchContents(workspace, match);
+  expect(results.map(({ snippet }) => snippet)).toEqual(["…" + match + "…"]);
+});
+
+it("keeps emoji intact at both excerpt boundaries as well as inside the excerpt", async () => {
+  const { root, workspace } = await fixture();
+  const beforeMatch = "x".repeat(6) + "🐈" + "y".repeat(35) + "Match" + "z".repeat(140);
+  const afterMatch = "Match" + "z".repeat(154) + "🦀" + "z".repeat(10);
+  const fits = "Match" + "z".repeat(153) + "🐈";
+  const short = " \tMatch e\u0301🐈  ";
+  await put(root, "unicode.txt", [beforeMatch, afterMatch, fits, short].join("\r\n"));
+  const { results } = await searchContents(workspace, "match");
+  expect(results.map(({ line, snippet }) => [line, snippet])).toEqual([
+    [1, "…" + "y".repeat(35) + "Match" + "z".repeat(120) + "…"],
+    [2, "Match" + "z".repeat(154) + "…"],
+    [3, fits],
+    [4, short],
+  ]);
 });
 
 it("does not bypass Git ignore rules when Git finds a damaged local configuration", async () => {

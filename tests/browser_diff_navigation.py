@@ -7,23 +7,36 @@ from tempfile import TemporaryDirectory
 from playwright.sync_api import expect
 
 
+def _fixture_snapshot(git, files):
+    return (
+        git("status", "--porcelain=v1", "--untracked-files=all"),
+        git("ls-files", "--stage", "-z"),
+        tuple(file.read_bytes() if file.is_file() else None for file in files),
+    )
+
+
 def check_diff_navigation(browser, url, home, git_env):
     with TemporaryDirectory(prefix="diff-navigation-", dir=home) as directory:
         root = Path(directory)
         primary = root / "01-primary.txt"
         extra = root / "02-extra.txt"
-        removed = root / "03-deleted.txt"
+        removed = root / "03-deleted.md"
         added = root / "04-new.txt"
+        archived = root / "retired/archived.txt"
         hidden = root / "closed/hidden-change.txt"
         hidden.parent.mkdir()
+        archived.parent.mkdir()
         # Each block is distinct so the edits are separated by shared context.
         first = ("horizontal content " * 150 + "\n") + "".join(f"first-{i}\n" for i in range(80))
         second = "".join(f"second-{i}\n" for i in range(80))
         third = "".join(f"third-{i}\n" for i in range(80))
         last = "".join(f"last-{i}\n" for i in range(80))
         primary.write_text(first + "before\n" + second + third + "remove\n\n" + last)
-        extra.write_text("original\n")
+        extra_context = "".join(f"short-{i}\n" for i in range(120))
+        extra_tail = "".join(f"tail-{i}\n" for i in range(80))
+        extra.write_text(extra_context + "original\n" + extra_tail)
         removed.write_text("deleted on purpose\n")
+        archived.write_text("readable from Git\n")
         hidden.write_text("original\n")
 
         def git(*args):
@@ -33,16 +46,19 @@ def check_diff_navigation(browser, url, home, git_env):
             ).stdout
 
         git("init", "-q")
-        git("add", primary.name, extra.name, removed.name, str(hidden.relative_to(root)))
+        git("add", primary.name, extra.name, removed.name, str(hidden.relative_to(root)), str(archived.relative_to(root)))
         git("commit", "-qm", "before")
         primary.write_text(primary.read_text() + "intentionally staged\n")
         git("add", primary.name)
         primary.write_text(first + "after\n" + second + "insert\n" + third + "\n" + last + "intentionally staged\n")
-        extra.write_text("more text\n")
+        extra.write_text(extra_context + "right side only " * 150 + "\n" + extra_tail)
         removed.unlink()
-        added.write_text("new content\n")
+        archived.unlink()
+        archived.parent.rmdir()
+        added.write_text("new content\n" + "added log entry\n" * 9_999)
         hidden.write_text("not opened without expanding\n")
-        before = git("status", "--porcelain=v1", "--untracked-files=all")
+        files = (primary, extra, removed, added, hidden, archived)
+        before = _fixture_snapshot(git, files)
 
         context = browser.new_context()
         page = context.new_page()
@@ -67,6 +83,108 @@ def check_diff_navigation(browser, url, home, git_env):
             page.goto(url)
             row(root.name).click(button="right")
             page.get_by_role("menuitem", name="ここをトップにして表示").click()
+            deleted_folder = row(archived.parent.name)
+            expect(deleted_folder).to_have_attribute(
+                "aria-label", "retired · 削除済み · Gitの変更あり"
+            )
+            deleted_folder.press("Shift+F10")
+            actions = page.get_by_role("menu", name="フォルダの操作", exact=True)
+            expect(actions.get_by_role("menuitem", name="ここをトップにして表示")).to_have_count(0)
+            expect(actions.get_by_role("menuitem", name="最新に同期", exact=True)).to_be_visible()
+            page.keyboard.press("Escape")
+            expect(deleted_folder).to_be_focused()
+            requests.clear()
+            deleted_folder.dblclick(delay=15)
+            expect(deleted_folder).to_have_attribute("aria-expanded", "true")
+            row(archived.name).press("Enter")
+            expect(page.locator(".diff-side .removed")).to_contain_text("readable from Git")
+            expect(page.locator("#folder-name")).to_have_text(root.name)
+            assert "top" not in requests, requests
+            deleted_folder.press("Enter")
+            expect(deleted_folder).to_have_attribute("aria-expanded", "false")
+
+            deleted_file = row(removed.name)
+            expect(deleted_file.locator(".change-dot")).to_be_visible()
+            requests.clear()
+            deleted_file.press("Enter")
+            expect(deleted_file).to_have_attribute("aria-current", "true")
+            expect(page.locator(".diff-side .removed")).to_contain_text("deleted on purpose")
+            expect(page.locator("[data-mode=diff]")).to_have_attribute("aria-pressed", "true")
+            expect(page.locator("[data-mode=preview]")).to_be_disabled()
+            expect(page.locator("[data-mode=code]")).to_be_disabled()
+            expect(page.locator("#external")).to_be_hidden()
+            assert "read" not in requests, requests
+
+            # Reload in the regular tab, not in a `miru diff` launch.
+            requests.clear()
+            page.reload(wait_until="domcontentloaded")
+            expect(deleted_file).to_have_attribute("aria-current", "true")
+            expect(page.locator(".diff-side .removed")).to_contain_text("deleted on purpose")
+            expect(page.locator("#stage")).to_have_value("unstaged")
+            assert "read" not in requests, requests
+
+            # Recreating the selected file in the editor restores its requested Preview.
+            # Sample synchronously after the mode flip, before the loading skeleton
+            # timer could hide an old Diff left behind by the refresh.
+            page.evaluate("""() => {
+                const preview = document.querySelector('[data-mode=preview]');
+                const content = document.querySelector('#content');
+                const watch = new MutationObserver(() => {
+                    if (preview.getAttribute('aria-pressed') !== 'true') return;
+                    window.restoreKeptOldDiff = content.querySelector('.diff-grid') !== null;
+                    watch.disconnect();
+                });
+                watch.observe(preview, {attributeFilter: ['aria-pressed']});
+            }""")
+            held_restore = {}
+
+            def restore_operation(request):
+                if request.url != endpoint:
+                    return None
+                payload = request.post_data_json or {}
+                if (payload.get("context") or {}).get("root") == str(root):
+                    return payload.get("op")
+                return None
+
+            def hold_restore(route):
+                op = restore_operation(route.request)
+                if op in ("read", "list"):
+                    assert op not in held_restore
+                    held_restore[op] = route
+                else:
+                    route.continue_()
+
+            def sync_from_top():
+                page.locator("#folder-name").press("Shift+F10")
+                page.get_by_role("menuitem", name="最新に同期", exact=True).click()
+
+            removed.write_text("# Recreated on disk\n", encoding="utf-8")
+            page.route(endpoint, hold_restore)
+            try:
+                with (
+                    page.expect_request(lambda request: restore_operation(request) == "read"),
+                    page.expect_request(lambda request: restore_operation(request) == "list"),
+                ):
+                    sync_from_top()
+                expect(page.locator("body")).to_have_attribute("aria-busy", "true")
+                expect(page.locator("[data-mode=preview]")).to_have_attribute("aria-pressed", "true")
+                assert page.evaluate("window.restoreKeptOldDiff") is False
+                expect(page.locator("#content .diff-grid")).to_have_count(0)
+                held_restore.pop("read").continue_()
+                expect(page.frame_locator("iframe.document-preview").locator("h1")).to_have_text(
+                    "Recreated on disk"
+                )
+                held_restore.pop("list").continue_()
+                expect(page.locator("body")).to_have_attribute("aria-busy", "false")
+            finally:
+                for route in held_restore.values():
+                    route.continue_()
+                page.unroute(endpoint, hold_restore)
+                removed.unlink()
+            sync_from_top()
+            expect(deleted_file).to_have_attribute("aria-current", "true")
+            expect(page.locator(".diff-side .removed")).to_contain_text("deleted on purpose")
+
             first_file = row(primary.name)
             expect(first_file.locator(".change-dot")).to_be_visible()
             first_file.click()
@@ -83,12 +201,37 @@ def check_diff_navigation(browser, url, home, git_env):
             expect(previous_change).to_be_disabled()
             expect(previous_file).to_be_disabled()
 
+            # Forced colors remove the normal red/green backgrounds. Unselected
+            # additions and removals must still differ without changing the text columns.
+            markers = [
+                (panes.locator(f".{kind} .line-number").first, style)
+                for kind, style in (("added", "solid"), ("removed", "dashed"), ("gap", "none"))
+            ]
+            columns = """gutter => {
+              const box = gutter.getBoundingClientRect();
+              const code = gutter.nextElementSibling.getBoundingClientRect();
+              const style = getComputedStyle(gutter);
+              return [code.left - box.left, Number.parseFloat(style.paddingRight) +
+                Number.parseFloat(style.borderRightWidth)];
+            }"""
+            normal = [gutter.evaluate(columns) for gutter, _ in markers]
+            for gutter, _ in markers:
+                expect(gutter).to_have_css("border-right-style", "none")
+            page.emulate_media(forced_colors="active")
+            for (gutter, style), original in zip(markers, normal):
+                expect(gutter).to_have_css("border-right-style", style)
+                assert gutter.evaluate(columns) == original
+            page.emulate_media(forced_colors="none")
+
             # Count a replacement on both panes as one stop. Do not move focus or horizontal scroll.
             requests.clear()
-            horizontal = panes.evaluate_all(
-                "(nodes) => nodes.map(node => { node.scrollLeft = 90; return node.scrollLeft; })"
-            )
-            assert len(horizontal) == 2 and min(horizontal) > 0
+            panes.first.hover()
+            page.mouse.wheel(90, 0)
+            page.wait_for_function("""() => {
+              const [left, right] = document.querySelectorAll('.diff-side');
+              return left.scrollLeft > 0 && right.scrollLeft === left.scrollLeft;
+            }""")
+            horizontal = panes.evaluate_all("(nodes) => nodes.map(node => node.scrollLeft)")
             next_change.press("Enter")
             expect(position).to_have_text("1 / 3")
             expect(next_change).to_be_focused()
@@ -115,6 +258,8 @@ def check_diff_navigation(browser, url, home, git_env):
             next_file.press("Enter")
             expect(row(extra.name)).to_have_attribute("aria-current", "true")
             expect(stage).to_have_value("staged")
+            expect(position).to_have_text("本文の変更なし")
+            expect(page.locator("#content .diff-notice")).to_have_count(0)
             expect(next_file).to_be_focused()
             previous_file.press("Enter")
             expect(row(primary.name)).to_have_attribute("aria-current", "true")
@@ -126,8 +271,35 @@ def check_diff_navigation(browser, url, home, git_env):
                 next_file.press("Enter")
                 expect(row(file.name)).to_have_attribute("aria-current", "true")
                 expect(position).to_have_text("– / 1")
+                if file == extra:
+                    panes.last.hover()
+                    page.mouse.wheel(90, 0)
+                    page.wait_for_function("() => document.querySelector('.diff-side:last-child').scrollLeft > 0")
+                    page.evaluate("async () => { await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); }")
+                    one_sided = panes.evaluate_all("(nodes) => nodes.map(node => node.scrollLeft)")
+                    assert one_sided[0] == 0 and one_sided[1] > 0
                 next_change.press("Enter")
                 expect(position).to_have_text("1 / 1")
+                if file == extra:
+                    page.evaluate("async () => { await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); }")
+                    assert panes.evaluate_all("(nodes) => nodes.every(node => node.scrollTop > 0)")
+                    assert panes.evaluate_all("(nodes) => nodes.map(node => node.scrollLeft)") == one_sided
+                    expect(next_change).to_be_focused()
+                if file == added:
+                    gutter = panes.last.locator(".added .line-number")
+                    # A whole-file addition still supported by the diff can reach five digits.
+                    assert gutter.text_content().splitlines()[-1] == "10000"
+                    assert gutter.evaluate("""element => {
+                      const text = element.firstChild;
+                      const range = document.createRange();
+                      range.setStart(text, text.length - 5);
+                      range.setEnd(text, text.length);
+                      const line = range.getBoundingClientRect();
+                      const box = element.getBoundingClientRect();
+                      const padding = Number.parseFloat(getComputedStyle(element).paddingRight);
+                      return line.width > 0 && line.left >= box.left - 0.1 &&
+                        line.right <= box.right - padding + 0.1;
+                    }""")
             expect(next_file).to_be_disabled()
             next_file.press("Enter")
             expect(row(added.name)).to_have_attribute("aria-current", "true")
@@ -153,6 +325,137 @@ def check_diff_navigation(browser, url, home, git_env):
             expect(position).to_have_text("変更位置を表示できません")
             expect(next_change).to_be_disabled()
             expect(previous_change).to_be_disabled()
-            assert git("status", "--porcelain=v1", "--untracked-files=all") == before
+            assert _fixture_snapshot(git, files) == before
+        finally:
+            context.close()
+
+    _check_diff_navigation_with_collapsed_selection(browser, url, home, git_env)
+
+
+def _check_diff_navigation_with_collapsed_selection(browser, url, home, git_env):
+    with TemporaryDirectory(prefix="collapsed-diff-navigation-", dir=home) as directory:
+        root = Path(directory)
+        left = "01-visible/beside-left.txt"
+        selected_path = "02-held/current.txt"
+        hidden = ("02-held/almost-before.txt", "02-held/near-after.txt")
+        right = "03-visible/beside-right.txt"
+        other = "04-unopened/never-listed.txt"
+        paths = (left, selected_path, *hidden, right, other)
+        files = tuple(root / name for name in paths)
+
+        def git(*args):
+            return subprocess.run(
+                ["git", "-C", str(root), "-c", "user.name=Miru", "-c", "user.email=miru@example.test", *args],
+                env=git_env, check=True, capture_output=True, text=True,
+            ).stdout
+
+        for file, name in zip(files, paths):
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(f"base {name}\n", encoding="utf-8")
+        git("init", "-q")
+        git("add", "--", *paths)
+        git("commit", "-qm", "base")
+        for file, name in zip(files, paths):
+            file.write_text(f"staged {name}\n", encoding="utf-8")
+        git("add", "--", *paths)
+        before = _fixture_snapshot(git, files)
+
+        context = browser.new_context()
+        page = context.new_page()
+        tree = page.locator("#tree")
+        panel = page.locator("#content .diff-side").last
+        stage = page.locator("#stage")
+        toggle = page.get_by_role("button", name="絞り込み", exact=True)
+        selected = page.locator("#file-name")
+        diff = page.get_by_role("button", name="差分", exact=True)
+        previous = page.get_by_role("button", name="前の変更ファイル", exact=True)
+        following = page.get_by_role("button", name="次の変更ファイル", exact=True)
+        requests = []
+
+        def row(label):
+            return tree.locator("button.tree-entry").filter(
+                has=page.locator(".tree-label", has_text=re.compile("^" + re.escape(label) + "$"))
+            )
+
+        def record(request):
+            if request.url == url + "/api":
+                payload = request.post_data_json or {}
+                if (payload.get("context") or {}).get("root") == str(root):
+                    requests.append(payload["op"])
+
+        page.on("request", record)
+        try:
+            page.goto(url)
+            row(root.name).click(button="right")
+            page.get_by_role("menuitem", name="ここをトップにして表示").click()
+            # Keyboard input must target the new interactive tree, not an inert navigation frame.
+            expect(page.locator("#folder-name")).to_have_text(root.name)
+            expect(page.locator("body")).to_have_attribute("aria-busy", "false")
+            toggle.press("Enter")
+            query = page.locator("#tree-query")
+            changed_only = page.get_by_role("checkbox", name="変更ファイルのみ", exact=True)
+            changed_only.check()
+            expect(changed_only).to_be_checked()
+            query.press("Escape")
+            expect(toggle).to_have_attribute("data-active", "")
+            for folder in ("01-visible", "03-visible"):
+                row(folder).press("Enter")
+                expect(row(folder)).to_have_attribute("aria-expanded", "true")
+
+            group = row("02-held")
+            current = row(Path(selected_path).name)
+            for action, target in ((following, right), (previous, left)):
+                group.press("Enter")
+                current.press("Enter")
+                diff.press("Enter")
+                stage.select_option("staged")
+                expect(panel).to_contain_text(f"staged {selected_path}")
+                group.press("Enter")
+                expect(group).to_have_attribute("aria-expanded", "false")
+                expect(current).to_be_hidden()
+                expect(current).to_have_attribute("aria-current", "true")
+                for filename in hidden:
+                    expect(row(Path(filename).name)).to_be_hidden()
+                expect(panel).to_contain_text(f"staged {selected_path}")
+                expect(previous).to_be_enabled()
+                expect(following).to_be_enabled()
+
+                requests.clear()
+                action.press("Enter")
+                expect(row(Path(target).name)).to_have_attribute("aria-current", "true")
+                expect(panel).to_contain_text(f"staged {target}")
+                expect(stage).to_have_value("staged")
+                expect(action).to_be_disabled()
+                expect(action).to_be_focused()
+                page.keyboard.press("Enter")
+                expect(selected).to_have_text(Path(target).name)
+                expect(action).to_be_focused()
+                expect(toggle).to_have_attribute("data-active", "")
+                assert requests == ["diff"], requests
+
+            # Unlike collapsing a known row, a name filter can remove the anchor entirely.
+            group.press("Enter")
+            current.press("Enter")
+            diff.press("Enter")
+            toggle.press("Enter")
+            query.fill("beside-")
+            expect(row(left)).to_be_visible()
+            expect(row(right)).to_be_visible()
+            expect(current).to_have_count(0)
+            expect(selected).to_have_text(Path(selected_path).name)
+            expect(previous).to_be_disabled()
+            expect(following).to_be_disabled()
+            expect(changed_only).to_be_checked()
+            query.press("Escape")
+            row(left).press("Enter")
+            diff.press("Enter")
+            following.press("Enter")
+            expect(row(right)).to_have_attribute("aria-current", "true")
+            expect(panel).to_contain_text(f"staged {right}")
+            expect(stage).to_have_value("staged")
+            expect(following).to_be_focused()
+            expect(toggle).to_have_attribute("data-active", "")
+            expect(row(Path(other).name)).to_have_count(0)
+            assert _fixture_snapshot(git, files) == before
         finally:
             context.close()

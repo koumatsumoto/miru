@@ -5,7 +5,7 @@ import {
   cardOrder,
   cardSectionHeight,
   endpoints,
-  padding,
+  orientCardLayout,
   point,
   wrapLabel,
   type Box,
@@ -182,20 +182,5 @@ export function layoutClass(diagram: ClassDiagram, measure: Measure): Layout {
     };
   });
 
-  const orient = ({ x, y }: Point) => {
-    const main = (reverse ? length - x : x) + padding;
-    const cross = y - near + padding;
-    return horizontal ? point(main, cross) : point(cross, main);
-  };
-  for (const [i, box] of boxes.entries())
-    Object.assign(box, orient(point(starts[i] + along(box) / 2, 0)));
-  for (const path of paths) {
-    path.points = path.points.map(orient);
-    for (const item of [path.caption, ...(path.endpointCaptions ?? [])])
-      if (item) Object.assign(item, orient(item));
-  }
-
-  const main = length + 2 * padding;
-  const cross = far - near + 2 * padding;
-  return { width: horizontal ? main : cross, height: horizontal ? cross : main, boxes, paths };
+  return orientCardLayout(boxes, paths, starts, { horizontal, reverse, length, near, far });
 }

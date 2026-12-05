@@ -48,19 +48,18 @@ export function parseTimeline(
   }
 
   for (const { text, number } of lines) {
-    const line = text.trim();
+    let line = text.trim();
     if (/^%%[ \t]*\{/u.test(line) || line === "---")
       throw new Error(noConfiguration + "（" + number + "行目）");
-    if (!line || line.startsWith("%%") || line.startsWith("#")) continue;
+    if (!line || line.startsWith("%%")) continue;
     const invalid = (): never => {
       throw new Error("対応していないMermaidタイムライン構文です（" + number + "行目）。");
     };
-    if (unsupportedControl.test(line)) invalid();
 
-    const heading = /^(title|section)(?:[ \t]+(.*)|$)/iu.exec(line);
+    const heading = /^(?:title|section)(?=[ \t]|$)/iu.exec(line);
     if (heading) {
-      const label = heading[2]?.trim() || invalid();
-      if (heading[1].toLowerCase() === "title") {
+      const label = line.slice(heading[0].length).trim() || invalid();
+      if (heading[0].toLowerCase() === "title") {
         if (title !== null) invalid();
         title = label;
       } else {
@@ -73,7 +72,16 @@ export function parseTimeline(
     }
 
     const continuation = line.startsWith(":");
-    const separator = continuation ? 0 : eventSeparator(line, 0);
+    let separator = continuation ? 0 : eventSeparator(line, 0);
+    // A hash ends period text, but is literal once an event has begun.
+    // Mermaid entity spellings (e.g. #35;) are text, not comments.
+    const hash = line.search(/#(?!\w+;)/u);
+    if (hash === 0) continue;
+    if (hash !== -1 && (separator === -1 || hash < separator)) {
+      line = line.slice(0, hash).trimEnd();
+      separator = -1;
+    }
+    if (unsupportedControl.test(line)) invalid();
     if (continuation) {
       if (!period || (line[1] !== " " && line[1] !== "\t")) invalid();
     } else {

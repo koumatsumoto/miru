@@ -3,7 +3,7 @@ import { parseSync } from "vite";
 import { createRegistry, tokenize, type TokenResult } from "@koumatsumoto/miru-highlight";
 import { markdownLanguage } from "@koumatsumoto/miru-highlight-markdown";
 import { expect, it, vi } from "vite-plus/test";
-import { applyTokens } from "../src/web/reading/token-dom";
+import { applyTokens, codeDisplayText } from "../src/web/reading/token-dom";
 
 type TextPart = { textContent: string; className?: string };
 
@@ -84,12 +84,17 @@ it("renders supplied UTF-16 tokens as literal text without interpreting source m
 
 it("keeps the original plain text node for missing, plain, empty, or invalid tokens", () => {
   const source = "🐈\r\n<draft>";
+  const valid = { from: 0, to: 2, kind: "string" };
+  const sparse: unknown[] = [valid];
+  sparse.length = 2;
+  const malformed = [[valid, null], [valid, undefined], [valid, 0], sparse];
   const results: Array<TokenResult | undefined> = [
     undefined,
     { status: "plain", reason: "limit" },
     { status: "ok", tokens: [] },
     // Offset 1 splits the surrogate pair.
     { status: "ok", tokens: [{ from: 1, to: 2, kind: "string" }] },
+    ...malformed.map((tokens) => ({ status: "ok", tokens }) as TokenResult),
   ];
   for (const result of results) {
     const fixture = codeFixture(source);
@@ -119,4 +124,25 @@ it("keeps the initial signature and exact CRLF when rendering highlights in code
       .map((part) => part.textContent)
       .join(""),
   ).toBe(source);
+});
+
+it("breaks on a standalone CR without splitting a CRLF between displayed tokens", () => {
+  const source = "🐈\r\nx\ry";
+  const display = codeDisplayText(source);
+  const fixture = codeFixture(display);
+  applyTokens(fixture.node, display, { status: "plain", reason: "limit" });
+  expect(fixture.children()).toEqual([{ textContent: "🐈\r\nx\ny" }]);
+
+  applyTokens(fixture.node, display, {
+    status: "ok",
+    tokens: [
+      { from: 0, to: 3, kind: "comment" },
+      { from: 3, to: 6, kind: "string" },
+    ],
+  });
+  expect(fixture.children()).toEqual([
+    { className: "token-comment", textContent: "🐈\r" },
+    { className: "token-string", textContent: "\nx\n" },
+    { textContent: "y" },
+  ]);
 });

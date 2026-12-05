@@ -63,6 +63,16 @@ it("does not guess malformed family members, unsupported basenames or other lock
   expect(registry.forFilename("some.env.json")).toBe(json);
 });
 
+it("keeps a literal backslash in a known basename instead of treating it as a directory", () => {
+  const registry = createRegistry([json, dotenv, ignore]);
+  expect(registry.forFilename("prefix\\.env.test.json", "basename")).toBe(json);
+  expect(registry.forFilename(".env.test\\suffix.json", "basename")).toBe(dotenv);
+  expect(registry.forFilename("prefix\\.gitignore", "basename")).toBeUndefined();
+  // An input supplied as a path still selects the final component.
+  expect(registry.forFilename("prefix\\.env.test.json")).toBe(dotenv);
+  expect(registry.forFilename("prefix\\.gitignore")).toBe(ignore);
+});
+
 it.each([
   [{ aliases: ["Env"] }, { aliases: ["env"] }, "Duplicate language registration"],
   [{ extensions: [".Case"] }, { extensions: [".case"] }, "Duplicate language registration"],
@@ -126,4 +136,25 @@ it("uses ordinary JSON tokens for .webmanifest without adding a language or JSON
   expect(comments.status === "ok" && comments.tokens.some(({ kind }) => kind === "comment")).toBe(
     true,
   );
+});
+
+it("falls back before scanning with a NaN budget, without rejecting zero or infinity", () => {
+  let scans = 0;
+  const definition = language("numeric", {
+    scan({ source, emit }) {
+      scans++;
+      if (source) emit(0, source.length, "number");
+    },
+  });
+  const registry = createRegistry([definition]);
+  const scan = (source: string, maxTokens: number, maxEmbeddedDepth: number) =>
+    tokenize(registry, definition, source, { maxTokens, maxEmbeddedDepth });
+  expect(scan("42", NaN, 0)).toEqual({ status: "plain", reason: "limit" });
+  expect(scan("42", 1, NaN)).toEqual({ status: "plain", reason: "limit" });
+  expect(scans).toBe(0);
+  expect(scan("", 0, 0)).toEqual({ status: "ok", tokens: [] });
+  expect(scan("42", 0, 0)).toEqual({ status: "plain", reason: "limit" });
+  const expected = { status: "ok", tokens: [{ from: 0, to: 2, kind: "number" }] };
+  expect(scan("42", 1, 0)).toEqual(expected);
+  expect(scan("42", Infinity, Infinity)).toEqual(expected);
 });

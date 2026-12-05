@@ -44,7 +44,8 @@ export interface Language {
   scan(context: ScanContext): void;
 }
 export interface Registry {
-  forFilename(name: string): Language | undefined;
+  /** A path by default; a known basename may contain a literal POSIX backslash. */
+  forFilename(name: string, input?: "path" | "basename"): Language | undefined;
   forFence(info: string): Language | undefined;
 }
 /** "ok" checks annotation bounds and budget, not whether the source is valid syntax. */

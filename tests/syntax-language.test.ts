@@ -2,12 +2,16 @@ import { describe, expect, it } from "vite-plus/test";
 import { languages } from "../src/web/reading/languages";
 import { isHighlightable, syntaxLimits } from "../src/web/reading/limits";
 describe("syntax highlighting eligibility", () => {
-  it("rejects empty and oversized inputs or long lines before creating a worker", () => {
+  it("checks empty, physical line, and UTF-16 source limits independently", () => {
     expect(isHighlightable("")).toBe(false);
     expect(isHighlightable("x".repeat(syntaxLimits.line))).toBe(true);
     expect(isHighlightable("x".repeat(syntaxLimits.line + 1))).toBe(false);
     expect(isHighlightable("x\r\n".repeat(syntaxLimits.lines))).toBe(false);
-    expect(isHighlightable("x".repeat(syntaxLimits.block + 1))).toBe(false);
+    const shortLine = "x".repeat(Math.floor(syntaxLimits.line / 2)) + "🐈\n";
+    const rows = shortLine.repeat(Math.floor(syntaxLimits.block / shortLine.length));
+    const atLimit = rows + "x".repeat(syntaxLimits.block - rows.length);
+    expect(isHighlightable(atLimit)).toBe(true);
+    expect(isHighlightable(atLimit + "x")).toBe(false);
   });
 });
 

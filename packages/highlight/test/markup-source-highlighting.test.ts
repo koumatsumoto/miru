@@ -15,13 +15,6 @@ function annotated(source: string, language: Language) {
   const result = tokenize(registry, language, source, budget);
   if (result.status !== "ok") throw new Error(result.reason);
   expect(validTokens(source, result.tokens)).toBe(true);
-  let cursor = 0;
-  const pieces = result.tokens.flatMap(({ from, to }) => {
-    const pair = [source.slice(cursor, from), source.slice(from, to)];
-    cursor = to;
-    return pair;
-  });
-  expect(pieces.join("") + source.slice(cursor)).toBe(source);
   return (kind: TokenKind) =>
     result.tokens.filter((token) => token.kind === kind).map((t) => source.slice(t.from, t.to));
 }
@@ -79,6 +72,21 @@ describe("HTML source", () => {
     });
   });
 
+  it("marks HTML processing instructions with either closing delimiter", () => {
+    const start = '<?start name="report">';
+    const note = "<?_note-2 閾値 < 4 &amp;?>";
+    const end = "<?end>";
+    expectHighlighted(
+      html,
+      "\uFEFF<main>\r\n" + start + note + '<p title="🧾 &lt;">&amp;</p>' + end + "</main>",
+      {
+        keyword: [start + note, end],
+        tag: ["main", "p", "p", "main"],
+        literal: ["&lt;", "&amp;"],
+      },
+    );
+  });
+
   it("marks references in textarea text but not nested tags or iframe fallback contents", () => {
     expectHighlighted(html, "<textarea><b> &amp;</TEXTAREA><iframe>例<note/> &amp;</IFRAME><p/>", {
       tag: ["textarea", "TEXTAREA", "iframe", "IFRAME", "p"],
@@ -104,6 +112,15 @@ describe("XML source", () => {
         literal: ["&#x41;", "&明·細;"],
       },
     );
+  });
+
+  it("keeps bare angle brackets inside an XML processing instruction", () => {
+    const instruction = "<?note 閾値 > 4 &amp; ?>";
+    expectHighlighted(xml, instruction + '<item label="𐐨 &amp;" />', {
+      keyword: [instruction],
+      tag: ["item"],
+      literal: ["&amp;"],
+    });
   });
 
   it("marks processing instructions, DOCTYPE subsets, and CDATA without interpreting their contents", () => {
@@ -162,13 +179,110 @@ describe("CSS source", () => {
     );
   });
 
-  it("keeps nested rules readable and marks a property inside a nested selector", () => {
+  it.each([
+    ["media", "(width > 2px)", "(pointer: fine)"],
+    ["supports", "(display: grid)", "(color: red)"],
+    ["container", "(width > 2px)", "(height > 3px)"],
+  ] as const)(
+    "marks declarations and keeps selectors in nested @%s groups",
+    (rule, prelude, inside) => {
+      const source =
+        ".panel { @" +
+        rule +
+        " " +
+        prelude +
+        " { color: #abc; --tone: #08f; " +
+        "p:hover { margin: 1rem; } & > strong { padding: 2px; } " +
+        "@" +
+        rule +
+        " " +
+        inside +
+        " { background: var(--tone); } } }";
+      const of = annotated(source, css);
+      expect(of("keyword")).toEqual(["@" + rule, "@" + rule]);
+      expect(of("property")).toEqual(["color", "--tone", "margin", "padding", "background"]);
+      expect(of("literal")).toEqual(["#abc", "#08f"]);
+      expect(of("tag")).toEqual(["p", "hover", "strong"]);
+    },
+  );
+
+  it("retains ordinary declarations through quoted braces and incomplete strings", () => {
+    const source =
+      '.panel { @media (pointer: fine) { p:where([data-mark="{;"]) { padding: 1rem; } ' +
+      '--metadata: var(--preset, "{;"); content: "途中\r\n; color: #abc; } }';
+    const of = annotated(source, css);
+    expect(of("property")).toEqual(["padding", "--metadata", "content", "color"]);
+    expect(of("string")).toEqual(['"{;"', '"{;"', '"途中']);
+    expect(of("literal")).toEqual(["#abc"]);
+  });
+
+  it.each(["url", "URL", "u\\72l", "\\75 rl"])(
+    "keeps local %s arguments opaque before a nested selector",
+    (url) => {
+      const source =
+        '@font-face { font-family: "Stars"; src: local("Stars"); font-display: swap; }\r\n' +
+        ".panel { @media (width > 2px) { background-image: " +
+        url +
+        "(/icons/*star.svg); " +
+        "p:nth-child(2 /* note */) { margin: 1rem; } } }";
+      const of = annotated(source, css);
+      expect(of("property")).toEqual([
+        "font-family",
+        "src",
+        "font-display",
+        "background-image",
+        "margin",
+      ]);
+      expect(of("comment")).toEqual(["/* note */"]);
+      expect(of("string")).toEqual(['"Stars"', '"Stars"', "/icons/*star.svg"]);
+      expect(of("tag")).toEqual(["p"]);
+    },
+  );
+
+  it.each([
+    ["layer", " theme"],
+    ["scope", " (.theme)"],
+    ["starting-style", ""],
+  ] as const)("recognizes direct declarations only within a style-nested @%s", (at, prelude) => {
+    const nested = ".panel { @" + at + prelude + " { color: #abc; p:hover { margin: 2px; } } }";
+    const of = annotated(nested, css);
+    expect(of("property")).toEqual(["color", "margin"]);
+    expect(of("literal")).toEqual(["#abc"]);
+    expect(of("tag")).toEqual(["p", "hover"]);
+
+    // An orphan declaration in a top-level group must not promote this block to style context.
+    const top = annotated("@" + at + prelude + " { orphan: #bad; p:hover { color: #abc; } }", css);
+    expect(top("property")).toEqual(["color"]);
+    expect(top("tag")).toEqual(["orphan", "p", "hover"]);
+    expect(top("literal")).toEqual(["#abc"]);
+  });
+
+  it("carries a style context through mixed groups without changing other at-rules", () => {
     const of = annotated(
-      ".panel { @media (width > 2px) { color: #abc; & > p { margin: 1rem; } } }",
+      ".panel { @layer theme { @scope (&) { @starting-style { opacity: 0; } color: #eef; } } " +
+        "@unknown { backdrop: #bad; } outline: #def; }",
       css,
     );
-    expect(of("keyword")).toEqual(["@media"]);
-    expect(of("property")).toEqual(expect.arrayContaining(["margin"]));
+    expect(of("property")).toEqual(["opacity", "color", "outline"]);
+    expect(of("literal")).toEqual(["#eef", "#def"]);
+  });
+
+  it("keeps the available declarations and original offsets in an unfinished nested group", () => {
+    const of = annotated(".panel { @STARTING-STYLE { opacity: .5; /* 途中", css);
+    expect(of("property")).toEqual(["opacity"]);
+    expect(of("number")).toEqual([".5"]);
+    expect(of("comment")).toEqual(["/* 途中"]);
+  });
+
+  it("keeps top-level conditional groups as rule lists and preserves descriptors", () => {
+    const source =
+      "@media (width > 2px) { p:hover { margin: 1rem; } }\r\n" +
+      "@supports (display: grid) { p { color: #abc; } }\r\n" +
+      '@font-face { font-family: "Example"; src: local(Example); }';
+    const of = annotated(source, css);
+    expect(of("keyword")).toEqual(["@media", "@supports", "@font-face"]);
+    expect(of("property")).toEqual(["margin", "color", "font-family", "src"]);
+    expect(of("literal")).toEqual(["#abc"]);
   });
 });
 
@@ -183,6 +297,16 @@ describe("incomplete source and scanner limits", () => {
       annotated(source, language);
     },
   );
+
+  it("reads declarations only inside standard page margin boxes within a page rule", () => {
+    const of = annotated(
+      '@media print { @page :left { margin: 7mm; @TOP-CENTER { content: "月報"; color: #abc; } @bottom-right { content: counter(page); } @top-centre { stray: #bad; } size: A4 } } @layer screen { @top-center { orphan: #bad; } .report { p:hover { color: #def } } }',
+      css,
+    );
+    expect(of("property")).toEqual(["margin", "content", "color", "content", "size", "color"]);
+    expect(of("literal")).toEqual(["#abc", "#def"]);
+    expect(of("tag")).toEqual(["stray", "orphan", "p", "hover"]);
+  });
 
   it("returns plain source instead of partial token ranges when the token budget runs out", () => {
     expect(tokenize(registry, html, '<p key="v">'.repeat(10), { ...budget, maxTokens: 2 })).toEqual(

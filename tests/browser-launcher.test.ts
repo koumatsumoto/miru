@@ -10,7 +10,7 @@ import {
 const decode = (args: string[]) => Buffer.from(args.at(-1)!, "base64").toString("utf16le");
 it("uses the detached Linux desktop launcher for the exact local file", async () => {
   const run = vi.fn(async () => "");
-  const launch = vi.fn(async () => {});
+  const launch = vi.fn(async () => "accepted" as const);
   const filename = "/tmp/日本語 report's #%.pdf";
   await openDefaultFile(filename, { platform: "linux", release: "generic", run, launch });
   expect(launch).toHaveBeenCalledExactlyOnceWith("xdg-open", [filename]);
@@ -18,21 +18,36 @@ it("uses the detached Linux desktop launcher for the exact local file", async ()
 });
 
 it("leaves long-running desktop handlers alive and reports immediate failures", async () => {
-  const { mkdtemp, readFile, rm } = await import("node:fs/promises");
+  const { mkdtemp, readFile, rm, writeFile } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   const dir = await mkdtemp(join(tmpdir(), "miru-opener-"));
+  const ready = join(dir, "handler-started");
+  const release = join(dir, "finish-handler");
   const marker = join(dir, "handler-finished");
   try {
     await expect(launchDetached(process.execPath, ["-e", "process.exit(4)"])).rejects.toThrow(
       "unsuccessfully",
     );
-    await launchDetached(process.execPath, [
-      "-e",
-      "setTimeout(() => require('node:fs').writeFileSync(process.argv[1], 'done'), 1600)",
-      marker,
+    const handler = `
+      const fs = require("node:fs");
+      const [ready, release, marker] = process.argv.slice(1);
+      fs.writeFileSync(ready, "ready");
+      // Exit even if the test aborts before releasing the handler.
+      setTimeout(() => process.exit(1), 8_000).unref();
+      const timer = setInterval(() => {
+        if (!fs.existsSync(release)) return;
+        clearInterval(timer);
+        fs.writeFileSync(marker, "done");
+      }, 20);
+    `;
+    const [handoff] = await Promise.all([
+      launchDetached(process.execPath, ["-e", handler, ready, release, marker]),
+      expect.poll(() => readFile(ready, "utf8").catch(() => ""), { timeout: 3_000 }).toBe("ready"),
     ]);
+    expect(handoff).toBe("pending");
     await expect(readFile(marker, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+    await writeFile(release, "finish");
     await expect
       .poll(() => readFile(marker, "utf8").catch(() => ""), { timeout: 3000 })
       .toBe("done");
@@ -52,11 +67,11 @@ it("passes a native Windows path as data to the default association", async () =
   expect(decode(args)).not.toContain(file);
   expect(Buffer.from(input!, "base64").toString("utf8")).toBe(file);
 });
-for (const win of [
-  "C:\\reports\\name .pdf ",
-  "\\\\wsl.localhost\\Ubuntu\\home\\user\\日本語 #%.html",
-]) {
-  it("passes a WSL file as one native path, preserving whitespace and punctuation", async () => {
+for (const [kind, win] of [
+  ["drive", "C:\\reports\\name .pdf "],
+  ["network share", "\\\\wsl.localhost\\Ubuntu\\home\\user\\日本語 #%.html"],
+] as const) {
+  it(`passes a WSL file as one native ${kind} path, preserving whitespace and punctuation`, async () => {
     const run = vi.fn(async (command: string, _args: string[], _input?: string) =>
       command === "wslpath" ? win + "\r\n" : "",
     );
@@ -66,8 +81,12 @@ for (const win of [
     expect(Buffer.from(run.mock.calls[1][2]!, "base64").toString("utf8")).toBe(win);
   });
 }
-for (const output of ["", "relative.html\n", "C:\\bad\0name.html\n"])
-  it("never launches a browser after invalid WSL path conversion", async () => {
+for (const [condition, output] of [
+  ["empty output", ""],
+  ["a relative path", "relative.html\n"],
+  ["a path containing NUL", "C:\\bad\0name.html\n"],
+] as const)
+  it(`never launches a browser when WSL path conversion returns ${condition}`, async () => {
     const run = vi.fn(async (_command: string, _args: string[]) => output);
     await expect(
       openDefaultFile("/tmp/page.html", { platform: "linux", release: "microsoft", run }),
@@ -83,15 +102,57 @@ it("does not fall back to another launcher when wslpath fails", async () => {
   ).rejects.toThrow("conversion failed");
   expect(run).toHaveBeenCalledOnce();
 });
-for (const [platform, command] of [
-  ["linux", "xdg-open"],
-  ["darwin", "open"],
-] as const)
-  it(`passes a localhost URL to ${command} without shell interpolation`, async () => {
-    const run = vi.fn(async (_command: string, _args: string[]) => "");
-    await openBrowser("http://localhost:12345", { platform, release: "generic", run });
-    expect(run).toHaveBeenCalledExactlyOnceWith(command, ["http://localhost:12345"]);
+it.each(["win32", "wsl"] as const)(
+  "keeps the %s browser launch grant out of PowerShell arguments",
+  async (platform) => {
+    const run = vi.fn(async (_command: string, _args: string[], _input?: string) => "");
+    const grant = "synthetic-one-use-grant";
+    const url = "http://127.0.0.1:41783/#grant=" + grant;
+    const environment =
+      platform === "wsl"
+        ? { platform: "linux" as const, release: "generic", distro: "Ubuntu", run }
+        : { platform: "win32" as const, release: "", run };
+    expect(await openBrowser(url, environment)).toBe("accepted");
+    expect(run).toHaveBeenCalledOnce();
+    const [command, args, input] = run.mock.calls[0];
+    expect(command).toBe("powershell.exe");
+    expect(args.slice(0, -1)).toEqual(["-NoProfile", "-NonInteractive", "-EncodedCommand"]);
+    expect(decode(args)).not.toContain(grant);
+    expect(args.join(" ")).not.toContain(grant);
+    expect(Buffer.from(input ?? "", "base64").toString("utf8")).toBe(url);
+  },
+);
+it("preserves the Linux opener's handoff result for the exact local URL", async () => {
+  const url = "http://localhost:12345";
+  for (const handoff of ["accepted", "pending"] as const) {
+    const run = vi.fn(async () => "");
+    const launch = vi.fn(async () => handoff);
+    await expect(
+      openBrowser(url, { platform: "linux", release: "generic", run, launch }),
+    ).resolves.toBe(handoff);
+    expect(launch).toHaveBeenCalledExactlyOnceWith("xdg-open", [url]);
+    expect(run).not.toHaveBeenCalled();
+  }
+});
+
+it("reports an unavailable Linux browser opener without trying a second command", async () => {
+  const run = vi.fn(async () => "");
+  const unavailable = new Error("desktop opener unavailable");
+  const launch = vi.fn(async () => {
+    throw unavailable;
   });
+  await expect(
+    openBrowser("http://localhost:12345", { platform: "linux", release: "generic", run, launch }),
+  ).rejects.toBe(unavailable);
+  expect(run).not.toHaveBeenCalled();
+});
+
+it("passes a localhost URL to macOS open as one argument", async () => {
+  const run = vi.fn(async (_command: string, _args: string[]) => "");
+  const url = "http://localhost:12345";
+  await openBrowser(url, { platform: "darwin", release: "generic", run });
+  expect(run).toHaveBeenCalledExactlyOnceWith("open", [url]);
+});
 
 it("reveals a WSL file by sending its converted UNC path as data to the fixed Windows selection API", async () => {
   const file = "/home/user/日本語, a's #%; $.cmd";
@@ -209,7 +270,7 @@ it("uses the system TextEdit app for macOS text, and offers no native Linux file
     editFile("/tmp/page.html", { platform: "darwin", release: "", run }),
   ).rejects.toThrow("HTML");
   await expect(editFile(file, { platform: "linux", release: "", run })).rejects.toThrow(
-    "対応していません",
+    "このOSではMiruからエディターを起動できません。「パスをコピー」してエディターで開いてください。",
   );
   expect(run).toHaveBeenCalledOnce();
 });

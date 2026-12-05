@@ -35,12 +35,16 @@ export function createTabSession(
           !canReadToken(result.token) ||
           (result.target !== undefined && typeof result.target !== "string") ||
           typeof result.diff !== "boolean" ||
-          (result.location !== undefined && (!result.target || !readLineLocation(result.location)))
+          (result.location !== undefined &&
+            (!result.target || result.diff || !readLineLocation(result.location)))
         )
-          throw new Error("MIRUの接続情報を取得できませんでした。");
+          throw new Error("Miruの接続情報を取得できませんでした。");
         token = result.token;
         pendingGrant = undefined;
-        launch = { target: result.target, diffMode: result.diff || undefined };
+        launch = {
+          ...(result.target !== undefined && { target: result.target }),
+          ...(result.diff && { diffMode: true }),
+        };
         pendingLocation = readLineLocation(result.location);
         writeTab(storage, { token, launch });
         return token;
@@ -62,11 +66,11 @@ export function createTabSession(
     async initialState() {
       const credential = await session();
       if (restoredView) return request(credential, "state", {}, restoredView.context);
-      // Consume the request before awaiting the state so another initialization
-      // cannot reuse a launch location. It never enters tab storage.
+      const state = await request(credential, "state", launch);
+      // Only the first successful state takes the display location.
+      // Failed reads can be retried, and the location never enters tab storage.
       const location = pendingLocation;
       pendingLocation = undefined;
-      const state = await request(credential, "state", launch);
       return location && state.selected ? { ...state, location } : state;
     },
     async api<K extends ViewerOperation>(

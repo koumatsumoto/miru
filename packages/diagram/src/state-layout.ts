@@ -34,7 +34,11 @@ export function layoutState(diagram: State, measure: Measure): Layout {
   const members = new Map<string | undefined, StateNode[]>();
   const links = new Map<string | undefined, { edge: StateEdge; index: number }[]>();
   const byId = new Map(diagram.nodes.map((node) => [node.id, node]));
-  function add<T>(table: Map<string | undefined, T[]>, parent: string | undefined, value: T) {
+  function add<T>(
+    table: Map<string | undefined, T[]>,
+    parent: string | undefined,
+    value: NoInfer<T>,
+  ) {
     const values = table.get(parent) ?? [];
     values.push(value);
     table.set(parent, values);

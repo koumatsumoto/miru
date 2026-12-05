@@ -2,7 +2,8 @@
   "extends": "../../tsconfig.json",
   "compilerOptions": {
     "lib": ["ES2023"],
-    "types": []
+    "types": [],
+    "noUncheckedIndexedAccess": true
   },
   "include": ["src"]
 }

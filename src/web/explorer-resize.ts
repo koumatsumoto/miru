@@ -14,61 +14,69 @@ export function bindExplorerResize(handle: HTMLElement) {
   } catch {
     // The splitter still works when browser storage is unavailable.
   }
-  let width = defaultWidth;
-  let drag: { id: number; startX: number; startWidth: number } | undefined;
-  function display(requested: number) {
-    const max = maximum();
-    width = Math.round(Math.max(minimum, Math.min(max, requested)));
+  let drag: { id: number; startX: number; startWidth: number; requested: number } | undefined;
+  const clamp = (requested: number, max: number) =>
+    Math.round(Math.max(minimum, Math.min(max, requested)));
+  function display(requested: number, max = maximum()) {
+    const width = clamp(requested, max);
     document.body.style.setProperty("--explorer-width", width + "px");
     handle.setAttribute("aria-valuemin", String(minimum));
     handle.setAttribute("aria-valuemax", String(max));
     handle.setAttribute("aria-valuenow", String(width));
   }
-  function remember() {
-    preferred = width;
-    try {
-      localStorage.setItem(preference, String(width));
-    } catch {
-      // Keep the in-memory preference.
+  function commit(requested: number, previous: number, max = maximum()) {
+    const next = clamp(requested, max);
+    if (next !== clamp(previous, max)) {
+      preferred = next;
+      try {
+        localStorage.setItem(preference, String(next));
+      } catch {
+        // Keep the in-memory preference.
+      }
     }
+    display(preferred, max);
   }
-  window.addEventListener("resize", () => display(drag ? width : preferred));
+  window.addEventListener("resize", () => display(drag?.requested ?? preferred));
   display(preferred);
   handle.addEventListener("pointerdown", (event) => {
     if (!event.isPrimary || event.button !== 0 || drag) return;
     event.preventDefault();
     handle.focus({ preventScroll: true });
     handle.setPointerCapture(event.pointerId);
-    drag = { id: event.pointerId, startX: event.clientX, startWidth: width };
-    layout.dataset.resizing = "";
+    const startWidth = clamp(preferred, maximum());
+    drag = { id: event.pointerId, startX: event.clientX, startWidth, requested: startWidth };
+    layout.dataset["resizing"] = "";
   });
   handle.addEventListener("pointermove", (event) => {
     if (drag?.id !== event.pointerId) return;
-    display(drag.startWidth + event.clientX - drag.startX);
+    drag.requested = drag.startWidth + event.clientX - drag.startX;
+    display(drag.requested);
   });
   // Pointer capture also ends on pointerup or pointercancel outside the window.
   handle.addEventListener("lostpointercapture", (event) => {
     if (drag?.id !== event.pointerId) return;
+    const { requested, startWidth } = drag;
     drag = undefined;
-    delete layout.dataset.resizing;
-    remember();
+    delete layout.dataset["resizing"];
+    commit(requested, startWidth);
   });
   handle.addEventListener("keydown", (event) => {
     if (drag) return;
+    const max = maximum();
+    const current = clamp(preferred, max);
     const step = event.shiftKey ? 48 : 12;
     const next =
       event.key === "ArrowLeft"
-        ? width - step
+        ? current - step
         : event.key === "ArrowRight"
-          ? width + step
+          ? current + step
           : event.key === "Home"
             ? minimum
             : event.key === "End"
-              ? maximum()
+              ? max
               : undefined;
     if (next === undefined) return;
     event.preventDefault();
-    display(next);
-    remember();
+    commit(next, current, max);
   });
 }

@@ -1,12 +1,17 @@
 import type { Language, ScanContext, TokenKind } from "../index.ts";
 import { jsxOpening, scanJsx } from "./jsx.ts";
 
-const words = (text: string) => new Set(text.split(" "));
+const words = (text: string, extra?: ReadonlySet<string>) =>
+  new Set([...text.split(" "), ...(extra ?? [])]);
+const contextualKeywords = words("as async from get set using");
+const reservedTypeWords = words("enum implements interface private protected public");
 const keywords = words(
-  "as async await break case catch class const continue debugger default delete do else export extends finally for from function get if import in instanceof let new return set static super switch throw try typeof using var void while with yield",
+  "await break case catch class const continue debugger default delete do else export extends finally for function if import in instanceof let new return static super switch throw try typeof var void while with yield",
+  contextualKeywords,
 );
 const types = words(
-  "abstract accessor asserts declare enum implements infer interface is keyof namespace out override private protected public readonly satisfies type unique",
+  "abstract accessor asserts declare infer is keyof namespace out override readonly satisfies type unique",
+  reservedTypeWords,
 );
 const builtinTypes = words(
   "any bigint boolean never number object string symbol undefined unknown",
@@ -17,6 +22,7 @@ const beforeExpression = words(
 );
 const control = words("if while for with catch switch");
 const blockLead = words("catch do else finally try");
+const nestingLimit = 128;
 const lineTerminator = /[\r\n\u2028\u2029]/u;
 const operator =
   />>>=|===|!==|\*\*=|>>>|>>=|<<=|\?\?=|&&=|\|\|=|=>|\.\.\.|\?\.(?![0-9])|==|!=|<=|>=|\+\+|--|\*\*|&&|\|\||\?\?|<<|>>|[-+*/%&|^]=|[=+*/%!~<>?:&|^-]/y;
@@ -39,7 +45,7 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
     /(?:0[xX][\da-fA-F](?:_?[\da-fA-F])*n?|0[bB][01](?:_?[01])*n?|0[oO][0-7](?:_?[0-7])*n?|(?:\d(?:_?\d)*(?:\.(?:\d(?:_?\d)*)?)?|\.\d(?:_?\d)*)(?:[eE][+-]?\d(?:_?\d)*)?n?)/y;
   const operators = new RegExp(operator);
   function lineEnd(at: number) {
-    while (at < source.length && !lineTerminator.test(source[at])) at++;
+    while (at < source.length && !lineTerminator.test(source.charAt(at))) at++;
     return at;
   }
   function quoted(at: number, quote: string) {
@@ -59,7 +65,7 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
       const c = source[i++];
       if (c === "\x60") break;
       if (c === "\\") i = Math.min(source.length, i + 1);
-      else if (c === "$" && source[i] === "{" && depth < 128) {
+      else if (c === "$" && source[i] === "{" && depth < nestingLimit) {
         if (i - 1 > start) emit(start, i - 1, "string");
         emit(i - 1, ++i, "punctuation");
         i = code(i, true, depth + 1);
@@ -72,7 +78,7 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
   function regexp(at: number) {
     let set = false;
     for (let i = at + 1; i < source.length; i++) {
-      const c = source[i];
+      const c = source.charAt(i);
       if (lineTerminator.test(c)) break;
       if (c === "\\") {
         if (lineTerminator.test(source[i + 1] ?? "")) break;
@@ -85,12 +91,14 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
         return i;
       }
     }
+    return undefined;
   }
   function code(start: number, expression: boolean, depth: number): number {
     let i = start;
     let expectsValue = true;
     let statement = !expression && !inTypeArguments;
     let afterDot = false;
+    let possibleLabel = false;
     let previous = "";
     let typeHint = false;
     let declarationLead = false;
@@ -102,10 +110,11 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
     function currentDeclaration() {
       const body = declarations.at(-1);
       if (body?.parenDepth === parens.length && body.braceDepth === braces.length) return body;
+      return undefined;
     }
     while (i < source.length) {
       const at = i;
-      const char = source[i++];
+      const char = source.charAt(i++);
       const next = source[i];
       if (/\s/u.test(char)) {
         lineBreak ||= lineTerminator.test(char);
@@ -131,7 +140,8 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
       const startsDeclaration = startsStatement || declarationLead;
       const afterValue: boolean = !expectsValue;
       const lineBreakBefore = lineBreak;
-      statement = false;
+      statement = char === ":" && possibleLabel;
+      possibleLabel = false;
       declarationLead = false;
       lineBreak = false;
       if (char === "'" || char === '"') {
@@ -156,11 +166,18 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
           continue;
         }
       }
-      if (jsx && char === "<" && expectsValue && depth < 128 && jsxOpening(source, at, typed)) {
+      if (
+        jsx &&
+        char === "<" &&
+        expectsValue &&
+        depth < nestingLimit &&
+        jsxOpening(source, at, typed)
+      ) {
         i = scanJsx(
           ctx,
           at,
-          (next) => code(next, true, depth + 1),
+          nestingLimit - depth - 1,
+          (next, attributeDepth) => code(next, true, depth + attributeDepth + 1),
           typed
             ? (start, end) =>
                 scan(
@@ -199,8 +216,16 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
           !afterDot &&
           !["const", "let", "var", "using"].includes(previous);
         let kind: TokenKind | undefined;
-        if (afterDot || (following === ":" && !keywords.has(word) && !typeHint)) kind = "property";
+        // A bare value immediately after a conditional ? is not the owner of its colon.
+        if (afterDot || (following === ":" && previous !== "?" && !keywords.has(word) && !typeHint))
+          kind = "property";
         else if (literals.has(word)) kind = "literal";
+        else if (
+          previous === "function" &&
+          following === "(" &&
+          (contextualKeywords.has(word) || (!keywords.has(word) && !reservedTypeWords.has(word)))
+        )
+          kind = "function";
         else if (forOf || keywords.has(word) || (typed && types.has(word))) kind = "keyword";
         else if (
           typed &&
@@ -219,6 +244,15 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
           if (word === "break" || word === "continue") pendingStatementEnd = "jump";
           else if (word === "debugger") pendingStatementEnd = "complete";
         }
+        // Comments and whitespace may separate a statement label from its colon.
+        // Object keys are in expression context; switch arms use distinct syntax.
+        possibleLabel =
+          startsStatement &&
+          !afterDot &&
+          !word.startsWith("#") &&
+          !literals.has(word) &&
+          word !== "case" &&
+          word !== "default";
         afterDot = false;
         expectsValue =
           kind === "keyword" &&

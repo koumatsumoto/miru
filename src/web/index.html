@@ -8,7 +8,7 @@
     <link rel="icon" type="image/svg+xml" href="/miru.svg" />
   </head>
   <body>
-    <a class="skip-link" href="#content">プレビューへ移動</a>
+    <a class="skip-link" href="#content">ファイルの内容へ移動</a>
     <header>
       <span class="brand"> <img src="/miru.svg" alt="" width="24" height="24" /> Miru </span>
       <form id="search-form" role="search" aria-label="表示中のフォルダ内を検索">
@@ -27,7 +27,7 @@
           type="search"
           autocomplete="off"
           maxlength="256"
-          placeholder="ファイルを検索"
+          placeholder="ファイルを検索（2文字以上）"
           aria-label="ファイルを検索"
           aria-description="2文字以上でファイル名とパスを検索。本文を探す場合は候補の上で「全文」を選びます。"
           aria-controls="search-panel"
@@ -66,7 +66,7 @@
               tabindex="0"
               aria-haspopup="menu"
               aria-describedby="location"
-              aria-description="Shift+F10でフォルダの操作メニューを開きます。"
+              aria-keyshortcuts="Shift+F10"
               >ファイルをすぐに確認。</strong
             ><small id="location">ターミナルから miru &lt;path&gt; でフォルダを開けます。</small>
           </div>

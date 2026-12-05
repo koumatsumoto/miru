@@ -2,7 +2,8 @@ import { isUtf8 } from "node:buffer";
 import { lstat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
-import { absolutePath, Workspace, UserError } from "./workspace.js";
+import { nodeErrorCode } from "./node-errors.js";
+import { absolutePath, explicitTargetError, Workspace, UserError } from "./workspace.js";
 import {
   readContent,
   inspectSelection,
@@ -17,9 +18,11 @@ import { searchContents } from "./content-search.js";
 import { localResource } from "./preview-resources.js";
 import { listBatch, listTree, filterTree, treeGit } from "./tree-operations.js";
 import {
+  isRasterMime,
   readLineLocation,
   readViewContext,
   type LineLocation,
+  type ReceivedInput,
   type State,
   type ViewContext,
   type ViewerOperation,
@@ -107,17 +110,17 @@ async function regularFile(workspace: Workspace, id: unknown) {
   return target;
 }
 
-interface OperationRequest {
+interface OperationRequest<K extends ViewerOperation> {
   workspace: Workspace;
   context: ViewContext | null;
   diffMode: boolean;
-  body: Record<string, unknown>;
-  signal?: AbortSignal;
+  body: ReceivedInput<K>;
+  signal: AbortSignal | undefined;
 }
 
 type Handlers = {
   [K in Exclude<ViewerOperation, "connect">]: (
-    request: OperationRequest,
+    request: OperationRequest<K>,
   ) => Promise<ViewerOutput<K>>;
 };
 
@@ -146,7 +149,10 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
     state: async ({ body, context, workspace, diffMode }) => {
       if (body.target !== undefined || !context?.root) {
         const target = body.target !== undefined ? absolutePath(body.target) : options.target;
-        if (target !== undefined) await workspace.open(target);
+        if (target !== undefined)
+          await workspace.open(target).catch((error: unknown) => {
+            throw explicitTargetError(error) ?? error;
+          });
         else await workspace.openHome();
         const result = await state(workspace, diffMode);
         // The foreground server has one launch selection. Only its first
@@ -163,8 +169,8 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
 
   let contentSearchActive = false;
   const scoped = {
-    search: ({ workspace, body }) =>
-      searchInRoot(workspace, typeof body.query === "string" ? body.query : ""),
+    search: ({ workspace, body, signal }) =>
+      searchInRoot(workspace, typeof body.query === "string" ? body.query : "", signal),
     "content-search": async ({ workspace, body, signal }) => {
       if (contentSearchActive)
         throw new UserError("別の全文検索が処理中です。少し待って再実行してください。");
@@ -188,10 +194,13 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
       await workspace.open(await workspace.resolve(body.id), workspace.root!);
       return state(workspace, diffMode);
     },
-    list: ({ workspace, body, context }) => listTree(workspace, body, context?.selected),
-    "list-batch": ({ workspace, body }) => listBatch(workspace, body),
-    "tree-git": ({ workspace, body, context }) => treeGit(workspace, body, context?.selected),
-    "tree-search": ({ workspace, body, context }) => filterTree(workspace, body, context?.selected),
+    list: ({ workspace, body, context, signal }) =>
+      listTree(workspace, body, context?.selected, signal),
+    "list-batch": ({ workspace, body, signal }) => listBatch(workspace, body, signal),
+    "tree-git": ({ workspace, body, context, signal }) =>
+      treeGit(workspace, body, context?.selected, signal),
+    "tree-search": ({ workspace, body, context, signal }) =>
+      filterTree(workspace, body, context?.selected, signal),
     parent: async ({ workspace, diffMode }) => {
       await workspace.parent();
       return state(workspace, diffMode);
@@ -200,18 +209,36 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
       await workspace.top(body.id);
       return state(workspace, diffMode);
     },
-    read: async ({ workspace, body }) => {
-      const file = await readContent(await workspace.resolve(body.id), workspace.root!);
-      if (file.binary || (file.data && file.mime !== "image/svg+xml")) return file;
-      const relativePath = path.relative(workspace.root!, workspace.entryPath(body.id));
-      return { ...file, relativePath: relativePath.split(path.sep).join("/") };
+    read: async ({ workspace, body, signal }) => {
+      try {
+        const file = await readContent(await workspace.resolve(body.id), workspace.root!, signal);
+        if (file.binary || isRasterMime(file.mime)) return file;
+        const relativePath = path.relative(workspace.root!, workspace.entryPath(body.id));
+        return { ...file, relativePath: relativePath.split(path.sep).join("/") };
+      } catch (error) {
+        const code = nodeErrorCode(error);
+        // An editor can move the file after scope resolution but before opening it.
+        if (code === "ENOENT" || code === "ENOTDIR")
+          throw new UserError("この項目は見つかりません。フォルダを更新してください。");
+        throw error;
+      }
     },
-    resource: ({ workspace, body }) => localResource(workspace, body.id, body.reference),
-    diff: async ({ workspace, body }) => {
+    resource: ({ workspace, body, signal }) =>
+      localResource(workspace, body.id, body.reference, signal),
+    diff: async ({ workspace, body, signal }) => {
       if (body.stage !== "staged" && body.stage !== "unstaged")
         throw new UserError("比較対象を選んでください。");
       const target = await workspace.resolve(body.id, true);
-      const { repo, changes, gitMessage } = await repositoryState(workspace.root!);
+      // Source display may follow a link. Git compares the selected path, not its target.
+      if (path.relative(workspace.entryPath(body.id), target) !== "")
+        return {
+          before: "",
+          after: "",
+          binary: false,
+          message:
+            "シンボリックリンク自体の差分は表示できません。リンク先は通常のファイル表示で確認できます。",
+        };
+      const { repo, changes, gitMessage } = await repositoryState(workspace.root!, signal);
       if (!repo || gitMessage)
         return {
           before: "",
@@ -219,7 +246,7 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
           binary: false,
           message: gitMessage ?? "表示中のフォルダはGit管理外です。",
         };
-      return readDiff(repo, target, body.stage, changes, workspace.root!);
+      return readDiff(repo, target, body.stage, changes, workspace.root!, signal);
     },
     edit: async ({ workspace, body }) => {
       const target = await editablePath(workspace, body.id);
@@ -286,12 +313,12 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
 
   return async function operation(body: Record<string, unknown>, signal?: AbortSignal) {
     const workspace = new Workspace(home, idKey);
-    const context = tabContext(body.context);
-    if (body.diffMode !== undefined && typeof body.diffMode !== "boolean")
+    const { context: rawContext, diffMode: requestedDiff, op } = body;
+    const context = tabContext(rawContext);
+    if (requestedDiff !== undefined && typeof requestedDiff !== "boolean")
       throw new UserError("表示モードが不正です。");
-    const diffMode = context?.diffMode ?? body.diffMode ?? options.diff ?? false;
+    const diffMode = context?.diffMode ?? requestedDiff ?? options.diff ?? false;
     const request = { body, workspace, context, diffMode, signal };
-    const op = body.op;
     if (hasOperation(independent, op)) return independent[op](request);
     if (!hasOperation(scoped, op)) throw new UserError("不明な操作です。");
     if (!context?.root) throw new UserError("先にフォルダを開いてください。");

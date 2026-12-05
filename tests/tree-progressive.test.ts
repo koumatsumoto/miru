@@ -1,12 +1,16 @@
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import * as files from "../src/server/files";
 import { repositoryState } from "../src/server/git";
+import { Workspace } from "../src/server/workspace";
+import { startServer } from "../src/server/server";
 import { createViewerOperation } from "../src/server/viewer-operations";
 import {
   expansionRowLimit,
   type ViewContext,
+  type ViewerInput,
   type ViewerOperation,
   type ViewerOutput,
 } from "../src/shared/viewer-api";
@@ -37,10 +41,11 @@ async function setup() {
   const handle = createViewerOperation({ home }, Buffer.alloc(32, 3));
   async function api<K extends ViewerOperation>(
     op: K,
-    body: Record<string, unknown> = {},
+    body: ViewerInput<NoInfer<K>>,
     context?: ViewContext | null,
+    signal?: AbortSignal,
   ) {
-    return (await handle({ op, ...body, context })) as ViewerOutput<K>;
+    return (await handle({ op, ...body, context }, signal)) as ViewerOutput<K>;
   }
   git.mockResolvedValue({ repo: root, changes: [], gitMessage: null });
   const state = await api("state", { target: path.join(root, "note.txt") });
@@ -80,6 +85,171 @@ it("makes the ordinary path operable while the one delayed Git snapshot is unres
     git: "ready",
     folders: { [id]: { changedIds: [] }, [folder]: { changedIds: [] } },
   });
+});
+
+it.each(["list-batch", "tree-git"] as const)(
+  "uses elapsed rather than calendar time to limit %s",
+  async (operation) => {
+    const { root, state, context, api } = await setup();
+    const top = state.root!.id;
+    const listing = await api("list", { id: top, ...filters, phase: "plain" }, context);
+    const folder = listing.entries.find((entry) => entry.directory)!.id;
+    const changedPath = path.join(root, "folder", "moved.txt");
+    git.mockResolvedValue({
+      repo: root,
+      gitMessage: null,
+      changes: [{ path: changedPath, indexStatus: "M", worktreeStatus: " " }],
+    });
+    for (const elapsed of [0, 5_000]) {
+      const signed = vi.spyOn(Workspace.prototype, "id");
+      const firstFolderVisited = () => signed.mock.calls.some(([file]) => file === changedPath);
+      const clock = vi
+        .spyOn(performance, "now")
+        .mockImplementation(() => (firstFolderVisited() ? elapsed : 0));
+      const wall = vi
+        .spyOn(Date, "now")
+        .mockImplementation(() => (firstFolderVisited() ? (elapsed ? 0 : 120_000) : 60_000));
+      try {
+        const ids = [folder, top];
+        const result =
+          operation === "list-batch"
+            ? await api(operation, { ids, ...filters, phase: "plain" }, context)
+            : await api(operation, { ids, excludeGit: true }, context);
+        expect(firstFolderVisited()).toBe(true);
+        const key = operation === "list-batch" ? "entries" : "changedIds";
+        expect(result.folders[folder]).toHaveProperty(key);
+        if (elapsed) expect(result.folders[top]).toEqual({ limited: true });
+        else expect(result.folders[top]).toHaveProperty(key);
+      } finally {
+        wall.mockRestore();
+        clock.mockRestore();
+        signed.mockRestore();
+      }
+    }
+  },
+);
+
+it("stops an obsolete plain expansion after its already-started folder, without blocking a new listing", async () => {
+  const { root, state, context, api } = await setup();
+  const id = state.root!.id;
+  const rootList = await api("list", { id, ...filters, phase: "plain" }, context);
+  const folder = rootList.entries.find((entry) => entry.directory);
+  if (!folder) throw new Error("missing fixture folder");
+  const cancel = new AbortController();
+  const read = files.listDirectory;
+  const listing = vi.spyOn(files, "listDirectory").mockImplementationOnce(async (...args) => {
+    cancel.abort();
+    return read(...args);
+  });
+  try {
+    await expect(
+      api(
+        "list-batch",
+        { ids: [folder.id, id], ...filters, phase: "plain" },
+        context,
+        cancel.signal,
+      ),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(listing.mock.calls.map(([, target]) => target)).toEqual([path.join(root, "folder")]);
+    const next = await api("list-batch", { ids: [id], ...filters, phase: "plain" }, context);
+    expect(next.folders[id]).toMatchObject({ entries: [{ name: "folder" }, { name: "note.txt" }] });
+    expect(git).not.toHaveBeenCalled();
+  } finally {
+    listing.mockRestore();
+  }
+});
+
+const interruptible = ["tree-git", "tree-search", "list-batch", "list"] as const;
+it.each(interruptible)("isolates tab disconnects for %s", async (op) => {
+  const { home, root } = await setup();
+  const server = await startServer({
+    home,
+    loadedAssets: {
+      index: '<meta name="ev-session" content="__EV_SESSION__">',
+      assets: new Map(),
+    },
+  });
+  const first = new AbortController();
+  let releaseOld!: () => void;
+  let releaseOther!: () => void;
+  const held = new Promise<void>((resolve) => (releaseOld = resolve));
+  const other = new Promise<void>((resolve) => (releaseOther = resolve));
+  try {
+    const token = (await (await fetch(server.url)).text()).match(/content="([a-f0-9]{64})"/u)?.[1];
+    if (!token) throw new Error("missing fixture session");
+    const post = (body: object, signal?: AbortSignal) =>
+      fetch(server.url + "/api", {
+        method: "POST",
+        headers: {
+          Origin: server.url,
+          "X-EV-Session": token,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+        ...(signal && { signal }),
+      });
+    const state = (await (
+      await post({ op: "state", target: root })
+    ).json()) as ViewerOutput<"state">;
+    const body = {
+      op,
+      ...filters,
+      ...(op === "list"
+        ? { id: state.root!.id }
+        : op === "tree-search"
+          ? { query: "note" }
+          : { ids: [state.root!.id] }),
+      context: { root, selected: null, diffMode: false },
+    };
+    git.mockClear();
+    git.mockImplementationOnce(async (_top, signal) => {
+      await held;
+      signal?.throwIfAborted();
+      return { repo: root, changes: [], gitMessage: null };
+    });
+    git.mockImplementationOnce(async (_top, signal) => {
+      await other;
+      signal?.throwIfAborted();
+      return { repo: root, changes: [], gitMessage: null };
+    });
+    const old = post(body, first.signal).then(
+      () => false,
+      () => true,
+    );
+    await vi.waitFor(() => expect(git).toHaveBeenCalledTimes(1));
+    const oldSignal = git.mock.calls[0]?.[1];
+    const fresh = post(body);
+    await vi.waitFor(() => expect(git).toHaveBeenCalledTimes(2));
+    const freshSignal = git.mock.calls[1]?.[1];
+    // The request bodies were received; both responses are still pending.
+    expect(oldSignal?.aborted).toBe(false);
+    expect(freshSignal?.aborted).toBe(false);
+    expect(freshSignal).not.toBe(oldSignal);
+    first.abort();
+    expect(await old).toBe(true);
+    await vi.waitFor(() => expect(oldSignal?.aborted).toBe(true));
+    expect(freshSignal?.aborted).toBe(false);
+    releaseOther();
+    expect(await (await fresh).json()).toMatchObject({
+      git: "ready",
+      ...(op === "tree-git"
+        ? { folders: { [state.root!.id]: { changedIds: [] } } }
+        : op === "list-batch"
+          ? {
+              folders: {
+                [state.root!.id]: { entries: [{ name: "folder" }, { name: "note.txt" }] },
+              },
+            }
+          : op === "list"
+            ? { entries: [{ name: "folder" }, { name: "note.txt" }] }
+            : { entries: [{ displayPath: "note.txt" }], truncated: false }),
+    });
+  } finally {
+    first.abort();
+    releaseOld();
+    releaseOther();
+    await server.close();
+  }
 });
 
 it("rejects a plain request with a Git filter and validates folder IDs before starting Git", async () => {
@@ -337,4 +507,58 @@ it("discards a missing overlay directory while a valid folder and complete virtu
     context,
   );
   expect(batch.folders[folder]).toMatchObject({ entries: [{ name: "moved.txt", deleted: true }] });
+});
+
+it("reports a moved untracked folder instead of treating it as empty", async () => {
+  const { root, state, context, api } = await setup();
+  await mkdir(path.join(root, "empty"));
+  const id = state.root?.id;
+  if (!id) throw new Error("Missing fixture workspace");
+  const initial = await api("list", { id, ...filters, phase: "plain" }, context);
+  const folder = initial.entries.find(({ name }) => name === "folder")?.id;
+  const empty = initial.entries.find(({ name }) => name === "empty")?.id;
+  if (!folder || !empty) throw new Error("Missing fixture directories");
+
+  const original = await api("list", { id: folder, ...filters, phase: "plain" }, context);
+  const file = original.entries.find(({ name }) => name === "moved.txt")?.id;
+  if (!file) throw new Error("Missing fixture file: moved.txt");
+  expect(await api("read", { id: file }, context)).toMatchObject({ text: "old file" });
+
+  const snapshot = {
+    repo: root,
+    gitMessage: null,
+    changes: [{ path: path.join(root, "note.txt"), indexStatus: "?", worktreeStatus: "?" }],
+  };
+  let release!: (resolved: typeof snapshot) => void;
+  git.mockResolvedValue(snapshot);
+  git.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+  );
+  const scoped = { ...filters, changedOnly: true };
+  const pending = api("list", { id: folder, ...scoped }, context);
+  await vi.waitFor(() => expect(git).toHaveBeenCalledTimes(1));
+  await rename(path.join(root, "folder"), path.join(root, "moved notes"));
+  release(snapshot);
+
+  const [single, batch, stillEmpty] = await Promise.all([
+    pending.then(
+      () => "listed",
+      (error: unknown) => (error instanceof Error ? error.message : ""),
+    ),
+    api("list-batch", { ids: [folder, id], ...scoped }, context),
+    api("list", { id: empty, ...filters }, context),
+  ]);
+  const missing = "このフォルダは見つかりません。フォルダを更新してください。";
+  expect({ single, staleFolder: batch.folders[folder] }).toEqual({
+    single: missing,
+    staleFolder: { error: missing },
+  });
+  expect(batch.folders[id]).toMatchObject({ entries: [{ name: "note.txt" }] });
+  expect(stillEmpty.entries).toEqual([]);
+  await expect(api("read", { id: file }, context)).rejects.toThrow("見つかりません");
+  const refreshed = await api("list", { id, ...filters, phase: "plain" }, context);
+  expect(refreshed.entries.map(({ name }) => name)).toEqual(["empty", "moved notes", "note.txt"]);
 });

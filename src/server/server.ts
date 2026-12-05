@@ -1,4 +1,5 @@
 import {
+  isRecord,
   viewerRequestByteLimit,
   type LineLocation,
   type ViewerOutput,
@@ -8,6 +9,8 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { builtHtmlAssetReferences, isWebAssetPath } from "./web-asset-path.js";
+import { missingPath } from "./node-errors.js";
 import { UserError } from "./workspace.js";
 import { createViewerOperation, type ViewerOptions } from "./viewer-operations.js";
 export interface WebAssets {
@@ -27,22 +30,35 @@ export interface ServerOptions extends ViewerOptions {
   onActivity?: () => void;
 }
 
+const incompleteBundleNotice =
+  "表示用ファイルが不完全です。ソース版は再ビルドし、配布版は再インストールしてください。";
+
+function reportMissingBundleFile(error: unknown): never {
+  if (missingPath(error)) throw new Error(incompleteBundleNotice);
+  throw error;
+}
+
 export async function loadWebAssets(
   webRoot = fileURLToPath(new URL("./web/", import.meta.url)),
 ): Promise<WebAssets> {
   const assets = new Map<string, Buffer>();
-  const index = await readFile(path.join(webRoot, "index.html"), "utf8");
-  if (!index.includes("__EV_SESSION__")) throw new Error("The Miru web bundle is incomplete.");
+  const index = await readFile(path.join(webRoot, "index.html"), "utf8").catch(
+    reportMissingBundleFile,
+  );
+  if (index.split("__EV_SESSION__").length !== 2) throw new Error(incompleteBundleNotice);
   async function walk(directory: string, prefix: string): Promise<void> {
     for (const entry of await readdir(directory, { withFileTypes: true })) {
-      if (!/^[\w.-]+$/u.test(entry.name)) continue;
+      if (!isWebAssetPath(entry.name)) continue;
       const filename = path.join(directory, entry.name);
       const url = `${prefix}/${entry.name}`;
       if (entry.isDirectory()) await walk(filename, url);
       else if (entry.isFile()) assets.set(url, await readFile(filename));
     }
   }
-  await walk(path.join(webRoot, "assets"), "/assets");
+  await walk(path.join(webRoot, "assets"), "/assets").catch(reportMissingBundleFile);
+  for (const reference of builtHtmlAssetReferences(index)) {
+    if (!assets.get(reference)?.length) throw new Error(incompleteBundleNotice);
+  }
   return { index, assets };
 }
 
@@ -74,7 +90,7 @@ export async function startServer(options: ServerOptions = {}) {
     };
     for (const [key, value] of Object.entries(headers)) response.setHeader(key, value);
     const reject = (status: number) => {
-      response.writeHead(status, { "Content-Type": "text/plain" });
+      response.writeHead(status, { "Content-Type": "text/plain; charset=utf-8" });
       response.end("このリクエストは拒否されました。");
     };
     const allowedHost = new URL(origin).host;
@@ -103,20 +119,32 @@ export async function startServer(options: ServerOptions = {}) {
       void (async () => {
         try {
           const body = await readBody(request);
-          if (body.op === "connect") {
+          const { op } = body;
+          if (op === "connect") {
             const launch = options.authToken && options.redeemGrant?.(supplied);
             if (!launch) return reject(403);
             const result: ViewerOutput<"connect"> = {
               token,
-              target: launch.target,
               diff: launch.diff,
-              location: launch.location,
+              ...(launch.target !== undefined && { target: launch.target }),
+              ...(launch.location && { location: launch.location }),
             };
             return json(response, 200, result);
           }
           if (!authenticated) return reject(403);
           options.onActivity?.();
-          const control = body.op === "content-search" ? new AbortController() : undefined;
+          const control =
+            op === "search" ||
+            op === "content-search" ||
+            op === "list" ||
+            op === "list-batch" ||
+            op === "tree-git" ||
+            op === "tree-search" ||
+            op === "diff" ||
+            op === "read" ||
+            op === "resource"
+              ? new AbortController()
+              : undefined;
           if (control) {
             if (response.destroyed) return;
             response.once("close", () => control.abort());
@@ -145,16 +173,17 @@ export async function startServer(options: ServerOptions = {}) {
       response.end(index);
       return;
     }
-    const asset = assets.get(request.url ?? "");
+    const assetPath = request.url ?? "";
+    const asset = assets.get(assetPath);
     if (!asset) return reject(404);
     const type =
-      request.url!.endsWith(".js") || request.url!.endsWith(".mjs")
+      assetPath.endsWith(".js") || assetPath.endsWith(".mjs")
         ? "text/javascript"
-        : request.url!.endsWith(".css")
+        : assetPath.endsWith(".css")
           ? "text/css"
-          : request.url!.endsWith(".wasm")
+          : assetPath.endsWith(".wasm")
             ? "application/wasm"
-            : request.url!.endsWith(".svg")
+            : assetPath.endsWith(".svg")
               ? "image/svg+xml"
               : "application/octet-stream";
     response.writeHead(200, { "Content-Type": type });
@@ -192,13 +221,17 @@ async function readBody(request: IncomingMessage): Promise<Record<string, unknow
   }
   let value: unknown;
   try {
-    value = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    // Keep a literal replacement character distinct from malformed input bytes.
+    // Preserve any BOM for JSON.parse, as the existing JSON syntax contract does.
+    const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+      Buffer.concat(chunks),
+    );
+    value = JSON.parse(text);
   } catch {
     throw new UserError("JSON形式が不正です。");
   }
-  if (!value || typeof value !== "object" || Array.isArray(value))
-    throw new UserError("リクエストが不正です。");
-  return value as Record<string, unknown>;
+  if (!isRecord(value)) throw new UserError("リクエストが不正です。");
+  return value;
 }
 function json(response: ServerResponse, status: number, data: unknown) {
   response.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });

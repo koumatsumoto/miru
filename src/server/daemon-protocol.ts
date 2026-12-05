@@ -1,3 +1,5 @@
+import { readFilePrefix } from "./bounded-read.js";
+import { missingPath } from "./node-errors.js";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open } from "node:fs/promises";
@@ -13,7 +15,7 @@ export const defaultResidentPort = 41783;
 export const launchGrantTtlMs = 120_000;
 
 export function residentPort() {
-  const input = process.env.MIRU_PORT;
+  const input = process.env["MIRU_PORT"];
   if (input === undefined) return defaultResidentPort;
   const port = Number(input);
   if (!/^[1-9][0-9]{3,4}$/u.test(input) || port < 1024 || port > 65_535) {
@@ -80,7 +82,7 @@ export async function readPublishedDaemon(directory: string): Promise<string | u
       constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
     );
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    if (missingPath(error)) return undefined;
     throw error;
   }
   try {
@@ -93,11 +95,12 @@ export async function readPublishedDaemon(directory: string): Promise<string | u
     ) {
       throw new Error("Miru's active-server record is not a private regular file.");
     }
-    const buffer = Buffer.alloc(33);
-    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-    const filename = buffer.subarray(0, bytesRead).toString("utf8").trimEnd();
-    if (!socketNamePattern.test(filename) || bytesRead === buffer.length) {
-      throw new Error("Miru's active-server record is invalid.");
+    const buffer = await readFilePrefix(handle, 33);
+    const filename = buffer.toString("utf8").trimEnd();
+    if (!socketNamePattern.test(filename) || buffer.length === 33) {
+      throw new Error(
+        "The active-server record is invalid. Use miru --foreground <path> to open a viewer without the resident server.",
+      );
     }
     return path.join(directory, filename);
   } finally {

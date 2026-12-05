@@ -35,8 +35,12 @@ export function createRegistry(languages: readonly Language[]): Registry {
     }
   }
   return {
-    forFilename(name) {
-      const base = lower(name.split(/[/\\]/u).at(-1)!);
+    forFilename(name, input = "path") {
+      const base = lower(
+        input === "basename"
+          ? name
+          : name.slice(Math.max(name.lastIndexOf("/"), name.lastIndexOf("\\")) + 1),
+      );
       const exact = basenames.get(base);
       if (exact) return exact;
       for (const [prefix, language] of prefixes) {
@@ -48,7 +52,8 @@ export function createRegistry(languages: readonly Language[]): Registry {
       return at < 0 ? undefined : suffixes.get(base.slice(at));
     },
     forFence(info) {
-      return names.get(lower(info.trim().split(/\s/u, 1)[0]));
+      const word = /\S+/u.exec(info);
+      return word ? names.get(lower(word[0])) : undefined;
     },
   };
 }

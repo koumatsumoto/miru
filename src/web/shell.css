@@ -140,11 +140,12 @@ header {
   padding: 6px;
 }
 .content-snippet {
-  display: block;
-  color: var(--muted);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  color: var(--muted);
   font-size: var(--text-compact);
 }
 #search-loading {
@@ -229,6 +230,13 @@ footer {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+/* Keep the normal one-line footer, but let both pointer and keyboard users read a long notice. */
+#status:not(:empty):is(:hover, :focus) {
+  max-block-size: min(8lh, 30vh);
+  overflow: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 #version-value {
   margin-inline-end: 8px;

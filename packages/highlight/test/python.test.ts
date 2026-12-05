@@ -228,6 +228,28 @@ it("does not confuse compact or interpolated match headers with annotation, comm
   expect(scan(source).find(({ kind }) => kind === "keyword")?.from).toBe(1);
 });
 
+it("highlights aliases across explicit line joins without treating ordinary type expressions as aliases", () => {
+  const join = "\\\r\n";
+  const source = [
+    `type${join}    価格 = tuple[int, float]`,
+    `type 参照 ${join}    [T] = list[T]`,
+    `type 履歴 ${join}    ${join}    = float`,
+    `type ${join}    (4)`,
+    `type ${join}    = 7`,
+    "type",
+    "single = [1]",
+  ].join("\n");
+  expect(texts(source, "keyword")).toEqual(["type", "type", "type"]);
+  expect(texts(source, "type")).toEqual(["価格", "参照", "履歴"]);
+});
+
+it("recognizes lazy imports on joined lines, but not across a statement break", () => {
+  const source = ["lazy \\", "  from collections import deque", "lazy", "import pathlib"].join(
+    "\n",
+  );
+  expect(texts(source, "keyword")).toEqual(["lazy", "from", "import", "import"]);
+});
+
 it("tolerates edited input without coloring unrelated following rows as an ordinary string", () => {
   const source = `value = "未完成😸\r\nreturn 42\rvalue = f"語{7`;
   expect(texts(source, "string")).toEqual([`"未完成😸`, `f"語`]);
@@ -314,6 +336,53 @@ it("recognizes compact match subjects and case literal patterns, not member anno
   expect(texts("match.kind: int\ncase.caption: str", "keyword")).toEqual([]);
 });
 
+it.each(["\n", "\r\n", "\r"])(
+  "uses logical line joins after a match colon without mistaking annotations for suites %j",
+  (eol) => {
+    const source = [
+      "match 種類: \\",
+      "    # case label 🐈",
+      "    case 0: pass",
+      "    case _ if _: pass",
+      "    case _:",
+      "        match 次: \\",
+      "",
+      "            case _: pass",
+      "match もう一つ: # a backslash in a comment does not join \\",
+      "    case _: pass",
+      "match[key]: \\",
+      "    int",
+      "case = 9",
+      "match.field: int",
+    ].join(eol);
+    expect(texts(source, "keyword")).toEqual([
+      "match",
+      "case",
+      "pass",
+      "case",
+      "_",
+      "if",
+      "pass",
+      "case",
+      "_",
+      "match",
+      "case",
+      "_",
+      "pass",
+      "match",
+      "case",
+      "_",
+      "pass",
+    ]);
+    expect(texts(source, "comment")).toEqual([
+      "# case label 🐈",
+      "# a backslash in a comment does not join \\",
+    ]);
+    const incomplete = ["match 種類: \\", "    pass", "case _:", "    pass"].join(eol);
+    expect(texts(incomplete, "keyword")).toEqual(["pass", "pass"]);
+  },
+);
+
 it("reads soft keyword headers containing unparenthesized lambdas", () => {
   const source = [
     "match lambda value=1: lambda item=2: item:",
@@ -347,3 +416,112 @@ it("marks a decorator expression without changing its tokens or the infix matrix
   expect(texts(source, "keyword")).toEqual(["lambda", "async", "def", "return"]);
   expect(texts(source, "function")).toEqual(["checked"]);
 });
+
+it.each(["\n", "\r\n", "\r"])(
+  "keeps a dotted decorator colored across explicit line joins %j",
+  (eol) => {
+    const join = "\\" + eol;
+    const decorators = [
+      "@registry" + join + "  .checked",
+      "@registry." + join + "  checked",
+      "@" + join + "  𐐀計測" + join + "  .記録",
+    ];
+    const source =
+      "\uFEFF" +
+      [
+        "# 🐈",
+        ...decorators,
+        "@first # the backslash does not join a comment \\",
+        "@second",
+        "@(fallback",
+        "    .checked)",
+        "def check(left, right):",
+        "    return left @ \\",
+        "        right",
+      ].join(eol);
+    const marks = scan(source);
+    expect(marks.filter(({ kind }) => kind === "attribute")).toEqual(
+      [...decorators, "@first", "@second", "@"].map((text) => {
+        const from = text === "@" ? source.indexOf("@(fallback") : source.indexOf(text);
+        return { from, to: from + text.length, kind: "attribute", text };
+      }),
+    );
+    expect(texts(source, "comment")).toEqual([
+      "# 🐈",
+      "# the backslash does not join a comment \\",
+    ]);
+    expect(texts(source, "function")).toEqual(["check"]);
+    expect(texts(source, "operator")).toEqual(["@"]);
+  },
+);
+
+it("recognizes sibling cases using only the indentation before the first line join", () => {
+  const source = [
+    "match price:",
+    "    \\",
+    "           \\",
+    "        case 1: pass",
+    "    case _: pass",
+  ].join("\r\n");
+  expect(texts(source, "keyword")).toEqual(["match", "case", "pass", "case", "_", "pass"]);
+});
+
+it("colors the wildcard, not a named value with an underscore after a continued dot", () => {
+  const source = [
+    "match price:",
+    "    case Preset._: pass",
+    "    case Alpha.\\",
+    "        _: pass",
+    "    case (Beta. # a named preset",
+    "        _): pass",
+    "    case _ if _: pass",
+  ].join("\n");
+  expect(texts(source, "comment")).toEqual(["# a named preset"]);
+  const from = source.lastIndexOf("case _") + "case ".length;
+  const wildcards = scan(source).filter((item) => item.kind === "keyword" && item.text === "_");
+  expect(wildcards).toEqual([{ from, to: from + 1, text: "_", kind: "keyword" }]);
+});
+
+it.each(["\n", "\r\n", "\r"])(
+  "colors wildcard patterns, not underscore labels for class attributes with %j",
+  (end) => {
+    const source = [
+      "match item:",
+      "    case Point(_=_, y=_): pass",
+      "    case Outer(_, nested=Inner(_=_, value=Preset._)): pass",
+      "    case _ if _: pass",
+    ].join(end);
+    const expected = [
+      source.indexOf("Point(_=_") + "Point(_=".length,
+      source.indexOf("y=_") + "y=".length,
+      source.indexOf("Outer(_") + "Outer(".length,
+      source.indexOf("Inner(_=_") + "Inner(_=".length,
+      source.indexOf("case _ if") + "case ".length,
+    ];
+    const wildcards = scan(source).filter((item) => item.kind === "keyword" && item.text === "_");
+    expect(wildcards.map(({ from }) => from)).toEqual(expected);
+  },
+);
+
+it.each(["\n", "\r\n", "\r"])(
+  "distinguishes keyword labels from wildcards across class pattern line breaks with %j",
+  (end) => {
+    const source = [
+      "match item:",
+      "    case Point(_\\",
+      "        = _, nested=Other(_ # keyword attribute 🐈",
+      "             = _)): pass",
+      "    case Point(_ # positional wildcard",
+      "               , value=Preset._): pass",
+      "    case _ if _: pass",
+    ].join(end);
+    const expected = [
+      source.indexOf("= _, nested") + "= ".length,
+      source.indexOf("= _))") + "= ".length,
+      source.indexOf("Point(_ # positional") + "Point(".length,
+      source.indexOf("case _ if") + "case ".length,
+    ];
+    const wildcards = scan(source).filter((item) => item.kind === "keyword" && item.text === "_");
+    expect(wildcards.map(({ from }) => from)).toEqual(expected);
+  },
+);

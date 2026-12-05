@@ -1,10 +1,12 @@
-import { isUtf8 } from "node:buffer";
 import { lstat, opendir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { dependencyFolderKind } from "../shared/dependency-folders.js";
-import { isRasterMime, type ContentSearch } from "../shared/viewer-api.js";
-import { mediaType, readRegular } from "./files.js";
-import { searchWorktreePaths } from "./git.js";
+import { sourceLineBreaks } from "../shared/source-line-breaks.js";
+import { hasTwoSearchCharacters, isRasterMime, type ContentSearch } from "../shared/viewer-api.js";
+import { isTextContent, mediaType, readRegular } from "./files.js";
+import { GitDiscoveryUnavailable, searchWorktreePaths } from "./git.js";
+import { nodeErrorCode } from "./node-errors.js";
+import { foldSearchText } from "./search-case.js";
 import { inside, UserError, type Workspace } from "./workspace.js";
 
 const fileLimit = 512 * 1024;
@@ -20,68 +22,113 @@ const excludes = (root: string, target: string) => {
   return relative.split(path.sep).some((part) => {
     next = path.join(next, part);
     const name = part.toLowerCase();
-    return name === ".git" || /^\.env(?:[._-]|$)/u.test(name) || !!dependencyFolderKind(next);
+    return (
+      name === ".git" ||
+      /^\.(?:env|dev\.vars)(?:[._-]|$)/u.test(name) ||
+      !!dependencyFolderKind(next)
+    );
   });
 };
 
-async function* regularCandidates(root: string, signal: AbortSignal, visit: () => boolean) {
+function missingEntry(error: unknown) {
+  const code = nodeErrorCode(error);
+  return code === "ENOENT" || code === "ENOTDIR";
+}
+
+async function* regularCandidates(
+  root: string,
+  signal: AbortSignal,
+  visit: () => boolean,
+  incomplete: (rootInventoryError?: unknown) => void,
+) {
   const pending = [root];
-  for (let i = 0; i < pending.length && !signal.aborted; i++) {
-    const dir = pending[i];
-    let repository: string[] | null = null;
-    // Check the root, and any nested Git roots reached while browsing an ordinary folder.
-    if (path.relative(dir, await realpath(dir)) !== "") continue;
-    if (i === 0 || (await lstat(path.join(dir, ".git")).catch(() => null)))
-      repository = await searchWorktreePaths(dir, signal);
-    if (repository) {
-      for (const name of repository) {
-        if (signal.aborted) return;
-        const target = path.resolve(dir, name);
-        if (target === dir || !inside(dir, target) || excludes(root, target)) continue;
-        if (!visit()) return;
-        yield target;
+  for (const [i, dir] of pending.entries()) {
+    if (signal.aborted) return;
+    try {
+      if (path.relative(dir, await realpath(dir)) !== "") continue;
+      let repository: Awaited<ReturnType<typeof searchWorktreePaths>> = null;
+      try {
+        // A failed Git inventory skips this subtree; it never permits a plain scan.
+        const metadata =
+          i === 0 ||
+          (await lstat(path.join(dir, ".git")).catch((error: unknown) => {
+            if (!missingEntry(error)) throw error;
+            return null;
+          }));
+        if (metadata) repository = await searchWorktreePaths(dir, signal);
+      } catch (error) {
+        incomplete(i === 0 ? error : undefined);
+        continue;
       }
-      continue;
-    }
-    for await (const entry of await opendir(dir)) {
-      if (signal.aborted) return;
-      const target = path.join(dir, entry.name);
-      if (excludes(root, target) || entry.isSymbolicLink()) continue;
-      if (!visit()) return;
-      if (entry.isDirectory()) pending.push(target);
-      else if (entry.isFile()) yield target;
+      if (repository) {
+        if (repository.incomplete) incomplete();
+        for (const name of repository.paths) {
+          if (!visit()) return;
+          const target = path.resolve(dir, name);
+          if (target === dir || !inside(dir, target) || excludes(root, target)) continue;
+          yield target;
+        }
+        continue;
+      }
+      for await (const entry of await opendir(dir)) {
+        if (!visit()) return;
+        const target = path.join(dir, entry.name);
+        if (excludes(root, target) || entry.isSymbolicLink()) continue;
+        if (entry.isDirectory()) pending.push(target);
+        else if (entry.isFile()) yield target;
+      }
+    } catch (error) {
+      if (i === 0 || !missingEntry(error)) incomplete();
     }
   }
 }
 
-function originalOffset(line: string, index: number) {
+function originalMatchRange(line: string, start: number, end: number): [number, number] {
+  let from = 0;
   let original = 0;
   let lowered = 0;
   for (const char of line) {
     lowered += char.toLowerCase().length;
-    if (lowered > index) return original;
     original += char.length;
+    // Include the whole source character if either edge is inside its expanded form.
+    if (lowered <= start) from = original;
+    if (lowered >= end) break;
   }
-  return original;
+  return [from, original];
+}
+
+function isLowSurrogate(code: number) {
+  return code >= 0xdc00 && code <= 0xdfff;
 }
 
 function* matchingLines(source: string, needle: string) {
+  const breaks = sourceLineBreaks();
   for (let offset = 0, n = 1; offset < source.length; n++) {
-    const newline = source.indexOf("\n", offset);
-    const end = newline < 0 ? source.length : newline;
-    const line = source.slice(offset, end).replace(/\r$/u, "");
-    const lowered = line.toLowerCase();
+    const ending = breaks.exec(source);
+    const line = source.slice(offset, ending?.index ?? source.length);
+    const lowered = foldSearchText(line);
     const match = lowered.indexOf(needle);
     if (match >= 0) {
-      const origin = lowered.length === line.length ? match : originalOffset(line, match);
-      const start = Math.max(0, origin - 36);
-      const limit = start + snippetLimit;
+      const matchEnd = match + needle.length;
+      const [from, to]: [number, number] =
+        lowered.length === line.length
+          ? [match, matchEnd]
+          : originalMatchRange(line, match, matchEnd);
+      let start = Math.max(0, from - 36);
+      if (to - from <= snippetLimit) start = Math.max(start, to - snippetLimit);
+      if (isLowSurrogate(line.charCodeAt(start))) start++;
+      let snippetEnd = start + snippetLimit;
+      if (isLowSurrogate(line.charCodeAt(snippetEnd))) snippetEnd--;
+      // An excerpt outlives this file's scan. Detach its code units so a tiny result
+      // cannot retain the entire decoded file through a substring.
+      const excerpt = Buffer.from(line.slice(start, snippetEnd), "utf16le").toString("utf16le");
       yield {
         line: n,
-        snippet: (start ? "…" : "") + line.slice(start, limit) + (line.length > limit ? "…" : ""),
+        snippet: (start ? "…" : "") + excerpt + (line.length > snippetEnd ? "…" : ""),
       };
     }
-    offset = end + 1;
+    if (!ending) return;
+    offset = breaks.lastIndex;
   }
 }
 
@@ -92,22 +139,25 @@ export async function searchContents(
 ): Promise<ContentSearch> {
   if (!workspace.root) throw new UserError("先にフォルダを開いてください。");
   const root = workspace.root;
-  if (excludes(path.parse(root).root, root)) return { results: [], truncated: false };
-  const needle = typeof query === "string" ? query.trim().toLowerCase() : "";
-  if (needle.length < 2) return { results: [], truncated: false };
-  if (needle.length > 256 || /[\r\n\0]/u.test(needle))
+  if (excludes(path.parse(root).root, root))
+    return { results: [], truncated: false, skipped: "excluded-root" };
+  const value = typeof query === "string" ? query.trim() : "";
+  if (!hasTwoSearchCharacters(value)) return { results: [], truncated: false };
+  if (value.length > 256 || /[\r\n\0]/u.test(value))
     throw new UserError("本文の検索語は256文字以内の1行にしてください。");
+  const needle = foldSearchText(value);
   const clock = AbortSignal.timeout(2_000);
   const signal = clientSignal ? AbortSignal.any([clock, clientSignal]) : clock;
   const results: ContentSearch["results"] = [];
   let truncated = false;
+  let gitUnavailableAtRoot: GitDiscoveryUnavailable | undefined;
   let visited = 0;
   let bytes = 0;
   const seen = new Set<string>();
   const shouldStop = () => signal.aborted || bytes >= totalLimit || results.length >= resultLimit;
   const batchLimit = () =>
     Math.min(workers, Math.max(1, Math.floor((totalLimit - bytes) / fileLimit)));
-  async function read(target: string) {
+  async function read(target: string): Promise<Buffer | "budget" | null> {
     const mime = mediaType(target);
     if (mime === "application/pdf" || isRasterMime(mime)) return null;
     try {
@@ -117,9 +167,11 @@ export async function searchContents(
       if (signal.aborted || !file.isFile() || file.size > fileLimit) return null;
       const remaining = Math.min(fileLimit, totalLimit - bytes);
       if (file.size > remaining) return "budget";
-      const body = await readRegular(target, remaining, root, true);
+      const body = await readRegular(target, remaining, root, true, signal);
       return body;
-    } catch {
+    } catch (error) {
+      // Git's inventory can contain a path whose file or parent no longer exists.
+      if (!missingEntry(error)) truncated = true;
       return null;
     }
   }
@@ -127,7 +179,8 @@ export async function searchContents(
     let batch: string[] = [];
     async function consume() {
       const originals = await Promise.all(batch.map(read));
-      for (const [i, body] of originals.entries()) {
+      for (const [i, target] of batch.entries()) {
+        const body = originals[i];
         if (shouldStop()) {
           truncated = true;
           return;
@@ -139,8 +192,7 @@ export async function searchContents(
           return;
         }
         bytes += body.length;
-        if (body.includes(0) || !isUtf8(body)) continue;
-        const target = batch[i];
+        if (!isTextContent(body)) continue;
         const displayPath = path.relative(root, target).split(path.sep).join("/");
         for (const match of matchingLines(body.toString("utf8"), needle)) {
           if (signal.aborted || results.length === resultLimit) {
@@ -151,13 +203,19 @@ export async function searchContents(
         }
       }
     }
-    for await (const target of regularCandidates(root, signal, () => {
+    const visit = () => {
       if (shouldStop() || ++visited > entryLimit) {
         truncated = true;
         return false;
       }
       return true;
-    })) {
+    };
+    const incomplete = (rootInventoryError?: unknown) => {
+      truncated = true;
+      if (rootInventoryError instanceof GitDiscoveryUnavailable)
+        gitUnavailableAtRoot = rootInventoryError;
+    };
+    for await (const target of regularCandidates(root, signal, visit, incomplete)) {
       if (seen.has(target)) continue;
       seen.add(target);
       batch.push(target);
@@ -171,5 +229,6 @@ export async function searchContents(
   } catch {
     truncated = true; // A failed inventory is not silently reported as no matches.
   }
+  if (gitUnavailableAtRoot && !signal.aborted && !results.length) throw gitUnavailableAtRoot;
   return { results, truncated: truncated || signal.aborted };
 }

@@ -115,7 +115,9 @@ function entityId(input: ErRow, line: number) {
 }
 
 function cardinality(input: ErRow, options: ReadonlyArray<readonly [string, ErCardinality]>) {
-  return options.find(([token]) => input.take(token))?.[1];
+  return options.find(
+    ([token]) => input.take(token) || (token.includes("o") && input.take(token.toUpperCase())),
+  )?.[1];
 }
 
 function attribute(input: ErRow, line: number): ErAttribute {
@@ -154,7 +156,7 @@ export function erBody() {
       remember(entities, value, false);
     }
     // A declaration can add an alias after an earlier relationship.
-    value.alias ??= alias;
+    if (alias !== undefined) value.alias ??= alias;
     return value;
   }
 

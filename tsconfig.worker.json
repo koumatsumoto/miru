@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.web.json",
+  "compilerOptions": { "lib": ["ES2023", "WebWorker"] },
+  "include": ["src/web/reading/worker.ts"]
+}

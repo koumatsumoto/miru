@@ -6,6 +6,12 @@ import { fileURLToPath } from "node:url";
 import { expect, it } from "vite-plus/test";
 
 const checker = fileURLToPath(new URL("../scripts/check-package-boundaries.mjs", import.meta.url));
+const diagramManifest = {
+  name: "@example/diagram",
+  version: "0.0.0",
+  exports: { ".": "./src/index.ts", "./browser": "./src/browser.ts" },
+  dependencies: { "@example/text": "0.0.0" },
+};
 const fixture: Record<string, string> = {
   "package.json": JSON.stringify({ name: "app", workspaces: ["packages/*"] }),
   "src/cli.ts": 'import "./server/server.js"; import "./shared/example.js";',
@@ -21,14 +27,11 @@ const fixture: Record<string, string> = {
   "src/web/reader.ts": 'import { label } from "@example/diagram";',
   "packages/text/package.json": JSON.stringify({
     name: "@example/text",
+    version: "0.0.0",
     exports: { ".": "./src/index.ts" },
   }),
   "packages/text/src/index.ts": 'export const text = "example";',
-  "packages/diagram/package.json": JSON.stringify({
-    name: "@example/diagram",
-    exports: { ".": "./src/index.ts", "./browser": "./src/browser.ts" },
-    dependencies: { "@example/text": "0.0.0" },
-  }),
+  "packages/diagram/package.json": JSON.stringify(diagramManifest),
   "packages/diagram/src/index.ts": 'export { text as label } from "@example/text";',
   "packages/diagram/src/browser.ts": 'export { label as paint } from "./index.ts";',
 };
@@ -135,7 +138,7 @@ it("keeps a declared browser adapter out of a pure workspace consumer", () => {
   );
 });
 
-it.each([
+for (const [manifest, reason] of [
   [
     JSON.stringify({ name: "root", optionalDependencies: { "some-package": "1.0.0" } }),
     "root cannot declare optionalDependencies",
@@ -143,6 +146,7 @@ it.each([
   [
     JSON.stringify({
       name: "@example/text",
+      version: "0.0.0",
       exports: { ".": "./src/index.ts" },
       dependencies: { "some-package": "1.0.0" },
     }),
@@ -151,14 +155,60 @@ it.each([
   [
     JSON.stringify({
       name: "@example/text",
+      version: "0.0.0",
       exports: { ".": "./src/index.ts" },
       dependencies: { "@example/diagram": "0.0.0" },
     }),
     "Circular workspace dependencies",
   ],
-])("checks the declared workspace graph", (manifest, reason) => {
-  const file = reason.startsWith("root") ? "package.json" : "packages/text/package.json";
-  const result = run({ [file]: manifest });
+] as const) {
+  it(`reports the workspace graph error: ${reason}`, () => {
+    const file = reason.startsWith("root") ? "package.json" : "packages/text/package.json";
+    const result = run({ [file]: manifest });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(reason);
+  });
+}
+
+it.each(["bundleDependencies", "bundledDependencies"])(
+  "does not let a workspace bundle its declared dependencies via %s",
+  (field) => {
+    const result = run({
+      "packages/diagram/package.json": JSON.stringify({ ...diagramManifest, [field]: true }),
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("@example/diagram cannot declare " + field);
+  },
+);
+
+it("requires declarations of a first-party workspace to resolve to its local version", () => {
+  const result = run({
+    "packages/diagram/package.json": JSON.stringify({
+      ...diagramManifest,
+      dependencies: { "@example/text": "1.0.0" },
+    }),
+  });
   expect(result.status).toBe(1);
-  expect(result.stderr).toContain(reason);
+  expect(result.stderr).toContain("@example/diagram must pin @example/text to local version 0.0.0");
+});
+
+it("also checks first-party entries among the app's development tools", () => {
+  const target = "package.json";
+  const manifest = { name: "app", workspaces: ["packages/*"] };
+  expect(
+    run({
+      [target]: JSON.stringify({
+        ...manifest,
+        devDependencies: { "@example/text": "0.0.0", tool: "^1.0.0" },
+      }),
+    }).status,
+  ).toBe(0);
+  const result = run({
+    [target]: JSON.stringify({
+      ...manifest,
+      devDependencies: { "@example/text": "^1.0.0", tool: "^1.0.0" },
+    }),
+  });
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("app must pin @example/text to local version 0.0.0");
 });

@@ -5,11 +5,22 @@ import {
   type DocumentNode,
 } from "@koumatsumoto/miru-markdown";
 import { isDiagramFence } from "../reading/fence-policy";
+import { codeDisplayText } from "../reading/token-dom";
 import { RawHtml } from "./raw-html";
 import type { ImageJob } from "./images";
 
 const maxDomNodes = 100_000;
 const maxDomDepth = 128;
+
+function imageDimension(value: string | undefined): number | undefined {
+  if (!value || !/^\d+$/u.test(value)) return;
+  const size = Number(value);
+  return Number.isSafeInteger(size) ? size : undefined;
+}
+
+function unsupportedMarkdownNode(_node: never): never {
+  throw new Error("Unsupported Markdown node");
+}
 
 export function checkDocumentLimits(root: HTMLElement) {
   const stack = [{ parent: root as Element, depth: 0 }];
@@ -56,25 +67,40 @@ export function markdownDom(
     node.alt = alt;
     const title = attrs.get("title");
     if (title !== undefined) node.title = title;
-    for (const dimension of ["width", "height"] as const) {
-      const value = attrs.get(dimension);
-      if (value && /^\d+$/u.test(value) && Number.isSafeInteger(Number(value)))
-        node.setAttribute(dimension, String(Number(value)));
+    const width = imageDimension(attrs.get("width"));
+    const height = imageDimension(attrs.get("height"));
+    if (width !== undefined) node.setAttribute("width", String(width));
+    if (height !== undefined) node.setAttribute("height", String(height));
+    if (width && height) {
+      // max-width can shrink the preview. Scale the author's box, not the image's natural ratio.
+      node.style.aspectRatio = `${width} / ${height}`;
+      node.style.height = "auto";
     }
     images.push({ node, reference: attrs.get("src") ?? "", alt });
   }
   const render = { text, element, image };
   function plain(nodes: Inline[]): string {
     return nodes
-      .map((n) =>
-        n.kind === "text" || n.kind === "codeSpan"
-          ? n.value
-          : "children" in n
-            ? plain(n.children)
-            : n.kind === "softBreak" || n.kind === "hardBreak"
-              ? " "
-              : "",
-      )
+      .map((node) => {
+        switch (node.kind) {
+          case "text":
+          case "codeSpan":
+            return node.value;
+          case "softBreak":
+          case "hardBreak":
+            return " ";
+          case "emphasis":
+          case "strong":
+          case "delete":
+          case "link":
+          case "image":
+            return plain(node.children);
+          case "rawHtml":
+            return "";
+          default:
+            return unsupportedMarkdownNode(node);
+        }
+      })
       .join("");
   }
   function inline(parent: HTMLElement, nodes: Inline[]) {
@@ -119,6 +145,8 @@ export function markdownDom(
           image(next, attrs);
           break;
         }
+        default:
+          unsupportedMarkdownNode(node);
       }
     }
   }
@@ -192,10 +220,22 @@ export function markdownDom(
           const pre = element(next, "pre");
           const code = element(pre, "code");
           const value = originalCodeText(node, source);
-          text(code, value);
-          const languageId = selected.get(node.range.from);
-          if (node.form === "fenced" && isDiagramFence(node.info)) diagrams.push(pre);
-          else if (languageId) highlights.push({ node: code, source: value, languageId });
+          if (node.form === "fenced" && isDiagramFence(node.info)) {
+            // Keep the exact diagram input while giving each standalone CR a visible break.
+            let from = 0;
+            for (const { index } of value.matchAll(/\r(?!\n)/gu)) {
+              const end = index + 1;
+              text(code, value.slice(from, end));
+              element(code, "br");
+              from = end;
+            }
+            text(code, value.slice(from));
+            diagrams.push(pre);
+          } else {
+            text(code, codeDisplayText(value));
+            const languageId = selected.get(node.range.from);
+            if (languageId) highlights.push({ node: code, source: value, languageId });
+          }
           break;
         }
         case "rawHtml":
@@ -203,6 +243,8 @@ export function markdownDom(
           break;
         case "definition":
           break;
+        default:
+          unsupportedMarkdownNode(node);
       }
     }
   }

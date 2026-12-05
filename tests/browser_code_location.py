@@ -1,28 +1,10 @@
 """Round-trip a copied source range through the actual packaged CLI."""
-from contextlib import contextmanager
 from pathlib import Path
-import re
-from subprocess import PIPE, Popen
 from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect
 
-
-@contextmanager
-def foreground(build, env, root, target):
-    proc = Popen(
-        ["node", str(build / "cli.mjs"), "--foreground", target],
-        cwd=root, env=env, stdout=PIPE, stderr=PIPE, text=True,
-    )
-    try:
-        line = proc.stdout.readline()
-        origin = re.search(r"http://localhost:\d+", line)
-        if not origin:
-            raise AssertionError("MIRU did not open the requested file: " + proc.stderr.read())
-        yield origin.group()
-    finally:
-        proc.terminate()
-        proc.communicate(timeout=10)
+from browser_foreground import foreground
 
 
 def check_code_location(browser, build, home, env):
@@ -31,7 +13,7 @@ def check_code_location(browser, build, home, env):
         source_dir = root / "src"
         source_dir.mkdir()
         filename = "日本 語.ts"
-        source = "".join(f"const value{i} = '{i} 🐈';\r\n" for i in range(1, 91))
+        source = "".join(f"const value{i} = '{i} 🐈';\r\n" for i in range(1, 501))
         (source_dir / filename).write_bytes(source.encode())
         context = browser.new_context(viewport={"width": 1050, "height": 760})
         page = context.new_page()
@@ -77,15 +59,121 @@ def check_code_location(browser, build, home, env):
                 page.get_by_role("menuitem", name="行をコピー", exact=True).click()
                 assert page.evaluate("navigator.clipboard.readText()") == f"src/{filename}:45"
 
+            # A same-named sibling makes a wrong reference observable, not just missing.
+            (root / filename).write_text("other file\n" * 500)
             with foreground(build, env, root, reference) as origin:
+                context.grant_permissions(["clipboard-read", "clipboard-write"], origin=origin)
                 page.goto(origin)
                 expect(page.locator("#file-name")).to_have_text(filename)
                 expect(page.locator("[data-mode=code]")).to_have_attribute("aria-pressed", "true")
                 expect(page.locator(".code-range-status")).to_have_text("39〜43行を選択")
                 assert page.locator("#content").evaluate("el => el.scrollTop > 0")
                 assert page.locator("#content .code").text_content() == source
+                # Direct-file launch makes its parent the top, not the caller's cwd.
+                gutter = page.locator(".code-range-gutter")
+                gutter.press("Shift+F10")
+                page.get_by_role("menuitem", name="行の範囲をコピー", exact=True).click()
+                direct_reference = page.evaluate("navigator.clipboard.readText()")
+                assert direct_reference == f"{filename}:39-43"
                 page.reload()
                 expect(page.locator(".code-range-gutter")).to_be_visible()
                 expect(page.locator(".code-range-status")).to_have_text("")
+
+            with foreground(build, env, source_dir, direct_reference) as origin:
+                page.goto(origin)
+                expect(page.locator(".code-range-status")).to_have_text("39〜43行を選択")
+                assert page.locator("#content .code").text_content() == source
+
+            with foreground(build, env, root, "src") as origin:
+                context.grant_permissions(["clipboard-read", "clipboard-write"], origin=origin)
+                page.goto(origin)
+                page.locator("#tree").get_by_text(filename, exact=True).click()
+                gutter = page.locator(".code-range-gutter")
+                gutter.press("Home")
+                gutter.press("Shift+ArrowDown")
+                gutter.press("Shift+F10")
+                page.get_by_role("menuitem", name="行の範囲をコピー", exact=True).click()
+                assert page.evaluate("navigator.clipboard.readText()") == f"{filename}:1-2"
+
+            # A terminal CRLF opens a real empty last line, not the line after it.
+            for requested, inside in ((501, True), (502, False)):
+                with foreground(build, env, root, f"src/{filename}:{requested}") as origin:
+                    page.goto(origin)
+                    gutter = page.get_by_role("group", name="コードの行番号")
+                    expect(gutter).to_be_visible()
+                    expect(gutter.locator(".code-range-status")).to_have_text(
+                        "501行を選択" if inside else ""
+                    )
+                    expect(page.locator("#status")).to_have_text(
+                        "" if inside else "指定された行はファイルの範囲外です。"
+                    )
+
+            # A launch can finish reading while Settings is covering the code.
+            # Apply its deep location when the code has a viewport, not while hidden.
+            with foreground(build, env, root, f"src/{filename}:420-423") as origin:
+                endpoint = origin + "/api"
+                pending = []
+
+                def is_read(request):
+                    return request.url == endpoint and (request.post_data_json or {}).get("op") == "read"
+
+                def hold_read(route):
+                    if is_read(route.request):
+                        pending.append(route)
+                    else:
+                        route.continue_()
+
+                pane = page.locator("#content")
+                selection = pane.locator(".code-range-status")
+                code = pane.locator(".code.syntax-highlighted")
+                settings = page.locator("#settings-toggle")
+                close = page.get_by_role("button", name="設定を閉じる", exact=True)
+                line_visible = (
+                    "line => document.querySelector('.code-range-numbers')?.textContent"
+                    ".split(String.fromCharCode(10)).includes(String(line))"
+                )
+                page.route(endpoint, hold_read)
+                try:
+                    with page.expect_request(is_read):
+                        page.goto(origin)
+                    expect(page.locator("body")).to_have_attribute("aria-busy", "false")
+                    settings.click()
+                    expect(page.locator("#file-pane")).to_be_hidden()
+                    assert len(pending) == 1
+                    pending.pop().continue_()
+                    expect(selection).to_have_text("420〜423行を選択")
+                    expect(pane).not_to_have_attribute("aria-busy", "true")
+                finally:
+                    for route in pending:
+                        route.continue_()
+                    page.unroute(endpoint, hold_read)
+                close.click()
+                page.wait_for_function(line_visible, arg=420)
+                assert pane.evaluate("el => el.scrollTop > 0")
+                assert code.text_content() == source
+
+                pane.evaluate("el => { el.scrollTop = 0; }")
+                page.wait_for_function(line_visible, arg=1)
+                terminal_label = pane.locator(".code-range-numbers").text_content().splitlines()[-1]
+                settings.click()
+                expect(page.locator("#file-pane")).to_be_hidden()
+                # Require fresh gutter labels after reopening, not the ones already at the top.
+                page.set_viewport_size({"width": 1050, "height": 640})
+                close.click()
+                page.wait_for_function(
+                    """previous => {
+                        const labels = document.querySelector(".code-range-numbers")
+                            ?.textContent.split(String.fromCharCode(10));
+                        return labels?.[0] === "1" && labels.at(-1) !== previous;
+                    }""",
+                    arg=terminal_label,
+                )
+                assert pane.evaluate("el => el.scrollTop") == 0
+                expect(selection).to_have_text("420〜423行を選択")
+
+                page.reload()
+                expect(page.locator("[data-mode=code]")).to_have_attribute("aria-pressed", "true")
+                expect(selection).to_have_text("")
+                assert code.text_content() == source
         finally:
             context.close()

@@ -93,7 +93,7 @@ export function sequenceBody() {
     showNumbers = args.toLowerCase() !== "off";
     if (!args || !showNumbers) return;
     const [start, step = "1", extra] = args.split(/[ \t]+/u);
-    if (extra !== undefined) return input.invalid();
+    if (start === undefined || extra !== undefined) return input.invalid();
     // As in Mermaid, zero leaves the corresponding value unchanged.
     nextNumber = hundredths(start, input) || nextNumber;
     increment = hundredths(step, input) || increment;

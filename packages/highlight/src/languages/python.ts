@@ -46,14 +46,25 @@ export const python: Language = {
       while (blank(at(i))) i++;
       return i;
     }
-    function previous(i: number) {
-      let previous = i - 1;
-      while (blank(at(previous))) previous--;
-      return at(previous);
+    function logicalSpaces(i: number) {
+      i = spaces(i);
+      // Explicit joins separate tokens without ending a logical statement.
+      while (at(i) === "\\" && newline(at(i + 1))) i = spaces(nextLine(i + 1));
+      return i;
     }
     function lineEnd(i: number) {
       while (i < source.length && !newline(at(i))) i++;
       return i;
+    }
+    function classKeywordLabel(i: number) {
+      // Inside a class pattern's parentheses, NAME and '=' may span physical lines.
+      i = logicalSpaces(i);
+      while (at(i) === "#" || newline(at(i))) {
+        if (at(i) === "#") i = lineEnd(i);
+        if (!newline(at(i))) break;
+        i = logicalSpaces(nextLine(i));
+      }
+      return at(i) === "=" && at(i + 1) !== "=";
     }
     const delimiter = (i: number) => {
       const q = at(i);
@@ -155,8 +166,9 @@ export const python: Language = {
               i++;
               continue;
             }
-            const after = at(spaces(i + 1));
-            return !blockOnly || !after || newline(after) || after === "#";
+            if (!blockOnly) return true;
+            const after = at(logicalSpaces(i + 1));
+            return !after || newline(after) || after === "#";
           }
           if (!lambdaHeads && c === "=" && at(i + 1) !== "=" && !"=!<>".includes(at(i - 1)))
             return false;
@@ -169,12 +181,12 @@ export const python: Language = {
     }
 
     function decoratorEnd(start: number) {
-      let i = spaces(start + 1);
+      let i = logicalSpaces(start + 1);
       let id = word(i);
       if (!id || keywords.has(id) || literals.has(id)) return start;
       i += id.length;
-      while (at(spaces(i)) === ".") {
-        const next = spaces(spaces(i) + 1);
+      for (let dot = logicalSpaces(i); at(dot) === "."; dot = logicalSpaces(i)) {
+        const next = logicalSpaces(dot + 1);
         id = word(next);
         if (!id) break;
         i = next + id.length;
@@ -213,7 +225,7 @@ export const python: Language = {
       }
       const field = {
         raw: prefix.includes("r"),
-        recoverAtQuote: depth === 0 && q.length === 1 ? q : undefined,
+        ...(depth === 0 && q.length === 1 && { recoverAtQuote: q }),
       };
       let literal = start;
       while (i < source.length) {
@@ -282,7 +294,9 @@ export const python: Language = {
       let simple = first;
       let nested = 0;
       let indent = 0;
+      let indentFrozen = false;
       let pattern = false;
+      let afterDot = false;
       let suiteLambdas: number | undefined;
       let lineStart = false;
       let definition: "function" | "type" | undefined;
@@ -291,7 +305,7 @@ export const python: Language = {
         const from = i;
         const c = at(i);
         if (blank(c)) {
-          if (first)
+          if (first && !indentFrozen)
             indent = c === "\t" ? indent + (8 - (indent % 8)) : c === "\f" ? 0 : indent + 1;
           i++;
           continue;
@@ -301,7 +315,9 @@ export const python: Language = {
           if (!field && !nested) {
             first = simple = true;
             indent = 0;
+            indentFrozen = false;
             pattern = false;
+            afterDot = false;
             suiteLambdas = undefined;
             definition = undefined;
           }
@@ -314,6 +330,8 @@ export const python: Language = {
           continue;
         }
         if (c === "\\" && newline(at(i + 1))) {
+          // The first backslash ends the indentation prefix, not the logical line.
+          if (first) indentFrozen = true;
           lineStart = false;
           i = nextLine(i + 1);
           continue;
@@ -337,8 +355,17 @@ export const python: Language = {
         }
         const head = first;
         const simpleHead = simple;
-        if (head) while (matches.length && matches.at(-1)!.indent >= indent) matches.pop();
+        if (head) {
+          for (
+            let parent = matches.at(-1);
+            parent && parent.indent >= indent;
+            parent = matches.at(-1)
+          )
+            matches.pop();
+        }
         first = simple = false;
+        const qualified = afterDot;
+        afterDot = false;
         const declared = definition;
         definition = undefined;
         if (c === "@" && head) {
@@ -378,8 +405,9 @@ export const python: Language = {
             if (head && suiteHeads.has(id)) suiteLambdas = 0;
             if (id === "lambda" && !nested && suiteLambdas !== undefined) suiteLambdas++;
           } else if (declared) output(from, i, declared);
-          else if (pattern && id === "_" && previous(from) !== ".") output(from, i, "keyword");
-          else if (head && id === "match" && suite(i, true)) {
+          else if (pattern && id === "_" && !qualified) {
+            if (!nested || !classKeywordLabel(i)) output(from, i, "keyword");
+          } else if (head && id === "match" && suite(i, true)) {
             matches.push({ indent });
             output(from, i, "keyword");
           } else if (head && id === "case") {
@@ -391,13 +419,13 @@ export const python: Language = {
               output(from, i, "keyword");
             }
           } else if (simpleHead && (id === "type" || id === "lazy")) {
-            const next = spaces(i);
+            const next = logicalSpaces(i);
             const subject = word(next);
             if (
               next > i &&
               subject &&
               (id === "type"
-                ? ["[", "="].includes(at(spaces(next + subject.length)))
+                ? ["[", "="].includes(at(logicalSpaces(next + subject.length)))
                 : subject === "import" || subject === "from")
             ) {
               output(from, i, "keyword");
@@ -412,6 +440,8 @@ export const python: Language = {
           i = operator.lastIndex;
           output(from, i, "operator");
         } else if (punctuation.includes(c)) {
+          // Whitespace, comments and line joins don't change the previous token.
+          afterDot = c === ".";
           if (open.includes(c)) nested++;
           if (close.includes(c)) nested = Math.max(0, nested - 1);
           if (c === ":" && !nested) {

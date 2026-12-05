@@ -54,13 +54,18 @@ function canvasSurface(output = mockPng) {
   const circles: number[] = [];
   const circleCenters: Array<[number, number]> = [];
   const ellipses: Array<[number, number]> = [];
+  const fills: string[] = [];
+  const rectangleFills: string[] = [];
   let arrowheads = 0;
   const addPoint = (x: number, y: number) => points.push([x, y]);
   const ctx = {
     lineWidth: 0,
+    fillStyle: "",
     measureText: vi.fn((text: string) => ({ width: [...text].length * 8 })),
     scale: () => {},
-    fillRect: () => {},
+    fillRect() {
+      rectangleFills.push(this.fillStyle);
+    },
     strokeRect: (x: number, y: number, width: number, height: number) =>
       frames.push([x, y, width, height]),
     setLineDash(next: number[]) {
@@ -77,7 +82,13 @@ function canvasSurface(output = mockPng) {
     stroke() {
       if (points.length) strokes.push({ dash, points, width: this.lineWidth });
     },
-    fill: () => {},
+    fill() {
+      fills.push(this.fillStyle);
+    },
+    save: () => {},
+    restore: () => {},
+    translate: () => {},
+    rotate: () => {},
     arc(x: number, y: number, radius: number) {
       circleCenters.push([x, y]);
       circles.push(radius);
@@ -110,6 +121,8 @@ function canvasSurface(output = mockPng) {
     circles,
     circleCenters,
     ellipses,
+    fills,
+    rectangleFills,
     arrowheads: () => arrowheads,
     measureText: ctx.measureText,
   };
@@ -335,6 +348,34 @@ describe("parseDiagram", () => {
 });
 
 describe("renderDiagramPng", () => {
+  describe("pie charts", () => {
+    it.each([
+      ["more categories than colors", [1, 2, 3, 4, 5, 6, 7, 8]],
+      ["only two positive categories with zeros between", [1, 0, 0, 0, 0, 0, 0, 1]],
+    ])("distinguishes touching wedges with %s and matches their legend colors", (_name, values) => {
+      const { fills, rectangleFills } = canvasSurface();
+      const rows = values.map((value, index) => '"Category ' + (index + 1) + '": ' + value);
+      expect(renderDiagramPng(["pie", ...rows].join("\n"), palette).kind).toBe("pie");
+      const swatches = rectangleFills.slice(1);
+      expect(swatches).toHaveLength(values.length);
+      expect(fills).toEqual(swatches.filter((_, index) => values[index] !== 0));
+      for (const [index, color] of fills.entries())
+        expect(color).not.toBe(fills[(index + 1) % fills.length]);
+    });
+
+    it("gives equally sized visible wedges distinct colors even with empty categories", () => {
+      const { fills, rectangleFills, labels } = canvasSurface();
+      const values = [1, 0, 0, 0, 0, 0, 0, 1, 1, 1];
+      const rows = values.map(
+        (value, index) => '"Inventory category ' + (index + 1) + '": ' + value,
+      );
+      expect(renderDiagramPng(["pie", ...rows].join("\n"), palette).kind).toBe("pie");
+      expect(new Set(fills).size).toBe(4);
+      expect(fills).toEqual(rectangleFills.slice(1).filter((_, index) => values[index] > 0));
+      expect(labels.filter((label) => label.endsWith("· 25%"))).toHaveLength(4);
+    });
+  });
+
   describe("entity relationship diagrams", () => {
     it("draws entity headers and attribute details into a local PNG", () => {
       const { boxes, labels } = canvasSurface();
@@ -371,6 +412,14 @@ describe("renderDiagramPng", () => {
         expect(arrowheads()).toBe(0);
       },
     );
+  });
+
+  it("draws aggregation and composition with open and filled diamonds at the authored ends", () => {
+    const { fills, strokes } = canvasSurface();
+    const source = "classDiagram\ndirection RL\nCatalog o--* Entry : contains";
+    expect(renderDiagramPng(source, palette)).toEqual({ kind: "class", png: mockPng });
+    expect(strokes.filter(({ points }) => points.length === 4)).toHaveLength(2);
+    expect(fills.slice(0, 2)).toEqual([palette.bg, palette.accent]);
   });
 
   describe("layout and labels", () => {
@@ -453,6 +502,25 @@ describe("renderDiagramPng", () => {
       renderDiagramPng(source, palette);
       expect(labels.filter((label) => label === "repeat")).toHaveLength(4);
       expect(measureText.mock.calls.filter(([value]) => value === "repeat")).toHaveLength(2);
+    });
+
+    it("keeps drawing labels after the per-diagram text width cache fills", () => {
+      const { labels, measureText } = canvasSurface();
+      const caption = Array.from({ length: 100 }, (_, i) => "item-" + i).join(" ");
+      const source = [
+        "sequenceDiagram",
+        "A->>B: early",
+        "A->>B: " + caption,
+        "A->>B: late",
+        "A->>B: late",
+        "A->>B: early",
+      ].join("\n");
+      renderDiagramPng(source, palette);
+      const measured = measureText.mock.calls.map(([text]) => text);
+      expect(new Set(measured).size).toBeGreaterThan(256);
+      expect(measured.filter((text) => text === "early")).toHaveLength(1);
+      expect(measured.filter((text) => text === "late")).toHaveLength(2);
+      expect(labels.filter((text) => text === "late")).toHaveLength(2);
     });
 
     it("draws actors and participants as the same box in declaration order", () => {
@@ -557,6 +625,7 @@ describe("renderDiagramPng", () => {
       ["an inactive sender termination", "sequenceDiagram\nA->>B: hi\nB-->>-A: reply"],
       ["a sequence loop without its end", "sequenceDiagram\nloop retry\nA->>B: hi"],
       ["a click command", "graph LR\nA --> B\nclick B info"],
+      ["state diagram metadata", "stateDiagram-v2\nStart --> Finish\naccTitle: Publishing flow"],
       ["an init directive", '%%{init: {"theme":"base"}}%%\nflowchart LR\nA'],
       ["front matter", "---\ntitle: local example\n---\nflowchart LR\nA"],
       ["an unterminated quoted label", 'graph LR\nA["unterminated]'],

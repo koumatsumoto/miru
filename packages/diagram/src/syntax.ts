@@ -84,7 +84,9 @@ export function row(text: string, number: number) {
       first === '"'
         ? quoted()
         : plainUntil(() =>
-            compound ? '[](){}|"'.includes(text[at]) : text[at] === close || text[at] === opener,
+            compound
+              ? '[](){}|"'.includes(text.charAt(at))
+              : text[at] === close || text[at] === opener,
           );
     // Mermaid reserves the adjacent delimiters (-…-) for an elliptical node.
     const ellipse = opener === "(" && text[start] === "-" && at > start + 2 && text[at - 1] === "-";
@@ -165,7 +167,7 @@ export type Row = ReturnType<typeof row>;
 
 export function remember<T extends { id: string }>(
   items: Map<string, T>,
-  item: T,
+  item: NoInfer<T>,
   explicit: boolean,
 ) {
   if (items.has(item.id)) {

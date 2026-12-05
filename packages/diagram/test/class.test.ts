@@ -60,6 +60,28 @@ describe("class diagrams", () => {
     ]);
   });
 
+  it("keeps quoted braces in members and closes the block only at its real delimiter", () => {
+    const result = classes(
+      [
+        "class Formatter {",
+        '  +String closing = "}"',
+        '  +format("{name}") String } %% end of class',
+        'Formatter : +String opening = "{"',
+      ].join("\n"),
+    );
+    expect(result.classes).toEqual([
+      {
+        id: "Formatter",
+        label: "Formatter",
+        attributes: [
+          { text: '+String closing = "}"', visibility: "+" },
+          { text: '+String opening = "{"', visibility: "+" },
+        ],
+        operations: [{ text: '+format("{name}") String', visibility: "+" }],
+      },
+    ]);
+  });
+
   it("keeps each marker at the written endpoint with either style of line", () => {
     const left = [
       ["", undefined],
@@ -203,6 +225,9 @@ describe("class diagrams", () => {
       "class Source [",
       "class Source { +int id",
       "class Source { +int id } unrelated",
+      "class Source { +int nested { id } }",
+      'class Source { +String closing = "}"',
+      'Source : +String closing = "}" }',
     ])
       expect(() => classes(valid + line)).toThrow(/3行目/u);
   });

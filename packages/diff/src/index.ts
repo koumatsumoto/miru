@@ -97,8 +97,11 @@ export function diffLines(
       const diagonal = x - y;
       const slot = (diagonal + edits) / 2 - firstSlotAt(edits - 1);
       const previous = trace[edits - 1];
-      const edit = nextEdit(previous, slot, diagonal)!;
+      if (!previous) return;
+      const edit = nextEdit(previous, slot, diagonal);
+      if (!edit) return;
       const previousX = previous[edit === "added" ? slot : slot - 1];
+      if (previousX === undefined) return;
       const matchedFrom = previousX + Number(edit === "removed");
       const matchedY = matchedFrom - diagonal;
       if (matchedFrom < x) {
@@ -112,7 +115,7 @@ export function diffLines(
     }
     changesFrom(0, 0);
     append("equal", 0, prefix);
-    if (!shouldStop()) return parts.reverse();
+    return shouldStop() ? undefined : parts.reverse();
   }
 
   // Deleting or adding the entire middle needs no frontier.
@@ -126,11 +129,15 @@ export function diffLines(
     const candidates = new Set<string>();
     for (let i = prefix; i < shortEnd; i++) {
       if (!spend()) return;
-      candidates.add(short[i]);
+      const line = short[i];
+      if (line === undefined) return;
+      candidates.add(line);
     }
     for (let i = prefix; i < longEnd; i++) {
       if (!spend()) return;
-      if (candidates.has(long[i])) return true;
+      const line = long[i];
+      if (line === undefined) return;
+      if (candidates.has(line)) return true;
     }
     return false;
   }
@@ -146,7 +153,8 @@ export function diffLines(
     cells += width;
     if (cells > maxTraceCells || shouldStop()) return;
     const row = new Int32Array(width).fill(-1);
-    const previous = trace[edits - 1];
+    const previous = trace.at(-1);
+    if (!previous) return;
     trace.push(row);
     const previousFirst = firstSlotAt(edits - 1);
     for (let index = 0; index < width; index++) {
@@ -156,11 +164,14 @@ export function diffLines(
       const previousSlot = slot - previousFirst;
       const edit = nextEdit(previous, previousSlot, diagonal);
       if (!edit) continue;
-      let x = edit === "added" ? previous[previousSlot] : previous[previousSlot - 1] + 1;
+      const previousX = previous[edit === "added" ? previousSlot : previousSlot - 1];
+      if (previousX === undefined) return;
+      let x = previousX + Number(edit === "removed");
       let y = x - diagonal;
       while (x < oldLength && y < newLength) {
         if (!spend()) return;
-        if (left[prefix + x] !== right[prefix + y]) break;
+        const oldLine = left[prefix + x];
+        if (oldLine === undefined || oldLine !== right[prefix + y]) break;
         x++;
         y++;
       }
@@ -168,4 +179,5 @@ export function diffLines(
       if (x === oldLength && y === newLength) return finish(trace);
     }
   }
+  return undefined;
 }

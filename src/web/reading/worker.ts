@@ -73,16 +73,21 @@ function respond(request: Request): Reply {
       return { id, op, error: error instanceof MarkdownLimitError ? "limit" : "failed" };
     }
   }
-  let remaining = syntaxLimits.tokens;
+  let remaining: number = syntaxLimits.tokens;
   let remainingInput = syntaxLimits.total;
   let blocks = 0;
   const results: TokenResult[] = request.blocks.map(({ source, hint }) => {
     const language =
       "filename" in hint
-        ? languages.forFilename(hint.filename)
+        ? languages.forFilename(hint.filename, "basename")
         : languages.forFence(hint.languageId);
     if (!language) return { status: "plain", reason: "unknown-language" };
-    if (blocks >= syntaxLimits.blocks || source.length > remainingInput || !isHighlightable(source))
+    if (
+      remaining === 0 ||
+      blocks >= syntaxLimits.blocks ||
+      source.length > remainingInput ||
+      !isHighlightable(source)
+    )
       return { status: "plain", reason: "limit" };
     blocks++;
     remainingInput -= source.length;

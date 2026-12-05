@@ -16,21 +16,26 @@
     "packages/*"
   ],
   "files": [
-    "dist",
+    "dist/cli.mjs",
+    "dist/build-manifest.json",
+    "dist/THIRD_PARTY_LICENSES.txt",
+    "dist/web/index.html",
+    "dist/web/assets",
     "README.md"
   ],
   "type": "module",
   "scripts": {
     "dev": "vp build --watch",
     "build": "node scripts/build.mjs",
-    "typecheck": "tsc --noEmit && node scripts/typecheck-packages.mjs && node scripts/check-package-boundaries.mjs",
-    "lint": "vp lint",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.shared.json && tsc -p tsconfig.web.json && tsc -p tsconfig.worker.json && tsc -p tsconfig.node.json && node scripts/typecheck-packages.mjs && node scripts/check-package-boundaries.mjs",
+    "lint": "vp lint && vp lint --type-aware -A all -D typescript/no-floating-promises -D typescript/no-implied-eval -D typescript/await-thenable -D typescript/no-for-in-array",
     "format": "vp fmt",
     "format:check": "vp fmt --check",
     "test": "vp test run",
-    "test:browser": "python tests/browser.py",
+    "test:pack": "node scripts/pack-smoke.mjs",
+    "test:browser": "python -m unittest discover -s tests -p test_browser_foreground.py && python tests/browser.py",
     "check": "npm run typecheck && npm run lint && npm run format:check && npm test && npm run build",
-    "prepack": "npm run build"
+    "prepack": "node scripts/build.mjs --package"
   },
   "devDependencies": {
     "@koumatsumoto/miru-diagram": "0.0.0",
@@ -40,8 +45,11 @@
     "@koumatsumoto/miru-markdown": "0.0.0",
     "@types/node": "24.12.0",
     "typescript": "7.0.2",
-    "vite": "npm:@voidzero-dev/vite-plus-core@1.5.0",
-    "vite-plus": "1.5.0"
+    "vite": "npm:@voidzero-dev/vite-plus-core@1.5.1",
+    "vite-plus": "1.5.1"
+  },
+  "overrides": {
+    "vite": "$vite"
   },
   "engines": {
     "node": "^24.11.0 || >=26.0.0"

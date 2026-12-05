@@ -1,3 +1,4 @@
+import { compareTreeEntries } from "../shared/tree-order.js";
 import type { LineLocation } from "../shared/viewer-api";
 import { dependencyFolderKind } from "../shared/dependency-folders.js";
 import {
@@ -14,9 +15,10 @@ import {
   type TreeFilterState,
   type TreeGitFolder,
   type ViewContext,
+  type ViewerOutput,
 } from "../shared/viewer-api";
 import type { ViewerClient } from "./api";
-import { element, notify } from "./dom";
+import { element, errorMessage, notify, notifyOnCompletion } from "./dom";
 
 export type NavigateArgs = ["parent"] | ["top", string] | ["openSearch", string, LineLocation?];
 const dependencyLabels = {
@@ -50,11 +52,9 @@ function childPath(parent: string, name: string) {
   return parent.endsWith(separator) ? parent + name : parent + separator + name;
 }
 
-function compareEntries(a: Entry, b: Entry) {
-  return Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name);
-}
 const expansionLimits = { folders: 150, depth: 12, rows: expansionRowLimit, ms: 5000 } as const;
 class ExpansionLimit extends Error {}
+type ExpandAction = () => (() => Promise<void>) | undefined;
 interface Folder {
   id: string;
   recursive: boolean;
@@ -79,15 +79,17 @@ function treeIcon(kind: Icon, className: string) {
 function fileIcon(entry: Entry): Icon {
   if (entry.directory) return "folder";
   if (entry.symlink) return "link";
-  const ext = entry.name.split(".").pop()?.toLowerCase();
+  const dot = entry.name.lastIndexOf(".");
+  if (dot < 0) return "file";
+  const ext = entry.name.slice(dot + 1).toLowerCase();
   if (
     /^(?:ts|tsx|mts|cts|js|jsx|mjs|cjs|py[iw]?|rb|rs|go|java|csx?|sh|html|htm|css|jsonc?|ya?ml|toml|xml|sql)$/.test(
-      ext ?? "",
+      ext,
     )
   )
     return "code";
-  if (/^(?:md|markdown|mdown|txt|pdf|csv|tsv|rst)$/.test(ext ?? "")) return "document";
-  if (/^(?:png|jpe?g|gif|svg|webp|avif|bmp|ico)$/.test(ext ?? "")) return "media";
+  if (/^(?:md|markdown|mdown|txt|pdf|csv|tsv|rst)$/.test(ext)) return "document";
+  if (/^(?:png|jpe?g|gif|svg|webp|avif|bmp|ico)$/.test(ext)) return "media";
   return "file";
 }
 
@@ -96,18 +98,21 @@ export function createTree(
   select: (entry: Entry, keepDiff?: boolean) => void,
   navigate: (...args: NavigateArgs) => Promise<void>,
   fileAction: (op: FileAction, id: string) => Promise<void>,
-  sync: () => Promise<void>,
+  sync: (replacement?: () => HTMLButtonElement | undefined) => Promise<void>,
   expansionChanged: (id: string, expanded: boolean) => void,
   doubleClickInterval: () => number,
   presentStatus: (result: TreeStatus) => string | null | undefined,
+  presentSelectedDeletion: (id: string) => void,
 ) {
   const tree = element("tree");
   const heading = element("folder-name");
   const context = element("context-menu");
-  let menuTrigger: HTMLElement | null = null;
+  let menuTrigger: { element: HTMLElement; entry: Entry | null } | null = null;
+  let canParent = false;
+  let syncRow: { id: string; button?: HTMLButtonElement } | undefined;
   const close = (restoreFocus = false) => {
     if (context.hidden) return;
-    const trigger = menuTrigger;
+    const trigger = menuTrigger?.element;
     menuTrigger = null;
     context.hidden = true;
     context.replaceChildren();
@@ -125,7 +130,7 @@ export function createTree(
       close(true);
     } else if (event.key === "Tab") close(true);
   });
-  context.onpointermove = () => delete context.dataset.keyboard;
+  context.onpointermove = () => delete context.dataset["keyboard"];
   context.onkeydown = (event) => {
     const items = Array.from(context.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
     if (!items.length) return;
@@ -148,19 +153,20 @@ export function createTree(
         return;
     }
     event.preventDefault();
-    context.dataset.keyboard = "";
+    context.dataset["keyboard"] = "";
     items[index]?.focus();
   };
   function menu(
     event: MouseEvent | KeyboardEvent,
     entry: Entry | null,
     root = false,
-    expand?: () => Promise<void>,
+    expand?: ExpandAction,
   ) {
     event.preventDefault();
     close();
-    menuTrigger = event.currentTarget as HTMLElement;
-    const rect = menuTrigger.getBoundingClientRect();
+    const trigger = event.currentTarget as HTMLElement;
+    menuTrigger = { element: trigger, entry };
+    const rect = trigger.getBoundingClientRect();
     const x = event instanceof MouseEvent ? event.clientX : rect.left;
     const y = event instanceof MouseEvent ? event.clientY : rect.bottom;
     function addItem(label: string, action: () => Promise<void>) {
@@ -177,29 +183,41 @@ export function createTree(
       context.append(button);
     }
     if (entry?.directory) {
-      addItem(root ? "親を一段表示" : "ここをトップにして表示", () =>
-        root ? navigate("parent") : navigate("top", entry.id),
-      );
+      if (root ? canParent : !entry.deleted)
+        addItem(root ? "親を一段表示" : "ここをトップにして表示", () =>
+          root ? navigate("parent") : navigate("top", entry.id),
+        );
       if (!entry.deleted)
-        addItem("エクスプローラーで開く", () => fileAction("open-folder", entry.id));
-      if (expand) addItem("サブフォルダをすべて展開", expand);
+        addItem("ファイルマネージャーで表示", () => fileAction("open-folder", entry.id));
+      const action = expand?.();
+      if (action) addItem("サブフォルダをすべて展開", action);
     } else if (entry && !entry.deleted) {
-      addItem("エクスプローラーで開く", () => fileAction("reveal", entry.id));
+      addItem("ファイルマネージャーで表示", () => fileAction("reveal", entry.id));
       addItem("編集する", () => fileAction("edit", entry.id));
     }
     if (entry) {
       addItem("パスをコピー", async () => {
+        const finish = notifyOnCompletion();
         try {
           await navigator.clipboard.writeText(entry.path);
-          notify("パスをコピーしました。");
+          finish("パスをコピーしました。");
         } catch {
-          notify(
+          finish(
             "パスをコピーできませんでした。ブラウザーのクリップボード設定を確認してください。",
           );
         }
       });
     }
-    addItem("最新に同期", sync);
+    addItem("最新に同期", async () => {
+      if (root || !entry || entry.deleted) return sync();
+      const target: { id: string; button?: HTMLButtonElement } = { id: entry.id };
+      syncRow = target;
+      try {
+        await sync(() => target.button);
+      } finally {
+        if (syncRow === target) syncRow = undefined;
+      }
+    });
     context.setAttribute(
       "aria-label",
       !entry || entry.directory ? "フォルダの操作" : "ファイルの操作",
@@ -214,12 +232,12 @@ export function createTree(
     event: KeyboardEvent,
     entry: Entry | null,
     root = false,
-    expand?: () => Promise<void>,
+    expand?: ExpandAction,
   ) {
     if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))
       menu(event, entry, root, expand);
   }
-  function bindHeading(entry: Entry | null, expand?: () => Promise<void>) {
+  function bindHeading(entry: Entry | null, expand?: ExpandAction) {
     heading.oncontextmenu = (event) => menu(event, entry, true, expand);
     heading.onkeydown = (event) => keyboardMenu(event, entry, true, expand);
   }
@@ -231,6 +249,10 @@ export function createTree(
     button.onkeydown = (event) => keyboardMenu(event, entry);
   }
   let generation = 0;
+  let metadataRequest: AbortController | undefined;
+  let searchRequest: AbortController | undefined;
+  let listingRequest: AbortController | undefined;
+  const cancelSearch = () => searchRequest?.abort();
   let expansion = 0;
   let currentRows = () => false;
   const fileSelections = new WeakMap<HTMLButtonElement, (keepDiff?: boolean) => void>();
@@ -242,10 +264,15 @@ export function createTree(
     for (const row of tree.querySelectorAll<HTMLButtonElement>(
       ".tree-entry[aria-current], .tree-entry.changed:not([aria-expanded])",
     )) {
-      if (!fileSelections.has(row) || row.closest(".tree-children[hidden]")) continue;
-      if (row.hasAttribute("aria-current")) afterSelection = true;
-      else if (afterSelection) return { previous, next: row };
-      else previous = row;
+      if (!fileSelections.has(row)) continue;
+      // A collapsed selection still anchors the diff, but hidden rows are never targets.
+      if (row.hasAttribute("aria-current")) {
+        afterSelection = true;
+        continue;
+      }
+      if (row.closest(".tree-children[hidden]")) continue;
+      if (afterSelection) return { previous, next: row };
+      previous = row;
     }
     return afterSelection ? { previous } : {};
   }
@@ -279,6 +306,12 @@ export function createTree(
     restoreExpanded = true,
   ) {
     const current = ++generation;
+    cancelSearch();
+    metadataRequest?.abort();
+    // Restored and manually expanded folders may share a render, but never its replacement.
+    listingRequest?.abort();
+    listingRequest = undefined;
+    const listingSignal = () => (listingRequest ??= new AbortController()).signal;
     cancelExpansion();
     close();
     tree.replaceChildren();
@@ -290,6 +323,7 @@ export function createTree(
     let selectedButton: HTMLButtonElement | undefined;
     let pendingButton: HTMLButtonElement | undefined;
     let rootFilters: TreeFilterState;
+    let rootGitWarning = false;
     const treeContext = (restore: boolean): ViewContext => ({
       ...view,
       selected: restore ? pendingId : null,
@@ -326,15 +360,21 @@ export function createTree(
       if (folder && "limited" in folder) throw new ExpansionLimit();
       const result =
         batch && folder
-          ? { entries: folder.entries, filters: batch.filters, gitMessage: batch.gitMessage }
+          ? {
+              entries: folder.entries,
+              filters: batch.filters,
+              ...(batch.gitMessage !== undefined && { gitMessage: batch.gitMessage }),
+            }
           : await api(
               "list",
               { id, ...filters, ...(!deleted ? phase : {}) },
               treeContext(!opening),
+              listingSignal(),
             );
       if (!active()) return [];
       if (!opening) {
         rootFilters = result.filters;
+        rootGitWarning = Boolean(result.gitMessage);
         showStatus(result);
       } else if (
         !plain &&
@@ -399,15 +439,16 @@ export function createTree(
             }),
           ).length
         : 0;
-      for (let index = 0; index < queue.length; index++) {
+      for (const [index, { folder, depth }] of queue.entries()) {
         if (!active() || !wanted()) return;
         if (performance.now() >= deadline) {
           limited = true;
           break;
         }
-        const { folder, depth } = queue[index];
         try {
-          if (batching && folder.needsListing() && !batch?.folders[folder.id]) {
+          const needsRequest = folder.needsListing() && !batch?.folders[folder.id];
+          if (needsRequest && !budget.rows) throw new ExpansionLimit();
+          if (needsRequest && batching) {
             const ids: string[] = [];
             let length = envelopeBytes;
             for (const item of queue.slice(index, index + treeBatchLimit)) {
@@ -418,7 +459,12 @@ export function createTree(
             }
             // Single folders and long IDs use the normal list request.
             if (ids.length > 1)
-              batch = await api("list-batch", { ids, ...filters, ...phase }, treeContext(false));
+              batch = await api(
+                "list-batch",
+                { ids, ...filters, ...phase },
+                treeContext(false),
+                listingSignal(),
+              );
           }
           const descendants = await folder.open(
             () => wanted() && performance.now() < deadline,
@@ -435,7 +481,7 @@ export function createTree(
           enqueue(descendants, depth + 1);
         } catch (error) {
           if (error instanceof ExpansionLimit) limited = true;
-          else failed ||= (error as Error).message;
+          else failed ||= errorMessage(error);
         }
       }
       if (all && active() && wanted() && (limited || failed)) {
@@ -449,6 +495,13 @@ export function createTree(
       const run = ++expansion;
       return walk(folders, () => run === expansion, true);
     }
+    function appendEmpty(container: HTMLElement, depth: number, text: string) {
+      const empty = document.createElement("small");
+      empty.className = "muted tree-empty";
+      empty.style.setProperty("--tree-depth", String(depth));
+      empty.textContent = text;
+      container.append(empty);
+    }
     function draw(
       entries: (Entry & { displayPath?: string })[],
       container: HTMLElement,
@@ -461,7 +514,7 @@ export function createTree(
         const group = document.createElement("div");
         group.className = "tree-group";
         const button = document.createElement("button");
-        button.className = "tree-entry";
+        button.className = entry.directory ? "tree-entry" : "tree-entry tree-file";
         if (!entry.directory) {
           if (entry.id === selectedId) markSelected(button);
           if (entry.id === pendingId) pendingButton = button;
@@ -472,8 +525,6 @@ export function createTree(
           button.setAttribute("aria-description", "Shift+F10でフォルダの操作メニューを開きます。");
         } else bindFileMenu(button, entry);
         const kind = fileIcon(entry);
-        const marker = treeIcon("chevron", "tree-chevron");
-        marker.classList.toggle("tree-chevron-spacer", !entry.directory);
         const icon = treeIcon(kind, `tree-icon tree-icon-${kind}`);
         const dependency =
           entry.directory && !entry.symlink ? dependencyFolderKind(entry.path) : undefined;
@@ -490,7 +541,8 @@ export function createTree(
         name.className = "tree-label";
         name.textContent = entry.displayPath ?? entry.name;
         button.style.setProperty("--tree-depth", String(depth));
-        button.append(marker, icon, name);
+        if (entry.directory) button.append(treeIcon("chevron", "tree-chevron"));
+        button.append(icon, name);
         let dot: HTMLElement | undefined;
         function decorate() {
           button.classList.toggle("dependency-folder", Boolean(dependency && !entry.deleted));
@@ -517,12 +569,15 @@ export function createTree(
           }
         }
         decorate();
+        if (syncRow?.id === entry.id && !entry.deleted) syncRow.button = button;
         group.append(button);
         container.insertBefore(group, before);
         listing?.rows.set(entry.id, { entry, group, decorate });
+        let clearFolderFailure: (() => void) | undefined;
         function createFolder(): Folder {
           const nested = document.createElement("div");
           nested.className = "tree-children";
+          if (dependency) nested.setAttribute("data-defer-restore", "");
           nested.id = `children-${entry.id}`;
           nested.style.setProperty("--tree-depth", String(depth));
           nested.hidden = true;
@@ -566,6 +621,8 @@ export function createTree(
                 }
               }
               setExpanded(true);
+              clearFolderFailure?.();
+              clearFolderFailure = undefined;
               return listed;
             },
           };
@@ -574,8 +631,8 @@ export function createTree(
         if (folder) {
           folders.push(folder);
           const recursive = () => (folder.recursive ? () => expandAll([folder]) : undefined);
-          button.oncontextmenu = (event) => menu(event, entry, false, recursive());
-          button.onkeydown = (event) => keyboardMenu(event, entry, false, recursive());
+          button.oncontextmenu = (event) => menu(event, entry, false, recursive);
+          button.onkeydown = (event) => keyboardMenu(event, entry, false, recursive);
         }
         function selectFile(keepDiff?: boolean) {
           if (!active()) return;
@@ -598,7 +655,8 @@ export function createTree(
               event.timeStamp - firstClickAt <= doubleClickInterval();
             firstClickAt = event.detail === 1 ? event.timeStamp : undefined;
             if (doubleClick) {
-              void navigate("top", entry.id);
+              // A Git-deleted folder can expand within the tree, but cannot become its top.
+              if (!entry.deleted) void navigate("top", entry.id);
               return;
             }
           }
@@ -614,24 +672,38 @@ export function createTree(
                 const descendants = await folder.open(active);
                 if (!active()) return;
                 expansionChanged(entry.id, true);
-                if (!dependency) await walk(descendants, () => folder.expanded);
+                // An explicit click under an install folder lists only the directory chosen.
+                if (!dependency && !button.closest(".tree-children[data-defer-restore]"))
+                  await walk(descendants, () => folder.expanded);
               }
             } else selectFile();
           } catch (error) {
-            if (active()) report(error);
+            if (active()) {
+              // Only a successful retry of this folder may clear its own diagnostic.
+              if (folder) clearFolderFailure = notify(errorMessage(error));
+              else report(error);
+            }
           } finally {
             loading = false;
           }
         };
       }
-      if (!entries.length && !rootFilters.applied.changedOnly) {
-        const empty = document.createElement("small");
-        empty.className = "muted tree-empty";
-        empty.style.setProperty("--tree-depth", String(depth));
-        empty.textContent = rootFilters.applied.excludeIgnored
-          ? "表示する項目はありません"
-          : "空のフォルダ";
-        container.append(empty);
+      if (!entries.length) {
+        const { changedOnly, excludeGit, excludeIgnored } = rootFilters.applied;
+        if (changedOnly && container === tree)
+          appendEmpty(
+            container,
+            depth,
+            rootGitWarning
+              ? "確認できた範囲に変更ファイルはありません"
+              : "変更ファイルはありません",
+          );
+        else if (!changedOnly)
+          appendEmpty(
+            container,
+            depth,
+            excludeGit || excludeIgnored ? "表示する項目はありません" : "空のフォルダ",
+          );
       }
       return folders;
     }
@@ -639,7 +711,8 @@ export function createTree(
     function drawListing(parent: Entry, entries: Entry[], container: HTMLElement, depth: number) {
       const listing: Listing | undefined =
         plain && !parent.deleted ? { parent, container, depth, rows: new Map() } : undefined;
-      const folders = draw(entries, container, depth, listing);
+      // A browser and its local server may collate filenames differently.
+      const folders = draw(entries.toSorted(compareTreeEntries), container, depth, listing);
       if (listing) {
         listings.set(parent.id, listing);
         queued.add(parent.id);
@@ -662,11 +735,14 @@ export function createTree(
           row.entry.deleted === isDeleted
         )
           continue;
+        const menuChanged = row.entry.deleted !== isDeleted && menuTrigger?.entry === row.entry;
         row.entry.changed = changed.has(row.entry.id) || isDeleted;
         row.entry.deleted = isDeleted;
         if (isDeleted) row.entry.externalKind = null;
         row.decorate();
+        if (menuChanged) close(context.contains(document.activeElement));
       }
+      if (selectedId && deleted.has(selectedId)) presentSelectedDeletion(selectedId);
       const additional: Entry[] = delta.deleted
         .filter(({ id }) => !listing.rows.has(id))
         .map((entry) => ({
@@ -677,19 +753,23 @@ export function createTree(
           changed: true,
           externalKind: null,
         }))
-        .sort(compareEntries);
+        .sort(compareTreeEntries);
       if (!additional.length) return;
       listing.container.querySelector(":scope > .tree-empty")?.remove();
-      let next = 0;
+      const siblings = existing.values();
+      let sibling = siblings.next().value;
       for (const added of additional) {
-        while (next < existing.length && compareEntries(existing[next].entry, added) < 0) next++;
-        draw([added], listing.container, listing.depth, listing, existing[next]?.group ?? null);
+        while (sibling && compareTreeEntries(sibling.entry, added) < 0)
+          sibling = siblings.next().value;
+        draw([added], listing.container, listing.depth, listing, sibling?.group ?? null);
       }
     }
 
     async function applyMetadata() {
-      if (pumping || !active()) return;
+      if (pumping || !queued.size || !active()) return;
       pumping = true;
+      const request = new AbortController();
+      metadataRequest = request;
       const encoder = new TextEncoder();
       const limited = "表示の上限に達したため、Gitの変更をすべて確認できませんでした。";
       try {
@@ -726,6 +806,7 @@ export function createTree(
                 "tree-git",
                 { ids, excludeGit: filters.excludeGit },
                 requestContext,
+                request.signal,
               );
               if (!active()) return;
               if (result.git === "ready") {
@@ -753,15 +834,19 @@ export function createTree(
           if (warning) report(new Error(warning));
         }
       } finally {
+        if (metadataRequest === request) metadataRequest = undefined;
         pumping = false;
       }
     }
-    element("folder-name").textContent = state.root?.name ?? "ファイルをすぐに確認。";
+    const heading = element("folder-name");
+    heading.textContent = state.root?.name ?? "ファイルをすぐに確認。";
+    heading.title = state.root?.name ?? "";
     const location = element("location");
     location.textContent =
       state.root?.displayPath ?? "ターミナルから miru <path> でフォルダを開けます。";
     location.title = state.root?.displayPath ?? "";
-    element<HTMLButtonElement>("parent").disabled = !state.root?.canParent;
+    canParent = state.root?.canParent ?? false;
+    element<HTMLButtonElement>("parent").disabled = !canParent;
     const rootEntry = state.root
       ? {
           ...state.root,
@@ -775,19 +860,43 @@ export function createTree(
     bindHeading(rootEntry);
     if (rootEntry) {
       if (query.trim()) {
-        const result = await api("tree-search", { query, ...filters }, treeContext(true));
+        const request = new AbortController();
+        searchRequest = request;
+        let result: ViewerOutput<"tree-search">;
+        try {
+          result = await api(
+            "tree-search",
+            { query, ...filters },
+            treeContext(true),
+            request.signal,
+          );
+        } catch (error) {
+          if (request.signal.aborted) return;
+          throw error;
+        } finally {
+          if (searchRequest === request) searchRequest = undefined;
+        }
         if (!active()) return;
         rootFilters = result.filters;
         showStatus(result);
-        draw(result.entries, tree, 0);
-        if (result.truncated)
-          report(new Error("表示の上限に達しました。ファイル名を絞り込んでください。"));
+        if (result.entries.length) draw(result.entries, tree, 0);
+        else {
+          const message = result.truncated ? "検索は途中までです" : "一致する項目はありません";
+          appendEmpty(tree, 0, message);
+          if (!result.truncated && !result.gitMessage) notify(message);
+        }
+        if (result.truncated) report(new Error("すべての検索結果を確認できませんでした。"));
         return;
       }
-      const entries = await list(rootEntry.id);
+      const entries = await list(rootEntry.id).catch((error: unknown) => {
+        if (active()) throw error;
+        return [];
+      });
       if (!active()) return;
       const folders = drawListing(rootEntry, entries, tree, 0);
-      bindHeading(rootEntry, () => expandAll(folders));
+      bindHeading(rootEntry, () =>
+        folders.some((folder) => folder.recursive) ? () => expandAll(folders) : undefined,
+      );
       const restoration = expansion;
       const startMetadata = () => {
         restoring = false;
@@ -798,5 +907,5 @@ export function createTree(
       else startMetadata();
     }
   }
-  return { render, changedFiles };
+  return { render, changedFiles, cancelSearch };
 }

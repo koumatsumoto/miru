@@ -56,7 +56,8 @@ export class RawHtml {
       }
       tag.lastIndex = start;
       const found = tag.exec(input);
-      if (!found) {
+      const tagName = found?.[1];
+      if (!tagName) {
         literal("<");
         i++;
         continue;
@@ -67,7 +68,7 @@ export class RawHtml {
       while (!closing) {
         attribute.lastIndex = i;
         const pair = attribute.exec(input);
-        if (!pair) break;
+        if (!pair?.[1]) break;
         i = attribute.lastIndex;
         const key = pair[1].toLowerCase();
         if (!attrs.has(key))
@@ -80,7 +81,7 @@ export class RawHtml {
         continue;
       }
       i = endTag.lastIndex;
-      const name = found[1].toLowerCase();
+      const name = tagName.toLowerCase();
       const valid =
         name === "kbd" ||
         name === "br" ||
@@ -93,8 +94,7 @@ export class RawHtml {
       }
       if (closing) {
         if (this.levels.at(-1)?.name === name) this.levels.pop();
-        else if (name !== "summary" || this.levels.some((level) => level.name === "summary"))
-          literal(input.slice(start, i));
+        else literal(input.slice(start, i));
         continue;
       }
       if (name === "img") {
@@ -105,7 +105,10 @@ export class RawHtml {
         this.render.element(this.parent, name);
         continue;
       }
-      if (name === "summary" && this.parent.localName !== "details") continue;
+      if (name === "summary" && this.parent.localName !== "details") {
+        literal(input.slice(start, i));
+        continue;
+      }
       const node = this.render.element(this.parent, name);
       if (name === "details" && attrs.has("open")) node.setAttribute("open", "");
       this.levels.push({ name, node });

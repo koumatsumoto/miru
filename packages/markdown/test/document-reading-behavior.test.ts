@@ -37,6 +37,54 @@ describe("dialect selection and block structure", () => {
       expect(parseMarkdown(source, { dialect }).children).toMatchObject([block]);
   });
 
+  it.each(dialects)("%s keeps separate list sections tight around a thematic break", (dialect) => {
+    for (const marker of ["-", "*"]) {
+      const first = marker + " 明細🐈\r\n\r\n";
+      const divider = [marker, marker, marker].join(" ") + "\r\n";
+      const source = first + divider + marker + " 続き";
+      expect(parseMarkdown(source, { dialect }).children).toMatchObject([
+        { kind: "list", tight: true },
+        { kind: "thematicBreak", range: { from: first.length, to: first.length + divider.length } },
+        { kind: "list", tight: true },
+      ]);
+      const adjacentItems = first + marker + " 続き";
+      expect(parseMarkdown(adjacentItems, { dialect }).children).toMatchObject([
+        { kind: "list", tight: false },
+      ]);
+    }
+  });
+
+  it.each(dialects)(
+    "%s shows a putative underline as prose when only link definitions precede it",
+    (dialect) => {
+      const definition = "[手順]: docs/setup.md\r\n";
+      for (const marker of ["-", "---", "="]) {
+        const source = definition + marker + "\r\n次に [手順]。";
+        expect(parseMarkdown(source, { dialect }).children).toMatchObject([
+          { kind: "definition", label: "手順", destination: "docs/setup.md" },
+          {
+            kind: "paragraph",
+            range: { from: definition.length, to: source.length },
+            children: [
+              { kind: "text", value: marker },
+              { kind: "softBreak" },
+              { kind: "text", value: "次に " },
+              { kind: "link", destination: "docs/setup.md" },
+              { kind: "text", value: "。" },
+            ],
+          },
+        ]);
+      }
+      expect(
+        parseMarkdown(definition + "見出し [手順]\r\n---", { dialect }).children,
+      ).toMatchObject([{ kind: "definition" }, { kind: "heading", level: 2, form: "setext" }]);
+      expect(parseMarkdown(definition + "\r\n---", { dialect }).children).toMatchObject([
+        { kind: "definition" },
+        { kind: "thematicBreak" },
+      ]);
+    },
+  );
+
   it("lets an unmarked quote line continue prose without starting or extending a list", () => {
     for (const dialect of dialects) {
       for (const first of ["> - first", "> 8. first", "> > - first"]) {
@@ -85,6 +133,476 @@ describe("dialect selection and block structure", () => {
       }
     }
   });
+
+  it.each(dialects)("%s closes only the unmarked quote before a following list", (dialect) => {
+    const quote = "> 注意🐈\r\n";
+    for (const [tail, ordered, start] of [
+      ["2. Read\r\n3. Review", true, 2],
+      ["   0) Read", true, 0],
+      ["2.", true, 2],
+      ["-", false, 1],
+    ] as const) {
+      expect(parseMarkdown(quote + tail, { dialect }).children).toMatchObject([
+        { kind: "blockQuote", range: { from: 0, to: quote.length } },
+        { kind: "list", ordered, start, range: { from: quote.length } },
+      ]);
+    }
+    expect(parseMarkdown("> > Note\n> 2. Next", { dialect }).children).toMatchObject([
+      { kind: "blockQuote", children: [{ kind: "blockQuote" }, { kind: "list", start: 2 }] },
+    ]);
+    expect(parseMarkdown("- > Note\n  2. Next", { dialect }).children).toMatchObject([
+      {
+        kind: "list",
+        children: [{ children: [{ kind: "blockQuote" }, { kind: "list", start: 2 }] }],
+      },
+    ]);
+  });
+
+  it.each(dialects)("%s keeps genuine numbered-looking paragraph continuations", (dialect) => {
+    for (const [continuation, text] of [
+      ["> 2. inside", "2. inside"],
+      ["    2. indented", "2. indented"],
+      ["2.not a marker", "2.not a marker"],
+    ]) {
+      expect(parseMarkdown("> Note\n" + continuation, { dialect }).children).toMatchObject([
+        {
+          kind: "blockQuote",
+          children: [
+            {
+              kind: "paragraph",
+              children: [{ value: "Note" }, { kind: "softBreak" }, { kind: "text", value: text }],
+            },
+          ],
+        },
+      ]);
+    }
+  });
+});
+
+describe("list spacing around reference definitions", () => {
+  it.each(dialects)(
+    "%s keeps a list tight after a leading reference definition and blank line",
+    (dialect) => {
+      const source = "- [guide]: guide.md\r\n\r\n  Read [guide].\r\n- Next step.\r\n";
+      const [list] = parseMarkdown(source, { dialect }).children;
+      if (list?.kind !== "list") throw new Error("expected a list");
+      expect(list.tight).toBe(true);
+      const first = list.children[0];
+      expect(first?.children).toMatchObject([
+        { kind: "definition", label: "guide", destination: "guide.md" },
+        {
+          kind: "paragraph",
+          children: [
+            { kind: "text", value: "Read " },
+            { kind: "link", destination: "guide.md", children: [{ kind: "text", value: "guide" }] },
+            { kind: "text", value: "." },
+          ],
+        },
+      ]);
+      const definition = first?.children[0];
+      expect(source.slice(definition?.range.from, definition?.range.to)).toBe(
+        "[guide]: guide.md\r\n",
+      );
+    },
+  );
+
+  it.each(dialects)(
+    "%s ignores blank lines between leading definitions in an otherwise empty item",
+    (dialect) => {
+      const source = "- [guide]: guide.md\n\n  [notes]: notes.md\n- Read [guide] and [notes].\n";
+      expect(parseMarkdown(source, { dialect }).children).toMatchObject([
+        {
+          kind: "list",
+          tight: true,
+          children: [
+            { children: [{ kind: "definition" }, { kind: "definition" }] },
+            { children: [{ kind: "paragraph" }] },
+          ],
+        },
+      ]);
+    },
+  );
+
+  it.each(dialects)("%s keeps a list loose for blank lines after visible content", (dialect) => {
+    for (const source of [
+      "- Read [guide].\n\n  [guide]: guide.md\n- Next step.\n",
+      "- [guide]: guide.md\n\n  Read [guide].\n\n  Then open it.\n- Next step.\n",
+      "- [guide]: guide.md\n\n  Read [guide].\n\n- Next step.\n",
+    ]) {
+      expect(parseMarkdown(source, { dialect }).children).toMatchObject([
+        { kind: "list", tight: false },
+      ]);
+    }
+  });
+});
+
+describe("reference definitions at container boundaries", () => {
+  const guide = { kind: "definition", label: "guide", destination: "guide.md" };
+  const notes = { kind: "definition", label: "notes", destination: "notes.md" };
+  const body = "Open [guide] and [notes].";
+
+  it.each(dialects)("%s keeps an indented, unmarked definition-shaped line visible", (dialect) => {
+    const paragraph = {
+      kind: "paragraph",
+      children: [
+        { kind: "text", value: "[notes]: notes.md" },
+        { kind: "softBreak" },
+        { kind: "text", value: "Open " },
+        { kind: "link", destination: "guide.md" },
+        { kind: "text", value: " and [notes]." },
+      ],
+    };
+    for (const indent of ["  ", "    ", "\t"]) {
+      const source = `> [guide]: guide.md\r\n${indent}[notes]: notes.md\r\n${body}`;
+      expect(parseMarkdown(source, { dialect }).children).toMatchObject([
+        { kind: "blockQuote", children: [guide, paragraph] },
+      ]);
+    }
+    const inner = { kind: "blockQuote", children: [guide, paragraph] };
+    const inQuote = `> > [guide]: guide.md\n>   [notes]: notes.md\n> ${body}`;
+    const inList = `- > [guide]: guide.md\n    [notes]: notes.md\n  ${body}`;
+    expect(parseMarkdown(inQuote, { dialect }).children).toMatchObject([
+      { kind: "blockQuote", children: [inner] },
+    ]);
+    expect(parseMarkdown(inList, { dialect }).children).toMatchObject([
+      { kind: "list", children: [{ children: [inner] }] },
+    ]);
+  });
+
+  it.each(dialects)("%s keeps fully marked and unindented lazy definitions", (dialect) => {
+    for (const second of ["[notes]: notes.md", ">   [notes]: notes.md"]) {
+      const source = `> [guide]: guide.md\n${second}\n${body}`;
+      expect(parseMarkdown(source, { dialect }).children).toMatchObject([
+        {
+          kind: "blockQuote",
+          children: [
+            guide,
+            notes,
+            {
+              kind: "paragraph",
+              children: [
+                { kind: "text", value: "Open " },
+                { kind: "link", destination: "guide.md" },
+                { kind: "text", value: " and " },
+                { kind: "link", destination: "notes.md" },
+                { kind: "text", value: "." },
+              ],
+            },
+          ],
+        },
+      ]);
+    }
+
+    const multiline = '> [guide]:\n  guide.md\n  "A title"\nOpen [guide].';
+    expect(parseMarkdown(multiline, { dialect }).children).toMatchObject([
+      {
+        kind: "blockQuote",
+        children: [
+          { ...guide, title: "A title" },
+          {
+            kind: "paragraph",
+            children: [
+              { kind: "text", value: "Open " },
+              { kind: "link", destination: "guide.md", title: "A title" },
+              { kind: "text", value: "." },
+            ],
+          },
+        ],
+      },
+    ]);
+  });
+});
+
+describe("HTML block boundaries", () => {
+  it.each([
+    ["commonmark", "search", "source"],
+    ["gfm", "source", "search"],
+  ] as const)("%s lets only its block tag interrupt a paragraph", (dialect, block, inline) => {
+    for (const slash of ["", "/"]) {
+      const line = (name: string) => `before\n<${slash}${name.toUpperCase()}>\n*after*`;
+      expect(parseMarkdown(line(block), { dialect }).children.map((node) => node.kind)).toEqual([
+        "paragraph",
+        "rawHtml",
+      ]);
+      expect(parseMarkdown(line(inline), { dialect }).children.map((node) => node.kind)).toEqual([
+        "paragraph",
+      ]);
+    }
+  });
+
+  it("ends a raw HTML block on a terminator from its own dialect", () => {
+    const source = "<PRE>\r\n</TEXTAREA>\r\n# One\r\n";
+    expect(parseMarkdown(source, { dialect: "commonmark" }).children).toMatchObject([
+      { kind: "rawHtml", range: { from: 0, to: source.indexOf("# One") } },
+      { kind: "heading", children: [{ value: "One" }] },
+    ]);
+    expect(parseMarkdown(source, { dialect: "gfm" }).children).toMatchObject([
+      { kind: "rawHtml", range: { from: 0, to: source.length } },
+    ]);
+  });
+
+  it.each(dialects)("%s keeps a self-closing pre tag inline", (dialect) => {
+    expect(parseMarkdown("<pre/>\n# next", { dialect }).children.map((node) => node.kind)).toEqual([
+      "paragraph",
+      "heading",
+    ]);
+  });
+
+  it.each(dialects)(
+    "%s resumes the parent paragraph after ending a nested HTML block",
+    (dialect) => {
+      for (const opener of ["<div>", "<pre>"]) {
+        const inside = `> > ${opener}\r\n> > quoted\r\n`;
+        const outside = "> 親の段落🐈\r\n";
+        const continuation = "続き\r\n";
+        const source = inside + outside + continuation;
+        expect(parseMarkdown(source, { dialect }).children).toMatchObject([
+          {
+            kind: "blockQuote",
+            range: { from: 0, to: source.length },
+            children: [
+              { kind: "blockQuote", children: [{ kind: "rawHtml", value: opener + "\nquoted\n" }] },
+              {
+                kind: "paragraph",
+                range: { from: inside.length + 2, to: source.length },
+                children: [
+                  { kind: "text", value: "親の段落🐈" },
+                  { kind: "softBreak" },
+                  { kind: "text", value: "続き" },
+                ],
+              },
+            ],
+          },
+        ]);
+      }
+    },
+  );
+
+  it.each(dialects)("%s ends a nested HTML block at a blank line in its owner quote", (dialect) => {
+    const source = "> > <div>\r\n> > quoted\r\n> >\r\n> > Read this\r\ncontinuation";
+    expect(parseMarkdown(source, { dialect }).children).toMatchObject([
+      {
+        kind: "blockQuote",
+        range: { from: 0, to: source.length },
+        children: [
+          {
+            kind: "blockQuote",
+            children: [
+              { kind: "rawHtml", value: "<div>\nquoted\n" },
+              {
+                kind: "paragraph",
+                children: [
+                  { kind: "text", value: "Read this" },
+                  { kind: "softBreak" },
+                  { kind: "text", value: "continuation" },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("keeps GFM tag whitespace in the source of a block that interrupts a paragraph", () => {
+    const tag = "<SECTION\fclass=outline>";
+    const source = "before\r\n" + tag + "\r\n*raw*";
+    expect(parseMarkdown(source, { dialect: "gfm" }).children).toMatchObject([
+      { kind: "paragraph" },
+      { kind: "rawHtml", value: tag + "\n*raw*" },
+    ]);
+    expect(
+      parseMarkdown(source, { dialect: "commonmark" }).children.map((node) => node.kind),
+    ).toEqual(["paragraph"]);
+  });
+});
+
+describe("mixed quote and list boundaries", () => {
+  const prose = (first: string) => ({
+    kind: "paragraph",
+    children: [
+      { kind: "text", value: first },
+      { kind: "softBreak" },
+      { kind: "text", value: "続き" },
+    ],
+  });
+
+  it.each(dialects)(
+    "%s ends list-owned HTML at deindent and keeps the parent continuation",
+    (dialect) => {
+      const raw = { kind: "rawHtml", value: "<div>\n注記\n" };
+      for (const [prefix, prior] of [
+        ["> - <div>\r\n", []],
+        ["> - 項目\r\n>   <div>\r\n", [{ kind: "paragraph" }]],
+      ] as const) {
+        const before = prefix + ">   注記\r\n";
+        const source = before + "> 引用の段落\r\n続き\r\n";
+        expect(parseMarkdown(source, { dialect }).children).toMatchObject([
+          {
+            kind: "blockQuote",
+            range: { from: 0, to: source.length },
+            children: [
+              {
+                kind: "list",
+                range: { to: before.length },
+                children: [{ children: [...prior, raw] }],
+              },
+              { ...prose("引用の段落"), range: { from: before.length + 2, to: source.length } },
+            ],
+          },
+        ]);
+      }
+    },
+  );
+
+  it.each(dialects)(
+    "%s closes a nested raw quote without leaving the enclosing list item",
+    (dialect) => {
+      const source = "> 12. > <pre>\n>     > 注記\n>     項目の段落\n続き";
+      expect(parseMarkdown(source, { dialect }).children).toMatchObject([
+        {
+          kind: "blockQuote",
+          children: [
+            {
+              kind: "list",
+              start: 12,
+              children: [
+                {
+                  children: [
+                    { kind: "blockQuote", children: [{ kind: "rawHtml", value: "<pre>\n注記\n" }] },
+                    prose("項目の段落"),
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ]);
+    },
+  );
+
+  it.each(dialects)("%s gives a sibling list item its own paragraph", (dialect) => {
+    const source = "> - <div>\n>   注記\n> - 次の項目\n続き";
+    expect(parseMarkdown(source, { dialect }).children).toMatchObject([
+      {
+        kind: "blockQuote",
+        children: [
+          {
+            kind: "list",
+            children: [
+              { children: [{ kind: "rawHtml", value: "<div>\n注記\n" }] },
+              { children: [prose("次の項目")] },
+            ],
+          },
+        ],
+      },
+    ]);
+  });
+
+  it.each(dialects)(
+    "%s allows unindented blank item lines without changing HTML closing rules",
+    (dialect) => {
+      for (const [raw, value] of [
+        ["> - <div>\n>   注記\n>   >\n>\n", "<div>\n注記\n>\n"],
+        ["> - <pre>\n>   注記\n>\n>   別行\n>   </pre>\n", "<pre>\n注記\n\n別行\n</pre>\n"],
+      ]) {
+        const source = raw + ">   項目の段落\n続き";
+        expect(parseMarkdown(source, { dialect }).children).toMatchObject([
+          {
+            kind: "blockQuote",
+            children: [
+              {
+                kind: "list",
+                children: [{ children: [{ kind: "rawHtml", value }, prose("項目の段落")] }],
+              },
+            ],
+          },
+        ]);
+      }
+    },
+  );
+
+  it.each(dialects)(
+    "%s closes a fenced block only in the same quote and list indentation",
+    (dialect) => {
+      const source = "> - > ~~~\n>   > 注記\n>   > > ~~~\n>   > ~~~\n>   > 引用の段落\n続き";
+      expect(parseMarkdown(source, { dialect }).children).toMatchObject([
+        {
+          kind: "blockQuote",
+          children: [
+            {
+              kind: "list",
+              children: [
+                {
+                  children: [
+                    {
+                      kind: "blockQuote",
+                      children: [
+                        { kind: "codeBlock", value: "注記\n> ~~~\n" },
+                        prose("引用の段落"),
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ]);
+    },
+  );
+
+  it.each(dialects)("%s does not let unmarked prose continue a raw block", (dialect) => {
+    const source = "> - <pre>\r\n>   注記\r\n引用の外";
+    expect(parseMarkdown(source, { dialect }).children).toMatchObject([
+      {
+        kind: "blockQuote",
+        children: [
+          {
+            kind: "list",
+            children: [{ children: [{ kind: "rawHtml", value: "<pre>\n注記\n" }] }],
+          },
+        ],
+      },
+      { kind: "paragraph", children: [{ kind: "text", value: "引用の外" }] },
+    ]);
+  });
+
+  it.each(dialects)("%s ends an empty list item before the next blank", (dialect) => {
+    const source = "> -\r\n>\r\n>   <pre>\r\n>   注記\r\n> 本文\r\n引用の外";
+    expect(parseMarkdown(source, { dialect }).children).toMatchObject([
+      {
+        kind: "blockQuote",
+        children: [
+          { kind: "list", children: [{ kind: "listItem", children: [] }] },
+          { kind: "rawHtml", value: "  <pre>\n  注記\n本文\n" },
+        ],
+      },
+      { kind: "paragraph", children: [{ kind: "text", value: "引用の外" }] },
+    ]);
+  });
+
+  it.each(dialects)("%s does not start a list on a non-interrupting ordered marker", (dialect) => {
+    const source = "> 前の文\n> 2. <custom-element>\n続き";
+    expect(parseMarkdown(source, { dialect }).children).toMatchObject([
+      {
+        kind: "blockQuote",
+        children: [
+          {
+            kind: "paragraph",
+            children: [
+              { kind: "text", value: "前の文" },
+              { kind: "softBreak" },
+              { kind: "text", value: "2. " },
+              { kind: "rawHtml", value: "<custom-element>" },
+              { kind: "softBreak" },
+              { kind: "text", value: "続き" },
+            ],
+          },
+        ],
+      },
+    ]);
+  });
 });
 
 describe("fenced code and exact source recovery", () => {
@@ -105,6 +623,59 @@ describe("fenced code and exact source recovery", () => {
         { kind: "codeBlock", form: "fenced", ...code },
       ]);
   });
+
+  it.each(dialects)(
+    "%s does not count an unclosed code fence's trailing blank as a list gap",
+    (dialect) => {
+      const code = "猫🐈";
+      const first = "- ~~~text\r\n  " + code + "\r\n";
+      for (const [beforeNext, tight, raw] of [
+        ["\r\n", true, code + "\r\n\r\n"],
+        ["  ~~~\r\n\r\n", false, code + "\r\n"],
+      ] as const) {
+        const source = first + beforeNext + "- 次";
+        const [list] = parseMarkdown(source, { dialect }).children;
+        if (list.kind !== "list") throw new Error("list missing");
+        expect(list.tight).toBe(tight);
+        expect(list.children).toHaveLength(2);
+        const [fence] = list.children[0].children;
+        if (fence.kind !== "codeBlock") throw new Error("fence missing");
+        expect(originalCodeText(fence, source)).toBe(raw);
+      }
+    },
+  );
+
+  it.each(dialects)(
+    "%s keeps a parent item's prose tight after a nested code fence owns the blank",
+    (dialect) => {
+      const lines = ["> - 準備", ">   * ~~~", ">     猫🐈", ">", ">   親の文", "> - 次"];
+      const source = lines.join("\r\n");
+      expect(parseMarkdown(source, { dialect }).children).toMatchObject([
+        {
+          kind: "blockQuote",
+          children: [
+            {
+              kind: "list",
+              tight: true,
+              children: [
+                {
+                  children: [
+                    { kind: "paragraph" },
+                    {
+                      kind: "list",
+                      children: [{ children: [{ kind: "codeBlock", value: "猫🐈\n\n" }] }],
+                    },
+                    { kind: "paragraph", children: [{ value: "親の文" }] },
+                  ],
+                },
+                { children: [{ kind: "paragraph", children: [{ value: "次" }] }] },
+              ],
+            },
+          ],
+        },
+      ]);
+    },
+  );
 
   it("stops an unclosed fenced block at its containing quote instead of eating the next heading", () => {
     const source = "> ~~~txt\n> 記録\n# 次";
@@ -232,6 +803,25 @@ describe("inline text and source coordinates", () => {
     },
   );
 
+  it.each(dialects)(
+    "%s decodes entities once in angle-bracket autolinks and keeps their source ranges",
+    (dialect) => {
+      const raw = "https://example.invalid/猫?first=1&amp;second=&#50;&amp;amp;literal=\\*";
+      const value = "https://example.invalid/猫?first=1&second=2&amp;literal=\\*";
+      const source = "閲覧🐈 <" + raw + ">。\r\n";
+      const [paragraph] = parseMarkdown(source, { dialect }).children;
+      if (paragraph.kind !== "paragraph") throw new Error("paragraph missing");
+      const from = source.indexOf("<");
+      const range = { from: from + 1, to: from + 1 + raw.length };
+      expect(paragraph.children.find((node) => node.kind === "link")).toMatchObject({
+        range: { from, to: range.to + 1 },
+        destination: value,
+        children: [{ kind: "text", value, range }],
+        marks: [{ role: "linkLabel", range }],
+      });
+    },
+  );
+
   it("recognizes declaration syntax in its Markdown dialect and retains the original ranges", () => {
     const block = "Intro\r\n<!note>\r\n*after*\r\n";
     const from = block.indexOf("<!note>");
@@ -284,9 +874,55 @@ describe("GFM additions", () => {
         ],
       },
     ]);
-    expect(
-      parseMarkdown(source, { dialect: "commonmark" }).children.every((n) => n.kind !== "table"),
-    ).toBe(true);
+    expect(parseMarkdown(source, { dialect: "commonmark" }).children).toMatchObject([
+      {
+        kind: "paragraph",
+        range: { from: 0, to: source.length },
+        children: [
+          { value: "在庫の集計。" },
+          { kind: "softBreak" },
+          { value: "| 名 | 値 |" },
+          { kind: "softBreak" },
+          { value: "| --- | :---: |" },
+          { kind: "softBreak" },
+          { value: "| A|B | " },
+          { kind: "strong", children: [{ value: "12" }] },
+          { value: " |" },
+          { kind: "softBreak" },
+          { value: "| C |" },
+        ],
+      },
+    ]);
+  });
+
+  it.each(["\n", "\r\n", "\r"])("keeps a bare GFM task marker as text across %j", (eol) => {
+    const source = ["- [x]", "  続き", "- [ ]", "- [X]"].join(eol);
+    expect(parseMarkdown(source, { dialect: "gfm" }).children).toMatchObject([
+      {
+        kind: "list",
+        children: [
+          {
+            task: null,
+            children: [{ children: [{ value: "[x]" }, { kind: "softBreak" }, { value: "続き" }] }],
+          },
+          { task: null, children: [{ children: [{ value: "[ ]" }] }] },
+          { task: null, children: [{ children: [{ value: "[X]" }] }] },
+        ],
+      },
+    ]);
+  });
+
+  it("recognizes a GFM task when same-line whitespace follows its marker", () => {
+    const source = "- [x] \r\n  続き\r\n- [ ]\t未完\r\n- [X] 完了";
+    expect(parseMarkdown(source, { dialect: "gfm" }).children).toMatchObject([
+      {
+        kind: "list",
+        children: [{ task: "checked" }, { task: "unchecked" }, { task: "checked" }],
+      },
+    ]);
+    expect(parseMarkdown(source, { dialect: "commonmark" }).children).toMatchObject([
+      { kind: "list", children: [{ task: null }, { task: null }, { task: null }] },
+    ]);
   });
 
   it("recognizes GFM tasks and one/two tildes but not triples", () => {
@@ -302,6 +938,45 @@ describe("GFM additions", () => {
   });
 
   it.each([
+    ["English estimates", "Build ~0.8~~ or ~~0.9~ (estimates), ", "removed", "."],
+    ["Japanese estimates", "以前 ~1分~~、変更後は ~~2分~。 ", "廃止", ""],
+  ] as const)("keeps unequal tilde runs literal in %s", (_context, prefix, label, suffix) => {
+    const source = prefix + "~~" + label + "~~" + suffix;
+    const [paragraph] = parseMarkdown(source, { dialect: "gfm" }).children;
+    if (paragraph.kind !== "paragraph") throw new Error("paragraph missing");
+    expect(paragraph.children).toMatchObject([
+      { kind: "text", value: prefix },
+      { kind: "delete", children: [{ kind: "text", value: label }] },
+      ...(suffix ? [{ kind: "text", value: suffix }] : []),
+    ]);
+    expect(
+      paragraph.children[1].marks.map(({ range }) => source.slice(range.from, range.to)),
+    ).toEqual(["~~", "~~"]);
+    expect(parseMarkdown(source, { dialect: "commonmark" }).children).toMatchObject([
+      { kind: "paragraph", children: [{ kind: "text", value: source }] },
+    ]);
+  });
+
+  it("keeps valid nested and neighboring GFM strikethrough pairs", () => {
+    const [paragraph] = parseMarkdown("~outer ~~inner~~ outer~; ~a~~ and ~valid~", {
+      dialect: "gfm",
+    }).children;
+    if (paragraph.kind !== "paragraph") throw new Error("paragraph missing");
+    expect(paragraph.children).toMatchObject([
+      {
+        kind: "delete",
+        children: [
+          { kind: "text", value: "outer " },
+          { kind: "delete", children: [{ kind: "text", value: "inner" }] },
+          { kind: "text", value: " outer" },
+        ],
+      },
+      { kind: "text", value: "; ~a~~ and " },
+      { kind: "delete", children: [{ kind: "text", value: "valid" }] },
+    ]);
+  });
+
+  it.each([
     ["default", undefined, undefined, true, true],
     ["only autolinks disabled", false, undefined, false, true],
     ["only tag filter disabled", undefined, false, true, false],
@@ -309,17 +984,21 @@ describe("GFM additions", () => {
   ] as const)(
     "%s: controls autolinks independently from tag filter metadata",
     (_scenario, autolink, filter, linkExpected, filterExpected) => {
-      const source = "資料 <textarea>注記</textarea> https://example.invalid/info";
+      const source = "資料 <textarea>注記</textarea> <b>太字</b> https://example.invalid/info";
       const [paragraph] = parseMarkdown(source, {
         dialect: "gfm",
-        extendedAutolinks: autolink,
-        tagFilter: filter,
+        ...(autolink !== undefined && { extendedAutolinks: autolink }),
+        ...(filter !== undefined && { tagFilter: filter }),
       }).children;
       if (paragraph.kind !== "paragraph") throw new Error("paragraph missing");
       expect(paragraph.children.some((i) => i.kind === "link")).toBe(linkExpected);
       const tag = paragraph.children.find((i) => i.kind === "rawHtml");
       expect(tag?.value).toBe("<textarea>");
-      expect(tag?.filteredValue).toBe(filterExpected ? "&lt;textarea>" : undefined);
+      if (filterExpected) expect(tag).toHaveProperty("filteredValue", "&lt;textarea>");
+      else expect(tag).not.toHaveProperty("filteredValue");
+      const allowed = paragraph.children.find((i) => i.kind === "rawHtml" && i.value === "<b>");
+      expect(allowed).toBeDefined();
+      expect(allowed).not.toHaveProperty("filteredValue");
     },
   );
 });
@@ -329,6 +1008,21 @@ describe("parser limits", () => {
     expect(() =>
       parseMarkdown("# Report", { dialect: "gfm", limits: { maxNodes: 1, maxDepth: 4 } }),
     ).toThrow(MarkdownLimitError);
+  });
+
+  it("counts table header and body cells with their inline content in the document budget", () => {
+    const source = "| A |\n| - |\n| *B* |";
+    const parse = (maxNodes: number, maxDepth: number) =>
+      parseMarkdown(source, { dialect: "gfm", limits: { maxNodes, maxDepth } });
+    expect(parse(7, 4).children).toMatchObject([
+      {
+        kind: "table",
+        header: [{ children: [{ kind: "text", value: "A" }] }],
+        rows: [[{ children: [{ kind: "emphasis", children: [{ kind: "text", value: "B" }] }] }]],
+      },
+    ]);
+    expect(() => parse(6, 4)).toThrow(MarkdownLimitError);
+    expect(() => parse(7, 3)).toThrow(MarkdownLimitError);
   });
 
   it("applies depth independently from node count and accepts the same input below the cap", () => {

@@ -36,13 +36,6 @@ function expectSpans(language: keyof typeof routes, pieces: readonly Piece[]) {
     expect(result).toEqual({ status: "ok", tokens: expected });
     if (result.status !== "ok") throw new Error(result.reason);
     expect(validTokens(source, result.tokens)).toBe(true);
-    let start = 0;
-    const spans = result.tokens.map(({ from, to }) => {
-      const raw = source.slice(start, from) + source.slice(from, to);
-      start = to;
-      return raw;
-    });
-    expect(spans.join("") + source.slice(start)).toBe(source);
   }
 }
 

@@ -1,6 +1,6 @@
 import { expect, it } from "vite-plus/test";
 import { createRegistry, tokenize, validTokens, type TokenKind } from "../src/index.ts";
-import { yaml } from "../src/languages/yaml.ts";
+import { yaml } from "../src/languages/index.ts";
 
 const registry = createRegistry([yaml]);
 const options = { maxTokens: 500, maxEmbeddedDepth: 1 };
@@ -76,6 +76,98 @@ it("keeps flow mapping, nested flow values, and quoted adjacent colons distinct"
   expect(spans(source, "string")).toContain("https://example.test/check#now");
 });
 
+it("keeps column-zero lines in an indented root flow collection across documents", () => {
+  const source = [
+    "  &routes [false,",
+    "12, {stage: 'build'}]",
+    "...",
+    "--- # next profile",
+    "  { enabled: true,",
+    "count: 3, retry: false }",
+    "...",
+  ].join("\r\n");
+  expect(spans(source, "attribute")).toEqual(["&routes"]);
+  expect(spans(source, "property")).toEqual(["stage", "enabled", "count", "retry"]);
+  expect(spans(source, "number")).toEqual(["12", "3"]);
+  expect(spans(source, "literal")).toEqual(["false", "true", "false"]);
+  expect(spans(source, "string")).toEqual(["'build'"]);
+  expect(spans(source, "marker")).toEqual(["...", "---", "..."]);
+  expect(spans(source, "punctuation")).toContain("}]");
+  expect(spans(source, "punctuation")).toContain("}");
+});
+
+it.each(["", '"', "'"])(
+  "keeps a dedented line in an indented root flow scalar with delimiter %j",
+  (quote) => {
+    const value = `${quote}deploy 🐈\r\nready${quote}`;
+    const source = `  ${value}\r\n...\r\n---\r\nnext: 4`;
+    expect(spans(source, "string")).toEqual([value]);
+    expect(spans(source, "number")).toEqual(["4"]);
+    expect(spans(source, "property")).toEqual(["next"]);
+    expect(spans(source, "marker")).toEqual(["...", "---"]);
+  },
+);
+
+it("measures standalone block scalar content from the root rather than the header line", () => {
+  const source = [
+    "  |",
+    " deploy: active # literal",
+    "...",
+    "---",
+    "  &instructions",
+    "  |2-",
+    "  build: true # also literal",
+    "    keep the extra space",
+    "...",
+    "---",
+    "  >-",
+    " deploy finished",
+    "...",
+    "---",
+    "next: true",
+  ].join("\n");
+  expect(spans(source, "string")).toEqual([
+    "deploy: active # literal",
+    "build: true # also literal",
+    "  keep the extra space",
+    "deploy finished",
+  ]);
+  expect(spans(source, "attribute")).toEqual(["&instructions"]);
+  expect(spans(source, "marker")).toEqual([
+    "|",
+    "...",
+    "---",
+    "|2-",
+    "...",
+    "---",
+    ">-",
+    "...",
+    "---",
+  ]);
+  expect(spans(source, "property")).toEqual(["next"]);
+  expect(spans(source, "literal")).toEqual(["true"]);
+  expect(spans(source, "comment")).toEqual([]);
+});
+
+it("keeps indented standalone root tags through their values without leaking across documents", () => {
+  const source = [
+    "  !!str",
+    "12",
+    "...",
+    "---",
+    "  !!seq",
+    "[false,",
+    " true]",
+    "...",
+    "--- 13",
+  ].join("\r\n");
+  expect(spans(source, "tag")).toEqual(["!!str", "!!seq"]);
+  expect(spans(source, "string")).toEqual(["12"]);
+  expect(spans(source, "number")).toEqual(["13"]);
+  expect(spans(source, "literal")).toEqual(["false", "true"]);
+  expect(spans(source, "marker")).toEqual(["...", "---", "...", "---"]);
+});
+
 it("recognizes exact untagged YAML 1.2 core spellings without 1.1 or timestamp coercion", () => {
   const literals = ["null", "Null", "NULL", "~", "true", "True", "TRUE", "false", "False", "FALSE"];
   const numbers = ["001", "-3", "+4", "0o52", "0x2a", ".5", "3.", "-2E+5", "+.INF", ".NaN"];
@@ -144,6 +236,64 @@ it("treats block scalar contents as strings until the real dedent", () => {
   expect(spans(source, "literal")).toEqual(["true"]);
 });
 
+it.each(["\n", "\r\n", "\r"])(
+  "keeps block scalar values after tagged or anchored keys with line break %j",
+  (newline) => {
+    const source = [
+      "profiles:",
+      "  &track !!str true: |2-",
+      "    first 🐈",
+      "    ready: false # content",
+      "  alias: *track",
+      "steps:",
+      "  - !!str 3: >-",
+      "      next: true # also content",
+      "    count: 7",
+      "ready: false",
+    ].join(newline);
+
+    expect(spans(source, "property")).toEqual([
+      "profiles",
+      "true",
+      "alias",
+      "steps",
+      "3",
+      "count",
+      "ready",
+    ]);
+    expect(spans(source, "string")).toEqual([
+      "first 🐈",
+      "ready: false # content",
+      "next: true # also content",
+    ]);
+    expect(spans(source, "tag")).toEqual(["!!str", "!!str"]);
+    expect(spans(source, "attribute")).toEqual(["&track", "*track"]);
+    expect(spans(source, "marker")).toEqual(["|2-", ">-"]);
+    expect(spans(source, "comment")).toEqual([]);
+    expect(spans(source, "literal")).toEqual(["false"]);
+    expect(spans(source, "number")).toEqual(["7"]);
+  },
+);
+
+it.each(["\n", "\r\n", "\r"])(
+  "keeps folded quoted and plain values after tagged or anchored keys with line break %j",
+  (newline) => {
+    const quoted = ['"stage 🐈', '    after"'].join(newline);
+    const plain = ["initial", "    green candidate"].join(newline);
+    const source = [
+      "profiles:",
+      `  !!str false: ${quoted} # release note`,
+      `  &track pending: ${plain}`,
+      "  default: true",
+    ].join(newline);
+
+    expect(spans(source, "property")).toEqual(["profiles", "false", "pending", "default"]);
+    expect(spans(source, "string")).toEqual([quoted, plain]);
+    expect(spans(source, "comment")).toEqual(["# release note"]);
+    expect(spans(source, "literal")).toEqual(["true"]);
+  },
+);
+
 it("allows a root block scalar at column zero without consuming the next document marker", () => {
   const source = [
     "|",
@@ -166,6 +316,42 @@ it("allows a root block scalar at column zero without consuming the next documen
   expect(spans(source, "property")).toEqual([]);
   expect(spans(source, "comment")).toEqual(["# end of first document"]);
 });
+
+it.each(['"', "'"])(
+  "preserves document-looking text after a BOM inside a %s-quoted scalar",
+  (quote) => {
+    const quoted = `${quote}波🐈\r\n\uFEFF--- note\r\n\uFEFF... footer\r\n末尾${quote}`;
+    const source = [
+      "\uFEFF%YAML 1.2",
+      `--- ${quoted}`,
+      "... # done",
+      "\uFEFF--- [next, 3]",
+      "...",
+    ].join("\r\n");
+    const result = tokenize(registry, registry.forFilename("notes.YML"), source, options);
+    expect(tokenize(registry, registry.forFence("yaml lines"), source, options)).toEqual(result);
+    if (result.status !== "ok") throw new Error(result.reason);
+    expect(validTokens(source, result.tokens)).toBe(true);
+    const from = source.indexOf(quoted);
+    expect(result.tokens).toContainEqual({ from, to: from + quoted.length, kind: "string" });
+    expect(spans(source, "marker")).toEqual(["---", "...", "---", "..."]);
+    const nextDocument = source.lastIndexOf("\uFEFF");
+    for (const prefix of [0, nextDocument])
+      expect(result.tokens.every(({ from, to }) => prefix < from || prefix >= to)).toBe(true);
+    expect(result.tokens).toContainEqual({
+      from: nextDocument + 1,
+      to: nextDocument + 4,
+      kind: "marker",
+    });
+    let end = 0;
+    const rebuilt = result.tokens.map(({ from, to }) => {
+      const part = source.slice(end, from) + source.slice(from, to);
+      end = to;
+      return part;
+    });
+    expect(rebuilt.join("") + source.slice(end)).toBe(source);
+  },
+);
 
 it("colors directives, document markers, anchors, aliases and inert tags", () => {
   const source = [
@@ -423,4 +609,25 @@ it("colors flow mapping entries with an omitted value as keys without changing a
   expect(spans(source, "string")).toEqual(["a", "b"]);
   expect(spans(source, "literal")).toEqual(["false", "true", "false", "true"]);
   expect(spans(source, "number")).toEqual(["3", "42"]);
+});
+
+it("keeps tabs and extra spaces inside block scalars without hiding later keys", () => {
+  for (const header of ["|", ">2-"]) {
+    const source = [
+      `body: ${header}`,
+      "",
+      "  \t",
+      "    detail",
+      "      ",
+      " ",
+      "  answer: 7",
+      "  # note",
+      "ready: true",
+    ].join("\r\n");
+    expect(spans(source, "string")).toEqual(["\t", "  detail", "    ", "answer: 7", "# note"]);
+    expect(spans(source, "property")).toEqual(["body", "ready"]);
+    expect(spans(source, "comment")).toEqual([]);
+    expect(spans(source, "number")).toEqual([]);
+    expect(spans(source, "literal")).toEqual(["true"]);
+  }
 });

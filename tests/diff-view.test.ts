@@ -89,12 +89,12 @@ describe("Git diff sources", () => {
 });
 
 describe("diff worker requests", () => {
-  it("separates cancellation, a computation limit, and worker failure", async () => {
+  function installWorkers() {
     const workers: FixtureWorker[] = [];
     class FixtureWorker {
       id = 0;
       onmessage:
-        | ((event: { data: { id: number; op: "diff"; parts?: DiffPart[] } }) => void)
+        | ((event: { data: { id: number; op: string; parts?: DiffPart[] } }) => void)
         | null = null;
       onerror: ((event: { preventDefault: () => void }) => void) | null = null;
       onmessageerror = null;
@@ -107,6 +107,11 @@ describe("diff worker requests", () => {
       }
     }
     vi.stubGlobal("Worker", FixtureWorker);
+    return workers;
+  }
+
+  it("separates cancellation, a computation limit, and worker failure", async () => {
+    const workers = installWorkers();
     const old = compareLines("old", "selection");
     const next = compareLines("new", "selection");
     expect(await old).toEqual({ status: "unavailable" });
@@ -121,6 +126,49 @@ describe("diff worker requests", () => {
     expect(preventDefault).toHaveBeenCalledOnce();
     expect(await failed).toEqual({ status: "unavailable" });
     expect(workers[1].terminate).toHaveBeenCalledOnce();
+  });
+  it("rejects mismatched replies and replaces a silent worker without losing the next request", async () => {
+    vi.useFakeTimers();
+    try {
+      const workers = installWorkers();
+      for (const mismatch of ["id", "operation"]) {
+        const result = compareLines("left", "right");
+        const worker = workers.at(-1)!;
+        worker.onmessage!({
+          data: {
+            id: worker.id + Number(mismatch === "id"),
+            op: mismatch === "operation" ? "parse" : "diff",
+            parts: [],
+          },
+        });
+        expect(await result).toEqual({ status: "unavailable" });
+        expect(worker.terminate).toHaveBeenCalledOnce();
+        expect(vi.getTimerCount()).toBe(0);
+      }
+
+      const unanswered = compareLines("silent", "worker");
+      const silent = workers.at(-1)!;
+      vi.advanceTimersByTime(3_999);
+      expect(silent.terminate).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(await unanswered).toEqual({ status: "unavailable" });
+      expect(silent.onmessage).toBeNull();
+      expect(silent.terminate).toHaveBeenCalledOnce();
+
+      const recovered = compareLines("new", "selection");
+      const fresh = workers.at(-1)!;
+      expect(fresh).not.toBe(silent);
+      fresh.onmessage!({ data: { id: fresh.id, op: "diff", parts: [{ value: "current" }] } });
+      expect(await recovered).toEqual({ status: "ok", parts: [{ value: "current" }] });
+      expect(vi.getTimerCount()).toBe(0);
+
+      const reused = compareLines("reuse", "after success");
+      expect(workers.at(-1)).toBe(fresh);
+      fresh.onerror!({ preventDefault() {} });
+      expect(await reused).toEqual({ status: "unavailable" });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -179,5 +227,16 @@ describe("two-pane line diff", () => {
       "変更前（末尾改行: LF）",
       "変更後（末尾改行: CRLF）",
     ]);
+  });
+  it("reports a missing final newline only on the existing side of a one-sided diff", async () => {
+    const source = "資料🐈";
+    for (const [before, after, headings] of [
+      ["", source, ["変更前", "変更後（末尾改行: なし）"]],
+      [source, "", ["変更前（末尾改行: なし）", "変更後"]],
+      ["", source + "\n", ["変更前", "変更後"]],
+      [source + "\r\n", "", ["変更前", "変更後"]],
+      ["", "", ["変更前", "変更後"]],
+    ] as const)
+      expect((await view(before, after)).map(({ heading }) => heading)).toEqual(headings);
   });
 });

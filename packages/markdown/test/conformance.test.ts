@@ -6,6 +6,14 @@ import gfm from "./spec/gfm.json";
 import interactions from "./spec/gfm-extension-interactions.json";
 import { renderSpecHtml } from "./spec/render.ts";
 
+it("projects image descriptions as plain text in the reference HTML", () => {
+  const source = "![*a*\nb  \nc\\\nd <i>x</i> `<b>` [y](inner.md)](outer.png)";
+  const html = '<p><img src="outer.png" alt="a b c d &lt;i&gt;x&lt;/i&gt; &lt;b&gt; y" /></p>\n';
+  for (const dialect of ["commonmark", "gfm"] as const) {
+    expect(renderSpecHtml(parseMarkdown(source, { dialect }))).toBe(html);
+  }
+});
+
 const suites = [
   {
     dialect: "commonmark",
