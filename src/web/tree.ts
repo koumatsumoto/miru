@@ -445,6 +445,7 @@ export function createTree(
         (target !== undefined && target.startsWith(childPath(folder.path, "")));
       if (!active() || !wanted()) return;
       const started = expansion;
+      const showFailure = all ? notifyIfUnchanged() : undefined;
       const queue: { folder: Folder; depth: number }[] = [];
       const deadline = performance.now() + expansionLimits.ms;
       const budget = { rows: expansionLimits.rows };
@@ -526,11 +527,11 @@ export function createTree(
           else failed ||= errorMessage(error);
         }
       }
-      if (all && active() && wanted() && (limited || failed)) {
+      if (showFailure && active() && wanted() && (limited || failed)) {
         const summary = opened
           ? "サブフォルダを一部だけ展開しました。"
           : "サブフォルダを展開できませんでした。";
-        report(new Error(summary + (failed || "表示の上限に達しました。残りは個別に開けます。")));
+        showFailure(summary + (failed || "表示の上限に達しました。残りは個別に開けます。"));
       }
     }
     function expandAll(folders: Folder[]) {

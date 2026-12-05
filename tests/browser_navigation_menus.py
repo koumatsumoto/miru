@@ -90,6 +90,7 @@ def check_navigation_menus(browser, build, home, env):
     _check_menu_anchor_when_scrolling(browser, build, home, env)
     _check_menu_when_git_inserts_siblings(browser, build, home, env)
     _check_menu_during_ordinary_folder_open(browser, build, home, env)
+    _check_late_bulk_expansion_diagnostic(browser, build, home, env)
     _check_focus_when_git_removes_folder_shortcut(browser, build, home, env)
     _check_git_keeps_the_retained_entry_kind(browser, build, home, env)
     _restore_saved_siblings_while_opening_another_folder(browser, build, home, env)
@@ -808,3 +809,74 @@ def _opened_menu_during_layout(page, row, moves):
         expect(row).to_be_focused()
     else:
         expect(first).to_be_focused()
+
+
+def _check_late_bulk_expansion_diagnostic(browser, build, home, env):
+    with TemporaryDirectory(prefix="late-expansion-diagnostic-", dir=home) as directory:
+        root = Path(directory)
+        folder = root / "expand-later"
+        moved = root / "moved"
+        folder.mkdir()
+        (folder / "entry.txt").touch()
+        note = root / "note.txt"
+        note.touch()
+        copied = "パスをコピーしました。"
+        with foreground(build, env, root, ".") as url:
+            for newer_copy in (False, True):
+                context = browser.new_context(permissions=["clipboard-read", "clipboard-write"])
+                page = context.new_page()
+                try:
+                    page.goto(url)
+                    tree = page.locator("#tree")
+                    branch = tree.get_by_role("button", name=folder.name, exact=True)
+                    expect(branch).to_be_visible()
+                    branch_id = branch.get_attribute("aria-controls").removeprefix("children-")
+                    endpoint = url + "/api"
+                    held = []
+
+                    def is_child_list(request):
+                        return (request.url == endpoint and request.post_data_json.get("op") == "list"
+                                and request.post_data_json.get("id") == branch_id)
+
+                    def hold_child(route):
+                        if is_child_list(route.request):
+                            held.append(route)
+                        else:
+                            route.continue_()
+
+                    page.route(endpoint, hold_child)
+                    heading = page.locator("#folder-name")
+                    heading.press("Shift+F10")
+                    with page.expect_request(is_child_list):
+                        page.get_by_role("menuitem", name="フォルダ内を全て展開", exact=True).press("Enter")
+                    status = page.locator("#status")
+                    if newer_copy:
+                        row = tree.get_by_role("button", name=note.name, exact=True)
+                        row.press("Shift+F10")
+                        page.get_by_role("menuitem", name="パスをコピー", exact=True).press("Enter")
+                        expect(status).to_have_text(copied)
+                        assert page.evaluate("navigator.clipboard.readText()") == str(note)
+                        page.locator("#settings-toggle").press("Enter")
+                    assert len(held) == 1
+                    folder.rename(moved)
+                    try:
+                        with page.expect_response(lambda reply: is_child_list(reply.request)) as response:
+                            held.pop().continue_()
+                        assert not response.value.ok
+                        if newer_copy:
+                            # Let the real response finish before checking it did not
+                            # replace the latest successful action or steal focus.
+                            page.evaluate("""async () => {
+                              await new Promise(requestAnimationFrame);
+                              await new Promise(requestAnimationFrame);
+                            }""")
+                            expect(status).to_have_text(copied)
+                            expect(page.locator("#settings-title")).to_be_focused()
+                        else:
+                            expect(status).to_contain_text("サブフォルダを展開できませんでした。")
+                            expect(heading).to_be_focused()
+                        expect(branch).to_have_attribute("aria-expanded", "false")
+                    finally:
+                        moved.rename(folder)
+                finally:
+                    context.close()
