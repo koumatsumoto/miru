@@ -212,6 +212,26 @@ it.each(["EACCES", "EPERM", "EROFS"])(
   },
 );
 
+it.skipIf(!process.getuid || process.getuid() === 0)(
+  "reads an existing theme in a nonwritable settings directory and only saves after write access returns",
+  async () => {
+    const { home, directory, file } = await fixture();
+    await setThemePreference(home, "dark");
+    await chmod(directory, 0o500);
+    try {
+      expect(await readPreferences(home)).toEqual({ theme: "dark" });
+      await expect(setThemePreference(home, "light")).rejects.toThrow(/\.miru に書き込める状態/u);
+      expect(await readPreferences(home)).toEqual({ theme: "dark" });
+      expect(await readdir(directory)).toEqual(["settings.json"]);
+      expect(await readFile(file, "utf8")).toBe('{"theme":"dark"}\n');
+    } finally {
+      await chmod(directory, 0o700);
+    }
+    expect(await setThemePreference(home, "light")).toEqual({ theme: "light" });
+    expect(await readPreferences(home)).toEqual({ theme: "light" });
+  },
+);
+
 it("keeps an unrelated save failure distinct from a permission or read-only failure", async () => {
   const { home, file } = await fixture();
   await setThemePreference(home, "dark");

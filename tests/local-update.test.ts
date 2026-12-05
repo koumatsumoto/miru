@@ -1,5 +1,6 @@
 import {
   access,
+  chmod,
   mkdir,
   mkdtemp,
   readFile,
@@ -98,6 +99,44 @@ it("uses the linked launcher when the saved build cannot start the viewer, then 
     expect(await readFile(path.join(path.dirname(repaired), "web/index.html"), "utf8")).toContain(
       '<script src="/assets/view.js"></script>',
     );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("uses the stable launcher without rewriting a missing, empty or interrupted active-build marker", async () => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-launch-marker-")));
+  try {
+    await writeUpdateSources(root, 3);
+    const launcher = await linkedLauncher(root, 3);
+    await updateLocalBuild(launcher, "local", async (_, publish) => {
+      await publish(async () => {});
+      return {};
+    });
+    const active = await preferredEntry(launcher);
+    expect(active).not.toBe(launcher);
+
+    const builds = path.join(root, ".cache/miru-builds");
+    const marker = path.join(builds, "active.json");
+    const valid = await readFile(marker);
+    await rm(marker);
+    expect(await preferredEntry(launcher)).toBe(launcher);
+    await expect(access(marker)).rejects.toMatchObject({ code: "ENOENT" });
+
+    for (const contents of ["", "  \n", '{"build":', '{"build":"build-Unavailable123"}']) {
+      await writeFile(marker, contents, { mode: 0o600 });
+      expect(await preferredEntry(launcher)).toBe(launcher);
+      expect(await readFile(marker, "utf8")).toBe(contents);
+    }
+
+    await writeFile(marker, valid);
+    if (process.getuid) await chmod(builds, 0o500);
+    try {
+      expect(await preferredEntry(launcher)).toBe(active);
+      expect(await readFile(marker)).toEqual(valid);
+    } finally {
+      if (process.getuid) await chmod(builds, 0o700);
+    }
   } finally {
     await rm(root, { recursive: true, force: true });
   }
