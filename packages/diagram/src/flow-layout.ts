@@ -320,7 +320,8 @@ export function arrangeBoard(
     }
     return undefined;
   }
-  let rail = -14;
+  // The roomier pass must leave a caption lane inside the first outer rail as well.
+  let rail = spacious && captionsAcross > 0 ? -railGap : -14;
   const guides = boxes.map((box, i) => {
     const radius = groupSizes[ranks[i]] / 2 + 14;
     return {
