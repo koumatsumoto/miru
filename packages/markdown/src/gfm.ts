@@ -65,21 +65,45 @@ export function tableAlignment(line: Line): Alignment[] | undefined {
   );
 }
 
-// GFM uses ASCII whitespace around extended links, not ECMAScript's Unicode \s.
-export const extendedLinkBoundary = (character: string) => /[ \t\n\v\f\r*_~([]/u.test(character);
+// Web autolinks require an opening boundary; email addresses can appear anywhere in text.
+export const webLinkBoundary = (character: string) => /[ \t\n\v\f\r*_~([]/u.test(character);
 
 const web = /(https?:\/\/|www\.)([a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*)([^ \t\n\v\f\r<]*)/y;
 const webInLabel = /(https?:\/\/|www\.)([a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*)([^ \t\n\v\f\r<[\]]*)/y;
 const email = /(mailto:|xmpp:)?([a-zA-Z0-9._+-]+@[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)+)/y;
 const resource = /\/[a-zA-Z0-9_@.-]+/y;
 
-export function extendedLink(source: string, at: number, inLabel: boolean) {
-  if (at && !extendedLinkBoundary(source[at - 1])) return;
+// Index only the actual starts of mailbox candidates, not every word following punctuation.
+export function extendedEmailStarts(source: string) {
+  const starts = new Set<number>();
+  for (let at = source.indexOf("@"); at >= 0; at = source.indexOf("@", at + 1)) {
+    let start = at;
+    while (start > 0 && /[a-zA-Z0-9._+-]/u.test(source[start - 1])) start--;
+    if (start === at) continue;
+    for (const prefix of ["mailto:", "xmpp:"]) {
+      const from = start - prefix.length;
+      if (
+        from >= 0 &&
+        source.startsWith(prefix, from) &&
+        (!from || !/[a-zA-Z0-9]/u.test(source[from - 1]))
+      ) {
+        start = from;
+        break;
+      }
+    }
+    starts.add(start);
+  }
+  return starts;
+}
+
+export function extendedLink(source: string, at: number, inLabel: boolean, emailStart: boolean) {
+  const webStart = !at || webLinkBoundary(source[at - 1]);
+  if (!webStart && !emailStart) return;
   const first = source[at];
   if (!/[a-zA-Z0-9._+-]/u.test(first)) return;
   const urlPattern = inLabel ? webInLabel : web;
   urlPattern.lastIndex = at;
-  const url = urlPattern.exec(source);
+  const url = webStart && urlPattern.exec(source);
   if (
     url &&
     url[2].split(".").length >= 2 &&
@@ -111,6 +135,7 @@ export function extendedLink(source: string, at: number, inLabel: boolean) {
     }
     return { text: value, destination: url[1] === "www." ? "http://" + value : value };
   }
+  if (!emailStart) return;
   email.lastIndex = at;
   const mail = email.exec(source);
   if (mail && /[a-zA-Z0-9]$/u.test(mail[2])) {

@@ -843,6 +843,56 @@ describe("inline text and source coordinates", () => {
       ]);
   });
 
+  it("recognises email after adjacent punctuation without widening the boundary for web links", () => {
+    const source = "窓口📮：__ops@example.org。宛先=mailto:team@example.org、資料：www.example.org";
+    const links = ["__ops@example.org", "mailto:team@example.org"];
+    const [paragraph] = parseMarkdown(source, { dialect: "gfm" }).children;
+    if (paragraph.kind !== "paragraph") throw new Error("paragraph missing");
+    expect(
+      paragraph.children.flatMap((node) =>
+        node.kind === "link"
+          ? [
+              {
+                destination: node.destination,
+                original: source.slice(node.range.from, node.range.to),
+                label: node.marks.map(({ range }) => source.slice(range.from, range.to)),
+              },
+            ]
+          : [],
+      ),
+    ).toEqual(
+      links.map((address) => ({
+        destination: address.startsWith("mailto:") ? address : "mailto:" + address,
+        original: address,
+        label: [address],
+      })),
+    );
+    for (const options of [
+      { dialect: "commonmark" },
+      { dialect: "gfm", extendedAutolinks: false },
+    ] as const)
+      expect(parseMarkdown(source, options).children).toMatchObject([
+        { children: [{ kind: "text", value: source }] },
+      ]);
+    expect(
+      parseMarkdown("`窓口：ops@example.org` [宛先=info@example.org](contacts.md)", {
+        dialect: "gfm",
+      }).children,
+    ).toMatchObject([
+      {
+        children: [
+          { kind: "codeSpan", value: "窓口：ops@example.org" },
+          { kind: "text", value: " " },
+          {
+            kind: "link",
+            destination: "contacts.md",
+            children: [{ kind: "text", value: "宛先=info@example.org" }],
+          },
+        ],
+      },
+    ]);
+  });
+
   it.each(dialects)(
     "%s decodes entities once in angle-bracket autolinks and keeps their source ranges",
     (dialect) => {

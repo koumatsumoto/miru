@@ -1,6 +1,12 @@
 import type { Inline, Mark, Range, SourceSegment } from "./ast.ts";
 import { decodeCharacterReferences, escapeable, isPunctuation, whitespace } from "./characters.ts";
-import { extendedLink, extendedLinkBoundary, gfmTagSyntax, tagFilterMetadata } from "./gfm.ts";
+import {
+  extendedEmailStarts,
+  extendedLink,
+  webLinkBoundary,
+  gfmTagSyntax,
+  tagFilterMetadata,
+} from "./gfm.ts";
 import { originalRanges, subsections } from "./lines.ts";
 import { inlineDestination, labelAt, labelKey, type Destination } from "./references.ts";
 
@@ -45,6 +51,7 @@ export function parseInlines(
   extendedAutolinks: boolean,
   tagFilter: boolean,
 ): Inline[] {
+  const emailStarts = gfm && extendedAutolinks ? extendedEmailStarts(source) : undefined;
   let first: Piece | undefined;
   let last: Piece | undefined;
   const delimiters: Piece[] = [];
@@ -329,9 +336,9 @@ export function parseInlines(
       if (parent && b.provisionalAutolink) parent.provisionalAutolink = true;
     }
     // A leading underscore can belong to a complete GFM email address, not emphasis.
-    if (gfm && extendedAutolinks) {
+    if (emailStarts) {
       const bracket = brackets.at(-1);
-      const ext = extendedLink(source, i, bracket !== undefined);
+      const ext = extendedLink(source, i, bracket !== undefined, emailStarts.has(i));
       if (ext) {
         const end = i + ext.text.length;
         if (bracket) bracket.provisionalAutolink = true;
@@ -396,7 +403,7 @@ export function parseInlines(
     while (
       end < source.length &&
       !/[\\&\x60<![\]*_~\n \t]/u.test(source[end]) &&
-      (!gfm || !extendedLinkBoundary(source[end - 1]))
+      (!emailStarts || (!webLinkBoundary(source[end - 1]) && !emailStarts.has(end)))
     )
       end++;
     appendText(i, end);
