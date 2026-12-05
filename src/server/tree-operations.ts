@@ -230,6 +230,8 @@ export async function listTree(
   };
 }
 
+class BatchDeadline extends Error {}
+
 export async function listBatch(
   workspace: Workspace,
   body: ReceivedInput<"list-batch">,
@@ -283,6 +285,7 @@ export async function listBatch(
         meta.filters.applied,
         !plain,
         signal,
+        deadline,
       );
       if (entries.length > remaining) folders[id] = { limited: true };
       else {
@@ -290,7 +293,7 @@ export async function listBatch(
         remaining -= entries.length;
       }
     } catch (error) {
-      folders[id] = folderError(error);
+      folders[id] = error instanceof BatchDeadline ? { limited: true } : folderError(error);
     }
   }
   signal?.throwIfAborted();
@@ -485,6 +488,7 @@ async function filteredEntries(
   { excludeGit, excludeIgnored, changedOnly }: TreeFilters,
   allowMissing = true,
   signal?: AbortSignal,
+  batchDeadline?: number,
 ) {
   signal?.throwIfAborted();
   let entries = (await listDirectory(workspace, target, changes, allowMissing, signal)).filter(
@@ -495,6 +499,13 @@ async function filteredEntries(
     const candidates = entries.filter(
       (entry) => !entry.changed && (excludeIgnored || (entry.directory && !entry.symlink)),
     );
+    // An already-started listing may finish. Only start a new Git check within budget.
+    // Decoration can be skipped; a requested filter cannot expose unchecked files.
+    if (!candidates.length) return entries;
+    if (batchDeadline !== undefined && performance.now() >= batchDeadline) {
+      if (excludeIgnored) throw new BatchDeadline();
+      return entries;
+    }
     const ignored = await ignoreCandidates(
       repo,
       target,

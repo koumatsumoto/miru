@@ -17,7 +17,7 @@ import {
 } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { listTree, treeGit } from "../src/server/tree-operations.js";
+import { listBatch, listTree, treeGit } from "../src/server/tree-operations.js";
 import { parseTreeQuery, searchTree as preparedSearchTree } from "../src/server/tree-search.js";
 import { createViewerOperation } from "../src/server/viewer-operations.js";
 import { readRegular, searchInRoot } from "../src/server/files.js";
@@ -859,4 +859,95 @@ it("marks ignored directories only after Git is available and preserves tracked 
   ]);
   const excluded = await api("list", { id: top, ...filters, excludeIgnored: true });
   expect(excluded.entries.map(({ name }) => name)).toEqual(["retained", "source", ".gitignore"]);
+});
+
+it.each([false, true])(
+  "does not start an ignore check after listing a batch folder used the time budget (filter: %s)",
+  async (excludeIgnored) => {
+    const { root, workspace } = await setup();
+    git(root, "init", "-q");
+    await put(root, ".gitignore", "/cache/\n");
+    await put(root, "file.txt", "unchanged text");
+    git(root, "add", ".gitignore", "file.txt");
+    git(root, "commit", "-qm", "initial files");
+    await put(root, "cache/tmp.txt");
+    const id = workspace.id(root);
+    const body = { ids: [id], excludeGit: true, excludeIgnored };
+    let now = 0;
+    let enumerated = false;
+    const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    vi.mocked(opendir).mockImplementationOnce(async (...args) => {
+      const folder = await fs.opendir(...args);
+      const entries = folder[Symbol.asyncIterator].bind(folder);
+      vi.spyOn(folder, Symbol.asyncIterator).mockImplementation(async function* () {
+        yield* entries();
+        enumerated = true;
+        now = 5_000;
+        return undefined;
+      });
+      return folder;
+    });
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+    try {
+      const response = await listBatch(workspace, body);
+      expect(enumerated).toBe(true);
+      expect(response.git).toBe("ready");
+      expect(response.filters.applied.excludeIgnored).toBe(excludeIgnored);
+      const result = response.folders[id];
+      if (excludeIgnored) expect(result).toEqual({ limited: true });
+      else {
+        expect(result).toMatchObject({
+          entries: [{ name: "cache" }, { name: ".gitignore" }, { name: "file.txt" }],
+        });
+        if (!result || !("entries" in result)) throw new Error("Expected an ordinary listing.");
+        expect(result.entries[0].ignored).toBeUndefined();
+        expect(await readRegular(await workspace.resolve(result.entries[2].id))).toEqual(
+          Buffer.from("unchanged text"),
+        );
+      }
+    } finally {
+      clock.mockRestore();
+    }
+    const retry = (await listBatch(workspace, body)).folders[id];
+    if (excludeIgnored)
+      expect(retry).toMatchObject({ entries: [{ name: ".gitignore" }, { name: "file.txt" }] });
+    else expect(retry).toMatchObject({ entries: [{ name: "cache", ignored: true }, {}, {}] });
+  },
+);
+
+it("reports a folder replaced by a file instead of weakening a batch ignore filter", async () => {
+  const { home, root, workspace } = await setup();
+  git(root, "init", "-q");
+  await put(root, ".gitignore", "*.tmp\n");
+  await put(root, "docs/readme.md", "original folder");
+  git(root, "add", ".");
+  git(root, "commit", "-qm", "initial folder");
+  const folder = path.join(root, "docs");
+  const id = workspace.id(folder);
+  let now = 0;
+  let calls = 0;
+  const resolve = workspace.resolve.bind(workspace);
+  const resolving = vi.spyOn(workspace, "resolve").mockImplementation(async (...args) => {
+    const target = await resolve(...args);
+    if (++calls === 2) {
+      await rename(folder, path.join(home, "moved-docs"));
+      await writeFile(folder, "replacement file");
+      now = 5_000;
+    }
+    return target;
+  });
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+  try {
+    const result = await listBatch(workspace, {
+      ids: [id],
+      excludeGit: true,
+      excludeIgnored: true,
+    });
+    expect(result.filters.applied.excludeIgnored).toBe(true);
+    expect(result.folders[id]).toEqual({ error: "表示できるフォルダを選んでください。" });
+  } finally {
+    clock.mockRestore();
+    resolving.mockRestore();
+  }
+  expect(await readRegular(await workspace.resolve(id))).toEqual(Buffer.from("replacement file"));
 });
