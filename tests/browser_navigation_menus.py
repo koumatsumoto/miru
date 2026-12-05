@@ -355,6 +355,7 @@ def _check_independent_file_actions(page, url, tree_file):
         if op in ("reveal", "edit", "open-folder"):
             seen.append(op)
             pending.append(route)
+            page.evaluate("(count) => document.body.dataset.heldHandoffs = count", len(seen))
         else:
             route.continue_()
 
@@ -377,6 +378,8 @@ def _check_independent_file_actions(page, url, tree_file):
         folder = page.locator("#tree").get_by_role("button", name="folder", exact=True)
         with page.expect_request(lambda r: r.url == api and r.post_data_json.get("op") == "open-folder"):
             choose(folder, manager)
+        # The request event can precede the routing callback owning its reply.
+        expect(page.locator("body")).to_have_attribute("data-held-handoffs", "4")
         assert seen == ["reveal", "edit", "reveal", "open-folder"]
         pending.pop().fulfill(status=200, json={"ok": True})
         status = page.locator("#status")
@@ -391,6 +394,7 @@ def _check_independent_file_actions(page, url, tree_file):
         # HTTP success alone is not confirmation that the handoff completed.
         with page.expect_request(lambda r: r.url == api and r.post_data_json.get("op") == "reveal"):
             choose(tree_file, manager)
+        expect(page.locator("body")).to_have_attribute("data-held-handoffs", "5")
         pending.pop().fulfill(status=200, json={"ok": False})
         expect(status).to_have_text("Miruから有効な応答がありませんでした。")
         expect(tree_file).to_be_focused()
