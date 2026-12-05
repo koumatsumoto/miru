@@ -1,5 +1,11 @@
 import { expect, it } from "vite-plus/test";
-import { createRegistry, tokenize, validTokens, type Language } from "../src/index.ts";
+import {
+  createRegistry,
+  tokenize,
+  validTokens,
+  type Language,
+  type TokenKind,
+} from "../src/index.ts";
 import { css } from "../src/languages/css.ts";
 import { html, xml } from "../src/languages/markup.ts";
 
@@ -295,4 +301,20 @@ it("classifies descriptors of declaration-only CSS at-rules as properties, not s
   ]);
   expect(tokens.filter((t) => t.kind === "literal").map((t) => t.text)).toEqual(["#0bf", "#abd"]);
   expect(tokens.filter((t) => t.kind === "tag").map((t) => t.text)).toContain("article");
+});
+
+it("preserves escaped CSS grouping names and Unicode declarations across a nested selector", () => {
+  const source = String.raw`.通知𐐨 { @\6d edia (width > 1e1px) {
+    --\1F408 /**/: var(--source, "}; <>");
+    &:is(.応答🐈, [aria-label="}"]) { width: calc(1e2px + .25rem); color: #affe; }
+    opacity: 2.5e-1;
+  } }`;
+  const tokens = marked(source, css);
+  const of = (kind: TokenKind) =>
+    tokens.filter((token) => token.kind === kind).map(({ text }) => text);
+  expect(of("keyword")).toEqual([String.raw`@\6d edia`]);
+  expect(of("property")).toEqual([String.raw`--\1F408 `, "width", "color", "opacity"]);
+  expect(of("number")).toEqual(["1e1px", "1e2px", ".25rem", "2.5e-1"]);
+  expect(of("literal")).toEqual(["#affe"]);
+  expect(of("string")).toEqual(['"}; <>"', '"}"']);
 });
