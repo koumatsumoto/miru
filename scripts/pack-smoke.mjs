@@ -169,7 +169,7 @@ try {
     missingLineTarget.status !== 1 ||
     missingLineTarget.stdout !== "" ||
     !missingLineTarget.stderr.includes("見つかりません") ||
-    missingLineTarget.stderr.includes("miru -- <path>") !== !windows
+    missingLineTarget.stderr.includes("miru --foreground -- <path>") !== !windows
   )
     throw new Error("A missing line target must explain literal POSIX names without opening them.");
   execFileSync(

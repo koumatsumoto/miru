@@ -10,11 +10,18 @@ function drivePrefixLength(target: string) {
   return /^[A-Za-z]:/u.test(target.slice(start)) ? start + 2 : 0;
 }
 
-export function literalLinePathHint(platform = process.platform) {
-  return platform === "win32" ? "" : " ファイル名の一部なら miru -- <path> で開けます。";
+export function literalLinePathHint(foreground: boolean, platform = process.platform) {
+  if (platform === "win32") return "";
+  const command = foreground ? "miru --foreground --" : "miru --";
+  return ` ファイル名の一部なら ${command} <path> で開けます。`;
 }
 
-function pathAndLocation(target: string | undefined, literal: boolean, platform: NodeJS.Platform) {
+function pathAndLocation(
+  target: string | undefined,
+  literal: boolean,
+  platform: NodeJS.Platform,
+  foreground: boolean,
+) {
   const windows = platform === "win32";
   if (!target) return {};
   const driveEnd = windows ? drivePrefixLength(target) : 0;
@@ -22,7 +29,7 @@ function pathAndLocation(target: string | undefined, literal: boolean, platform:
   const directoryEnd = Math.max(target.lastIndexOf("/"), windows ? target.lastIndexOf("\\") : -1);
   let location: LineLocation | undefined;
   if (!literal && colon > directoryEnd && colon !== driveEnd - 1) {
-    const literalHint = literalLinePathHint(platform);
+    const literalHint = literalLinePathHint(foreground, platform);
     const tail = target.slice(colon + 1);
     const suffix = /^([0-9]+)(?:-([0-9]+))?$/u.exec(tail);
     if (suffix?.[0] === tail) {
@@ -80,6 +87,6 @@ export function parsePublicCommand(
     kind: "view",
     foreground,
     diff,
-    ...pathAndLocation(diff ? "." : paths[0], literal, platform),
+    ...pathAndLocation(diff ? "." : paths[0], literal, platform, foreground),
   };
 }

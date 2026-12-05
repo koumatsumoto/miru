@@ -148,6 +148,9 @@ it("explains how to open literal POSIX filenames that look like invalid line ran
   for (const platform of ["linux", "darwin"] as const) {
     for (const target of ["決算:2026-03", "draft:2-"]) {
       expect(() => parsePublicCommand([target], platform)).toThrow("miru -- <path>");
+      expect(() => parsePublicCommand(["--foreground", target], platform)).toThrow(
+        "miru --foreground -- <path>",
+      );
       expect(parsePublicCommand(["--", target], platform)).toMatchObject({ target });
     }
   }
@@ -155,6 +158,9 @@ it("explains how to open literal POSIX filenames that look like invalid line ran
   for (const target of ["notes:2026-03", "draft:2-"]) {
     expect(() => parsePublicCommand([target], "win32")).toThrow("行指定");
     expect(() => parsePublicCommand([target], "win32")).not.toThrow("miru -- <path>");
+    expect(() => parsePublicCommand(["--foreground", target], "win32")).not.toThrow(
+      "miru --foreground -- <path>",
+    );
     expect(() => parsePublicCommand(["--", target], "win32")).toThrow("Windowsのファイル名");
   }
 });

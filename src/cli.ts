@@ -185,7 +185,7 @@ Resident server and self-update: WSL/Linux/macOS. Native Windows uses foreground
     ? await inspectLaunchPath(requested).catch((error: unknown) => {
         const pathError = target === undefined ? undefined : explicitTargetError(error);
         if (pathError) {
-          const hint = location && missingPath(error) ? literalLinePathHint() : "";
+          const hint = location && missingPath(error) ? literalLinePathHint(foreground) : "";
           throw hint ? new Error(pathError.message + hint) : pathError;
         }
         return undefined;
