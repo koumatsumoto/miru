@@ -1,4 +1,5 @@
 import { isUtf8 } from "node:buffer";
+import { EventEmitter, once } from "node:events";
 import { lstat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -14,7 +15,7 @@ import {
   readRegular,
 } from "./files.js";
 import { readDiff, readDiffStages, repositoryState } from "./git.js";
-import { searchContents } from "./content-search.js";
+import { contentSearchTimeoutMs, searchContents } from "./content-search.js";
 import { localResource } from "./preview-resources.js";
 import { createEntry, deleteEntry } from "./entry-mutations.js";
 import { listBatch, listTree, filterTree, treeGit } from "./tree-operations.js";
@@ -133,6 +134,19 @@ function hasOperation<T extends object>(handlers: T, op: unknown): op is keyof T
 
 // HTTP authenticates the caller before dispatch. Every operation then
 // restores and validates its own workspace rather than sharing tab state.
+const busySearch = () => new UserError("別の全文検索が処理中です。少し待って再実行してください。");
+
+async function waitForSearchDrain(running: EventEmitter, signal: AbortSignal | undefined) {
+  const deadline = AbortSignal.timeout(contentSearchTimeoutMs);
+  const until = signal ? AbortSignal.any([signal, deadline]) : deadline;
+  try {
+    await once(running, "drained", { signal: until });
+  } catch (error) {
+    if (deadline.aborted && !signal?.aborted) throw busySearch();
+    throw error;
+  }
+}
+
 export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
   const home = options.home ?? homedir();
   const opener = options.opener ?? openDefaultFile;
@@ -170,18 +184,30 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
     },
   } satisfies Partial<Handlers>;
 
-  let contentSearchActive = false;
+  let searchOwner: { signal: AbortSignal | undefined } | undefined;
+  let runningSearch: EventEmitter | undefined;
   const scoped = {
     search: ({ workspace, body, signal }) =>
       searchInRoot(workspace, typeof body.query === "string" ? body.query : "", signal),
     "content-search": async ({ workspace, body, signal }) => {
-      if (contentSearchActive)
-        throw new UserError("別の全文検索が処理中です。少し待って再実行してください。");
-      contentSearchActive = true;
+      if (searchOwner && !searchOwner.signal?.aborted) throw busySearch();
+      const owner = { signal };
+      searchOwner = owner;
       try {
-        return await searchContents(workspace, body.query, signal);
+        // The browser can submit a replacement before an abandoned inventory or read releases
+        // its resources. Reserve one cancellable successor, without running two searches.
+        if (runningSearch) await waitForSearchDrain(runningSearch, signal);
+        signal?.throwIfAborted();
+        const running = new EventEmitter();
+        runningSearch = running;
+        try {
+          return await searchContents(workspace, body.query, signal);
+        } finally {
+          runningSearch = undefined;
+          running.emit("drained");
+        }
       } finally {
-        contentSearchActive = false;
+        if (searchOwner === owner) searchOwner = undefined;
       }
     },
     openSearch: async ({ workspace, body }) => {

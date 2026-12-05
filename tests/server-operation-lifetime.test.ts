@@ -12,6 +12,8 @@ import { createServer, Server } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { expect, it, vi } from "vite-plus/test";
+import * as inventory from "../src/server/git";
+import { Workspace } from "../src/server/workspace";
 import { isNavigationState } from "../src/shared/viewer-api";
 import { startServer } from "../src/server/server";
 
@@ -107,6 +109,107 @@ async function readSelected(send: Send, target?: string) {
   const context = { root: state.root.displayPath, selected: id, diffMode: false };
   return (signal?: AbortSignal) => send({ op: "read", id, context }, signal);
 }
+
+it("hands a cancelled full-text search to the next query only after the old inventory drains", async () => {
+  await withViewer(async (home, send, nextResponseClosed) => {
+    await writeFile(path.join(home, "new.txt"), "first\nFreshMarker after cancel");
+    const state: unknown = await (await send({ op: "state" })).json();
+    if (!isNavigationState(state) || !state.root) throw new Error("Expected the search root");
+    const context = { root: state.root.displayPath, selected: null, diffMode: false };
+    const search = (query: string, signal?: AbortSignal) =>
+      send({ op: "content-search", context, query }, signal);
+    const inventoryStarted = gate();
+    const releaseInventory = gate();
+    const list = inventory.searchWorktreePaths;
+    const runs = vi
+      .spyOn(inventory, "searchWorktreePaths")
+      .mockImplementationOnce(async (...args) => {
+        const paths = await list(...args);
+        inventoryStarted.release();
+        await releaseInventory.reached;
+        return paths;
+      });
+    const restore = Workspace.prototype.restoreRoot;
+    const entered = vi.spyOn(Workspace.prototype, "restoreRoot");
+    try {
+      const controller = new AbortController();
+      const closed = nextResponseClosed();
+      const old = search("古い語句", controller.signal).then(
+        () => null,
+        (error: unknown) => error,
+      );
+      await inventoryStarted.reached;
+      expect((await search("別のタブ")).status).toBe(400);
+      controller.abort();
+      expect(await old).toMatchObject({ name: "AbortError" });
+      await closed;
+      const whenNextSearchEnters = () => {
+        const nextRoot = gate();
+        entered.mockImplementationOnce(async function (this: Workspace, root) {
+          await restore.call(this, root);
+          // Allow the request to run past its real scope check before releasing the old inventory.
+          setImmediate(nextRoot.release);
+        });
+        return nextRoot.reached;
+      };
+      // An unresponsive inventory must not hold its successor indefinitely.
+      // Expiring the wait must not release the still-live underlying reader.
+      const deadline = new AbortController();
+      const deadlineClock = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
+      try {
+        const timedEntered = whenNextSearchEnters();
+        const timed = search("待機期限");
+        await timedEntered;
+        expect(deadlineClock).toHaveBeenCalledWith(2_000);
+        deadline.abort();
+        expect((await timed).status).toBe(400);
+        expect(runs).toHaveBeenCalledTimes(1);
+      } finally {
+        deadlineClock.mockRestore();
+      }
+
+      const waitingController = new AbortController();
+      const waitingClosed = nextResponseClosed();
+      const waitingEntered = whenNextSearchEnters();
+      const waiting = search("置き換えた語句", waitingController.signal).then(
+        () => null,
+        (error: unknown) => error,
+      );
+      await waitingEntered;
+      expect((await search("別のタブ")).status).toBe(400);
+      waitingController.abort();
+      expect(await waiting).toMatchObject({ name: "AbortError" });
+      await waitingClosed;
+
+      const freshEntered = whenNextSearchEnters();
+      const fresh = search("FreshMarker");
+      await freshEntered;
+      expect((await search("別のタブ")).status).toBe(400);
+      expect(runs).toHaveBeenCalledTimes(1);
+      releaseInventory.release();
+      const result = await fresh;
+      expect(result.status).toBe(200);
+      expect(await result.json()).toMatchObject({
+        truncated: false,
+        results: [{ displayPath: "new.txt", line: 2, snippet: "FreshMarker after cancel" }],
+      });
+      expect(runs).toHaveBeenCalledTimes(2);
+      // A normal acquisition failure must release the owner just as a success does.
+      runs.mockRejectedValueOnce(new inventory.GitDiscoveryUnavailable("executable"));
+      expect((await search("FreshMarker")).status).toBe(400);
+      const retry = await search("FreshMarker");
+      expect(retry.status).toBe(200);
+      expect(await retry.json()).toMatchObject({
+        truncated: false,
+        results: [{ displayPath: "new.txt", line: 2 }],
+      });
+    } finally {
+      releaseInventory.release();
+      entered.mockRestore();
+      runs.mockRestore();
+    }
+  });
+});
 
 it("lets another tab read while saving and finishes the accepted save after its tab closes", async () => {
   await withViewer(async (home, send, nextResponseClosed) => {

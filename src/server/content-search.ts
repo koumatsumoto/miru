@@ -10,6 +10,7 @@ import { nodeErrorCode } from "./node-errors.js";
 import { foldSearchText } from "./search-case.js";
 import { inside, UserError, type Workspace } from "./workspace.js";
 
+export const contentSearchTimeoutMs = 2_000;
 const fileLimit = 512 * 1024;
 const totalLimit = 64 * 1024 * 1024;
 const resultLimit = 150;
@@ -182,7 +183,7 @@ export async function searchContents(
   if (value.length > 256 || /[\r\n\0]/u.test(value))
     throw new UserError("本文の検索語は256文字以内の1行にしてください。");
   const needle = foldSearchText(value);
-  const clock = AbortSignal.timeout(2_000);
+  const clock = AbortSignal.timeout(contentSearchTimeoutMs);
   const signal = clientSignal ? AbortSignal.any([clock, clientSignal]) : clock;
   const results: ContentSearch["results"] = [];
   let truncated = false;
