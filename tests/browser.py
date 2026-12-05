@@ -589,7 +589,12 @@ def check_long_file_heading(browser, build, home, env):
                 page.set_viewport_size({"width": 1280, "height": 800})
                 tree.get_by_text("short.html", exact=True).click()
                 expect(heading).to_have_attribute("title", str(root / "short.html"))
-                assert heading.evaluate("el => el.scrollWidth <= el.clientWidth")
+                assert heading.evaluate("""el => {
+                    const text = document.createRange();
+                    text.selectNodeContents(el);
+                    return el.scrollWidth <= el.clientWidth &&
+                        Math.abs(el.clientWidth - text.getBoundingClientRect().width) < 2;
+                }""")
                 expect(source).to_be_in_viewport()
                 check_aligned_headings(file_bar, heading)
 
