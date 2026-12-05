@@ -162,7 +162,12 @@ it.each([
   expect(result.stderr).toContain("@example/text must export a literal source entry: .");
 });
 
-it.each(["./src/./index.ts", "./src/../src/index.ts"])(
+it.each([
+  "./src/./index.ts",
+  "./src/../src/index.ts",
+  "./src/node_modules/index.ts",
+  "./src/Node_Modules/index.ts",
+])(
   "rejects a public entry Node cannot import even though it resolves to a real file: %s",
   (entry) => {
     const result = run({
@@ -171,6 +176,7 @@ it.each(["./src/./index.ts", "./src/../src/index.ts"])(
         version: "0.0.0",
         exports: { ".": entry },
       }),
+      ["packages/text/" + path.posix.normalize(entry)]: 'export const text = "example";',
     });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("@example/text must export a literal source entry: .");

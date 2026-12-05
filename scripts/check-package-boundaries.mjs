@@ -56,7 +56,7 @@ for (const entry of readdirSync(packages, { withFileTypes: true })) {
       value
         .slice(2)
         .split("/")
-        .some((part) => part === "." || part === ".." || part === "node_modules") ||
+        .some((part) => part === "." || part === ".." || part.toLowerCase() === "node_modules") ||
       !codeFile.test(target) ||
       declarationFile.test(target) ||
       !statSync(target, { throwIfNoEntry: false })?.isFile() ||
