@@ -882,11 +882,11 @@ export function createTree(
     }
     const heading = element("folder-name");
     heading.textContent = state.root?.name ?? "ファイルをすぐに確認。";
-    heading.title = state.root?.name ?? "";
+    heading.title = state.root?.displayPath ?? "";
     const location = element("location");
+    location.hidden = Boolean(state.root);
     location.textContent =
       state.root?.displayPath ?? "ターミナルから miru <path> でフォルダを開けます。";
-    location.title = state.root?.displayPath ?? "";
     element<HTMLButtonElement>("parent").disabled = !state.root?.canParent;
     const rootEntry = state.root
       ? {

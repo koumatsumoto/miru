@@ -19,19 +19,12 @@ aside {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 10px;
-  align-items: start;
+  align-items: center;
   padding: 0 var(--explorer-heading-inset) 10px;
   min-width: 0;
 }
 .folder-heading > div {
   min-width: 0;
-}
-.folder-heading #parent {
-  position: relative;
-  inset-inline-start: calc(
-    var(--tree-pad) + var(--tree-chevron-size) / 2 - var(--tree-outset) -
-      var(--explorer-heading-inset) - var(--toolbar-control-size) / 2
-  );
 }
 .folder-heading strong {
   font-size: var(--text-folder-title);
