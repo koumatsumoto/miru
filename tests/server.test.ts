@@ -749,6 +749,72 @@ it("rejects missing or incorrect API credentials before changing scope or invoki
   expect(opened).toEqual([]);
 });
 
+it("opens neither the document nor its image until an authorized POST requests the bytes", async () => {
+  const { root, server, headers, api } = await fixture();
+  const title = "表紙 1.png";
+  const bytes = Buffer.from([0, 1, 2, 255]);
+  const image = path.join(root, "files", title);
+  const document = path.join(root, "files", "test.md");
+  await writeFile(image, bytes);
+
+  const state: unknown = await (await api("state")).json();
+  if (!isNavigationState(state) || !state.root) throw new Error("Missing fixture state");
+  const listed = (await (await api("list", { id: state.root.id, phase: "plain" })).json()) as {
+    entries: { name: string; id: string }[];
+  };
+  const entry = listed.entries.find(({ name }) => name === "test.md");
+  if (!entry) throw new Error("Missing fixture document");
+  const id = entry.id;
+  const context = { root: state.root.displayPath, selected: id, diffMode: false };
+  const reference = encodeURIComponent(title) + "?v=2#caption";
+  const denied = new Headers(headers);
+  denied.delete("X-EV-Session");
+  const opened: string[] = [];
+  fileOpen.afterOpen = async (file) => {
+    if (file === document || file === image) opened.push(file);
+  };
+  try {
+    const wrongMethod = await fetch(server.url + "/api", { headers });
+    expect(wrongMethod.status).toBe(405);
+    expect(wrongMethod.headers.get("Allow")).toBe("POST");
+    await wrongMethod.text();
+    for (const body of [
+      { op: "read", id, context },
+      { op: "resource", id, context, reference },
+    ]) {
+      const response = await fetch(server.url + "/api", {
+        method: "POST",
+        headers: denied,
+        body: JSON.stringify(body),
+      });
+      expect(response.status).toBe(403);
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+      expect(await response.text()).toBe("このリクエストは拒否されました。");
+    }
+    expect(opened).toEqual([]);
+
+    const read = await api("read", { id });
+    const resource = await api("resource", { id, reference });
+    for (const response of [read, resource]) {
+      expect(response.status).toBe(200);
+      expect(response.headers.get("Content-Type")).toBe("application/json; charset=utf-8");
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+      expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    }
+    expect(await read.json()).toEqual({
+      mime: "text/markdown",
+      binary: false,
+      text: "# Local",
+      data: "",
+      relativePath: "test.md",
+    });
+    expect(await resource.json()).toEqual({ mime: "image/png", data: bytes.toString("base64") });
+    expect(opened).toEqual([document, image]);
+  } finally {
+    fileOpen.afterOpen = undefined;
+  }
+});
+
 it("rejects malformed and oversized API bodies without breaking subsequent authorized reads", async () => {
   const { server, headers, api } = await fixture();
   const initial = await (await api("state")).json();

@@ -167,6 +167,62 @@ it("closes the opened file without reading after its tab disconnects, then serve
   });
 });
 
+it("releases an in-progress Markdown image read after its HTTP request closes without canceling another tab", async () => {
+  await withViewer(async (home, send, nextResponseClosed) => {
+    const image = path.join(home, "表紙.png");
+    const bytes = Buffer.from([1, 2, 3, 4, 5, 6]);
+    await writeFile(image, bytes);
+    const state: unknown = await (await send({ op: "state" })).json();
+    if (!isNavigationState(state) || !state.root || !state.selected)
+      throw new Error("The fixture document was not selected");
+    const id = state.selected.id;
+    const context = { root: state.root.displayPath, selected: id, diffMode: false };
+    const imageRequest = { op: "resource", id, context, reference: "表紙.png" };
+    const pending = new AbortController();
+    const readStarted = gate<FileHandle>();
+    const returnRead = gate();
+    const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    try {
+      vi.mocked(open).mockImplementationOnce(async (...args) => {
+        const handle = await fs.open(...args);
+        const actualRead = handle.read.bind(handle);
+        const first = async (buffer: Buffer, offset: number, length: number, position: number) => {
+          const result = await actualRead(buffer, offset, Math.min(2, length), position);
+          readStarted.release(handle);
+          await returnRead.reached;
+          return result;
+        };
+        vi.spyOn(handle, "read").mockImplementationOnce(first as typeof handle.read);
+        return handle;
+      });
+      const responseClosed = nextResponseClosed();
+      const abandoned = send(imageRequest, pending.signal).then(
+        () => null,
+        (error: unknown) => error,
+      );
+      const handle = await readStarted.reached;
+      const read = vi.mocked(handle.read);
+      expect(handle.fd).toBeGreaterThanOrEqual(0);
+      const fresh = await send(imageRequest);
+      expect(fresh.status).toBe(200);
+      expect(await fresh.json()).toEqual({ mime: "image/png", data: bytes.toString("base64") });
+
+      pending.abort();
+      expect(await abandoned).toMatchObject({ name: "AbortError" });
+      await responseClosed;
+      returnRead.release();
+      await vi.waitFor(() => expect(handle.fd).toBe(-1));
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(await (await send({ op: "read", id, context })).json()).toMatchObject({
+        text: original,
+      });
+    } finally {
+      pending.abort();
+      returnRead.release();
+    }
+  });
+});
+
 it("asks to refresh rather than retry blindly when closing an already created file fails", async () => {
   await withViewer(async (_home, send) => {
     const state: unknown = await (await send({ op: "state" })).json();
