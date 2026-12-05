@@ -840,6 +840,8 @@ export function createTree(
             report(error);
           }
           if (warning) report(new Error(warning));
+          // Keep descendant badges batched until the saved folders have been walked.
+          if (restoring) break;
         }
       } finally {
         if (metadataRequest === request) metadataRequest = undefined;
@@ -909,11 +911,13 @@ export function createTree(
         restoring = false;
         if (plain) void applyMetadata();
       };
-      if (restoreExpanded && (expandedFolders.size || revealFolder))
+      if (restoreExpanded && (expandedFolders.size || revealFolder)) {
+        // A missing saved file needs the root Git result, not unrelated folder listings.
+        if (plain && pendingId) void applyMetadata();
         void walk(folders, () => restoration === expansion, false, revealFolder).finally(
           startMetadata,
         );
-      else startMetadata();
+      } else startMetadata();
     }
   }
   return { render, changedFiles, cancelSearch };

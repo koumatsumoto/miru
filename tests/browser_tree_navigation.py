@@ -153,3 +153,120 @@ def check_tree_navigation(browser, url, home, env):
             assert len(failed) == 2
         finally:
             page.close()
+
+        check_saved_selection_during_folder_restoration(browser, url, old_top)
+
+
+def check_saved_selection_during_folder_restoration(browser, url, root):
+    """An unrelated saved expansion does not prevent reopening a deleted file's diff."""
+    endpoint = url + "/api"
+    page = browser.new_page(viewport={"width": 1440, "height": 1000})
+    held = []
+    requests = []
+
+    def git_batches():
+        return [item["ids"] for item in requests if item.get("op") == "tree-git"]
+
+    def reload_with_child_held():
+        requests.clear()
+        with page.expect_request(lambda request: request.url == endpoint
+                                 and request.post_data_json.get("op") == "list"
+                                 and request.post_data_json.get("id") == child_id):
+            page.reload(wait_until="domcontentloaded")
+        listed = [item["id"] for item in requests if item.get("op") == "list"]
+        assert len(listed) == 2 and listed[1] == child_id and listed[0] != child_id
+        return listed[0]
+
+
+    def still_restoring(route):
+        request = route.request.post_data_json
+        if request.get("op") == "list" and request.get("id") == child_id:
+            held.append(route)
+        else:
+            route.continue_()
+
+    try:
+        page.goto(url)
+        heading = page.locator("#folder-name")
+        folder_top_button(page.get_by_role("button", name=root.name, exact=True)).press("Enter")
+        expect(heading).to_have_attribute("title", str(root))
+        folder = page.get_by_role("button", name=re.compile(r"^new-top(?: ·|$)"))
+        with page.expect_request(lambda request: request.url == endpoint
+                                 and request.post_data_json.get("op") == "list") as child:
+            folder.press("Enter")
+        child_id = child.value.post_data_json["id"]
+        expect(page.get_by_role("button", name=re.compile(r"^new-note\.txt"))).to_be_visible()
+        old_file = page.get_by_role("button", name=re.compile(r"^old-note\.txt"))
+        old_file.press("Enter")
+        expect(page.locator("#content")).to_contain_text("old tree content")
+        page.route(endpoint, still_restoring)
+        page.on("request", lambda request: requests.append(request.post_data_json)
+                if request.url == endpoint else None)
+
+        # An existing file already has its contents. Its badges can still be
+        # fetched in one batch together with the restored folder's badges.
+        root_id = reload_with_child_held()
+        expect(page.locator("#content")).to_contain_text("old tree content")
+        expect(old_file).to_have_attribute("aria-current", "true")
+        assert git_batches() == [] and len(held) == 1
+        held.pop().continue_()
+        child_file = page.get_by_role("button", name=re.compile(r"^new-note\.txt"))
+        expect(child_file.locator(".change-dot")).to_be_visible()
+        assert git_batches() == [[root_id, child_id]]
+
+        (root / "old-note.txt").unlink()
+        assert reload_with_child_held() == root_id
+        # Before receiving the unrelated child list, root Git must restore the actual saved
+        # file from its verified deletion and allow reading the tracked text.
+        expect(page.locator("#file-name")).to_have_text("old-note.txt")
+        expect(old_file).to_have_attribute("aria-current", "true")
+        expect(old_file).to_have_attribute("aria-label", re.compile("削除済み"))
+        expect(page.locator(".diff-side .removed")).to_contain_text("old base")
+        expect(folder).to_have_attribute("aria-expanded", "false")
+        assert git_batches() == [[root_id]] and len(held) == 1
+        with page.expect_request(lambda request: request.url == endpoint
+                                 and request.post_data_json.get("op") == "tree-git"
+                                 and request.post_data_json["ids"] == [child_id]):
+            held.pop().continue_()
+        expect(folder).to_have_attribute("aria-expanded", "true")
+        expect(child_file.locator(".change-dot")).to_be_visible()
+        expect(old_file).to_have_attribute("aria-current", "true")
+        assert git_batches() == [[root_id], [child_id]]
+
+        # Even a genuine, late Git confirmation cannot reopen a deleted
+        # selection after the user has switched to another top.
+        page.unroute(endpoint, still_restoring)
+        page.add_init_script("""(() => {
+          const fetchOriginal = window.fetch;
+          window.fetch = async (url, init) => {
+            const response = await fetchOriginal(url, init);
+            if (url !== "/api" || document.body.dataset.pendingGit) return response;
+            const { op, context } = JSON.parse(init.body);
+            if (op !== "tree-git" || !context.selected) return response;
+            const value = await response.clone().json();
+            if (value.git !== "ready" || !value.selected?.deleted ||
+                value.selected.id !== context.selected) return response;
+            document.body.dataset.pendingGit = "held";
+            init.signal.addEventListener("abort", () => document.body.dataset.pendingGit = "aborted",
+                                         { once: true });
+            return new Promise(resolve => window.releasePendingGit = () => resolve(response));
+          };
+        })()""")
+        page.reload(wait_until="domcontentloaded")
+        expect(page.locator("body")).to_have_attribute("data-pending-git", "held")
+        expect(page.locator("#file-name")).to_be_empty()
+        folder_top_button(folder).press("Enter")
+        expect(heading).to_have_attribute("title", str(root / "new-top"))
+        expect(page.locator("body")).to_have_attribute("data-pending-git", "aborted")
+        child_file.press("Enter")
+        expect(page.locator("#content")).to_contain_text("new tree content")
+        page.evaluate("""async () => {
+          window.releasePendingGit();
+          await new Promise(requestAnimationFrame);
+          await new Promise(requestAnimationFrame);
+        }""")
+        expect(page.locator("#file-name")).to_have_text("new-note.txt")
+        expect(child_file).to_have_attribute("aria-current", "true")
+        expect(old_file).to_have_count(0)
+    finally:
+        page.close()
