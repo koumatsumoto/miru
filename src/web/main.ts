@@ -66,7 +66,7 @@ const tree = createTree(
   navigate,
   openFileAction,
   mutateEntry,
-  () => (startupFailed ? initialize : retryListing ? retryTree : undefined),
+  () => (startupFailed ? retryStartup : retryListing ? retryTree : undefined),
   tab.rememberFolder,
   (result) => {
     filters.update(tab.current()?.filters, result.filters);
@@ -182,6 +182,13 @@ function restoreWorkspaceFocus(trigger: Element | null) {
   if (trigger instanceof HTMLElement && trigger.isConnected && trigger !== document.body)
     trigger.focus();
   if (document.activeElement === document.body) element("folder-name").focus();
+}
+
+async function retryStartup() {
+  if (busy || !startupFailed) return;
+  const trigger = document.activeElement;
+  await initialize();
+  restoreWorkspaceFocus(trigger);
 }
 
 async function retryTree() {

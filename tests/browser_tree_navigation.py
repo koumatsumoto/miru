@@ -154,7 +154,66 @@ def check_tree_navigation(browser, url, home, env):
         finally:
             page.close()
 
+        check_moved_folder_retry_focus(browser, url, old_top)
         check_saved_selection_during_folder_restoration(browser, url, old_top)
+
+
+def check_moved_folder_retry_focus(browser, url, root):
+    """A retry after a moved folder restores focus, unless the user has moved it."""
+    page = browser.new_page(viewport={"width": 1440, "height": 1000})
+    heading = page.locator("#folder-name")
+    settings = page.locator("#settings-toggle")
+    busy = page.locator("body")
+    status = page.locator("#status")
+    moved = root.with_name(root.name + "-moved")
+    warning = "表示中のフォルダが変わりました。ターミナルから miru <path> で開き直してください。"
+
+    def request_state(reply):
+        return reply.url == url + "/api" and reply.request.post_data_json.get("op") == "state"
+
+    try:
+        page.goto(url)
+        folder_top_button(page.get_by_role("button", name=root.name, exact=True)).press("Enter")
+        expect(heading).to_have_attribute("title", str(root))
+        expect(busy).to_have_attribute("aria-busy", "false")
+
+        for keep_other_focus in (False, True):
+            root.rename(moved)
+            try:
+                with page.expect_response(request_state) as failed:
+                    page.reload(wait_until="domcontentloaded")
+                assert failed.value.status == 400
+                expect(status).to_have_text(warning)
+                expect(busy).to_have_attribute("aria-busy", "false")
+            finally:
+                moved.rename(root)
+
+            # Hold a real successful response until the earlier focus is gone.
+            page.evaluate("""() => {
+              const actual = window.fetch;
+              window.fetch = async (input, init) => {
+                const response = await actual(input, init);
+                if (input !== "/api" || JSON.parse(init.body).op !== "state") return response;
+                if (!response.ok) throw new Error("The original folder is available again");
+                document.body.dataset.retry = "held";
+                return new Promise(resolve => window.releaseState = () => resolve(response));
+              };
+            }""")
+            heading.press("Shift+F10")
+            page.get_by_role("menuitem", name="再試行", exact=True).press("Enter")
+            expect(busy).to_have_attribute("data-retry", "held")
+            expect(busy).to_have_attribute("aria-busy", "true")
+            expect(heading).not_to_be_focused()
+            if keep_other_focus:
+                settings.focus()
+                expect(settings).to_be_focused()
+            page.evaluate("window.releaseState()")
+            expect(busy).to_have_attribute("aria-busy", "false")
+            expect(status).to_be_empty()
+            expect(heading).to_have_attribute("title", str(root))
+            expect(settings if keep_other_focus else heading).to_be_focused()
+    finally:
+        page.close()
 
 
 def check_saved_selection_during_folder_restoration(browser, url, root):
