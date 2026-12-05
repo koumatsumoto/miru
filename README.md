@@ -155,6 +155,7 @@ do not navigate there expecting Miru.
 - Regular browsing is not limited to changed paths and offers per-file Git comparison.
   Launch `miru diff` from the folder you want to inspect. It keeps that folder as
   the viewing top, shows only changed paths, and opens diffs by default.
+  If Git status is unavailable, Miru shows the regular file tree instead.
   Detecting a parent repository never widens the visible top.
 - Light and dark GitHub-style colors follow the browser preference initially, with
   a manual choice saved in `~/.miru/settings.json`. Document, code and diff colors change together.
@@ -267,8 +268,8 @@ do not navigate there expecting Miru.
   without reading the document. The open action also works above the text
   limit. The OS chooses the associated app and window.
 - Git changes, new files, deleted paths, and containing folders share one accent
-  color. `miru diff` filters the same tree to changed paths. A top inside a repository detects the
-  parent repository, but marks only paths below the visible top. Selecting a
+  color. A top inside a repository detects the parent repository, but marks only
+  paths below the visible top. Selecting a
   Git-deleted file opens Diff instead of trying to show its missing source. The
   selected comparison stage carries over when available. Explorer dims Git-ignored folders
   and identifies them in the accessible row name.
