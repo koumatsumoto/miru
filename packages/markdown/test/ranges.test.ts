@@ -377,7 +377,9 @@ it.each(["commonmark", "gfm"] as const)(
     const [quote] = parseMarkdown(source, { dialect }).children;
     if (quote.kind !== "blockQuote" || quote.children[0]?.kind !== "paragraph")
       throw new Error("quoted images missing");
-    const images = quote.children[0].children.filter((node) => node.kind === "image");
+    const images = quote.children[0].children.flatMap((node) =>
+      node.kind === "image" ? [node] : [],
+    );
     expect(images.map((image) => image.destination)).toEqual([
       "composed.png",
       "combining.png",
