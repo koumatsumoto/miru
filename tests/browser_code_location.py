@@ -251,3 +251,82 @@ def check_code_location(browser, build, home, env):
                     context.unroute(workers, hold_first_worker)
         finally:
             context.close()
+
+        with foreground(build, env, source_dir, ".") as origin:
+            check_code_menu_across_tabs(browser, origin, filename, alternate)
+
+
+def check_code_menu_across_tabs(browser, origin, filename, alternate):
+    context = browser.new_context(viewport={"width": 1050, "height": 760})
+    context.grant_permissions(["clipboard-read", "clipboard-write"], origin=origin)
+    first, second = context.new_page(), context.new_page()
+    try:
+        for page, name, keys, expected in (
+            (first, filename, ("Home", "ArrowDown", "Shift+ArrowDown"), "2〜3行を選択"),
+            (second, alternate, ("End", "Shift+ArrowUp"), "60〜61行を選択"),
+        ):
+            page.goto(origin)
+            tree = page.get_by_role("navigation", name="ファイルツリー")
+            tree.get_by_role("button", name=name, exact=True).click()
+            gutter = page.get_by_role("group", name="コードの行番号")
+            for key in keys:
+                gutter.press(key)
+            expect(gutter.locator(".code-range-status")).to_have_text(expected)
+
+        first_gutter = first.get_by_role("group", name="コードの行番号")
+        first_menu = first.get_by_role("menu", name="行の操作")
+        first_path = first_menu.get_by_role("menuitem", name="行のパスをコピー")
+        # Tab in either direction continues from the originating gutter,
+        # just as it does with no menu open.
+        for direction, target in (
+            ("Tab", first.get_by_role("button", name="設定", exact=True)),
+            ("Shift+Tab", first.get_by_role("region", name="ファイルの内容")),
+        ):
+            first_gutter.press(direction)
+            expect(target).to_be_focused()
+            first_gutter.press("Shift+F10")
+            expect(first_path).to_be_focused()
+            first.keyboard.press(direction)
+            expect(target).to_be_focused()
+            expect(first_menu).to_have_count(0)
+            expect(first_gutter.locator(".code-range-status")).to_have_text("2〜3行を選択")
+
+        # Use a delayed Clipboard failure in one page, then perform a real
+        # successful copy in another page and replace the first page's gutter.
+        first.evaluate("""() => {
+          navigator.clipboard.writeText = value => new Promise((_resolve, reject) => {
+            window.pendingSourceCopy = { value, fail: () => reject(new Error("copy failed")) };
+          });
+        }""")
+        first_gutter.press("Shift+F10")
+        first.keyboard.press("Enter")
+        assert first.evaluate("pendingSourceCopy.value") == f"{filename}:2-3"
+        expect(first_gutter).to_be_focused()
+
+        second_gutter = second.get_by_role("group", name="コードの行番号")
+        second_gutter.press("Shift+F10")
+        second.keyboard.press("Enter")
+        expected = f"{alternate}:60-61"
+        assert second.evaluate("navigator.clipboard.readText()") == expected
+        copied = "閲覧トップからの相対パスと行番号をコピーしました。"
+        expect(second.locator("#status")).to_have_text(copied)
+        expect(second_gutter).to_be_focused()
+
+        first.get_by_role("navigation", name="ファイルツリー").get_by_role(
+            "button", name=alternate, exact=True
+        ).press("Enter")
+        expect(first.locator("#file-name")).to_have_text(alternate)
+        expect(first_gutter.locator(".code-range-status")).to_have_text("")
+        first_gutter.press("Home")
+        first.evaluate("""async () => {
+          pendingSourceCopy.fail();
+          await new Promise(requestAnimationFrame);
+        }""")
+        expect(first.locator("#status")).to_have_text("")
+        expect(first_gutter).to_be_focused()
+        expect(first_gutter.locator(".code-range-status")).to_have_text("1行を選択")
+        expect(second.locator("#status")).to_have_text(copied)
+        expect(second_gutter.locator(".code-range-status")).to_have_text("60〜61行を選択")
+        assert second.evaluate("navigator.clipboard.readText()") == expected
+    finally:
+        context.close()
