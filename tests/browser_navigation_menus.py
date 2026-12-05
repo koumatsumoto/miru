@@ -11,6 +11,8 @@ def check_navigation_menus(browser, build, home, env):
     with TemporaryDirectory(prefix="navigation-menu-", dir=home) as directory:
         root = Path(directory)
         name = "resize.txt"
+        (root / "folder").mkdir()
+        (root / "folder" / "entry.txt").touch()
         (root / name).write_text("one row\n" * 100, encoding="utf-8")
         with foreground(build, env, root, name) as url:
             page = browser.new_page(viewport={"width": 1050, "height": 720})
@@ -31,6 +33,24 @@ def check_navigation_menus(browser, build, home, env):
                 assert selected.endswith("行を選択")
                 _resize_with_focus(page, line_menu, gutter, "行の内容をコピー")
                 expect(status).to_have_text(selected)
+
+                # With DevTools docked below the page the entire folder menu may
+                # be taller than the viewport. Keep its commands reachable.
+                folder = page.locator("#tree").get_by_role("button", name="folder", exact=True)
+                folder.press("Shift+F10")
+                folder_menu = page.get_by_role("menu", name="フォルダの操作")
+                last = folder_menu.get_by_role("menuitem", name="フォルダを削除", exact=True)
+                page.keyboard.press("End")
+                expect(last).to_be_focused()
+                page.set_viewport_size({"width": 1050, "height": 160})
+                expect(folder_menu).to_be_in_viewport(ratio=1)
+                expect(last).to_be_in_viewport(ratio=1)
+                page.keyboard.press("Home")
+                first = folder_menu.get_by_role("menuitem", name="パスをコピー", exact=True)
+                expect(first).to_be_focused()
+                expect(first).to_be_in_viewport(ratio=1)
+                page.keyboard.press("Escape")
+                expect(folder).to_be_focused()
             finally:
                 page.close()
 

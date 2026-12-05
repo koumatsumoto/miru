@@ -35,6 +35,9 @@ export function createMenuPosition(menu: HTMLElement, minimumInset: number) {
   const place = () => {
     menu.style.left = coordinate(x, view.innerWidth, menu.offsetWidth);
     menu.style.top = coordinate(y, view.innerHeight, menu.offsetHeight);
+    const focused = menu.ownerDocument.activeElement;
+    if (focused && menu.contains(focused) && menu.scrollHeight > menu.clientHeight)
+      focused.scrollIntoView({ block: "nearest", inline: "nearest" });
   };
   return {
     open(left: number, top: number) {
