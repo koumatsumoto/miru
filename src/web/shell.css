@@ -175,7 +175,7 @@ main {
   position: absolute;
   z-index: 2;
   inset-block: 0;
-  /* Keep the hit area on the preview side of the divider to leave the scrollbar usable. */
+  /* Keep the resize hit area on the preview side of the divider. */
   left: calc(var(--explorer-column) - 1px);
   width: 8px;
   cursor: col-resize;

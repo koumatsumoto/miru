@@ -6,14 +6,8 @@ aside {
   background: var(--canvas);
   border-right: 1px solid var(--border);
   overflow: auto;
+  scrollbar-width: none;
   padding: 18px var(--explorer-padding);
-}
-@media (pointer: fine) and (forced-colors: none) {
-  /* Keep the Explorer thumb readable without a contrasting track or gutter. */
-  aside {
-    scrollbar-width: thin;
-    scrollbar-color: color-mix(in srgb, var(--muted) 78%, var(--canvas)) transparent;
-  }
 }
 .folder-heading {
   display: grid;
