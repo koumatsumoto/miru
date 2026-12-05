@@ -365,7 +365,9 @@ receiver to check that previews send no requests, and saves screenshots under
 On pull requests and pushes to `main`, CI installs the locked tools without running
 dependency lifecycle scripts. It then runs static checks, unit tests, builds,
 the npm audit, offline package installation, resident-service and local-upstream
-checks, and Chromium acceptance on Linux with Node 24 and 26. A separate Node 24
+checks, and Chromium acceptance on Linux with Node 24 and 26.
+On the Linux Node 24 job, CI builds with the current 24.x release, then switches
+to Node 24.11.0 only to test the already-built package. A separate Node 24
 job starts the packaged foreground viewer on native Windows, reads a fixture,
 and checks Explorer selection bindings without opening a window.
 Branch pushes do not duplicate pull request checks. Local browser tests do not
