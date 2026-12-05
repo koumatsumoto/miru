@@ -10,6 +10,15 @@ const hexColor = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/iu;
 // CSS page-margin boxes contain declarations when directly inside @page.
 const pageMarginBox =
   /^(?:(?:top|bottom)-(?:center|(?:left|right)(?:-corner)?)|(?:left|right)-(?:top|middle|bottom))$/u;
+const fontFeatureBlocks = new Set([
+  "stylistic",
+  "historical-forms",
+  "styleset",
+  "character-variant",
+  "swash",
+  "ornaments",
+  "annotation",
+]);
 const declarationAtRules = new Set([
   "counter-style",
   "font-face",
@@ -126,12 +135,17 @@ function ruleBlockAfterColon(source: string, from: number) {
   return false;
 }
 
-type Block = "style" | "descriptors" | "page" | "rules";
+type Block = "style" | "descriptors" | "page" | "font-features" | "rules";
 
 function childBlock(parent: Block | undefined, atRule: string): Block {
   if (!atRule || (parent === "style" && nestedStyleGroupAtRules.has(atRule))) return "style";
   if (atRule === "page") return "page";
-  if (declarationAtRules.has(atRule) || (parent === "page" && pageMarginBox.test(atRule)))
+  if (atRule === "font-feature-values") return "font-features";
+  if (
+    declarationAtRules.has(atRule) ||
+    (parent === "page" && pageMarginBox.test(atRule)) ||
+    (parent === "font-features" && fontFeatureBlocks.has(atRule))
+  )
     return "descriptors";
   return "rules";
 }

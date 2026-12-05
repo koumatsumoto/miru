@@ -318,3 +318,37 @@ it("preserves escaped CSS grouping names and Unicode declarations across a neste
   expect(of("literal")).toEqual(["#affe"]);
   expect(of("string")).toEqual(['"}; <>"', '"}"']);
 });
+
+it("reads font feature names as declarations only in their containing feature blocks", () => {
+  const source = [
+    '@FONT-feature-values "明朝🐈" {',
+    "  font-display: swap;",
+    "  @stylistic { Formal: 1; formal: 2 }",
+    "  @historical-forms { old: 1 }",
+    String.raw`  @\73 tyleset { 角𐐨/**/: 1 2 }`,
+    "  @character-variant { narrow: 3 2 }",
+    "  @swash { flowing: 3 }",
+    "  @ornaments { leaf: 1 }",
+    "  @annotation { circled: 2 }",
+    "  @unknown { untouched: 9 }",
+    "}",
+    "@styleset { outside: 4 }",
+    ".sample { font-variant-alternates: styleset(角𐐨) }",
+  ].join("\r\n");
+  const tokens = marked(source, css);
+  expect(tokens.filter(({ kind }) => kind === "property").map(({ text }) => text)).toEqual([
+    "font-display",
+    "Formal",
+    "formal",
+    "old",
+    "角𐐨",
+    "narrow",
+    "flowing",
+    "leaf",
+    "circled",
+    "font-variant-alternates",
+  ]);
+  expect(tokens.filter(({ kind }) => kind === "function").map(({ text }) => text)).toEqual([
+    "styleset",
+  ]);
+});
