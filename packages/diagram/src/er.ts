@@ -1,5 +1,5 @@
 import { diagramLimits } from "./limits.ts";
-import { edgeBudget, noConfiguration, remember } from "./syntax.ts";
+import { diagramComment, edgeBudget, remember } from "./syntax.ts";
 
 export type ErCardinality = "one" | "zero-or-one" | "one-or-many" | "zero-or-many";
 export type ErKey = "PK" | "FK" | "UK";
@@ -84,10 +84,7 @@ function erRow(text: string, line: number) {
     return match(pattern) ?? invalid(line);
   }
   function end() {
-    if (!peek()) return true;
-    if (!text.startsWith("%%", at)) return false;
-    if (/^%%[ \t]*\{/u.test(text.slice(at))) throw new Error(noConfiguration);
-    return true;
+    return !peek() || diagramComment(text, at, line);
   }
   function quoted() {
     if (!take('"')) return invalid(line);

@@ -1,5 +1,5 @@
 import { diagramLimits } from "./limits.ts";
-import { edgeBudget, noConfiguration, remember } from "./syntax.ts";
+import { diagramComment, edgeBudget, remember } from "./syntax.ts";
 
 export type ClassVisibility = "+" | "-" | "#" | "~";
 
@@ -60,10 +60,8 @@ function withoutComment(source: string, line: number) {
     if (quote) {
       if (char === quote) quote = undefined;
     } else if (char === '"' || char === "\x60") quote = char;
-    else if (source.startsWith("%%", i)) {
-      if (/^%%[ \t]*\{/u.test(source.slice(i))) throw new Error(noConfiguration);
-      return source.slice(0, i);
-    } else if (char === ";") return invalid(line);
+    else if (diagramComment(source, i, line)) return source.slice(0, i);
+    else if (char === ";") return invalid(line);
   }
   if (quote) return invalid(line);
   return source;

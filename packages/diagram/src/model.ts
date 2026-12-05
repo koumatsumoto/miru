@@ -5,7 +5,7 @@ import { diagramLimits } from "./limits.ts";
 import { parsePie, type Pie } from "./pie.ts";
 import { sequenceBody, type Sequence } from "./sequence.ts";
 import { stateBody, type State } from "./state.ts";
-import { noConfiguration, row } from "./syntax.ts";
+import { row, unsupportedConfiguration } from "./syntax.ts";
 import { parseTimeline, type Timeline } from "./timeline.ts";
 
 export { diagramLimits } from "./limits.ts";
@@ -29,7 +29,7 @@ export function parseDiagram(source: string): Diagram {
       if (input.take(";")) continue;
       if (body) body.statement(input);
       else {
-        if (input.take("---")) throw new Error(noConfiguration);
+        if (input.take("---")) unsupportedConfiguration(input.number);
         const kind = input.name();
         if (kind === "flowchart" || kind === "graph") {
           body = flowBody(flowDirection(input));
