@@ -32,10 +32,23 @@ function lines(text: string) {
   return text.match(/[^\n]*\n|[^\n]+$/gu) ?? [];
 }
 
-export function countDiffLines(text: string) {
+function countLines(text: string, limit: number) {
   let count = text.length && !text.endsWith("\n") ? 1 : 0;
-  for (let index = text.indexOf("\n"); index !== -1; index = text.indexOf("\n", index + 1)) count++;
+  for (let index = text.indexOf("\n"); index !== -1; index = text.indexOf("\n", index + 1)) {
+    if (++count > limit) break;
+  }
   return count;
+}
+
+export function countDiffLines(text: string) {
+  return countLines(text, Infinity);
+}
+
+export function exceedsDiffLineLimit(before: string, after: string) {
+  // Even a blank line occupies one code unit. Small comparisons need no scan.
+  if (before.length + after.length <= maxDiffLines) return false;
+  const remaining = maxDiffLines - countLines(before, maxDiffLines);
+  return remaining < 0 || countLines(after, remaining) > remaining;
 }
 
 /** Compare original lines. A limit or a stop request never returns partial runs. */
@@ -44,7 +57,7 @@ export function diffLines(
   after: string,
   shouldStop: () => boolean = () => false,
 ): DiffPart[] | undefined {
-  if (shouldStop() || countDiffLines(before) + countDiffLines(after) > maxDiffLines) return;
+  if (shouldStop() || exceedsDiffLineLimit(before, after)) return;
   if (before === after) return before ? [{ value: before }] : [];
   let work = 0;
   function spend() {

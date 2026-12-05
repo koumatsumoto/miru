@@ -1,5 +1,10 @@
 import { expect, it } from "vite-plus/test";
-import { countDiffLines, diffLines, maxDiffLines } from "@koumatsumoto/miru-diff";
+import {
+  countDiffLines,
+  diffLines,
+  exceedsDiffLineLimit,
+  maxDiffLines,
+} from "@koumatsumoto/miru-diff";
 
 it("groups edits between unchanged runs and keeps the original line endings", () => {
   const before = "\r\n同じ\r\n古い🐈\r\nもう一行\r\n末尾";
@@ -59,6 +64,21 @@ it("counts real rows, accepts 30,000 across both inputs, and rejects 30,001", ()
   ]);
   expect(diffLines(before, after + "\r\n")).toBeUndefined();
   expect(diffLines(before + "\r\n", after)).toBeUndefined();
+});
+
+it("applies the same combined line limit in either pane without losing the exact public count", () => {
+  const many = "\n".repeat(1_000_000);
+  expect(countDiffLines(many)).toBe(1_000_000);
+  for (const [left, right, exceeds] of [
+    ["", many, true],
+    ["a".repeat(100_000), "", false],
+    ["x\r\n".repeat(29_999), "尾", false],
+    ["x\r\n".repeat(30_000), "尾", true],
+    ["\n".repeat(15_000), "\n".repeat(15_000), false],
+  ] as const) {
+    expect(exceedsDiffLineLimit(left, right)).toBe(exceeds);
+    expect(exceedsDiffLineLimit(right, left)).toBe(exceeds);
+  }
 });
 
 it("handles a large rewrite without a trace when no line can match", () => {

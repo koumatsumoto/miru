@@ -1,4 +1,4 @@
-import { countDiffLines, maxDiffLines } from "@koumatsumoto/miru-diff";
+import { exceedsDiffLineLimit } from "@koumatsumoto/miru-diff";
 import type { DiffPart } from "@koumatsumoto/miru-diff";
 import { compareLines } from "./reading/worker-client";
 
@@ -58,7 +58,7 @@ export async function renderDiff(
     pane.append(line);
     return code;
   }
-  if (countDiffLines(before) + countDiffLines(after) > maxDiffLines) {
+  if (exceedsDiffLineLimit(before, after)) {
     const message = document.createElement("p");
     message.className = "message";
     message.textContent =
