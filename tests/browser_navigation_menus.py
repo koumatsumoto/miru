@@ -1,5 +1,6 @@
 """Desktop navigation preserves the latest keyboard action and its focus."""
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect
@@ -86,6 +87,7 @@ def check_navigation_menus(browser, build, home, env):
             finally:
                 page.close()
     _check_menu_anchor_when_scrolling(browser, build, home, env)
+    _check_focus_when_git_removes_folder_shortcut(browser, build, home, env)
 
 
 def _check_menu_anchor_when_scrolling(browser, build, home, env):
@@ -125,6 +127,79 @@ def _check_menu_anchor_when_scrolling(browser, build, home, env):
                 expect(pane.locator("pre.code")).to_contain_text("long file")
             finally:
                 page.close()
+
+
+def _check_focus_when_git_removes_folder_shortcut(browser, build, home, env):
+    for owner in ("shortcut", "menu", "unrelated control"):
+        with TemporaryDirectory(prefix="git-folder-focus-", dir=home) as directory:
+            root = Path(directory)
+            folder = root / "tracked-folder"
+            folder.mkdir()
+            file = folder / "entry.txt"
+            file.write_text("preserved in Git\n", encoding="utf-8")
+
+            def git(*args):
+                subprocess.run(
+                    ["git", "-C", str(root), "-c", "user.name=Miru", "-c",
+                     "user.email=miru@example.test", *args],
+                    env=env, check=True, capture_output=True,
+                )
+
+            git("init", "-q")
+            git("add", str(file.relative_to(root)))
+            git("commit", "-qm", "initial")
+            with foreground(build, env, root, ".") as url:
+                page = browser.new_page()
+                endpoint = url + "/api"
+                held = []
+
+                def is_git(request):
+                    return request.url == endpoint and (request.post_data_json or {}).get("op") == "tree-git"
+
+                def hold_first_git(route):
+                    if is_git(route.request):
+                        held.append(route)
+                    else:
+                        route.continue_()
+
+                try:
+                    page.route(endpoint, hold_first_git)
+                    with page.expect_request(is_git):
+                        page.goto(url)
+                    expect(page.locator("body")).to_have_attribute("aria-busy", "false")
+                    row = page.locator("#tree").locator(".tree-entry").filter(
+                        has=page.get_by_text(folder.name, exact=True)
+                    )
+                    shortcut = folder_top_button(row)
+                    settings = page.get_by_role("button", name="設定", exact=True)
+                    menu = page.get_by_role("menu", name="フォルダの操作", exact=True)
+                    row.focus()
+                    page.keyboard.press("Tab")
+                    expect(shortcut).to_be_focused()
+                    if owner == "menu":
+                        page.keyboard.press("Shift+F10")
+                        expect(menu.get_by_role("menuitem", name="パスをコピー")).to_be_focused()
+                    elif owner == "unrelated control":
+                        settings.focus()
+
+                    file.unlink()
+                    folder.rmdir()
+                    assert len(held) == 1
+                    with page.expect_response(lambda response: is_git(response.request)) as git_result:
+                        held.pop().continue_()
+                    assert git_result.value.status == 200
+                    expect(row).to_have_attribute("aria-label", folder.name + " · 削除済み · Gitの変更あり")
+                    expect(shortcut).to_be_hidden()
+                    expect(menu).to_be_hidden()
+                    expect(settings if owner == "unrelated control" else row).to_be_focused()
+                    expect(page.locator("#folder-name")).to_have_text(root.name)
+                    if owner != "unrelated control":
+                        page.keyboard.press("Enter")
+                        expect(row).to_have_attribute("aria-expanded", "true")
+                        retained = page.get_by_text(file.name, exact=True)
+                        expect(retained).to_be_visible()
+                finally:
+                    page.close()
 
 
 def _resize_with_focus(page, menu, trigger, last_label):

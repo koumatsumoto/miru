@@ -41,7 +41,7 @@ const iconPaths = {
 } as const;
 type Icon = keyof typeof iconPaths;
 type TreeStatus = Pick<TreeListing, "filters" | "git" | "gitMessage" | "selected">;
-type TreeRow = { entry: Entry; group: HTMLElement; decorate(): void };
+type TreeRow = { entry: Entry; group: HTMLElement; button: HTMLButtonElement; decorate(): void };
 type Listing = {
   parent: Entry;
   container: HTMLElement;
@@ -119,14 +119,13 @@ export function createTree(
     scrollTop: number;
     scrollLeft: number;
   } | null = null;
-  const close = (restoreFocus = false, preventScroll = false) => {
+  const close = (focus?: HTMLElement, preventScroll = false) => {
     if (context.hidden) return;
     menuPosition.close();
-    const trigger = menuTrigger?.element;
     menuTrigger = null;
     context.hidden = true;
     context.replaceChildren();
-    if (restoreFocus && trigger?.isConnected) trigger.focus({ preventScroll });
+    if (focus?.isConnected) focus.focus({ preventScroll });
   };
   // The menu follows viewport coordinates, not a row that just scrolled away.
   explorer.addEventListener(
@@ -137,7 +136,7 @@ export function createTree(
         (menuTrigger.scrollTop !== explorer.scrollTop ||
           menuTrigger.scrollLeft !== explorer.scrollLeft)
       )
-        close(context.contains(document.activeElement), true);
+        close(context.contains(document.activeElement) ? menuTrigger.element : undefined, true);
     },
     { passive: true },
   );
@@ -150,8 +149,8 @@ export function createTree(
     if (context.hidden) return;
     if (event.key === "Escape") {
       event.preventDefault();
-      close(true);
-    } else if (event.key === "Tab") close(true);
+      close(menuTrigger?.element);
+    } else if (event.key === "Tab") close(menuTrigger?.element);
   });
   context.onpointermove = () => delete context.dataset["keyboard"];
   context.onkeydown = (event) => moveMenuFocus(context, event);
@@ -181,7 +180,7 @@ export function createTree(
       button.textContent = label;
       button.setAttribute("role", "menuitem");
       button.onclick = () => {
-        close(true);
+        close(trigger);
         void action();
       };
       context.append(button);
@@ -584,6 +583,7 @@ export function createTree(
           button.classList.toggle("ignored-folder", Boolean(entry.ignored && !entry.deleted));
           button.classList.toggle("changed", entry.changed);
           button.classList.toggle("deleted", entry.deleted);
+          const moveFocus = entry.deleted && document.activeElement === topButton;
           if (topButton) topButton.hidden = entry.deleted;
           const statuses = [
             entry.deleted ? "削除済み" : "",
@@ -596,6 +596,7 @@ export function createTree(
             "aria-label",
             [entry.displayPath ?? entry.name, ...statuses].join(" · "),
           );
+          if (moveFocus) button.focus({ preventScroll: true });
           if (entry.changed && !dot) {
             dot = document.createElement("span");
             dot.className = "change-dot";
@@ -610,7 +611,7 @@ export function createTree(
         row.append(button);
         if (topButton) row.append(topButton);
         container.insertBefore(group, before);
-        listing?.rows.set(entry.id, { entry, group, decorate });
+        listing?.rows.set(entry.id, { entry, group, button, decorate });
         let clearFolderFailure: (() => void) | undefined;
         function createFolder(): Folder {
           const nested = document.createElement("div");
@@ -772,7 +773,8 @@ export function createTree(
         row.entry.ignored = isIgnored;
         if (isDeleted) row.entry.externalKind = null;
         row.decorate();
-        if (menuChanged) close(context.contains(document.activeElement));
+        if (menuChanged)
+          close(context.contains(document.activeElement) ? row.button : undefined, true);
       }
       if (selectedId && deleted.has(selectedId)) presentSelectedDeletion(selectedId);
       const additional: Entry[] = delta.deleted
