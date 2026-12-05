@@ -146,6 +146,29 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
+it("can find a Git-deleted file beneath a former directory that is now a regular file", async () => {
+  const { root, workspace } = await setup();
+  const target = path.join(root, "module", "previous", "note.txt");
+  await put(root, "module", "replaced the directory");
+  const status = (file: string, code: string) => ({
+    path: file,
+    indexStatus: " ",
+    worktreeStatus: code,
+  });
+  const changes = [
+    status(target, "D"),
+    status(path.join(root, "module", "missing-note.txt"), "M"),
+    status(path.join(root, "module", "added-note.txt"), "A"),
+  ];
+  for (const changedOnly of [false, true]) {
+    const result = await searchTree(workspace, "note", { ...defaultOptions, changes, changedOnly });
+    expect(result.truncated).toBe(false);
+    expect(result.entries).toMatchObject([
+      { id: workspace.id(target), displayPath: "module/previous/note.txt", deleted: true },
+    ]);
+  }
+});
+
 it("composes ignore and changed-only filters, preserving tracked files and removed paths", async () => {
   const { home, root, workspace } = await setup();
   // Current folder is one level below the repository root, not the same root.

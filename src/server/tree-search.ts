@@ -52,7 +52,8 @@ async function checkChange(
     if ((await lstat(change.path)).isFile() && samePath(change.path, await realpath(change.path)))
       return "file";
   } catch (error) {
-    if (!missingPath(error)) return nodeErrorCode(error) === "ENOTDIR" ? null : "unavailable";
+    let blockedByFile = nodeErrorCode(error) === "ENOTDIR";
+    if (!missingPath(error) && !blockedByFile) return "unavailable";
     if (!isGitDeletion(change)) return null;
     // Deleted paths may have several missing ancestors, but never issue an ID
     // for a path under a replaced or broken link.
@@ -64,10 +65,13 @@ async function checkChange(
       signal?.throwIfAborted();
       try {
         const info = await lstat(parent);
-        return info.isDirectory() && samePath(parent, await realpath(parent)) ? "deleted" : null;
+        // A tracked child can be deleted because a regular file replaced its directory.
+        // If that blocker has since become a directory, don't project a stale deletion.
+        const validAncestor = info.isFile() || (!blockedByFile && info.isDirectory());
+        return validAncestor && samePath(parent, await realpath(parent)) ? "deleted" : null;
       } catch (parentError) {
-        if (!missingPath(parentError))
-          return nodeErrorCode(parentError) === "ENOTDIR" ? null : "unavailable";
+        if (nodeErrorCode(parentError) === "ENOTDIR") blockedByFile = true;
+        else if (!missingPath(parentError)) return "unavailable";
         if (samePath(parent, root)) return null;
       }
     }
