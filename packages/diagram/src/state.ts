@@ -57,9 +57,9 @@ export function stateBody() {
     if (label !== undefined) node.labels.push(label);
     if (node.kind === "compound" && node.labels.length > 1)
       return input.invalid("複合状態には見出しを一つだけ指定できます");
-    if (group && !input.take("}")) {
+    if (group) {
       if (scopes.length >= 16) return input.invalid("Mermaidの状態の入れ子は16段までです");
-      scopes.push({ id, row: input.number });
+      if (!input.take("}")) scopes.push({ id, row: input.number });
     }
   }
 
