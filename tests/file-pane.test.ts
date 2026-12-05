@@ -510,31 +510,36 @@ it.each([
 );
 
 it.each([
-  { name: "short.txt", text: "指定された行はファイルの範囲外です。", newer: false },
-  { name: "data.bin", text: "行番号はUTF-8のコード表示でのみ指定できます。", newer: false },
-  { name: "manual.pdf", text: "行番号はUTF-8のコード表示でのみ指定できます。", newer: false },
-  { name: "short.txt", text: "指定された行はファイルの範囲外です。", newer: true },
-])("clears only the old location notice for $name, newer notice: $newer", async (scenario) => {
-  const { pane, next, content, status } = fixture();
-  const file = entry(scenario.name);
-  mockGutter(scenario.name === "short.txt");
-  const opened = pane.show(file, view("code"), false, { from: 88, to: 88 });
-  if (scenario.name !== "manual.pdf") {
-    (await next()).respond({
-      ...text("short"),
-      binary: scenario.name === "data.bin",
-      relativePath: scenario.name,
-    });
+  ["short.txt", "指定された行はファイルの範囲外です。"],
+  ["data.bin", "行番号はUTF-8のコード表示でのみ指定できます。"],
+  ["image.png", "行番号はUTF-8のコード表示でのみ指定できます。"],
+  ["manual.pdf", "行番号はUTF-8のコード表示でのみ指定できます。"],
+])("only the current action owns a delayed location notice for %s", async (name, message) => {
+  for (const newer of ["none", "before completion", "after completion"]) {
+    const { pane, next, content, status } = fixture();
+    const file = entry(name);
+    const copied = "パスをコピーしました。";
+    mockGutter(name === "short.txt");
+    const opened = pane.show(file, view("code"), false, { from: 88, to: 88 });
+    if (newer === "before completion") notify(copied);
+    if (name !== "manual.pdf") {
+      (await next()).respond({
+        ...text("short"),
+        ...(name === "image.png" && { mime: "image/png", data: "image" }),
+        binary: name === "data.bin",
+        relativePath: name,
+      });
+    }
+    await opened;
+    const expected = newer === "before completion" ? copied : message;
+    expect(status.textContent).toBe(expected);
+    pane.updateControls(file, false);
+    expect(status.textContent).toBe(expected);
+    if (newer === "after completion") notify(message); // Identical text can belong to a new action.
+    const latest = pane.show(entry("other.txt"), view("code"));
+    (await next()).respond(text("valid other file"));
+    await latest;
+    expect(content.textContent).toBe("valid other file");
+    expect(status.textContent).toBe(newer === "none" ? "" : expected);
   }
-  await opened;
-  expect(status.textContent).toBe(scenario.text);
-  // A control update for the file on screen is not a new pane.
-  pane.updateControls(file, false);
-  expect(status.textContent).toBe(scenario.text);
-  if (scenario.newer) notify(scenario.text); // Even identical text may belong to a different action.
-  const latest = pane.show(entry("other.txt"), view("code"));
-  (await next()).respond(text("valid other file"));
-  await latest;
-  expect(content.textContent).toBe("valid other file");
-  expect(status.textContent).toBe(scenario.newer ? scenario.text : "");
 });

@@ -15,7 +15,7 @@ import {
   unreadableContent,
 } from "./file-modes";
 import { renderDiff } from "./diff";
-import { element, errorMessage, notify, notifyIfUnchanged } from "./dom";
+import { element, errorMessage, notifyIfUnchanged } from "./dom";
 import { createLoadingSkeleton, skeletonDelay } from "./loading-skeleton";
 import { disposePreview, renderPreview, renderSource, type SourceView } from "./preview/document";
 import { readMode, type Mode, type TabView } from "./tab-view";
@@ -218,7 +218,7 @@ export function createFilePane(api: ViewerClient) {
         else content.replaceChildren();
         if (problem && current.sourceError) clearPaneNotice = notifyReadResult(problem);
         else if (location)
-          clearPaneNotice = notify("行番号はUTF-8のコード表示でのみ指定できます。");
+          clearPaneNotice = notifyReadResult("行番号はUTF-8のコード表示でのみ指定できます。");
         return;
       }
       let renderedView: HTMLElement;
@@ -266,12 +266,13 @@ export function createFilePane(api: ViewerClient) {
           clipboard: (text) => navigator.clipboard.writeText(text),
         });
         if (rangeGutter.locationOutOfRange)
-          clearPaneNotice = notify("指定された行はファイルの範囲外です。");
+          clearPaneNotice = notifyReadResult("指定された行はファイルの範囲外です。");
         content.replaceChildren(rangeGutter.element);
         rangeGutter.reveal();
       } else {
         content.replaceChildren(renderedView);
-        if (location) clearPaneNotice = notify("行番号はUTF-8のコード表示でのみ指定できます。");
+        if (location)
+          clearPaneNotice = notifyReadResult("行番号はUTF-8のコード表示でのみ指定できます。");
       }
       // A readable fallback does not make a failed comparison a successful empty diff.
       if (view.mode === "diff" && resolved.mode !== "diff" && current.gitError && !clearPaneNotice)
