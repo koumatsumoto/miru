@@ -160,6 +160,7 @@ function scan({ source, emit }: ScanContext) {
   let head = true;
   let value = false;
   let atRule = "";
+  let attributeSelector: "name" | "value" | "flag" | undefined;
   let propertyColon = -1;
   let fontRangeValue = false;
   for (let i = Number(source.charCodeAt(0) === 0xfeff); i < source.length;) {
@@ -187,6 +188,7 @@ function scan({ source, emit }: ScanContext) {
     if (c === '"' || c === "'") {
       const end = stringEnd(source, i);
       emit(i, end, "string");
+      if (attributeSelector === "value") attributeSelector = "flag";
       i = end;
       continue;
     }
@@ -237,7 +239,13 @@ function scan({ source, emit }: ScanContext) {
           continue;
         }
       }
-      if (c === "." && !value) emit(i, end, "attribute");
+      if (attributeSelector) {
+        if (attributeSelector === "name") emit(i, end, "attribute");
+        else if (attributeSelector === "value") {
+          emit(i, end, "string");
+          attributeSelector = "flag";
+        } else if (/^[is]$/u.test(asciiName(source.slice(i, end)))) emit(i, end, "keyword");
+      } else if (c === "." && !value) emit(i, end, "attribute");
       else if (source[end] === "(") {
         emit(i, end, "function");
         const close = unquotedUrlEnd(source, i, end);
@@ -252,9 +260,16 @@ function scan({ source, emit }: ScanContext) {
       i = end;
       continue;
     }
-    if (/[{}:;,()[\]=>+~]/u.test(c)) emit(i, i + 1, "punctuation");
-    if (c === "(" || c === "[") brackets++;
-    else if ((c === ")" || c === "]") && brackets > 0) brackets--;
+    if (/[{}:;,()[\]=>+~]/u.test(c) || (attributeSelector && "|^$*".includes(c)))
+      emit(i, i + 1, "punctuation");
+    if (c === "(" || c === "[") {
+      brackets++;
+      // Square blocks inside declaration values (e.g. grid line names) are not selectors.
+      if (c === "[" && !value && !atRule) attributeSelector = "name";
+    } else if ((c === ")" || c === "]") && brackets > 0) {
+      brackets--;
+      if (c === "]") attributeSelector = undefined;
+    } else if (attributeSelector === "name" && c === "=") attributeSelector = "value";
     // A declaration value can contain balanced blocks; their contents are not declarations.
     else if (value && c === "{") valueBraces++;
     else if (valueBraces && c === "}") valueBraces--;

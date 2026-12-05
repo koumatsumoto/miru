@@ -352,3 +352,26 @@ it("reads font feature names as declarations only in their containing feature bl
     "styleset",
   ]);
 });
+
+it("distinguishes attribute selector names, values and comparison flags from type selectors", () => {
+  const source = [
+    '@namespace html "urn:html";',
+    'article:has([data-状態=準備 I]), [html|lang|=ja], [*|data-\u{10428}="🐈" s], [|hidden] {',
+    "  grid-template-columns: [sidebar] 1fr [content] 2fr;",
+    "  color: #08f;",
+    "}",
+  ].join("\r\n");
+  const tokens = marked(source, css);
+  const of = (kind: TokenKind) => tokens.filter((t) => t.kind === kind).map((t) => t.text);
+  expect(of("tag")).toEqual(["article"]);
+  expect(of("attribute")).toEqual(["data-状態", "html", "lang", "data-𐐨", "hidden"]);
+  expect(of("string")).toEqual(['"urn:html"', "準備", "ja", '"🐈"']);
+  expect(of("keyword")).toEqual(["@namespace", "I", "s"]);
+  expect(of("property")).toEqual(["grid-template-columns", "color"]);
+  expect(of("literal")).toEqual(["#08f"]);
+  const local = tokens.find((token) => token.text === "data-𐐨");
+  expect(local).toMatchObject({
+    from: source.indexOf("data-𐐨"),
+    to: source.indexOf("data-𐐨") + "data-𐐨".length,
+  });
+});
