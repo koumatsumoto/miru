@@ -1222,6 +1222,88 @@ it("does not recurse into a submodule or execute its clean filter during parent 
   expect(await readFile(path.join(root, ".git", "index"))).toEqual(before);
 });
 
+it("keeps submodule pointer updates out of parent diffs and compares files in an explicitly opened submodule", async () => {
+  const root = await repo();
+  const origin = await repo();
+  const name = "notes.txt";
+  await writeFile(path.join(origin, name), "Original nested notes.\n");
+  git(origin, "add", "--", name);
+  git(origin, "commit", "-qm", "Nested notes");
+  const original = git(origin, "rev-parse", "HEAD").trim();
+  git(root, "-c", "protocol.file.allow=always", "submodule", "add", "--quiet", origin, "sub");
+  const sub = path.join(root, "sub");
+  const nested = path.join(sub, name);
+  const sibling = path.join(root, name);
+  await writeFile(sibling, "Original parent notes.\n");
+  git(root, "add", "--", name);
+  git(root, "commit", "-qm", "Parent notes and original submodule");
+  git(
+    sub,
+    "-c",
+    "user.name=Miru test",
+    "-c",
+    "user.email=miru@example.test",
+    "commit",
+    "--allow-empty",
+    "-qm",
+    "Advance only the submodule pointer",
+  );
+  const next = git(sub, "rev-parse", "HEAD").trim();
+  expect(next).not.toBe(original);
+
+  const key = Buffer.alloc(32, 29);
+  const workspace = new Workspace(root, key);
+  await workspace.open(root);
+  const parent = { root, diffMode: true, selected: null };
+  const operation = createViewerOperation({ home: root }, key);
+  const parentId = workspace.id(root);
+  const subId = workspace.id(sub);
+  const siblingId = workspace.id(sibling);
+  const parentGit = () => operation({ op: "tree-git", context: parent, ids: [parentId] });
+
+  expect(git(root, "status", "--porcelain=v1", "--ignore-submodules=dirty")).toBe(" M sub\n");
+  await expect(parentGit()).resolves.toMatchObject({
+    git: "ready",
+    folders: { [parentId]: { changedIds: [], deleted: [] } },
+  });
+  git(root, "add", "--", "sub");
+  expect(git(root, "status", "--porcelain=v1", "--ignore-submodules=dirty")).toBe("M  sub\n");
+  expect(git(root, "ls-tree", "HEAD", "--", "sub")).toBe(`160000 commit ${original}\tsub\n`);
+  expect(git(root, "ls-files", "--stage", "--", "sub")).toBe(`160000 ${next} 0\tsub\n`);
+
+  await writeFile(sibling, "Revised parent notes.\n");
+  await writeFile(nested, "Revised nested notes.\n");
+  const parentIndex = path.join(root, ".git", "index");
+  const nestedIndex = path.resolve(sub, git(sub, "rev-parse", "--git-path", "index").trim());
+  const before = [await readFile(parentIndex), await readFile(nestedIndex)];
+  await expect(parentGit()).resolves.toMatchObject({
+    git: "ready",
+    folders: { [parentId]: { changedIds: [siblingId], deleted: [] } },
+  });
+  await expect(
+    operation({ op: "diff", context: parent, id: siblingId, stage: "unstaged" }),
+  ).resolves.toEqual({
+    before: "Original parent notes.\n",
+    after: "Revised parent notes.\n",
+    binary: false,
+  });
+
+  const opened = await operation({ op: "top", context: parent, id: subId });
+  expect(opened).toMatchObject({ root: { displayPath: sub } });
+  await workspace.open(sub);
+  const id = workspace.id(nested);
+  const context = { root: sub, diffMode: true, selected: id };
+  await expect(operation({ op: "diff-stages", context, id })).resolves.toEqual({
+    stages: ["unstaged"],
+  });
+  await expect(operation({ op: "diff", context, id, stage: "unstaged" })).resolves.toEqual({
+    before: "Original nested notes.\n",
+    after: "Revised nested notes.\n",
+    binary: false,
+  });
+  expect([await readFile(parentIndex), await readFile(nestedIndex)]).toEqual(before);
+});
+
 it("fails closed for a filter inherited only from global configuration", async () => {
   const root = await repo();
   const config = path.join(root, "synthetic-global-config");
