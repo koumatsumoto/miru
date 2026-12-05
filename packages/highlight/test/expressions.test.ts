@@ -397,6 +397,34 @@ describe("Function names that resemble language words", () => {
 });
 
 describe("TypeScript expressions and declarations", () => {
+  it.each(["ts", "tsx"])(
+    "starts a regexp statement after a simple interface declaration in %s",
+    (extension) => {
+      expectHighlights({
+        behavior:
+          "comments do not hide the declaration boundary or turn a member quotient into a regexp",
+        filename: "model." + extension,
+        fence: extension,
+        source:
+          "const title = '準備🐈' /* next\r\n */ " +
+          "interface Options /* name */ { value: string } /* same line */ /後/u.test(title); " +
+          "if (ready) { interface Local { enabled: boolean } /内/u.test(title); } " +
+          "export interface Visible {} // declaration\u2028/外/u.test(title); " +
+          "const rate = sample.interface /* member */ / divisor / factor;",
+        excerpts: [
+          ["Options", "type"],
+          ["Local", "type"],
+          ["Visible", "type"],
+          ["/後/u", "regexp"],
+          ["/内/u", "regexp"],
+          ["/外/u", "regexp"],
+          ["interface", "property", 4],
+          ["divisor", "plain"],
+          ["factor", "plain"],
+        ],
+      });
+    },
+  );
   it("preserves optional and conditional type annotations alongside value choices in TSX", () => {
     expectHighlights({
       behavior: "a question mark inside a type is not a runtime choice",

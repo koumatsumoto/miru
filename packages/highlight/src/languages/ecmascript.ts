@@ -285,6 +285,13 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
           kind === "keyword" &&
           (forOf || beforeExpression.has(word) || (word === "default" && previous === "export"));
         statement = kind === "keyword" && blockLead.has(word);
+        // An interface needs its name on the same line. In a script a bare
+        // identifier named interface can instead end a statement at a line break.
+        let interfaceHead = false;
+        if (typed && word === "interface" && !lineTerminator.test(source.slice(i, after))) {
+          identifier.lastIndex = after;
+          interfaceHead = identifier.test(source);
+        }
         // These heads cannot extend a preceding value across a line break.
         // An async head only leads into a declaration if the next tokens form one.
         // Do not infer a boundary inside groups, JSX expressions, or type-argument slices.
@@ -296,10 +303,14 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
           !inTypeArguments &&
           parens.length === 0 &&
           braces.length === 0 &&
-          (word === "function" || word === "class" || word === "export" || word === "async");
+          (word === "function" ||
+            word === "class" ||
+            word === "export" ||
+            word === "async" ||
+            interfaceHead);
         if ((startsDeclaration || declarationAfterLineBreak) && kind === "keyword") {
           declarationLead = ["export", "default", "async"].includes(word);
-          if (word === "function" || word === "class")
+          if (word === "function" || word === "class" || interfaceHead)
             declarations.push({
               parenDepth: parens.length,
               braceDepth: braces.length,
