@@ -1446,6 +1446,19 @@ def check_filesystem_first_tree(browser, url, folder):
           el.dispatchEvent(new CompositionEvent("compositionend"));
         }""")
         expect(probe.locator("#tree")).to_contain_text("test.txt")
+
+        # A slow ordinary listing after clearing the query must not hold the next filter.
+        pause_filter = "phase"
+        with probe.expect_request(lambda request: scoped(request, "list") and body(request).get("phase") == "plain"):
+            query.fill("")
+        try:
+            query.fill("child.txt")
+            expect(probe.locator("#tree")).to_contain_text("nested/child.txt")
+            expect(probe.locator("#tree")).not_to_contain_text("test.txt")
+            expect(query).to_be_focused()
+        finally:
+            pause_filter = None
+            held_filter.pop().continue_()
         query.fill("")
         expect(probe.locator("#tree")).to_contain_text("readme.md")
 
