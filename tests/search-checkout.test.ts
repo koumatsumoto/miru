@@ -1,9 +1,10 @@
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rename, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { createViewerOperation } from "../src/server/viewer-operations";
 import { isNavigationState } from "../src/shared/viewer-api";
+import { Workspace } from "../src/server/workspace";
 
 it("opens the file under the current top when a portable search path contains Japanese and spaces", async () => {
   const home = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-filename-search-")));
@@ -51,6 +52,67 @@ it("opens the file under the current top when a portable search path contains Ja
         id: opened.selected.id,
       }),
     ).resolves.toMatchObject({ binary: false, text: "表示対象の原文\n" });
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+it("does not navigate to a folder in place of a full-text search result's line", async () => {
+  const home = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-line-search-")));
+  try {
+    const file = path.join(home, "確認-note.txt");
+    const previous = path.join(home, "previous.txt");
+    await writeFile(file, "beginning\nline from the full-text result\n");
+    await writeFile(previous, "the previously selected file");
+    const operation = createViewerOperation({ home }, Buffer.alloc(32, 2));
+    const before = await operation({ op: "state", target: previous });
+    if (!isNavigationState(before) || !before.root || !before.selected)
+      throw new Error("Expected the previous selection");
+    const context = {
+      root: before.root.displayPath,
+      selected: before.selected.id,
+      diffMode: false,
+    };
+    const matches = await operation({ op: "content-search", query: "full-text result", context });
+    if (!("results" in matches) || matches.results.length !== 1)
+      throw new Error("Expected one full-text result");
+    const result = matches.results[0];
+    expect(result).toMatchObject({ displayPath: "確認-note.txt", line: 2 });
+
+    const open = Workspace.prototype.open;
+    const replaced = vi.spyOn(Workspace.prototype, "open").mockImplementationOnce(async function (
+      this: Workspace,
+      target,
+      boundary,
+    ) {
+      // The user finished another interactive file operation after the server resolved the search hit.
+      expect(target).toBe(file);
+      await rename(file, path.join(home, "archived.txt"));
+      await mkdir(file);
+      return open.call(this, target, boundary);
+    });
+    try {
+      await expect(
+        operation({
+          op: "openSearch",
+          id: result.id,
+          location: { from: 2, to: 2 },
+          context,
+        }),
+      ).rejects.toThrow("もう一度検索してください");
+      expect(replaced).toHaveBeenCalledOnce();
+    } finally {
+      replaced.mockRestore();
+    }
+    expect(await operation({ op: "refresh", context })).toEqual(before);
+
+    const folders = await operation({ op: "search", query: "確認-note", context });
+    if (!("results" in folders) || folders.results.length !== 1)
+      throw new Error("Expected the replacement to be listed as a folder");
+    expect(folders.results[0]).toMatchObject({ directory: true, name: "確認-note.txt" });
+    const opened = await operation({ op: "openSearch", id: folders.results[0].id, context });
+    expect(opened).toMatchObject({ root: { displayPath: file }, selected: null });
+    expect(opened).not.toHaveProperty("location");
   } finally {
     await rm(home, { recursive: true, force: true });
   }

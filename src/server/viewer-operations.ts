@@ -216,7 +216,11 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
         throw new UserError("検索結果の行番号が不正です。");
       await openSearchResult(workspace, body.id, !!location);
       const opened = await state(workspace, false);
-      return location && opened.selected ? { ...opened, location } : opened;
+      if (!location) return opened;
+      // A line result must not become folder navigation if the file changed while opening.
+      if (!opened.selected)
+        throw new UserError("検索結果の行を開けません。もう一度検索してください。");
+      return { ...opened, location };
     },
     refresh: ({ workspace, context, diffMode }) => state(workspace, diffMode, context?.selected),
     openEntry: async ({ workspace, body, diffMode }) => {
