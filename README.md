@@ -396,11 +396,15 @@ npm run test:browser
 
 ### Manual WSL/Windows acceptance still required
 
-On Ubuntu WSL, run the CLI commands above and confirm Windows browser startup,
-the home directory tree and live search, `/tmp`, file/folder entry, `miru diff`,
-light/dark, the Explorer context menus, and
-Ctrl+C. Run two viewers and confirm the same port and separate tab state;
-update and reload both existing tabs. Select staged/unstaged,
+On Ubuntu WSL, first open a small WSL file with a Japanese name and content
+using the CLI. Confirm that the file opens in the Windows browser without
+pasting a URL. Test resident reuse separately: note the port, close the test
+terminal, and reload the same tab. If reload fails, check `wsl --list --running`
+in PowerShell before opening another WSL shell. Then verify two tabs share the
+same port but keep separate state, and both still reload after an update.
+
+Check the home directory tree, live search, `/tmp`, file/folder entry, `miru diff`,
+light/dark, Explorer context menus, and Ctrl+C. Select staged/unstaged,
 untracked/deleted/rename, Japanese/space names, a partial repository subtree, and
 Git-free folders. Verify Markdown local raster images, blocked remote resources,
 and explicit HTML and PDF opens with the OS file associations on each platform.
