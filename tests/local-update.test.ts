@@ -75,6 +75,34 @@ it.each([
   },
 );
 
+it("uses the linked launcher when the saved build cannot start the viewer, then repairs it with a local update", async () => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-cached-viewer-")));
+  try {
+    await writeUpdateSources(root, 3);
+    const launcher = await linkedLauncher(root, 3);
+    const rebuild = () =>
+      updateLocalBuild(launcher, "local", async (_, publish) => {
+        await publish(async () => {});
+        return {};
+      });
+    await rebuild();
+    const broken = await preferredEntry(launcher);
+    expect(broken).not.toBe(launcher);
+    await writeFile(path.join(path.dirname(broken), "web/index.html"), "__EV_SESSION__" + preload);
+    expect(await preferredEntry(launcher)).toBe(launcher);
+    expect(await preferredEntry(launcher, true)).toBe(launcher);
+    await rebuild();
+    const repaired = await preferredEntry(launcher);
+    expect(repaired).not.toBe(launcher);
+    expect(repaired).not.toBe(broken);
+    expect(await readFile(path.join(path.dirname(repaired), "web/index.html"), "utf8")).toContain(
+      '<script src="/assets/view.js"></script>',
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 it("points a packed install to the new tarball without starting an update", async () => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-packed-update-test-")));
   try {
