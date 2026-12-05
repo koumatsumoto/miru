@@ -362,6 +362,39 @@ it.each(["commonmark", "gfm"] as const)(
   },
 );
 
+it.each(["commonmark", "gfm"] as const)(
+  "%s keeps distinct Japanese image references even when their labels look alike",
+  (dialect) => {
+    const spellings = ["が STRASSE", "か\u3099\tStrasse", "が\u3000strasse"];
+    const source = [
+      "\uFEFF> 🐈 " + spellings.map((label) => "![" + label + "]").join(" / "),
+      "",
+      "[が   Straße]: composed.png",
+      "[か\u3099 Straße]: combining.png",
+      "[が\u3000Straße]: wide-space.png",
+      "[が strasse]: later.png",
+    ].join("\r\n");
+    const [quote] = parseMarkdown(source, { dialect }).children;
+    if (quote.kind !== "blockQuote" || quote.children[0]?.kind !== "paragraph")
+      throw new Error("quoted images missing");
+    const images = quote.children[0].children.filter((node) => node.kind === "image");
+    expect(images.map((image) => image.destination)).toEqual([
+      "composed.png",
+      "combining.png",
+      "wide-space.png",
+    ]);
+    for (const [index, image] of images.entries()) {
+      const label = spellings[index];
+      const from = source.indexOf("![" + label + "]") + 2;
+      const range = { from, to: from + label.length };
+      expect(image.children).toMatchObject([{ kind: "text", value: label, range }]);
+      expect(image.marks.filter((mark) => mark.role === "linkLabel")).toEqual([
+        { role: "linkLabel", range },
+      ]);
+    }
+  },
+);
+
 it("limits the original reference label to 999 Unicode code points before case folding", () => {
   for (const dialect of ["commonmark", "gfm"] as const) {
     for (const label of ["🐈".repeat(999), "ß".repeat(999)]) {
