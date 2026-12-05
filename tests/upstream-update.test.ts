@@ -153,6 +153,8 @@ it.skipIf(process.platform === "win32")(
       commit(author, "new release");
       git(author, "push", remote, "main");
       const target = git(author, "rev-parse", "HEAD");
+      // The linked command may inherit a user-wide npm default; build tools stay project-local.
+      vi.stubEnv("NPM_CONFIG_GLOBAL", "true");
       await mkdir(path.join(root, "node_modules"));
       const local = path.join(root, "node_modules", "sentinel");
       await writeFile(local, "leave me alone");
