@@ -6,7 +6,11 @@ import path from "node:path";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 import { checkDependencyFields } from "./dependency-fields.mjs";
-import { builtHtmlAssetReferences, hasBuiltJavaScriptEntry } from "../src/server/web-asset-path.ts";
+import {
+  builtHtmlAssetReferences,
+  hasBuiltJavaScriptEntry,
+  isReadingWorkerAsset,
+} from "../src/server/web-asset-path.ts";
 const checkout = fileURLToPath(new URL("../", import.meta.url));
 const windows = process.platform === "win32";
 const npmCli = windows ? process.env.npm_execpath : undefined;
@@ -195,11 +199,16 @@ try {
   if (
     layout.format !== 3 ||
     Object.hasOwn(layout.entries, "mermaid") ||
+    !isReadingWorkerAsset(layout.entries.worker) ||
     !layout.webAssets.includes(layout.entries.worker)
   )
     throw new Error("Invalid packed layout.");
   verifyContents(packedFiles);
-  execFileSync(process.execPath, ["--check", path.join(root, "dist", layout.entries.worker)]);
+  // Reading the served bytes alone cannot detect a truncated viewer bundle.
+  for (const asset of layout.webAssets) {
+    if (asset.endsWith(".js"))
+      execFileSync(process.execPath, ["--check", path.join(root, "dist", asset)]);
+  }
   // Users can pack a previously built checkout. Exercise npm's real inclusion
   // rules with ordinary development leftovers, only inside the isolated install.
   for (const file of [
