@@ -126,6 +126,36 @@ it.each(["ordinary folder", "Git worktree"] as const)(
   },
 );
 
+it.each(["ordinary folder", "Git worktree"] as const)(
+  "distinguishes the package cache from similarly named sibling sources in a %s",
+  async (scope) => {
+    const { root, workspace } = await fixture();
+    const readable = [
+      "project/.nuget/packages-local/a.txt",
+      "project/sources/packages/a.txt",
+      "project/sources/packages/b.txt",
+      "project/sources/packages/node_modules", // An ordinary file, not an installed directory.
+    ];
+    const excluded = [
+      "project/.nuget/packages/a.txt",
+      "project/.nuget/packages/b.txt",
+      "project/sources/packages/.env.local",
+      "project/vendor/.venv/lib/a.txt",
+    ];
+    for (const name of [...readable, ...excluded]) await put(root, name, "FixtureMarker");
+    if (scope === "Git worktree") {
+      git(root, "init", "-q");
+      git(root, "add", "-f", "--", "project");
+    }
+    vi.mocked(open).mockClear();
+    const found = await searchContents(workspace, "FixtureMarker");
+    expect(found.truncated).toBe(false);
+    expect(found.results.map(({ displayPath }) => displayPath).sort()).toEqual(readable);
+    const opened = vi.mocked(open).mock.calls.map(([target]) => String(target));
+    for (const name of excluded) expect(opened).not.toContain(path.join(root, name));
+  },
+);
+
 it("distinguishes an excluded top folder from a completed search with no matches", async () => {
   const { root, workspace } = await fixture();
   for (const folder of [

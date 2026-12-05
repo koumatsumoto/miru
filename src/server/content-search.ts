@@ -19,19 +19,19 @@ const workers = 4;
 const snippetLimit = 160;
 const linesPerTurn = 4096;
 
-const excludes = (root: string, target: string, kind: "file" | "directory") => {
+function excludedName(part: string) {
+  const name = part.toLowerCase();
+  return name === ".git" || /^\.(?:env|dev\.vars)(?:[._-]|$)/u.test(name);
+}
+
+function excludedDirectory(root: string, target: string) {
   const relative = path.relative(root, target);
   let next = root;
-  return relative.split(path.sep).some((part, index, parts) => {
+  return relative.split(path.sep).some((part) => {
     next = path.join(next, part);
-    const name = part.toLowerCase();
-    return (
-      name === ".git" ||
-      /^\.(?:env|dev\.vars)(?:[._-]|$)/u.test(name) ||
-      ((kind === "directory" || index < parts.length - 1) && !!dependencyFolderKind(next))
-    );
+    return excludedName(part) || !!dependencyFolderKind(next);
   });
-};
+}
 
 function missingEntry(error: unknown) {
   const code = nodeErrorCode(error);
@@ -69,11 +69,20 @@ async function* regularCandidates(
       }
       if (repository) {
         if (repository.incomplete) incomplete();
+        // Git lists sibling files together. Only reuse the last parent's exclusion, not a file's.
+        let lastParent = dir;
+        let skipParent = false;
         for (const name of repository.paths) {
           if (!visit()) return;
           const target = path.resolve(dir, name);
-          if (target === dir || !inside(dir, target) || excludes(root, target, "file")) continue;
-          yield target;
+          if (target === dir || !inside(dir, target) || excludedName(path.basename(target)))
+            continue;
+          const parent = path.dirname(target);
+          if (parent !== lastParent) {
+            lastParent = parent;
+            skipParent = excludedDirectory(dir, parent);
+          }
+          if (!skipParent) yield target;
         }
         continue;
       }
@@ -82,7 +91,8 @@ async function* regularCandidates(
         const target = path.join(dir, entry.name);
         if (
           entry.isSymbolicLink() ||
-          excludes(root, target, entry.isDirectory() ? "directory" : "file")
+          excludedName(entry.name) ||
+          (entry.isDirectory() && dependencyFolderKind(target))
         )
           continue;
         if (entry.isDirectory()) pending.push(target);
@@ -176,7 +186,7 @@ export async function searchContents(
 ): Promise<ContentSearch> {
   if (!workspace.root) throw new UserError("先にフォルダを開いてください。");
   const root = workspace.root;
-  if (excludes(path.parse(root).root, root, "directory"))
+  if (excludedDirectory(path.parse(root).root, root))
     return { results: [], truncated: false, skipped: "excluded-root" };
   const value = typeof query === "string" ? query.trim() : "";
   if (!hasTwoSearchCharacters(value)) return { results: [], truncated: false };
