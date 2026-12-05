@@ -1041,6 +1041,73 @@ it("keeps a tab's selection while its root is temporarily absent and reads curre
   });
 });
 
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "returns a folder-specific error without losing empty and readable folders, then retries when the directory becomes readable",
+  async () => {
+    const { root, api, newTab } = await fixture();
+    const topDirectory = path.join(root, "files");
+    const restricted = path.join(topDirectory, "restricted");
+    const available = path.join(topDirectory, "available");
+    const empty = path.join(topDirectory, "empty");
+    await Promise.all([mkdir(restricted), mkdir(available), mkdir(empty)]);
+    await Promise.all([
+      writeFile(path.join(restricted, "retry.md"), "# Retry"),
+      writeFile(path.join(available, "visible.md"), "# Visible"),
+    ]);
+
+    const state: unknown = await (await api("state")).json();
+    if (!isNavigationState(state) || !state.root) throw new Error("Missing root");
+    const listed = await mutationEntries(api, state.root.id);
+    const restrictedId = listed.get("restricted");
+    const availableId = listed.get("available");
+    const emptyId = listed.get("empty");
+    if (!restrictedId || !availableId || !emptyId) throw new Error("Missing fixture folders");
+
+    const other = newTab();
+    const selection: unknown = await (
+      await other("state", { target: path.join(available, "visible.md") })
+    ).json();
+    if (!isNavigationState(selection) || !selection.selected)
+      throw new Error("Missing peer tab file");
+    const visibleId = selection.selected.id;
+    const batch = () =>
+      api("list-batch", { ids: [restrictedId, emptyId, availableId], phase: "plain" });
+    await chmod(restricted, 0);
+    try {
+      const [listed, peerRead] = await Promise.all([batch(), other("read", { id: visibleId })]);
+      expect(listed.status).toBe(200);
+      expect(await listed.json()).toMatchObject({
+        git: "pending",
+        folders: {
+          [restrictedId]: { error: "フォルダを読み込めません。アクセス権を確認してください。" },
+          [emptyId]: { entries: [] },
+          [availableId]: { entries: [{ name: "visible.md" }] },
+        },
+      });
+      expect(peerRead.status).toBe(200);
+      expect(await peerRead.json()).toMatchObject({ text: "# Visible" });
+      expect(await (await other("refresh")).json()).toEqual(selection);
+
+      // An explicit retry needs read and traversal permission, not write permission.
+      await chmod(restricted, 0o500);
+      const retried = await batch();
+      expect(retried.status).toBe(200);
+      expect(await retried.json()).toMatchObject({
+        git: "pending",
+        folders: {
+          [restrictedId]: { entries: [{ name: "retry.md" }] },
+          [emptyId]: { entries: [] },
+          [availableId]: { entries: [{ name: "visible.md" }] },
+        },
+      });
+      expect(await readFile(path.join(restricted, "retry.md"), "utf8")).toBe("# Retry");
+      expect(await readdir(restricted)).toEqual(["retry.md"]);
+    } finally {
+      await chmod(restricted, 0o700);
+    }
+  },
+);
+
 it("reveals regular files and opens directories only within the current scope", async () => {
   const { root, api, opened, revealed, foldersOpened } = await fixture();
   const folder = path.join(root, "files");
