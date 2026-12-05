@@ -26,7 +26,7 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 import { checkoutEnvironment } from "./git-environment.js";
-import { type UpstreamUpdate, withUpstreamUpdate } from "./upstream-update.js";
+import { UpstreamToolError, type UpstreamUpdate, withUpstreamUpdate } from "./upstream-update.js";
 
 const BUILD_ID = /^build-[A-Za-z0-9]{6,32}$/u;
 const PACKAGE_NAME = "@koumatsumoto/miru";
@@ -429,6 +429,7 @@ export async function updateLocalBuild(
         else await buildInCheckout(root!, directory);
         build = await validateBuild(directory);
       } catch (error) {
+        if (error instanceof UpstreamToolError) throw error;
         throw new Error(
           upstream
             ? "The upstream dependency installation/build failed or is incomplete; the checkout and running server were not changed."

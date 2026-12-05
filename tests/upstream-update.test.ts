@@ -1,5 +1,14 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { expect, it, vi } from "vite-plus/test";
@@ -188,6 +197,38 @@ it.skipIf(process.platform === "win32")(
       };
       await updateLocalBuild(launcher, "local", activateNormally);
       const oldBuild = await preferredEntry(launcher);
+      const buildCache = path.join(root, ".cache/miru-builds");
+      const baseline = (await readdir(buildCache)).sort();
+      const noTools = path.join(base, "no-tools");
+      const gitOnly = path.join(base, "git-only");
+      await mkdir(noTools);
+      await mkdir(gitOnly);
+      for (const name of ["git", "git-upload-pack"]) {
+        const executable = execFileSync("/bin/sh", ["-c", 'command -v "$1"', "miru-test", name], {
+          encoding: "utf8",
+        }).trimEnd();
+        await symlink(executable, path.join(gitOnly, name));
+      }
+      const availablePath = process.env["PATH"];
+      const activateIfCalled = vi.fn(activateNormally);
+      try {
+        vi.stubEnv("PATH", gitOnly);
+        await expect(updateLocalBuild(launcher, "upstream", activateIfCalled)).rejects.toThrow(
+          /Cannot run npm from PATH.+running Miru server was not changed/u,
+        );
+        vi.stubEnv("PATH", noTools);
+        await expect(updateLocalBuild(launcher, "upstream", activateIfCalled)).rejects.toThrow(
+          /Cannot run Git from PATH.+miru update --local/u,
+        );
+      } finally {
+        vi.stubEnv("PATH", availablePath);
+      }
+      expect(activateIfCalled).not.toHaveBeenCalled();
+      expect((await readdir(buildCache)).sort()).toEqual(baseline);
+      expect(await preferredEntry(launcher)).toBe(oldBuild);
+      expect(git(root, "rev-parse", "HEAD")).toBe(previous);
+      expect(git(root, "for-each-ref", "refs/miru")).toBe("");
+      expect(git(root, "worktree", "list", "--porcelain").split("worktree ")).toHaveLength(2);
       await expect(updateLocalBuild(launcher, "upstream", activateNormally)).rejects.toThrow(
         /In your clean main checkout, run git pull --ff-only origin main, npm ci --include=dev --include=optional --ignore-scripts/u,
       );

@@ -99,7 +99,8 @@ command; there is no need to reset Git.
 The launcher updates its source checkout, not your current directory. The
 checkout directory must be owned by you and not writable by group or others.
 For `miru update`, it must also be on clean `main` with an official HTTPS or SSH
-`origin`. Miru does not switch branches, reset, stash, or overwrite conflicting
+`origin`. Git must be on PATH, and building a new revision also needs npm on PATH.
+Miru does not switch branches, reset, stash, or overwrite conflicting
 ignored files. If you develop on a feature branch or want to test uncommitted
 edits, run **`miru update --local`** instead: it rebuilds the linked working
 tree with its installed dependencies, without fetching or installing anything.

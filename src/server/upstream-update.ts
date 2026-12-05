@@ -1,4 +1,4 @@
-import { missingPath } from "./node-errors.js";
+import { missingPath, nodeErrorCode } from "./node-errors.js";
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -52,9 +52,23 @@ function refused(reason: string): never {
   );
 }
 
+function couldNotStartTool(error: unknown): boolean {
+  const code = nodeErrorCode(error);
+  return code === "ENOENT" || code === "EACCES";
+}
+
+export class UpstreamToolError extends Error {}
+
 async function checkoutHead(root: string): Promise<string> {
-  if ((await git(root, "rev-parse", "--show-toplevel").catch(() => "")) !== root)
-    refused("The linked source must be the root of a Git checkout.");
+  const top = await git(root, "rev-parse", "--show-toplevel").catch((error: unknown) => {
+    if (couldNotStartTool(error))
+      throw new UpstreamToolError(
+        "Cannot run Git from PATH. Install Git or check PATH and execute permissions, then retry miru update. To build your own edits, use miru update --local.",
+        { cause: error },
+      );
+    return "";
+  });
+  if (top !== root) refused("The linked source must be the root of a Git checkout.");
   if ((await git(root, "symbolic-ref", "--quiet", "HEAD").catch(() => "")) !== "refs/heads/main")
     refused("The linked checkout is not on main; no branch was switched.");
   const gitDir = await git(root, "rev-parse", "--absolute-git-dir");
@@ -166,7 +180,14 @@ export async function withUpstreamUpdate<T>(
                 stdio: "inherit",
               },
             );
-            const ended: unknown[] = await once(npm, "exit");
+            const ended: unknown[] = await once(npm, "exit").catch((error: unknown) => {
+              if (couldNotStartTool(error))
+                throw new UpstreamToolError(
+                  "Cannot run npm from PATH. Install npm or check PATH and execute permissions, then retry miru update; the running Miru server was not changed.",
+                  { cause: error },
+                );
+              throw error;
+            });
             const [code] = ended;
             if (code !== 0) throw new Error("npm ci failed for the fetched revision.");
             await task(source);
