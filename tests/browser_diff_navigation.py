@@ -264,11 +264,21 @@ def check_diff_navigation(browser, url, home, git_env):
 
             # Count a replacement on both panes as one stop. Do not move focus or horizontal scroll.
             requests.clear()
+            # Native scroll events may deliver a vertical move and a horizontal
+            # move from opposite panes in the same frame. Neither axis is lost.
+            for index, offset in ((0, 40), (1, 80)):
+                panes.evaluate_all("""(nodes, [index, offset]) => {
+                    nodes[index].scrollTop = offset;
+                    nodes[1-index].scrollLeft = offset;
+                }""", [index, offset])
+                page.wait_for_function("""offset => Array.from(document.querySelectorAll('.diff-side'))
+                    .every(pane => pane.scrollTop === offset && pane.scrollLeft === offset)""",
+                    arg=offset)
             panes.first.hover()
             page.mouse.wheel(90, 0)
             page.wait_for_function("""() => {
               const [left, right] = document.querySelectorAll('.diff-side');
-              return left.scrollLeft > 0 && right.scrollLeft === left.scrollLeft;
+              return left.scrollLeft > 80 && right.scrollLeft === left.scrollLeft;
             }""")
             horizontal = panes.evaluate_all("(nodes) => nodes.map(node => node.scrollLeft)")
 

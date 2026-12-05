@@ -165,30 +165,26 @@ export async function renderDiff(
     block(left, "（空）", "", "");
     block(right, "（空）", "", "");
   }
-  let syncing = false;
-  const horizontal = new Map([
-    [left, left.scrollLeft],
-    [right, right.scrollLeft],
-  ]);
-  for (const [source, target] of [
-    [left, right],
-    [right, left],
+  // A scroll event describes both axes. Ignore only the coordinate mirrored
+  // onto this pane, not a simultaneous independent movement on its other axis.
+  const leftPosition = { top: 0, x: 0 };
+  const rightPosition = { top: 0, x: 0 };
+  for (const [source, target, own, peer] of [
+    [left, right, leftPosition, rightPosition],
+    [right, left, rightPosition, leftPosition],
   ] as const)
     source.onscroll = () => {
-      const x = source.scrollLeft;
-      const movedHorizontally = x !== horizontal.get(source);
-      horizontal.set(source, x);
-      if (syncing) return;
-      syncing = true;
-      target.scrollTop = source.scrollTop;
-      // Moving to a hunk changes only scrollTop, even when only one pane is wide.
-      if (movedHorizontally) {
-        target.scrollLeft = x;
-        horizontal.set(target, target.scrollLeft);
+      if (source.scrollTop !== own.top) {
+        own.top = source.scrollTop;
+        target.scrollTop = own.top;
+        peer.top = target.scrollTop;
       }
-      requestAnimationFrame(() => {
-        syncing = false;
-      });
+      if (source.scrollLeft !== own.x) {
+        own.x = source.scrollLeft;
+        target.scrollLeft = own.x;
+        // The narrower side may clamp the requested movement.
+        peer.x = target.scrollLeft;
+      }
     };
   wrapper.append(left, right);
   return wrapper;
