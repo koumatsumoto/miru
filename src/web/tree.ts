@@ -582,17 +582,18 @@ export function createTree(
           button.classList.toggle("changed", entry.changed);
           button.classList.toggle("deleted", entry.deleted);
           if (topButton) topButton.hidden = entry.deleted;
-          button.title = [
-            entry.displayPath ?? entry.name,
+          const statuses = [
             entry.deleted ? "削除済み" : "",
             entry.symlink ? "シンボリックリンク" : "",
             dependency && !entry.deleted ? dependencyLabels[dependency] : "",
             entry.ignored && !entry.deleted ? "Gitで無視" : "",
             entry.changed ? "Gitの変更あり" : "",
-          ]
-            .filter(Boolean)
-            .join(" · ");
-          button.setAttribute("aria-label", button.title);
+          ].filter(Boolean);
+          button.title = statuses.join(" · ");
+          button.setAttribute(
+            "aria-label",
+            [entry.displayPath ?? entry.name, ...statuses].join(" · "),
+          );
           if (entry.changed && !dot) {
             dot = document.createElement("span");
             dot.className = "change-dot";

@@ -360,6 +360,7 @@ it("settles saved selections against the filesystem before projecting Git deleti
   expect(settled.selected).toEqual({
     id: oldFile.id,
     name: oldFile.name,
+    path: target,
     externalKind: null,
     deleted: true,
   });
@@ -368,7 +369,7 @@ it("settles saved selections against the filesystem before projecting Git deleti
     changedIds: [],
     deleted: [{ id: oldFile.id, name: oldFile.name, directory: false }],
   });
-  expect(JSON.stringify(settled)).not.toContain(root);
+  expect(JSON.stringify(settled.folders)).not.toContain(root);
   expect(JSON.stringify(settled)).not.toContain("unrelated-source");
   expect(git).toHaveBeenCalledTimes(1);
   const complete = await api("list", { id, ...filters, changedOnly: true }, saved);
@@ -385,7 +386,7 @@ it("settles saved selections against the filesystem before projecting Git deleti
 
   await writeFile(target, "recreated");
   const recreated = await api("tree-git", { ids: [folder], excludeGit: true }, saved);
-  const live = { id: oldFile.id, name: oldFile.name, externalKind: null };
+  const live = { id: oldFile.id, name: oldFile.name, path: target, externalKind: null };
   expect(recreated.selected).toEqual(live);
   expect(recreated.folders[folder]).toEqual({ changedIds: [oldFile.id], deleted: [] });
   expect(recreated.folders).not.toHaveProperty(id);

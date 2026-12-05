@@ -47,6 +47,7 @@ export type ExternalKind = "html" | "pdf";
 export type SelectedFile = {
   id: string;
   name: string;
+  path?: string;
   externalKind?: ExternalKind | null;
   deleted?: boolean;
 };
@@ -75,6 +76,7 @@ export function isNavigationState(value: unknown): value is State {
       (isRecord(selected) &&
         typeof selected["id"] === "string" &&
         typeof selected["name"] === "string" &&
+        (selected["path"] === undefined || typeof selected["path"] === "string") &&
         (selected["deleted"] === undefined || typeof selected["deleted"] === "boolean") &&
         (selected["externalKind"] == null ||
           selected["externalKind"] === "html" ||

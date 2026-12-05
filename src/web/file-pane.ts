@@ -80,7 +80,7 @@ export function createFilePane(api: ViewerClient) {
     disposePreview();
     const name = entry?.name ?? "";
     fileName.textContent = name;
-    fileName.title = name;
+    fileName.title = entry?.path ?? name;
     if (!entry) {
       content.replaceChildren();
       content.removeAttribute("aria-busy");

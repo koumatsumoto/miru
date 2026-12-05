@@ -139,7 +139,15 @@ async function settleSelection(
       (change) => isGitDeletion(change) && path.relative(change.path, checked.missing) === "",
     )
   )
-    return { selected: { id: checked.id, name: checked.name, externalKind: null, deleted: true } };
+    return {
+      selected: {
+        id: checked.id,
+        name: checked.name,
+        path: checked.path,
+        externalKind: null,
+        deleted: true,
+      },
+    };
   return snapshot.incomplete ? {} : { selected: null };
 }
 
