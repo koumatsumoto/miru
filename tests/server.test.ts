@@ -1142,6 +1142,29 @@ describe("Explorer filesystem operations", () => {
     );
   });
 
+  it.skipIf(process.platform !== "linux")(
+    "explains an overlong component and lets the same tab create a shorter UTF-8 name",
+    async () => {
+      const { api } = await fixture();
+      const { root: top } = await (await api("state")).json();
+      const long = "長".repeat(256);
+      for (const directory of [false, true]) {
+        const failed = await api("create-entry", { id: top.id, name: long, directory });
+        expect(failed.status).toBe(400);
+        expect(await failed.json()).toEqual({
+          error: "名前またはパスが長すぎます。短い名前または浅いフォルダを選んでください。",
+        });
+        const name = directory ? "短いフォルダ" : "短いファイル";
+        expect(await (await api("create-entry", { id: top.id, name, directory })).json()).toEqual({
+          ok: true,
+        });
+        const entries = await mutationEntries(api, top.id);
+        expect(entries.has(name)).toBe(true);
+        expect(entries.has(long)).toBe(false);
+      }
+    },
+  );
+
   it("rejects unsafe names, missing entry kinds, and IDs issued for another root", async () => {
     const { root, api, newTab } = await fixture();
     const { root: top } = await (await api("state")).json();

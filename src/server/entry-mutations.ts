@@ -116,6 +116,10 @@ export async function createEntry(
       else await (await open(target, "wx")).close();
     });
   } catch (error) {
+    if (nodeErrorCode(error) === "ENAMETOOLONG")
+      throw new UserError(
+        "名前またはパスが長すぎます。短い名前または浅いフォルダを選んでください。",
+      );
     mutationError(error, "項目を作成できません。名前とアクセス権を確認してください。");
   }
   return { ok: true };
