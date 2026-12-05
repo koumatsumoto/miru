@@ -953,3 +953,56 @@ it("maps an unescaped GFM table pipe back to both authored code units in an inli
   expect(source.slice(node.range.from, node.range.to)).toBe(tag);
   expect(originalRanges(node.sourceMap, inValue, inValue)).toEqual([]);
 });
+
+it.each(["\n", "\r\n", "\r"])(
+  "recognizes a task on a quoted list item's first paragraph even when its marker was on the previous line (%j)",
+  (eol) => {
+    const source = [
+      "> -",
+      ">   [X] 配送🐈",
+      ">",
+      ">   | 状態 |",
+      ">   | --- |",
+      ">   | [ ] 保留 |",
+    ].join(eol);
+    const [quote] = parseMarkdown(source, { dialect: "gfm" }).children;
+    if (quote.kind !== "blockQuote" || quote.children[0]?.kind !== "list")
+      throw new Error("expected a quoted list");
+    const [item] = quote.children[0].children;
+    expect(item.task).toBe("checked");
+    expect(item.marks.map(({ role, range }) => [role, source.slice(range.from, range.to)])).toEqual(
+      [
+        ["listMarker", "-"],
+        ["taskMarker", "[X]"],
+      ],
+    );
+    const label = "配送🐈";
+    expect(item.children).toMatchObject([
+      {
+        kind: "paragraph",
+        children: [
+          {
+            value: label,
+            range: { from: source.indexOf(label), to: source.indexOf(label) + label.length },
+          },
+        ],
+      },
+      { kind: "table", rows: [[{ children: [{ value: "[ ] 保留" }] }]] },
+    ]);
+    expect(parseMarkdown(source, { dialect: "commonmark" }).children).toMatchObject([
+      { kind: "blockQuote", children: [{ kind: "list", children: [{ task: null }] }] },
+    ]);
+  },
+);
+
+it("does not promote a task-shaped second paragraph when the list item begins with text or another block", () => {
+  for (const first of ["first", "# first", "> first", "| A |\n  | --- |"]) {
+    const [list] = parseMarkdown("- " + first + "\n\n  [x] 次へ", { dialect: "gfm" }).children;
+    if (list.kind !== "list") throw new Error("expected a list");
+    expect(list.children[0].task).toBeNull();
+    expect(list.children[0].children.at(-1)).toMatchObject({
+      kind: "paragraph",
+      children: [{ value: "[x] 次へ" }],
+    });
+  }
+});

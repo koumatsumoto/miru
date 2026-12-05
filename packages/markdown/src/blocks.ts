@@ -511,6 +511,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
             }
             break;
           }
+          const firstBody = pending.length;
           const nested = blocks(content, depth + 1);
           if (nested.consumed < content.length) {
             i -= content.length - nested.consumed;
@@ -521,20 +522,18 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
           const itemNodes = nested.children;
           const marks = [mark(itemLine, "listMarker", current.markStart, current.markEnd)];
           let task: ListItem["task"] = null;
-          const initial = itemNodes[0];
-          const taskMatch =
-            gfm &&
-            initial?.kind === "paragraph" &&
-            /^[ \t]*\[([ \t\v\fxX])\][ \t\v\f]+/u.exec(content[0].text);
-          if (taskMatch && initial?.kind === "paragraph") {
-            task = /[xX]/u.test(taskMatch[1]) ? "checked" : "unchecked";
-            const entry = pending.findLast((x) => x.children === initial.children)!;
-            entry.lines = [
-              sliceLine(entry.lines[0], trimIndent(taskMatch[0]).length),
-              ...entry.lines.slice(1),
-            ];
-            const a = content[0].text.indexOf("[");
-            marks.push(mark(content[0], "taskMarker", a, a + 3));
+          // A list marker can occupy its own line. Inspect the first paragraph's
+          // actual source, not the line that opened the item. Bodies are queued in block order.
+          if (gfm && itemNodes[0]?.kind === "paragraph") {
+            const entry = pending[firstBody];
+            const head = entry.lines[0];
+            const match = /^[ \t]*\[([ \t\v\fxX])\][ \t\v\f]+/u.exec(head.text);
+            if (match) {
+              task = /[xX]/u.test(match[1]) ? "checked" : "unchecked";
+              entry.lines[0] = sliceLine(head, match[0].length);
+              const at = head.text.indexOf("[");
+              marks.push(mark(head, "taskMarker", at, at + 3));
+            }
           }
           // Leading definitions are hidden; spacing after visible blocks still matters.
           let firstVisible = 0;
