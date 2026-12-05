@@ -368,12 +368,61 @@ it("does not certify asset names that would collide when installed on Windows", 
   expect(distinct.status, distinct.error).toBe(0);
 });
 
+function copyNoticeProducer(checkout: string) {
+  const producer = path.join(checkout, "scripts", "licenses.mjs");
+  mkdirSync(path.dirname(producer), { recursive: true });
+  writeFileSync(producer, readFileSync(new URL("../scripts/licenses.mjs", import.meta.url)));
+  return producer;
+}
+
+it("uses its own checkout notices even when verifying from a different directory", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "miru-license-checkout-"));
+  try {
+    const checkout = path.join(root, "Miru 日本語");
+    const elsewhere = path.join(root, "Another checkout");
+    const producer = copyNoticeProducer(checkout);
+    for (const [project, source] of [
+      [checkout, "Original notices"],
+      [elsewhere, "Unrelated notices"],
+    ] as const) {
+      const data = path.join(project, "packages", "markdown", "src", "data");
+      mkdirSync(data, { recursive: true });
+      writeFileSync(path.join(data, "SOURCES.md"), source + "\n");
+      writeFileSync(path.join(data, "UNICODE-LICENSE.txt"), "Unicode terms\n");
+    }
+    const env = { ...process.env };
+    delete env["MIRU_BUILD_DIR"];
+    const run = (...args: string[]) =>
+      spawnSync(process.execPath, [producer, ...args], {
+        cwd: elsewhere,
+        env,
+        encoding: "utf8",
+      });
+
+    const generated = run();
+    expect(generated.status, generated.stderr).toBe(0);
+    const target = path.join(checkout, "dist", "THIRD_PARTY_LICENSES.txt");
+    expect(existsSync(path.join(elsewhere, "dist"))).toBe(false);
+    expect(readFileSync(target, "utf8")).toBe(
+      "# Bundled third-party data notices\n\nOriginal notices\n\nUnicode terms\n",
+    );
+    const verified = run("--check");
+    expect(verified.status, verified.stderr).toBe(0);
+    writeFileSync(target, readFileSync(target, "utf8").replace("Original", "Unrelated"));
+    const unrelated = run("--check");
+    expect(unrelated.status).not.toBe(0);
+    expect(unrelated.stderr).toContain("do not match their sources");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it("keeps the previous bundled notices when either source notice is blank", () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "miru-license-notices-"));
   const source = path.join(root, "packages/markdown/src/data");
   const output = path.join(root, "dist");
   const bundled = path.join(output, "THIRD_PARTY_LICENSES.txt");
-  const producer = fileURLToPath(new URL("../scripts/licenses.mjs", import.meta.url));
+  const producer = copyNoticeProducer(root);
   const names = ["SOURCES.md", "UNICODE-LICENSE.txt"];
   const attribution = "Attribution\n";
   const terms = "Terms\n";
@@ -410,7 +459,7 @@ it("verifies the exact installed notices without repairing a missing or stale pa
   const source = path.join(root, "packages/markdown/src/data");
   const output = path.join(root, "installed/dist");
   const target = path.join(output, "THIRD_PARTY_LICENSES.txt");
-  const producer = fileURLToPath(new URL("../scripts/licenses.mjs", import.meta.url));
+  const producer = copyNoticeProducer(root);
   const check = () =>
     spawnSync(process.execPath, [producer, "--check"], {
       cwd: root,

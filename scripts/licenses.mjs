@@ -1,12 +1,15 @@
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 const mode = process.argv[2];
 if (mode !== undefined && mode !== "--check") throw new Error("Usage: licenses.mjs [--check]");
-const output = path.resolve(process.env.MIRU_BUILD_DIR ?? "dist");
-const data = "packages/markdown/src/data/";
+const output = path.resolve(
+  process.env.MIRU_BUILD_DIR ?? fileURLToPath(new URL("../dist", import.meta.url)),
+);
+const data = new URL("../packages/markdown/src/data/", import.meta.url);
 const [sources, unicode] = await Promise.all(
   ["SOURCES.md", "UNICODE-LICENSE.txt"].map(async (name) => {
-    const text = await readFile(data + name, "utf8");
+    const text = await readFile(new URL(name, data), "utf8");
     if (!text.trim()) throw new Error("Bundled data notice is empty: " + name);
     return text;
   }),
