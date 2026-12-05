@@ -21,6 +21,7 @@ import { Workspace } from "../src/server/workspace";
 
 const readObserver = vi.hoisted(() => ({
   afterRead: undefined as (() => void | Promise<void>) | undefined,
+  maxChunk: 3,
 }));
 
 // Apply a short-read condition to real, test-owned files. Node callers must
@@ -36,7 +37,12 @@ vi.mock("node:fs/promises", async (load) => {
         stat: () => file.stat(),
         close: () => file.close(),
         read: async (buffer: Buffer, offset: number, length: number, position: number | null) => {
-          const result = await file.read(buffer, offset, Math.min(length, 3), position);
+          const result = await file.read(
+            buffer,
+            offset,
+            Math.min(length, readObserver.maxChunk),
+            position,
+          );
           await readObserver.afterRead?.();
           return result;
         },
@@ -60,6 +66,53 @@ it("stops at EOF or the prefix capacity, retaining the extra byte used to detect
       await file.close();
     }
   } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("reads identical source across byte boundaries without confusing empty text and UTF-16", async () => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-source-encoding-")));
+  try {
+    const name = "notes.md";
+    const target = path.join(root, name);
+    const key = Buffer.alloc(32);
+    const workspace = new Workspace(root, key);
+    await workspace.open(root);
+    const operation = createViewerOperation({ home: root }, key);
+    const read = () =>
+      operation({
+        op: "read",
+        id: workspace.id(target),
+        context: { root, selected: null, diffMode: false },
+      });
+    const report = "\uFEFF# café 日本語 🐈 �\r\n次の行\rLast line\n";
+    const specimens = [
+      [Buffer.from(report), report],
+      [Buffer.from("\uFEFF"), "\uFEFF"],
+      [Buffer.alloc(0), ""],
+      [Buffer.from(report, "utf16le"), undefined],
+      [Buffer.from(report, "utf16le").swap16(), undefined],
+    ] as const;
+    for (const [bytes, source] of specimens) {
+      await writeFile(target, bytes);
+      const expected = {
+        mime: "text/markdown",
+        text: source ?? "",
+        binary: source === undefined,
+        data: "",
+        ...(source !== undefined && { relativePath: name }),
+      };
+      readObserver.maxChunk = Infinity;
+      expect(await read()).toEqual(expected);
+      // 1- and 2-byte reads split the BOM; varying the widths also splits
+      // both smaller characters and the four-byte character in different places.
+      for (const width of [1, 2, 3, 7]) {
+        readObserver.maxChunk = width;
+        expect(await read()).toEqual(expected);
+      }
+    }
+  } finally {
+    readObserver.maxChunk = 3;
     await rm(root, { recursive: true, force: true });
   }
 });
