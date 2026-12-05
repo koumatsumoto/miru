@@ -27,7 +27,6 @@ export interface ServerOptions extends ViewerOptions {
   ) => { target?: string; diff: boolean; location?: LineLocation } | undefined;
   webRoot?: string;
   loadedAssets?: WebAssets;
-  onActivity?: () => void;
 }
 
 const incompleteBundleNotice =
@@ -132,26 +131,18 @@ export async function startServer(options: ServerOptions = {}) {
             return json(response, 200, result);
           }
           if (!authenticated) return reject(403);
-          options.onActivity?.();
-          const control =
-            op === "search" ||
-            op === "content-search" ||
-            op === "list" ||
-            op === "list-batch" ||
-            op === "tree-git" ||
-            op === "tree-search" ||
-            op === "diff-stages" ||
-            op === "diff" ||
-            op === "read" ||
-            op === "resource"
-              ? new AbortController()
-              : undefined;
-          if (control) {
-            if (response.destroyed) return;
-            response.once("close", () => control.abort());
+          const control = new AbortController();
+          const cancel = () => control.abort();
+          if (response.destroyed) cancel();
+          else response.once("close", cancel);
+          try {
+            // The transport owns the lifetime. Only handlers that use the
+            // signal can stop work; an accepted write is not interrupted.
+            const result = await operation(body, control.signal);
+            if (!response.destroyed) json(response, 200, result);
+          } finally {
+            response.off("close", cancel);
           }
-          const result = await operation(body, control?.signal);
-          if (!response.destroyed) json(response, 200, result);
         } catch (error) {
           if (response.destroyed) return;
           if (!authenticated) return reject(403);
@@ -169,7 +160,6 @@ export async function startServer(options: ServerOptions = {}) {
     }
     if (request.method !== "GET") return reject(405);
     if (request.url === "/") {
-      options.onActivity?.();
       response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
       response.end(index);
       return;
