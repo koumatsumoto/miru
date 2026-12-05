@@ -192,11 +192,11 @@ function scan({ source, emit }: ScanContext) {
       flow.length = 0;
     }
 
-    // Block keys can start with properties before the scalar itself.
-    let propertyColumn: number | undefined;
+    // A block key can start with node properties, or be an alias followed by a separated colon.
+    let keyColumn: number | undefined;
     while ((i = skipSpace(source, i, line.end)) < line.end) {
-      const column = propertyColumn ?? i - line.start;
-      propertyColumn = undefined;
+      const column = keyColumn ?? i - line.start;
+      keyColumn = undefined;
       const c = source[i];
       const collection = flow.at(-1);
       const inFlow = collection !== undefined;
@@ -235,7 +235,7 @@ function scan({ source, emit }: ScanContext) {
       ) {
         explicitKey = c === "?";
         if (collection && c === ":") collection.key = false;
-        const floor = inFlow ? flowFloor : (nodeFloor = i - line.start);
+        const floor = inFlow ? flowFloor : (nodeFloor = column);
         pending = inFlow && !explicitKey ? undefined : { floor, tagged: false, explicitKey };
         tagged = false;
         emit(i, ++i, "punctuation");
@@ -246,7 +246,7 @@ function scan({ source, emit }: ScanContext) {
         if (end > i + 1 || c === "!") {
           emit(i, end, c === "!" ? "tag" : "attribute");
           if (c === "!") tagged = true;
-          if (!inFlow && c !== "*") propertyColumn = column;
+          if (!inFlow) keyColumn = column;
           // Properties can occupy separate physical lines before their actual value.
           pending =
             c === "*" ? undefined : { floor: inFlow ? flowFloor : nodeFloor, tagged, explicitKey };

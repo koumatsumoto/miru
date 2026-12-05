@@ -438,6 +438,33 @@ it("retains standalone tag and anchor context until the value, then resets on th
   expect(spans(source, "number")).toEqual(["7", "2"]);
 });
 
+it.each(["\n", "\r\n", "\r"])(
+  "measures the value after an alias key from the key, not its separated colon %j",
+  (eol) => {
+    const source = [
+      "name: &key notes",
+      "records:",
+      "  - *key  : |2-",
+      "      planned: true # literal",
+      "    ready: false",
+      "*key : >-",
+      "  count: 34 # still text",
+      "tail: 7",
+    ].join(eol);
+    expect(spans(source, "attribute")).toEqual(["&key", "*key", "*key"]);
+    expect(spans(source, "marker")).toEqual(["|2-", ">-"]);
+    expect(spans(source, "property")).toEqual(["name", "records", "ready", "tail"]);
+    expect(spans(source, "string")).toEqual([
+      "notes",
+      "planned: true # literal",
+      "count: 34 # still text",
+    ]);
+    expect(spans(source, "comment")).toEqual([]);
+    expect(spans(source, "literal")).toEqual(["false"]);
+    expect(spans(source, "number")).toEqual(["7"]);
+  },
+);
+
 it("recognizes clear adjacent plain-scalar continuations without swallowing properties", () => {
   const source = [
     "root: true",
