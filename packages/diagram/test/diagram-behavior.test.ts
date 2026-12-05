@@ -348,6 +348,19 @@ describe("parseDiagram", () => {
 });
 
 describe("renderDiagramPng", () => {
+  it("renders a wide sequence without stretching unrelated participants for one long message", () => {
+    const { boxes, labels } = canvasSurface();
+    const participants = Array.from({ length: 72 }, (_, i) => "participant P" + i);
+    const caption = "confirm each individual item before dispatch";
+    const source = ["sequenceDiagram", ...participants, "P34->>P35: " + caption].join("\n");
+    expect(renderDiagramPng(source, palette)).toEqual({ kind: "sequence", png: mockPng });
+    expect(boxes).toHaveLength(participants.length);
+    expect(labels).toContain("P71");
+    expect(labels.filter((part) => !/^P\d+$/u.test(part)).join("")).toBe(caption);
+    expect(boxes[35] - boxes[34]).toBeGreaterThan(boxes[2] - boxes[1]);
+    expect(boxes[71] - boxes[70]).toBe(boxes[2] - boxes[1]);
+  });
+
   describe("pie charts", () => {
     it.each([
       ["more categories than colors", [1, 2, 3, 4, 5, 6, 7, 8]],
@@ -652,10 +665,15 @@ describe("renderDiagramPng", () => {
       expect(canvas.toDataURL).toHaveBeenCalledWith("image/png");
     });
 
-    it("stops before encoding when diagram dimensions cannot fit", () => {
-      const longFlow = "graph LR\n" + Array.from({ length: 151 }, (_, i) => "N" + i).join(" --> ");
+    it.each([
+      ["flow", "graph LR\n" + Array.from({ length: 151 }, (_, i) => "N" + i).join(" --> ")],
+      [
+        "sequence",
+        "sequenceDiagram;" + Array.from({ length: 150 }, (_, i) => "participant P" + i).join(";"),
+      ],
+    ])("stops before encoding when the %s diagram cannot fit", (_kind, source) => {
       const tooWide = canvasSurface();
-      expect(() => renderDiagramPng(longFlow, palette)).toThrow("寸法");
+      expect(() => renderDiagramPng(source, palette)).toThrow("寸法");
       expect([tooWide.canvas.width, tooWide.canvas.height]).toEqual([1, 1]);
       expect(tooWide.canvas.toDataURL).not.toHaveBeenCalled();
     });
