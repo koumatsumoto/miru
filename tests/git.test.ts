@@ -832,6 +832,51 @@ it("shows the staged addition when a file replaces a directory at the same path"
   expect(await diff("staged")).toEqual({ before: "", after: body, binary: false });
   expect(await diff("unstaged")).toEqual({ before: body, after: "", binary: false });
 });
+it.each(["file removed", "parent replaced"] as const)(
+  "distinguishes a vanished untracked diff from an empty addition and a confirmed deletion (%s)",
+  async (transition) => {
+    const root = await repo();
+    const folder = path.join(root, "notes");
+    const file = path.join(folder, "draft.txt");
+    await mkdir(folder);
+    await writeFile(file, "draft text");
+    const snapshot = await getStatus(root, root);
+    expect(snapshot).toEqual([{ path: file, indexStatus: "?", worktreeStatus: "?" }]);
+    const diff = (changes: typeof snapshot) => readDiff(root, file, "unstaged", changes, root);
+    await rm(file);
+    if (transition === "parent replaced") {
+      await rm(folder, { recursive: true });
+      await writeFile(folder, "replaced directory");
+    }
+    await expect(diff(snapshot)).resolves.toEqual({
+      before: "",
+      after: "",
+      binary: false,
+      message: "作業ツリーに比較対象が見つかりません。Gitで削除は確認されていません。",
+    });
+
+    if (transition === "parent replaced") {
+      await rm(folder);
+      await mkdir(folder);
+    }
+    await writeFile(file, "");
+    await expect(diff(await getStatus(root, root))).resolves.toEqual({
+      before: "",
+      after: "",
+      binary: false,
+      notice: "空のファイルを追加（本文の変更なし）",
+    });
+    await writeFile(file, "tracked text");
+    git(root, "add", "--", "notes/draft.txt");
+    git(root, "commit", "-qm", "Track draft");
+    await rm(file);
+    await expect(diff(await getStatus(root, root))).resolves.toEqual({
+      before: "tracked text",
+      after: "",
+      binary: false,
+    });
+  },
+);
 it.each(["--sparse-index", "--no-sparse-index"])(
   "does not present a selected file omitted by sparse checkout as a deletion (%s)",
   async (indexMode) => {

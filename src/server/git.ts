@@ -775,9 +775,10 @@ export async function readDiff(
       if (!replacedByDirectory) after = await readRegular(file, LIMIT, root, false, signal);
     } catch (error) {
       // A regular file replacing an ancestor also leaves no working-tree side.
-      if (!missingPath(error) && !(deleted && nodeErrorCode(error) === "ENOTDIR")) throw error;
-      // Sparse checkouts can omit an indexed file without recording a deletion.
-      if (!deleted && before !== undefined) {
+      if (!missingPath(error) && nodeErrorCode(error) !== "ENOTDIR") throw error;
+      // An absent working side is a deletion only when Git recorded it. This also
+      // covers sparse checkouts and a newly created file vanishing after status.
+      if (!deleted) {
         signal?.throwIfAborted();
         return {
           before: "",
