@@ -870,7 +870,10 @@ def check_directory_display_order(browser, url, home, git_env):
             page.reload(wait_until="domcontentloaded")
             expect(heading).to_have_text("ä.txt")
             expect(heading).to_have_attribute("title", str(folder / "ä.txt"))
+            expect(labels).to_have_text(browser_order)
+            expect(page.locator(".diff-side .removed")).to_contain_text("ä.txt")
         finally:
+            page.unroute_all(behavior="wait")
             page.close()
 
 
