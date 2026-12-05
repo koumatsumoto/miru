@@ -708,7 +708,11 @@ export async function readDiff(
       staged && status === "A",
     );
   }
-  if (staged) after = await blob(repo, "", file, "変更後", bounds);
+  if (staged) {
+    // A file added with intent after a staged deletion has an empty index
+    // placeholder, but it is still absent from the staged comparison.
+    if (status !== "D") after = await blob(repo, "", file, "変更後", bounds);
+  }
   // Without an index blob, only a change in this stage makes the working file comparable.
   else if (changed || before !== undefined) {
     const deleted = status === "D" || change?.indexStatus === "D";

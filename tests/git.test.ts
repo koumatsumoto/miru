@@ -1375,6 +1375,52 @@ it("keeps a selected file readable in both stages when it moves again after stag
   expect(await readFile(index)).toEqual(before);
 });
 
+it("shows an empty staged deletion when the working file moves back with intent to add", async () => {
+  const root = await repo();
+  const top = path.join(root, "表示 範囲");
+  const source = "表示 範囲/原本.txt";
+  const middle = "別領域/中間.txt";
+  const restored = path.join(root, source);
+  await mkdir(top);
+  await mkdir(path.dirname(path.join(root, middle)));
+  await writeFile(restored, "");
+  git(root, "config", "status.renames", "true");
+  git(root, "add", "--", source);
+  git(root, "commit", "-qm", "Track the empty file");
+  git(root, "mv", "--", source, middle);
+  await rename(path.join(root, middle), restored);
+  git(root, "add", "-N", "--", source);
+  expect(git(root, "status", "--porcelain=v1", "-z", "--", "表示 範囲")).toBe(
+    "DA " + source + "\0",
+  );
+  const index = path.join(root, ".git", "index");
+  const before = await readFile(index);
+  const key = Buffer.alloc(32, 68);
+  const operation = createViewerOperation({ home: root }, key);
+  const empty = { before: "", after: "", binary: false };
+  for (const scope of [root, top]) {
+    const workspace = new Workspace(root, key);
+    await workspace.open(scope);
+    const id = workspace.id(restored);
+    const context = { root: scope, selected: id, diffMode: true };
+    await expect(operation({ op: "diff-stages", context, id })).resolves.toEqual({
+      stages: ["unstaged", "staged"],
+    });
+    await expect(operation({ op: "diff", context, id, stage: "staged" })).resolves.toEqual({
+      ...empty,
+      notice: "空のファイルを削除（本文の変更なし）",
+    });
+    await expect(operation({ op: "diff", context, id, stage: "unstaged" })).resolves.toEqual({
+      ...empty,
+      notice:
+        scope === root
+          ? `移動・名前変更: ${middle} → ${source}（本文の変更なし）`
+          : "空のファイルを追加（本文の変更なし）",
+    });
+  }
+  expect(await readFile(index)).toEqual(before);
+});
+
 it("does not disclose a rename source outside the visible top", async () => {
   const root = await repo();
   const sub = path.join(root, "visible");
