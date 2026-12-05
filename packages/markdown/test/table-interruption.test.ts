@@ -297,3 +297,49 @@ it("preserves structural table rows and leaves an unfinished wrapped reference l
     },
   ]);
 });
+
+it("keeps unpiped pasted rows in their table and separates the next explicit table", () => {
+  const first = [
+    "| Step | Status |",
+    "| --- | ---: |",
+    "| Deploy | Waiting |",
+    "**Build**",
+    "---:",
+    "Review \\| merge",
+    ":-:",
+    "",
+  ].join("\r\n");
+  const next = "| Owner |\r\n| :-: |\r\n| Dev |";
+  const source = first + next;
+  const doc = parseMarkdown(source, { dialect: "gfm" });
+  const [table, owner] = doc.children;
+  if (table.kind !== "table" || owner?.kind !== "table") throw new Error("Expected two tables");
+  expect(table.range).toEqual({ from: 0, to: first.length });
+  expect(table.rows).toMatchObject([
+    [{ children: [{ value: "Deploy" }] }, { children: [{ value: "Waiting" }] }],
+    [{ children: [{ kind: "strong", children: [{ value: "Build" }] }] }, { children: [] }],
+    [{ children: [{ value: "---:" }] }, { children: [] }],
+    [{ children: [{ value: "Review | merge" }] }, { children: [] }],
+    [{ children: [{ value: ":-:" }] }, { children: [] }],
+  ]);
+  const sourceText = ({ from, to }: { from: number; to: number }) => source.slice(from, to);
+  expect(sourceText(table.rows[1][0].children[0].range)).toBe("**Build**");
+  expect(sourceText(table.rows[3][0].children[0].range)).toBe("Review \\| merge");
+  expect(
+    table.marks
+      .filter(({ role }) => role === "tableDelimiter")
+      .map(({ range }) => sourceText(range)),
+  ).toEqual(["| --- | ---: |"]);
+  expect(table.marks.filter(({ role }) => role === "tablePipe")).toHaveLength(9);
+  expect(owner.range).toEqual({ from: first.length, to: source.length });
+  expect(renderSpecHtml(doc)).toContain('<td>---:</td>\n<td align="right"></td>');
+  expect(renderSpecHtml(doc)).toContain('<td>Review | merge</td>\n<td align="right"></td>');
+
+  const standalone = "**Build**\r\n---:\r\nReview";
+  expect(parseMarkdown(standalone, { dialect: "gfm" }).children).toMatchObject([
+    { kind: "table", align: ["right"] },
+  ]);
+  expect(parseMarkdown(source, { dialect: "commonmark" }).children).toMatchObject([
+    { kind: "paragraph" },
+  ]);
+});

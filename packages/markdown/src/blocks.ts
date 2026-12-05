@@ -667,7 +667,8 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
         const rows = [];
         // A table is not a paragraph: even an empty list item, a non-1
         // ordered marker, or indented code can start the following block.
-        // A reference definition or a new table also belongs outside this table.
+        // A reference definition or an explicitly piped header/delimiter can
+        // start the next block; a pair of unpiped rows stays in this table.
         // A lone optional pipe has no cell and ends the table too.
         while (
           i < lines.length &&
@@ -679,7 +680,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
           !interrupts(lines[i], false) &&
           !htmlBlock(trimIndent(lines[i].text), gfm) &&
           !tableEndsAtDefinition(lines, i) &&
-          !tableStart(lines[i], lines[i + 1])
+          !tableStart(lines[i], lines[i + 1], true)
         )
           rows.push(makeCells(lines[i++]));
         add({
