@@ -290,7 +290,9 @@ export async function editFile(
         throw new EditorError("macOSではHTML・リッチテキストをMiruから編集できません。");
       await env.run("/usr/bin/open", ["-a", "/System/Applications/TextEdit.app", target]);
     } else {
-      throw new EditorError("このOSでは外部エディターへの引き渡しに対応していません。");
+      throw new EditorError(
+        "このOSではMiruからエディターを起動できません。「パスをコピー」してエディターで開いてください。",
+      );
     }
   } catch (error) {
     if (error instanceof EditorError) throw error;

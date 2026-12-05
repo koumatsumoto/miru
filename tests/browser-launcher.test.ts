@@ -270,7 +270,7 @@ it("uses the system TextEdit app for macOS text, and offers no native Linux file
     editFile("/tmp/page.html", { platform: "darwin", release: "", run }),
   ).rejects.toThrow("HTML");
   await expect(editFile(file, { platform: "linux", release: "", run })).rejects.toThrow(
-    "対応していません",
+    "このOSではMiruからエディターを起動できません。「パスをコピー」してエディターで開いてください。",
   );
   expect(run).toHaveBeenCalledOnce();
 });
