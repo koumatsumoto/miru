@@ -125,18 +125,16 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
-it("reports missing explicit launch paths without changing an existing file view", async () => {
-  const { folder, file, operation } = await fixture();
+it("reports a missing explicit launch path without changing an existing file view", async () => {
+  const { folder, operation } = await fixture();
   const { selected } = (await operation({ op: "state" })) as {
     selected: { id: string };
   };
   const context = { root: folder, selected: selected.id, diffMode: false };
 
-  for (const target of [path.join(folder, "missing.txt"), path.join(file, "child.txt")]) {
-    await expect(operation({ op: "state", target })).rejects.toThrow(
-      "指定されたファイル・フォルダが見つかりません。",
-    );
-  }
+  await expect(
+    operation({ op: "state", target: path.join(folder, "missing.txt") }),
+  ).rejects.toThrow("指定されたファイル・フォルダが見つかりません。");
   await expect(operation({ op: "read", id: selected.id, context })).resolves.toMatchObject({
     text: "<h1>Local</h1>",
   });

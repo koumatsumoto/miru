@@ -11,7 +11,9 @@ export const pathTooLongMessage =
 export function explicitTargetError(reason: unknown): UserError | undefined {
   const code = nodeErrorCode(reason);
   if (code === "ENAMETOOLONG") return new UserError(pathTooLongMessage);
-  if (code === "ENOENT" || code === "ENOTDIR")
+  if (code === "ENOTDIR")
+    return new UserError("指定したパスにフォルダではない項目があります。パスを確認してください。");
+  if (code === "ENOENT")
     return new UserError("指定されたファイル・フォルダが見つかりません。パスを確認してください。");
   if (code === "EACCES" || code === "EPERM")
     return new UserError("指定されたファイル・フォルダを開く権限がありません。");

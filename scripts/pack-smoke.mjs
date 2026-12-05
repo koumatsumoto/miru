@@ -225,6 +225,17 @@ try {
   const fixture = path.join(viewRoot, "sample 日本語.txt");
   const expectedText = "日本語のテキスト\r\nMIRU の配布テスト\r\n";
   await writeFile(fixture, expectedText, "utf8");
+  const directoryRange = spawnSync(launcher, [...launcherArgs, "--foreground", viewRoot + ":1-2"], {
+    env: { ...process.env, MIRU_NO_OPEN: "1" },
+    encoding: "utf8",
+    timeout: 5000,
+  });
+  if (
+    directoryRange.status !== 1 ||
+    directoryRange.stdout !== "" ||
+    !directoryRange.stderr.includes("行を指定する場合はテキストファイルを1つ指定してください。")
+  )
+    throw new Error("A line range must refuse an ordinary directory before opening the viewer.");
   let viewTarget = fixture;
   if (!windows) {
     const suffix = spawnSync(launcher, [...launcherArgs, "--foreground", fixture + "/"], {
@@ -232,8 +243,14 @@ try {
       encoding: "utf8",
       timeout: 5000,
     });
-    if (suffix.status !== 1 || suffix.stdout !== "" || !suffix.stderr.includes("見つかりません"))
-      throw new Error("A POSIX trailing slash must require a directory before opening the viewer.");
+    if (
+      suffix.status !== 1 ||
+      suffix.stdout !== "" ||
+      !suffix.stderr.includes("指定したパスにフォルダではない項目があります。")
+    )
+      throw new Error(
+        "A POSIX trailing slash must report an existing file where a directory is required.",
+      );
     const nested = path.join(viewRoot, "nested");
     const alias = path.join(directory, "view-alias");
     await mkdir(nested);

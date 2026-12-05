@@ -275,6 +275,32 @@ it("starts with an ordinary HOME directory tree and issues IDs bound to the sele
 });
 
 it.skipIf(process.platform !== "linux")(
+  "distinguishes an absent target from a regular file used as a parent folder",
+  async () => {
+    const { root, api } = await fixture();
+    const top = path.join(root, "files");
+    const existing = path.join(top, "test.md");
+    const opened: unknown = await (await api("state", { target: existing })).json();
+    if (!isNavigationState(opened) || !opened.selected) throw new Error("Expected a selected file");
+
+    const missing = await api("state", { target: path.join(top, "missing.txt") });
+    expect(missing.status).toBe(400);
+    expect(await missing.json()).toEqual({
+      error: "指定されたファイル・フォルダが見つかりません。パスを確認してください。",
+    });
+    const notDirectory = await api("state", { target: path.join(existing, "child.txt") });
+    expect(notDirectory.status).toBe(400);
+    expect(await notDirectory.json()).toEqual({
+      error: "指定したパスにフォルダではない項目があります。パスを確認してください。",
+    });
+    expect(await (await api("refresh")).json()).toEqual(opened);
+    expect(await (await api("read", { id: opened.selected.id })).json()).toMatchObject({
+      text: "# Local",
+    });
+  },
+);
+
+it.skipIf(process.platform !== "linux")(
   "reports a filename exceeding the filesystem byte limit without losing the tab’s previous selection",
   async () => {
     const { root, api } = await fixture();
