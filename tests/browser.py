@@ -858,6 +858,8 @@ def check_directory_display_order(browser, url, home, git_env):
             deleted = page.locator("#tree .tree-entry.deleted .tree-label")
             expect(deleted).to_have_text("ä.txt")
             expect(labels).to_have_text(browser_order)
+            deleted_row = page.get_by_role("button", name="ä.txt · 削除済み · Gitの変更あり", exact=True)
+            expect(deleted_row).to_have_attribute("title", "削除済み · Gitの変更あり")
             deleted.click()
             heading = page.locator("#file-name")
             expect(heading).to_have_text("ä.txt")
@@ -2476,7 +2478,9 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             assert folder_button.locator(".tree-icon-folder path").get_attribute("d") != folder_shape_closed
             assert child_button.locator(".tree-label").bounding_box()["x"] - folder_button.locator(".tree-label").bounding_box()["x"] == 13
             long_row = page.get_by_role("button", name=fixture.long_name, exact=True)
-            expect(long_row).to_have_attribute("title", fixture.long_name)
+            expect(long_row).to_have_attribute("title", "")
+            expect(folder_button).to_have_accessible_name("nested")
+            expect(folder_button).to_have_attribute("title", "")
             expect(long_row).to_have_css("height", "24px")
             assert long_row.locator(".tree-label").evaluate("(label) => label.scrollWidth > label.clientWidth")
             assert page.locator("#tree").evaluate("(tree) => tree.scrollWidth <= tree.clientWidth")
