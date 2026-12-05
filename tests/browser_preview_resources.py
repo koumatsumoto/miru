@@ -2,7 +2,9 @@
 
 from base64 import b64encode
 from pathlib import Path
+import re
 import struct
+import subprocess
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 import zlib
@@ -81,6 +83,72 @@ def check_preview_status(page, url, entry):
     expect(status).to_have_text("")
     expect(skeleton).to_have_count(0)
     expect(pane).not_to_have_attribute("aria-busy", "true")
+
+
+def check_preview_scroll_after_deletion(browser, build, home, env):
+    with TemporaryDirectory(prefix="preview-deletion-", dir=home) as temporary:
+        root = Path(temporary)
+        original = root / "original.md"
+        next_file = root / "next.md"
+        body = "".join(f"Paragraph {i}.\n\n" for i in range(1, 141))
+        original.write_text(f"# Original view\n\n{body}", encoding="utf-8")
+        next_file.write_text(f"# Next view\n\n{body}", encoding="utf-8")
+        for args in (("init", "-q"), ("add", original.name, next_file.name), ("commit", "-qm", "original")):
+            subprocess.run(
+                ["git", "-C", str(root), "-c", "user.name=Miru", "-c", "user.email=miru@example.test", *args],
+                env=env, check=True, capture_output=True,
+            )
+
+        with foreground(build, env, target=str(root)) as url:
+            page = browser.new_page(viewport={"width": 950, "height": 380})
+            held = []
+            endpoint = url + "/api"
+            pause_git = True
+
+            def delay_git(route):
+                if pause_git and (route.request.post_data_json or {}).get("op") == "tree-git":
+                    held.append(route)
+                else:
+                    route.continue_()
+
+            page.route(endpoint, delay_git)
+            try:
+                page.goto(url)
+                tree = page.get_by_role("navigation", name="ファイルツリー")
+                current = tree.get_by_role("button", name=re.compile(r"^original\.md(?:$| ·)"))
+                current.click()
+                preview = page.frame_locator("iframe.document-preview")
+                old_heading = preview.get_by_role("heading", name="Original view", exact=True)
+                old_heading.hover()
+                page.mouse.wheel(0, 800)
+                scroller = preview.locator("html")
+                expect(scroller).not_to_have_js_property("scrollTop", 0)
+                position = scroller.evaluate("element => element.scrollTop")
+                assert len(held) == 1
+                original.unlink()
+                pause_git = False
+                held.pop().continue_()
+
+                # The file has disappeared, but this reading snapshot stays put
+                # until the reader explicitly asks to see the removal.
+                expect(current).to_have_attribute("aria-label", re.compile("削除済み"))
+                expect(scroller).to_have_js_property("scrollTop", position)
+                expect(old_heading).to_have_text("Original view")
+                diff = page.get_by_role("button", name="差分", exact=True)
+                expect(diff).to_have_attribute("aria-pressed", "false")
+                diff.click()
+                expect(page.locator(".diff-side .removed").first).to_contain_text("# Original view")
+                expect(page.locator("iframe.document-preview")).to_have_count(0)
+                assert page.locator(".diff-side").evaluate_all(
+                    "elements => elements.every(element => element.scrollTop === 0)"
+                )
+
+                tree.get_by_role("button", name=next_file.name, exact=True).click()
+                expect(preview.get_by_role("heading", name="Next view", exact=True)).to_be_in_viewport()
+                expect(scroller).to_have_js_property("scrollTop", 0)
+                expect(page.locator(".diff-side")).to_have_count(0)
+            finally:
+                page.close()
 
 
 def check_preview_resources(browser, build, home, env):
@@ -175,3 +243,4 @@ def check_preview_resources(browser, build, home, env):
                 assert not remote, remote
             finally:
                 page.close()
+    check_preview_scroll_after_deletion(browser, build, home, env)
