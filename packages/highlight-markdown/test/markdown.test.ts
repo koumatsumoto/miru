@@ -5,7 +5,15 @@ import {
   tokenize,
   validTokens,
 } from "@koumatsumoto/miru-highlight";
-import { css, csv, sql, typescript, yaml } from "@koumatsumoto/miru-highlight/languages";
+import {
+  css,
+  csv,
+  json,
+  jsonc,
+  sql,
+  typescript,
+  yaml,
+} from "@koumatsumoto/miru-highlight/languages";
 import { markdownLanguage } from "../src/index.ts";
 it("maps tokens in a quoted code fence back across CRLF to the original source", () => {
   const source = "# Hello **world**\r\n\r\n> \x60\x60\x60ts\r\n> const g = '🐈'\r\n> \x60\x60\x60";
@@ -83,6 +91,48 @@ it.each(["\n", "\r", "\r\n"])(
     expect(text("heading")).toEqual([" 結果"]);
     const from = source.indexOf(quotedTail);
     expect(result.tokens).toContainEqual({ from, to: from + quotedTail.length, kind: "string" });
+  },
+);
+
+it.each(["\n", "\r", "\r\n"])(
+  "keeps an unfinished JSONC comment, an unknown config label, and the next JSON fence separate (%j)",
+  (eol) => {
+    const property = '"道路𐐨"';
+    const value = '"区切り\u2028文字🐈"';
+    const object = `{${property}:${value}, "enabled":true}`;
+    const comment = ["/* メモ🐈", '   "unused": false'];
+    const source = [
+      "> ~~~JSONC sample",
+      ...comment.map((line) => "> " + line),
+      "> ~~~",
+      "> ~~~tsconfig.json",
+      "> " + object,
+      "> ~~~",
+      "> ~~~json",
+      "> " + object,
+      "> ~~~",
+      "",
+      "# 結果",
+    ].join(eol);
+    const registry = createRegistry([json, jsonc, markdownLanguage]);
+    const result = tokenize(registry, markdownLanguage, source, {
+      maxTokens: 200,
+      maxEmbeddedDepth: 1,
+    });
+    if (result.status !== "ok") throw new Error(result.reason);
+    expect(validTokens(source, result.tokens)).toBe(true);
+    const text = (kind: string) =>
+      result.tokens
+        .filter((token) => token.kind === kind)
+        .map(({ from, to }) => source.slice(from, to));
+    expect(text("comment")).toEqual(comment.map((line) => line + eol));
+    expect(text("property")).toEqual([property, '"enabled"']);
+    expect(text("string")).toEqual([value]);
+    expect(text("literal")).toEqual(["true"]);
+    expect(text("code")).toContain(object + eol);
+    expect(text("heading")).toEqual([" 結果"]);
+    const from = source.lastIndexOf(property);
+    expect(result.tokens).toContainEqual({ from, to: from + property.length, kind: "property" });
   },
 );
 
