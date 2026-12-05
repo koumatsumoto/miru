@@ -211,6 +211,8 @@ it.skipIf(process.platform !== "linux")(
       truncated: true,
       results: [{ displayPath: name, line: 1, snippet: "quarterly report" }],
     });
+    if (!("results" in result) || !("truncated" in result))
+      throw new Error("Expected a content search response");
     const [hit] = result.results;
     if (!hit) throw new Error("Expected a searchable UTF-8 filename");
     await expect(operation({ op: "openSearch", id: hit.id, context })).resolves.toMatchObject({
