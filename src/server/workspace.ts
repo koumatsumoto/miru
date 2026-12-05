@@ -5,8 +5,12 @@ import path from "node:path";
 
 export class UserError extends Error {}
 
+export const pathTooLongMessage =
+  "名前またはパスが長すぎます。短い名前または浅いフォルダを選んでください。";
+
 export function explicitTargetError(reason: unknown): UserError | undefined {
   const code = nodeErrorCode(reason);
+  if (code === "ENAMETOOLONG") return new UserError(pathTooLongMessage);
   if (code === "ENOENT" || code === "ENOTDIR")
     return new UserError("指定されたファイル・フォルダが見つかりません。パスを確認してください。");
   if (code === "EACCES" || code === "EPERM")

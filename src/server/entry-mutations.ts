@@ -4,7 +4,7 @@ import path from "node:path";
 import type { ReceivedInput, ViewerOutput } from "../shared/viewer-api.js";
 import { nodeErrorCode } from "./node-errors.js";
 import { isWindowsFileName } from "./windows-file-name.js";
-import { UserError, type Workspace } from "./workspace.js";
+import { pathTooLongMessage, UserError, type Workspace } from "./workspace.js";
 
 const deletionEntryLimit = 100_000;
 
@@ -125,10 +125,7 @@ export async function createEntry(
       throw new UserError(
         "項目の作成後に処理が中断されました。再読み込みして結果を確認してください。",
       );
-    if (nodeErrorCode(error) === "ENAMETOOLONG")
-      throw new UserError(
-        "名前またはパスが長すぎます。短い名前または浅いフォルダを選んでください。",
-      );
+    if (nodeErrorCode(error) === "ENAMETOOLONG") throw new UserError(pathTooLongMessage);
     mutationError(error, "項目を作成できません。名前とアクセス権を確認してください。");
   }
   return { ok: true };

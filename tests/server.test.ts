@@ -274,6 +274,27 @@ it("starts with an ordinary HOME directory tree and issues IDs bound to the sele
   expect((await api("read", { id: selected.selected.id })).status).toBe(400);
 });
 
+it.skipIf(process.platform !== "linux")(
+  "reports a filename exceeding the filesystem byte limit without losing the tab’s previous selection",
+  async () => {
+    const { root, api } = await fixture();
+    const files = path.join(root, "files");
+    const readable = path.join(files, "長".repeat(42) + ".md");
+    await writeFile(readable, "# Local");
+    const opened: unknown = await (await api("state", { target: readable })).json();
+    if (!isNavigationState(opened) || !opened.selected) throw new Error("Expected a selected file");
+    const response = await api("state", { target: path.join(files, "長".repeat(100) + ".md") });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: "名前またはパスが長すぎます。短い名前または浅いフォルダを選んでください。",
+    });
+    expect(await (await api("refresh")).json()).toEqual(opened);
+    expect(await (await api("read", { id: opened.selected.id })).json()).toMatchObject({
+      text: "# Local",
+    });
+  },
+);
+
 it("reads an explicitly opened ignored file without changing another tab’s filtered results", async () => {
   const { root, api, newTab } = await fixture();
   const folder = path.join(root, "files");
