@@ -206,6 +206,8 @@ it("marks each leading environment assignment, but not subsequent command argume
     'FRONT=1 "$program" FIRST=argument; AFTER=ok runner',
     "FRONT=1 inline\\",
     "continued=ordinary; READY=always GOOD+=yes runner",
+    "FRONT=1 inline\\",
+    "continued IGNORE=no",
   ].join("\r\n");
   expect(ranges(source).filter(([kind]) => kind === "property")).toEqual([
     ["property", "FIRST"],
@@ -217,8 +219,10 @@ it("marks each leading environment assignment, but not subsequent command argume
     ["property", "$program"],
     ["property", "AFTER"],
     ["property", "FRONT"],
+    ["property", "inline\\\r\ncontinued"],
     ["property", "READY"],
     ["property", "GOOD"],
+    ["property", "FRONT"],
   ]);
 });
 
@@ -360,3 +364,65 @@ it("does not search for heredoc bodies after arithmetic shifts or a here-string 
     ["property", "$outside"],
   ]);
 });
+
+it.each([
+  ["an empty list", 'case "$name" in esac'],
+  ["ordinary, optional and alternative patterns", "case x in a|x) : ;; (esac) : ;; *) :; esac"],
+  [
+    "reserved-looking pattern and subject words",
+    'case case in in) : case esac ;; "esac") : ;; esac',
+  ],
+  ["a quoted and escaped right parenthesis", String.raw`case "$name" in ")"|\)) : ;; esac`],
+  ["an independently nested command pattern", "case x in $(printf x)) : ;; esac"],
+  ["a Bash function with no empty parentheses", "function choice { case x in x) : ;; esac; }"],
+  ["a nested case after a pipeline", "case x in x) : | case y in y) : ;; esac ;; esac"],
+  ["a loop without an explicit word list", 'for item\ndo case "$item" in value) : ;; esac; done'],
+  [
+    "an ordered here-document in a grouped command",
+    "case x in x) (cat <<'DOC')\n ) $hidden\nDOC\n;; esac",
+  ],
+  [
+    "Bash fallthrough and extended patterns",
+    "case x in @(x|y)) : ;& (+(p|q)) : ;;& (end) : ;; esac",
+  ],
+  ["line-continued keywords and operators", "ca\\\nse x i\\\nn x) : ;\\\n; es\\\nac"],
+  ["ordinary arguments that look like a case header", 'printf case in esac; : >case; : "case"'],
+])(
+  "keeps the whole command substitution opaque for %s and resumes on the exact outer character",
+  (_title, body) => {
+    const sub = "$(" + body + '\nprintf "%s" "$inside"\n)';
+    for (const value of [sub, '"' + sub + '"', '$(printf "%s" ' + sub + ")"]) {
+      const source = "printf 🐈 " + value + ' "$outside" # after';
+      expect(ranges(source)).toEqual([
+        ["string", value],
+        ["string", '"'],
+        ["property", "$outside"],
+        ["string", '"'],
+        ["comment", "# after"],
+      ]);
+    }
+  },
+);
+
+it("marks case keywords only in their own phase, including the last arm without a double semicolon", () => {
+  const source = 'case in in (case|esac) : case esac ;; (in) case "$item" in *) :; esac; esac';
+  expect(
+    ranges(source)
+      .filter(([kind]) => kind === "keyword")
+      .map(([, word]) => word),
+  ).toEqual(["case", "in", "case", "in", "esac", "esac"]);
+});
+
+it.each(["[[ ok && case == x ]]", "[[ ok && case ]]"])(
+  "does not let a case-like operand in %s capture subsequent commands",
+  (condition) => {
+    const source = condition + "; if check; then echo; fi";
+    const result = scan(source);
+    if (result.status !== "ok") throw new Error(result.reason);
+    expect(
+      result.tokens
+        .filter(({ kind, from }) => kind === "keyword" && from >= condition.length)
+        .map(({ from, to }) => source.slice(from, to)),
+    ).toEqual(["if", "then", "fi"]);
+  },
+);

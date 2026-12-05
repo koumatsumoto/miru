@@ -4,24 +4,14 @@ const commandWords = new Set(
   "if then elif else fi for while until do done case esac function".split(" "),
 );
 const commandFollows = new Set(["if", "then", "elif", "else", "while", "until", "do"]);
-const operators = [
-  "<<<",
-  "<<-",
-  ";;&",
-  "&>>",
-  "<<",
-  ">>",
-  "&&",
-  "||",
-  "|&",
-  ";;",
-  ";&",
-  "<&",
-  ">&",
-  "<>",
-  ">|",
-  "&>",
-];
+// Longest spelling first for each leading character.
+const operators: Readonly<Record<string, readonly string[]>> = {
+  "<": ["<<<", "<<-", "<<", "<&", "<>"],
+  ">": [">>", ">&", ">|"],
+  ";": [";;&", ";;", ";&"],
+  "&": ["&>>", "&&", "&>"],
+  "|": ["||", "|&"],
+};
 const isNewline = (c: string | undefined) => c === "\r" || c === "\n";
 const isBlank = (c: string | undefined) => c === " " || c === "\t";
 const isBoundary = (c: string | undefined) =>
@@ -49,9 +39,8 @@ function escapeEnd(source: string, at: number) {
 }
 
 function operatorAt(source: string, start: number) {
-  for (const operator of operators) {
+  for (const operator of operators[source.charAt(start)] ?? []) {
     if (source.startsWith(operator, start)) return [operator, start + operator.length] as const;
-    if (source[start] !== operator[0]) continue;
     // Match the logical operator, but keep its original source interval.
     let at = start + 1;
     let index = 1;
@@ -70,7 +59,11 @@ type Group = ")" | "}" | '"' | "'" | "`" | "ansi";
 interface GroupFrame {
   close: Group;
   wordStart: boolean;
-  hereDocs: HereDoc[] | undefined;
+  command: CommandScope | undefined;
+}
+
+function frame(close: Group, pending?: HereDoc[]): GroupFrame {
+  return { close, wordStart: true, command: pending && new CommandScope(pending) };
 }
 
 function substitutionHereDocs(source: string, contentStart: number): HereDoc[] | undefined {
@@ -78,15 +71,22 @@ function substitutionHereDocs(source: string, contentStart: number): HereDoc[] |
   return source[contentStart] === "(" ? undefined : [];
 }
 
-// Only locate the end of a group. Do not evaluate parameter or command text.
-function groupEnd(source: string, at: number, close: Group, hereDocs?: HereDoc[]) {
-  const stack: GroupFrame[] = [{ close, wordStart: true, hereDocs }];
+// Walk nested words iteratively. Command groups use exactly the outer command lexer,
+// without painting the interior. Arithmetic and quotes keep their literal delimiters.
+function groupEnd(source: string, at: number, close: Group, pending?: HereDoc[]) {
+  const stack = [frame(close, pending)];
   while (at < source.length) {
     const state = stack.at(-1);
     if (!state) break;
-    const top = state.close;
     const c = source.charAt(at);
     const next = source[at + 1];
+    const step = state.command?.step(source, at);
+    if (typeof step === "number") {
+      at = step;
+      continue;
+    }
+
+    const top = state.close;
     if (c === (top === "ansi" ? "'" : top)) {
       stack.pop();
     } else if (top === "'") {
@@ -97,29 +97,8 @@ function groupEnd(source: string, at: number, close: Group, hereDocs?: HereDoc[]
       continue;
     } else if (top !== "`" && top !== "ansi") {
       const inQuote = top === '"';
-      if (top === ")" && c === "#" && state.wordStart) {
+      if (!state.command && top === ")" && c === "#" && state.wordStart) {
         at = lineEnd(source, at);
-        continue;
-      }
-      if (state.hereDocs && isNewline(c)) {
-        at = nextLine(source, at);
-        for (const doc of state.hereDocs) at = hereBodyEnd(source, at, doc).next;
-        state.hereDocs.length = 0;
-        state.wordStart = true;
-        continue;
-      }
-      if (state.hereDocs && c === "<") {
-        const [operator, end] = operatorAt(source, at);
-        const delimiter =
-          operator === "<<" || operator === "<<-"
-            ? hereDelimiter(source, end, operator === "<<-")
-            : undefined;
-        if (delimiter) {
-          if (state.hereDocs.length >= maxPendingHereDocs) return source.length;
-          state.hereDocs.push(delimiter.doc);
-        }
-        at = delimiter?.to ?? end;
-        state.wordStart = !delimiter;
         continue;
       }
       let nested: Group | undefined;
@@ -132,13 +111,13 @@ function groupEnd(source: string, at: number, close: Group, hereDocs?: HereDoc[]
         nested = c;
       } else if (top === ")" && c === "(") {
         nested = ")";
-        // Parenthesized commands share the same pending redirections until newline.
-        if (!(next === "(" && state.wordStart)) nestedHereDocs = state.hereDocs;
+        // An ordinary subshell reads from the same FIFO of pending here-documents.
+        if (step === "group") nestedHereDocs = state.command?.pending;
       }
       if (nested) {
         if (stack.length >= maxGroupDepth) return source.length;
         state.wordStart = c === "(";
-        stack.push({ close: nested, wordStart: true, hereDocs: nestedHereDocs });
+        stack.push(frame(nested, nestedHereDocs));
       } else if (top === ")") state.wordStart = isBoundary(c);
     }
     at++;
@@ -267,11 +246,215 @@ function hereBodyEnd(source: string, start: number, { delimiter, stripTabs, quot
   return { bodyEnd: at, markerEnd: at, next: at };
 }
 
-function hereBody({ source, emit }: ScanContext, start: number, doc: HereDoc) {
-  const { bodyEnd, markerEnd, next } = hereBodyEnd(source, start, doc);
-  if (bodyEnd > start) emit(start, bodyEnd, "string");
-  if (markerEnd > bodyEnd) emit(bodyEnd, markerEnd, "marker");
-  return next;
+type CasePhase = "subject" | "delimiter" | "arm" | "pattern" | "body";
+const logicalName = /[A-Za-z_](?:[A-Za-z_0-9]|\\(?:\r\n?|\n))*/y;
+const plainWord = /[^ \t\r\n"'`$\\|&;()<>]+/y;
+type Emit = ScanContext["emit"];
+
+// One scope describes which unquoted words are reserved and which parentheses
+// delimit a pattern instead of a group. It never matches or expands a pattern.
+class CommandScope {
+  readonly pending: HereDoc[];
+  private readonly cases: CasePhase[] = [];
+  private patternDepth = 0;
+  private wordStart = true;
+  private position: "command" | "prefix" | "argument" = "command";
+  private redirect: "target" | "word" | undefined;
+  private functionName = false;
+  private forHeader: "subject" | "delimiter" | undefined;
+
+  constructor(pending: HereDoc[]) {
+    this.pending = pending;
+  }
+
+  private takeWord() {
+    if (this.wordStart) {
+      this.forHeader = this.forHeader === "subject" ? "delimiter" : undefined;
+      const last = this.cases.length - 1;
+      if (this.cases[last] === "subject") this.cases[last] = "delimiter";
+      else if (this.cases[last] === "arm") this.cases[last] = "pattern";
+      else if (this.cases[last] === "delimiter") this.cases.pop(); // no bare "in" after the subject
+      if (this.redirect !== undefined) this.redirect = "word";
+      else this.position = this.functionName ? "command" : "argument";
+      this.functionName = false;
+    }
+    this.wordStart = false;
+  }
+
+  step(source: string, start: number, emit?: Emit) {
+    const c = source.charAt(start);
+    const next = source[start + 1];
+    if (isBlank(c)) {
+      if (this.redirect === "word") this.redirect = undefined;
+      this.wordStart = true;
+      return start + 1;
+    }
+    if (isNewline(c)) {
+      let at = nextLine(source, start);
+      for (const doc of this.pending) {
+        const { bodyEnd, markerEnd, next: after } = hereBodyEnd(source, at, doc);
+        if (bodyEnd > at) emit?.(at, bodyEnd, "string");
+        if (markerEnd > bodyEnd) emit?.(bodyEnd, markerEnd, "marker");
+        at = after;
+      }
+      this.pending.length = 0;
+      this.wordStart = true;
+      this.position = "command";
+      this.redirect = undefined;
+      this.functionName = false;
+      if (this.forHeader !== "delimiter") this.forHeader = undefined;
+      return at;
+    }
+    if (this.wordStart && c === "#") {
+      const at = lineEnd(source, start);
+      emit?.(start, at, "comment");
+      return at;
+    }
+    if (c === "\\") {
+      if (!isNewline(next)) this.takeWord();
+      return escapeEnd(source, start);
+    }
+    if (c === '"' || c === "'" || c === "`" || c === "$") {
+      this.takeWord();
+      return "word";
+    }
+
+    const phase = this.cases[this.cases.length - 1];
+    const inCommands = phase === undefined || phase === "body";
+    if (
+      this.wordStart &&
+      inCommands &&
+      this.position === "command" &&
+      "!{}".includes(c) &&
+      isBoundary(next)
+    ) {
+      emit?.(start, start + 1, "keyword");
+      this.wordStart = false;
+      this.position = c === "}" ? "argument" : "command";
+      return start + 1;
+    }
+
+    if ("|&;()<>".includes(c)) return this.operator(source, start, emit);
+    if (
+      this.wordStart &&
+      this.redirect === undefined &&
+      (this.position !== "argument" || this.forHeader !== undefined || !inCommands)
+    ) {
+      const at = this.name(source, start, phase, emit);
+      if (at !== undefined) return at;
+    }
+    this.takeWord();
+    plainWord.lastIndex = start;
+    return plainWord.test(source) ? plainWord.lastIndex : start + 1;
+  }
+
+  private operator(source: string, start: number, emit?: Emit) {
+    const c = source.charAt(start);
+    const next = source[start + 1];
+    // A header is provisional until a whole subject and the bare "in" arrive.
+    // An unrelated or incomplete command must not capture later parentheses.
+    const previous = this.cases[this.cases.length - 1];
+    if (previous === "subject" || previous === "delimiter") this.cases.pop();
+    const last = this.cases.length - 1;
+    const phase = this.cases[last];
+    const pattern = phase === "arm" || phase === "pattern";
+    const [op, end] = operatorAt(source, start);
+    this.functionName = false;
+    this.forHeader = undefined;
+    if (c === "(" && phase === "arm") {
+      this.cases[last] = "pattern";
+    } else if (c === "(" && phase === "pattern") {
+      // Balanced parentheses inside an extended pattern are not an arm terminator.
+      if (++this.patternDepth > maxGroupDepth) return source.length;
+    } else if (c === "(" && this.wordStart && next === "(") {
+      this.position = "argument";
+      return "arithmetic";
+    } else if (c === ")" && pattern) {
+      if (this.patternDepth > 0) this.patternDepth--;
+      else this.cases[last] = "body";
+    } else if (phase === "body" && (op === ";;" || op === ";&" || op === ";;&")) {
+      this.cases[last] = "arm";
+    }
+
+    emit?.(start, end, "operator");
+    if (op.includes("<") || op.includes(">")) {
+      if (this.position === "command") this.position = "prefix";
+      this.redirect = "target";
+    } else {
+      this.position = "command";
+      this.redirect = undefined;
+    }
+    this.wordStart = true;
+    if (op === "<<" || op === "<<-") {
+      const delimiter = hereDelimiter(source, end, op === "<<-");
+      if (delimiter) {
+        if (this.pending.length >= maxPendingHereDocs) return source.length;
+        this.pending.push(delimiter.doc);
+        emit?.(delimiter.from, delimiter.to, "marker");
+        this.wordStart = false;
+        this.redirect = undefined;
+        return delimiter.to;
+      }
+    }
+    if (c === "(" && !pattern) return "group";
+    if (c === ")" && !pattern) return "close";
+    return end;
+  }
+
+  private name(source: string, start: number, phase: CasePhase | undefined, emit?: Emit) {
+    const c = source.charAt(start);
+    const last = this.cases.length - 1;
+    const inCommands = phase === undefined || phase === "body";
+    if (inCommands && this.position !== "argument" && (c === "{" || (c >= "0" && c <= "9"))) {
+      redirectFd.lastIndex = start;
+      if (redirectFd.test(source)) return redirectFd.lastIndex;
+    }
+    logicalName.lastIndex = start;
+    const raw = logicalName.exec(source)?.[0];
+    if (!raw) return;
+    const at = logicalName.lastIndex;
+    const word = raw.includes("\\") ? raw.replace(/\\(?:\r\n?|\n)/g, "") : raw;
+    const bare = isBoundary(source[at]);
+    const assignment = source.startsWith("+=", at) ? 2 : source[at] === "=" ? 1 : 0;
+    if (bare && word === "in" && (phase === "delimiter" || this.forHeader === "delimiter")) {
+      if (phase === "delimiter") this.cases[last] = "arm";
+      this.forHeader = undefined;
+      this.position = "argument";
+    } else if (
+      bare &&
+      word === "esac" &&
+      (phase === "arm" || (phase === "body" && this.position === "command"))
+    ) {
+      this.cases.pop();
+      this.position = "argument";
+    } else if (inCommands && this.position !== "argument" && assignment) {
+      emit?.(start, at, "property");
+      emit?.(at, at + assignment, "operator");
+      this.position = "prefix";
+      this.wordStart = false;
+      return at + assignment;
+    } else if (
+      inCommands &&
+      this.forHeader !== "subject" &&
+      this.position === "command" &&
+      bare &&
+      commandWords.has(word)
+    ) {
+      if (word === "case") {
+        if (this.cases.length >= maxGroupDepth) return source.length;
+        this.cases.push("subject");
+      }
+      this.forHeader = word === "for" ? "subject" : undefined;
+      this.functionName = word === "function";
+      if (!commandFollows.has(word)) this.position = "argument";
+    } else {
+      this.takeWord();
+      return at;
+    }
+    emit?.(start, at, "keyword");
+    this.wordStart = false;
+    return at;
+  }
 }
 
 export const shell: Language = {
@@ -280,148 +463,30 @@ export const shell: Language = {
   aliases: ["bash", "sh"],
   scan(context) {
     const { source, emit } = context;
-    const pending: HereDoc[] = [];
-    let wordStart = true;
-    // Assignments and redirections may precede the command name.
-    let position: "command" | "prefix" | "argument" = "command";
-    let redirect: "target" | "word" | undefined;
-    // Only the first word after a for/case subject can be the reserved delimiter "in".
-    let header: "subject" | "delimiter" | undefined;
-    function takeWord() {
-      if (wordStart) {
-        header = header === "subject" ? "delimiter" : undefined;
-        if (redirect !== undefined) redirect = "word";
-        else position = "argument";
-      }
-      wordStart = false;
-    }
+    const command = new CommandScope([]);
     let at = source[0] === "\ufeff" ? 1 : 0;
     while (at < source.length) {
       const start = at;
-      const c = source.charAt(at);
-      const next = source[at + 1];
-      if (isBlank(c)) {
-        at++;
-        if (redirect === "word") redirect = undefined;
-        wordStart = true;
-      } else if (isNewline(c)) {
-        at = nextLine(source, at);
-        for (const doc of pending) at = hereBody(context, at, doc);
-        pending.length = 0;
-        if (header !== "delimiter") header = undefined;
-        redirect = undefined;
-        wordStart = true;
-        position = "command";
-      } else if (
-        wordStart &&
-        header === "delimiter" &&
-        source.startsWith("in", at) &&
-        isBoundary(source[at + 2])
-      ) {
-        at += 2;
-        emit(start, at, "keyword");
-        header = undefined;
-        wordStart = false;
-        position = "argument";
-      } else if (wordStart && c === "#") {
-        at = lineEnd(source, at);
-        emit(start, at, "comment");
-      } else if (c === "\\") {
-        at = escapeEnd(source, at);
-        if (!isNewline(next)) takeWord();
-      } else if (
-        c === '"' ||
-        c === "'" ||
-        c === "`" ||
-        (c === "$" && (next === "'" || next === "("))
-      ) {
-        if (c === '"') at = doubleQuoted(context, at);
-        else {
-          if (c !== "$") at = groupEnd(source, at + 1, c);
-          else if (next === "'") at = groupEnd(source, at + 2, "ansi");
-          else at = substitutionEnd(source, at);
-          emit(start, at, "string");
-        }
-        takeWord();
-      } else if (c === "$") {
-        at = parameterEnd(source, at);
-        if (at > start) emit(start, at, "property");
-        else at++;
-        takeWord();
-      } else if (wordStart && position === "command" && "!{}".includes(c) && isBoundary(next)) {
-        // These reserved words are ordinary text inside an argument or a larger word.
-        emit(start, ++at, "keyword");
-        wordStart = false;
-        position = c === "}" ? "argument" : "command";
-      } else if (wordStart && c === "(" && next === "(") {
-        // Arithmetic uses << as a shift, not a here-document.
+      const step = command.step(source, at, emit);
+      if (typeof step === "number") at = step;
+      else if (step === "group" || step === "close") at++;
+      else if (step === "arithmetic") {
         at = groupEnd(source, at + 1, ")");
         emit(start, start + 2, "operator");
         if (at > start + 3 && source.slice(at - 2, at) === "))") emit(at - 2, at, "operator");
-        wordStart = true;
-        position = "argument";
-      } else if ("|&;()<>".includes(c)) {
-        const [operator, end] = operatorAt(source, at);
-        header = undefined;
-        at = end;
-        emit(start, at, "operator");
-        if (operator.includes("<") || operator.includes(">")) {
-          // Consume the target as a word without consuming the command name.
-          if (position === "command") position = "prefix";
-          redirect = "target";
-        } else {
-          position = "command";
-          redirect = undefined;
-        }
-        if (operator === "<<" || operator === "<<-") {
-          const delimiter = hereDelimiter(source, at, operator === "<<-");
-          if (delimiter) {
-            if (pending.length >= maxPendingHereDocs) return;
-            pending.push(delimiter.doc);
-            emit(delimiter.from, delimiter.to, "marker");
-            at = delimiter.to;
-            wordStart = false;
-            redirect = undefined;
-            continue;
-          }
-        }
-        wordStart = true;
       } else {
-        if (
-          wordStart &&
-          redirect === undefined &&
-          position !== "argument" &&
-          (c === "{" || (c >= "0" && c <= "9"))
-        ) {
-          redirectFd.lastIndex = at;
-          if (redirectFd.test(source)) {
-            at = redirectFd.lastIndex;
-            continue;
-          }
-        }
-        name.lastIndex = at;
-        const word: string | undefined =
-          wordStart && redirect === undefined && position !== "argument"
-            ? name.exec(source)?.[0]
-            : undefined;
-        if (word) {
-          header = undefined;
-          at = name.lastIndex;
-          const assignment = source.startsWith("+=", at) ? 2 : source[at] === "=" ? 1 : 0;
-          if (assignment) {
-            emit(start, at, "property");
-            emit(at, at + assignment, "operator");
-            at += assignment;
-            position = "prefix";
-          } else if (position === "command" && isBoundary(source[at]) && commandWords.has(word)) {
-            emit(start, at, "keyword");
-            if (word === "for" || word === "case") header = "subject";
-            if (!commandFollows.has(word)) position = "argument";
-          } else position = "argument";
-          wordStart = false;
+        const c = source.charAt(at);
+        const next = source[at + 1];
+        if (c === '"') at = doubleQuoted(context, at);
+        else if (c === "$" && next !== "'" && next !== "(") {
+          at = parameterEnd(source, at);
+          if (at > start) emit(start, at, "property");
+          else at++;
         } else {
-          at++;
-          takeWord();
+          if (c === "'" || c === "`") at = groupEnd(source, at + 1, c);
+          else if (next === "'") at = groupEnd(source, at + 2, "ansi");
+          else at = substitutionEnd(source, at);
+          emit(start, at, "string");
         }
       }
     }
