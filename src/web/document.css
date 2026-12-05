@@ -1,3 +1,5 @@
+@import "./viewer-scrollbars.css";
+
 :root {
   --document-japanese:
     "Noto Sans JP", "Noto Sans CJK JP", "Hiragino Sans", "BIZ UDPGothic", "Yu Gothic", Meiryo,
