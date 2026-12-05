@@ -679,6 +679,50 @@ def _check_git_keeps_the_retained_entry_kind(browser, build, home, env):
             finally:
                 page.close()
 
+            _check_selected_child_before_listing(browser, url, file, transient)
+
+
+def _check_selected_child_before_listing(browser, url, file, transient):
+    # On a fresh visit the reader and the Explorer load independently.
+    # Git may retain a file at a path the Explorer never saw as a folder.
+    file.unlink()
+    file.mkdir()
+    transient.write_text("read before the tree arrives", encoding="utf-8")
+    page = browser.new_page()
+    held_list = []
+
+    def hold_root_list(route):
+        if not held_list and route.request.post_data_json.get("op") == "list":
+            held_list.append(route)
+        else:
+            route.continue_()
+
+    try:
+        page.goto(url)
+        tree = page.locator("#tree")
+        row = tree.locator(".tree-entry").filter(has=page.get_by_text(file.name, exact=True))
+        expect(page.locator("body")).to_have_attribute("aria-busy", "false")
+        if row.get_attribute("aria-expanded") == "false":
+            row.press("Enter")
+        tree.locator(".tree-entry").filter(has=page.get_by_text(transient.name, exact=True)).press("Enter")
+        expect(page.locator("#content")).to_contain_text("read before the tree arrives")
+        row.press("Enter")
+        page.route(url + "/api", hold_root_list)
+        with page.expect_request(lambda r: r.url == url + "/api" and r.post_data_json["op"] == "list"):
+            page.reload()
+        expect(page.locator("#content")).to_contain_text("read before the tree arrives")
+        expect(page.locator("#external")).to_be_visible()
+        transient.unlink()
+        file.rmdir()
+        with page.expect_response(lambda r: r.request == held_list[0].request) as result:
+            held_list[0].continue_()
+        assert all(e["name"] != file.name for e in result.value.json()["entries"])
+        expect(tree.get_by_role("button", name=file.name + " · 削除済み · Gitの変更あり")).to_be_visible()
+        expect(page.locator("#external")).to_be_hidden()
+        expect(page.locator("#content")).to_contain_text("read before the tree arrives")
+    finally:
+        page.close()
+
 
 def _check_menu_when_git_inserts_siblings(browser, build, home, env):
     with TemporaryDirectory(prefix="menu-git-insertion-", dir=home) as directory:
