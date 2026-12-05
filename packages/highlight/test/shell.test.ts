@@ -209,6 +209,61 @@ it("keeps command position after a bare negation or an opening group, not in arg
   ).toBe(false);
 });
 
+it("keeps a timed case inside its command substitution for each Bash timing prefix", () => {
+  for (const prefix of [
+    "time",
+    "! time",
+    "time -p",
+    "time --",
+    "time -p --",
+    "time -p !",
+    "ti\\\nme -\\\np",
+  ]) {
+    const body = prefix + ' case "$subject" in x) printf "%s" "$inside" ;; esac';
+    for (const wrapped of ["$(" + body + ")", '"$(' + body + ')"']) {
+      expect(ranges("printf 🐈 " + wrapped + " $outside")).toEqual([
+        ["string", wrapped],
+        ["property", "$outside"],
+      ]);
+    }
+  }
+});
+
+it("treats time as a pipeline prefix rather than a keyword in arguments or after a pipe", () => {
+  const source = [
+    "time -p -- FIRST=ok command time; echo time; : >time",
+    "plain | time -p AFTER=argument; first |& \\",
+    "time -p NEXT=argument",
+    "first |\n time -p LAST=argument",
+    "first | if time echo; then time ! echo; fi",
+    "time -p -p WRONG=argument; time -px WRONG=argument; time '-p' WRONG=argument",
+    "A=one time case; 'time' -p not=a_prefix; echo | { time plain; }",
+  ].join("\n");
+  expect(
+    ranges(source)
+      .filter(([kind]) => kind === "keyword")
+      .map(([, word]) => word),
+  ).toEqual([
+    "time",
+    "if",
+    "time",
+    "then",
+    "time",
+    "!",
+    "fi",
+    "time",
+    "time",
+    "time",
+    "{",
+    "time",
+    "}",
+  ]);
+  expect(ranges(source).filter(([kind]) => kind === "property")).toEqual([
+    ["property", "FIRST"],
+    ["property", "A"],
+  ]);
+});
+
 it("marks each leading environment assignment, but not subsequent command arguments", () => {
   const source = [
     'FIRST=one EMPTY= SECOND="$existing" ESCAPED=with\\ space ./build FIRST=argument',

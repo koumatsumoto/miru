@@ -44,6 +44,28 @@ function afterLineJoins(source: string, at: number) {
   return at;
 }
 
+// Command words may be separated by horizontal blanks and physical line joins,
+// but an unescaped newline is not part of this gap.
+function afterWordGap(source: string, start: number) {
+  let at = start;
+  for (;;) {
+    while (isBlank(source[at])) at++;
+    if (source[at] !== "\\" || !isNewline(source[at + 1])) break;
+    at = escapeEnd(source, at);
+  }
+  return at;
+}
+
+// Bash's pipeline grammar permits time [-p] [--], not arbitrary utility options.
+function timeOptionEnd(source: string, start: number, option: "-p" | "--") {
+  const at = afterWordGap(source, start);
+  if (source[at] !== "-") return start;
+  const second = afterLineJoins(source, at + 1);
+  if (source[second] !== option[1]) return start;
+  const end = afterLineJoins(source, second + 1);
+  return isBoundary(source[end]) ? end : start;
+}
+
 function operatorAt(source: string, start: number) {
   for (const operator of operators[source.charAt(start)] ?? []) {
     if (source.startsWith(operator, start)) return [operator, start + operator.length] as const;
@@ -179,12 +201,7 @@ interface HereDoc {
 }
 
 function hereDelimiter(source: string, start: number, stripTabs: boolean) {
-  let at = start;
-  for (;;) {
-    while (isBlank(source[at])) at++;
-    if (source[at] !== "\\" || !isNewline(source[at + 1])) break;
-    at = escapeEnd(source, at);
-  }
+  let at = afterWordGap(source, start);
   const from = at;
   const parts: string[] = [];
   let quote: "'" | '"' | undefined;
@@ -266,13 +283,17 @@ class CommandScope {
   private readonly cases: CasePhase[] = [];
   private patternDepth = 0;
   private wordStart = true;
-  private position: "command" | "prefix" | "argument" = "command";
+  private position: "command" | "piped" | "prefix" | "argument" = "command";
   private redirect: "target" | "word" | undefined;
   private functionName = false;
   private loopHeader: "subject" | "delimiter" | undefined;
 
   constructor(pending: HereDoc[]) {
     this.pending = pending;
+  }
+
+  private commandStart() {
+    return this.position === "command" || this.position === "piped";
   }
 
   private takeWord() {
@@ -307,7 +328,7 @@ class CommandScope {
       }
       this.pending.length = 0;
       this.wordStart = true;
-      this.position = "command";
+      if (this.position !== "piped") this.position = "command";
       this.redirect = undefined;
       this.functionName = false;
       if (this.loopHeader !== "delimiter") this.loopHeader = undefined;
@@ -332,7 +353,7 @@ class CommandScope {
     if (
       this.wordStart &&
       inCommands &&
-      this.position === "command" &&
+      this.commandStart() &&
       "!{}".includes(c) &&
       isBoundary(next)
     ) {
@@ -385,10 +406,10 @@ class CommandScope {
 
     emit?.(start, end, "operator");
     if (op.includes("<") || op.includes(">")) {
-      if (this.position === "command") this.position = "prefix";
+      if (this.commandStart()) this.position = "prefix";
       this.redirect = "target";
     } else {
-      this.position = "command";
+      this.position = op === "|" || op === "|&" ? "piped" : "command";
       this.redirect = undefined;
     }
     this.wordStart = true;
@@ -443,9 +464,9 @@ class CommandScope {
     } else if (
       inCommands &&
       this.loopHeader !== "subject" &&
-      this.position === "command" &&
+      this.commandStart() &&
       bare &&
-      commandWords.has(word)
+      (commandWords.has(word) || (word === "time" && this.position === "command"))
     ) {
       if (word === "case") {
         if (this.cases.length >= maxGroupDepth) return source.length;
@@ -453,7 +474,12 @@ class CommandScope {
       }
       this.loopHeader = word === "for" || word === "select" ? "subject" : undefined;
       this.functionName = word === "function";
-      if (!commandFollows.has(word)) this.position = "argument";
+      if (word === "time") {
+        emit?.(start, at, "keyword");
+        this.wordStart = false;
+        return timeOptionEnd(source, timeOptionEnd(source, at, "-p"), "--");
+      }
+      this.position = commandFollows.has(word) ? "command" : "argument";
     } else {
       this.takeWord();
       return at;
