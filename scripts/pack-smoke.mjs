@@ -18,6 +18,30 @@ function runNpm(args, options) {
     : execFileSync("npm", args, options);
 }
 
+const requiredFiles = [
+  "LICENSE",
+  "README.md",
+  "package.json",
+  "dist/cli.mjs",
+  "dist/build-manifest.json",
+  "dist/THIRD_PARTY_LICENSES.txt",
+  "dist/web/index.html",
+];
+
+function archivePaths(archive) {
+  const files = archive.files.map((file) => file.path);
+  const missing = requiredFiles.filter((file) => !files.includes(file));
+  if (missing.length > 0) {
+    const messages = [`Tarball is missing ${missing.join(", ")}.`];
+    if (missing.some((file) => !file.startsWith("dist/")))
+      messages.push("Restore the missing project files before packing.");
+    if (missing.some((file) => file.startsWith("dist/")))
+      messages.push("Run npm run prepack before running the package smoke test.");
+    throw new Error(messages.join(" "));
+  }
+  return files;
+}
+
 const directory = await mkdtemp(path.join(os.tmpdir(), "ev-package-"));
 const npmCache = path.join(directory, "npm-cache");
 let child;
@@ -36,6 +60,7 @@ try {
   )[0];
   const tarball = path.join(directory, info.filename);
   try {
+    const packedFiles = archivePaths(info);
     const install = path.join(directory, "install");
     runNpm(
       [
@@ -143,21 +168,10 @@ try {
     )
       throw new Error("Obsolete assets or workspace sources in tarball.");
     const layout = JSON.parse(await readFile(path.join(root, "dist/build-manifest.json"), "utf8"));
-    const rootEntries = [
-      "LICENSE",
-      "README.md",
-      "package.json",
-      "dist/cli.mjs",
-      "dist/build-manifest.json",
-      "dist/THIRD_PARTY_LICENSES.txt",
-      "dist/web/index.html",
-    ];
-    function verifyContents(archive) {
-      const files = archive.files.map((file) => file.path);
+    function verifyContents(files) {
       const assets = files.filter((file) => file.startsWith("dist/web/assets/")).sort();
       if (
-        files.length !== rootEntries.length + assets.length ||
-        !rootEntries.every((entry) => files.includes(entry)) ||
+        files.length !== requiredFiles.length + assets.length ||
         JSON.stringify(assets) !== JSON.stringify(layout.webAssets.map((file) => "dist/" + file))
       )
         throw new Error("Tarball contents do not match the release manifest.");
@@ -168,12 +182,14 @@ try {
       !layout.webAssets.includes(layout.entries.worker)
     )
       throw new Error("Invalid packed layout.");
-    verifyContents(info);
+    verifyContents(packedFiles);
     execFileSync(process.execPath, ["--check", path.join(root, "dist", layout.entries.worker)]);
     // Users can pack a previously built checkout. Exercise npm's real inclusion
     // rules without leaving a test artifact in the developer's dist directory.
     await writeFile(path.join(root, "dist", "retired-cli-map.txt"), "old build output\n");
-    verifyContents(JSON.parse(runNpm([...pack, "--dry-run"], { cwd: root, encoding: "utf8" }))[0]);
+    verifyContents(
+      archivePaths(JSON.parse(runNpm([...pack, "--dry-run"], { cwd: root, encoding: "utf8" }))[0]),
+    );
     const viewRoot = path.join(directory, "view");
     const home = path.join(directory, "home");
     await mkdir(viewRoot);
