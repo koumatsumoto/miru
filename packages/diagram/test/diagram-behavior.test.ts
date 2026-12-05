@@ -690,6 +690,57 @@ describe("renderDiagramPng", () => {
       expect(tooWide.canvas.toDataURL).not.toHaveBeenCalled();
     });
 
+    it.each([
+      ["flow", 15, 20],
+      ["state", 25, 40],
+    ] as const)(
+      "distinguishes a long, valid %s heading from a diagram that cannot be rasterized",
+      (kind, fittingGroups, oversizedGroups) => {
+        const heading =
+          "各地域の出荷手順と担当者ごとの確認事項" +
+          "第三区画の進捗が確定したら共同倉庫と配送担当に一覧を共有する。".repeat(4);
+        const caption = "返品と代替品の確定後に管理者へ通知";
+        function source(count: number) {
+          const flow = kind === "flow";
+          const diagrams = Array.from({ length: count }, (_, i) => [
+            flow ? `subgraph Group${i}[${heading}]` : `state "${heading}" as Group${i} {`,
+            flow
+              ? `Recv${i}[受付] -->|${caption}| Ship${i}[出荷]`
+              : `Recv${i} --> Ship${i}: ${caption}`,
+            flow ? "end" : "}",
+          ]).flat();
+          const links = Array.from({ length: count - 1 }, (_, i) =>
+            flow
+              ? `Group${i} -->|${caption}| Group${i + 1}`
+              : `Group${i} --> Group${i + 1}: ${caption}`,
+          );
+          return [flow ? "flowchart LR" : "stateDiagram-v2", ...diagrams, ...links].join("\n");
+        }
+
+        const { canvas, frames, labels } = canvasSurface();
+        expect(renderDiagramPng(source(fittingGroups), palette)).toEqual({ kind, png: mockPng });
+        expect(frames).toHaveLength(fittingGroups);
+        const firstCaption = labels.indexOf(caption);
+        expect(labels.slice(0, firstCaption).join("")).toBe(heading.repeat(fittingGroups));
+        expect(labels.filter((line) => line === caption)).toHaveLength(2 * fittingGroups - 1);
+        expect(Math.max(canvas.width, canvas.height)).toBeLessThanOrEqual(4_096);
+
+        const tooLarge = source(oversizedGroups);
+        expect(parseDiagram(tooLarge).kind).toBe(kind);
+        const limited = canvasSurface();
+        expect(() => renderDiagramPng(tooLarge, palette)).toThrow("図の寸法");
+        expect([limited.canvas.width, limited.canvas.height]).toEqual([1, 1]);
+        expect(limited.canvas.toDataURL).not.toHaveBeenCalled();
+
+        const comment = tooLarge + "\n%% ";
+        const atSourceLimit = comment + "追".repeat(12_000 - comment.length);
+        expect(parseDiagram(atSourceLimit).kind).toBe(kind);
+        const rejected = canvasSurface();
+        expect(() => renderDiagramPng(atSourceLimit + "追", palette)).toThrow("12,000文字");
+        expect(rejected.createElement).not.toHaveBeenCalled();
+      },
+    );
+
     const input = "graph LR\nA --> B";
     const largestPng = () => pngPrefix + "A".repeat(2 * 1024 ** 2 - pngPrefix.length);
 
