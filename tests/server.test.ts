@@ -120,6 +120,23 @@ async function fixture(withTarget = true) {
   const newTab = () => tabClient(server.url, headers);
   return { root, server, headers, api: newTab(), newTab, opened, revealed, foldersOpened, edited };
 }
+const incompleteBundleNotice =
+  "表示用ファイルが不完全です。ソース版は再ビルドし、配布版は再インストールしてください。";
+
+it("gives recovery steps for missing installed viewer files without confusing other IO errors", async () => {
+  const web = await mkdtemp(path.join(os.tmpdir(), "miru-incomplete-install-"));
+  cleanup.push(() => rm(web, { recursive: true, force: true }));
+  await expect(loadWebAssets(web)).rejects.toMatchObject({ message: incompleteBundleNotice });
+  await writeFile(path.join(web, "index.html"), "__EV_SESSION__");
+  await expect(loadWebAssets(web)).rejects.toMatchObject({ message: incompleteBundleNotice });
+  const assets = path.join(web, "assets");
+  await writeFile(assets, "not a directory");
+  await expect(loadWebAssets(web)).rejects.toMatchObject({ code: "ENOTDIR" });
+  await rm(assets);
+  await mkdir(assets);
+  await expect(loadWebAssets(web)).resolves.toMatchObject({ index: "__EV_SESSION__" });
+});
+
 it("requires exactly one session marker to load the built viewer", async () => {
   const web = await mkdtemp(path.join(os.tmpdir(), "miru-built-viewer-"));
   cleanup.push(() => rm(web, { recursive: true, force: true }));
@@ -129,7 +146,7 @@ it("requires exactly one session marker to load the built viewer", async () => {
     `<meta name="ev-session" content="${"__EV_SESSION__".repeat(markers)}">`;
   for (const markers of [0, 2]) {
     await writeFile(index, template(markers));
-    await expect(loadWebAssets(web)).rejects.toThrow("The Miru web bundle is incomplete.");
+    await expect(loadWebAssets(web)).rejects.toThrow(incompleteBundleNotice);
   }
   await writeFile(index, template(1));
   expect((await loadWebAssets(web)).index).toBe(template(1));
@@ -147,12 +164,12 @@ it("loads the viewer only when all assets declared by the built HTML are present
     '<meta name="ev-session" content="__EV_SESSION__"><link href="/assets/theme.css" rel="stylesheet"><script type="module" src="/assets/scripts/app.js"></script>',
   );
   await writeFile(style, ".visible {}");
-  await expect(loadWebAssets(web)).rejects.toThrow("The Miru web bundle is incomplete.");
+  await expect(loadWebAssets(web)).rejects.toThrow(incompleteBundleNotice);
   await writeFile(entry, "");
-  await expect(loadWebAssets(web)).rejects.toThrow("The Miru web bundle is incomplete.");
+  await expect(loadWebAssets(web)).rejects.toThrow(incompleteBundleNotice);
   await writeFile(entry, "export {};");
   await writeFile(style, "");
-  await expect(loadWebAssets(web)).rejects.toThrow("The Miru web bundle is incomplete.");
+  await expect(loadWebAssets(web)).rejects.toThrow(incompleteBundleNotice);
   await writeFile(style, ".visible {}");
   await writeFile(path.join(assets, "unused.txt"), "");
   const loaded = await loadWebAssets(web);

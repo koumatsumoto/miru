@@ -10,6 +10,7 @@ import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { builtHtmlAssetReferences, isWebAssetPath } from "./web-asset-path.js";
+import { missingPath } from "./node-errors.js";
 import { UserError } from "./workspace.js";
 import { createViewerOperation, type ViewerOptions } from "./viewer-operations.js";
 export interface WebAssets {
@@ -29,13 +30,22 @@ export interface ServerOptions extends ViewerOptions {
   onActivity?: () => void;
 }
 
+const incompleteBundleNotice =
+  "表示用ファイルが不完全です。ソース版は再ビルドし、配布版は再インストールしてください。";
+
+function reportMissingBundleFile(error: unknown): never {
+  if (missingPath(error)) throw new Error(incompleteBundleNotice);
+  throw error;
+}
+
 export async function loadWebAssets(
   webRoot = fileURLToPath(new URL("./web/", import.meta.url)),
 ): Promise<WebAssets> {
   const assets = new Map<string, Buffer>();
-  const index = await readFile(path.join(webRoot, "index.html"), "utf8");
-  if (index.split("__EV_SESSION__").length !== 2)
-    throw new Error("The Miru web bundle is incomplete.");
+  const index = await readFile(path.join(webRoot, "index.html"), "utf8").catch(
+    reportMissingBundleFile,
+  );
+  if (index.split("__EV_SESSION__").length !== 2) throw new Error(incompleteBundleNotice);
   async function walk(directory: string, prefix: string): Promise<void> {
     for (const entry of await readdir(directory, { withFileTypes: true })) {
       if (!isWebAssetPath(entry.name)) continue;
@@ -45,9 +55,9 @@ export async function loadWebAssets(
       else if (entry.isFile()) assets.set(url, await readFile(filename));
     }
   }
-  await walk(path.join(webRoot, "assets"), "/assets");
+  await walk(path.join(webRoot, "assets"), "/assets").catch(reportMissingBundleFile);
   for (const reference of builtHtmlAssetReferences(index)) {
-    if (!assets.get(reference)?.length) throw new Error("The Miru web bundle is incomplete.");
+    if (!assets.get(reference)?.length) throw new Error(incompleteBundleNotice);
   }
   return { index, assets };
 }
