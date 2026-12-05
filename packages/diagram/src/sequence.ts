@@ -174,10 +174,10 @@ export function sequenceBody() {
         return record(input, { kind: "end" });
     }
 
-    if (from !== "participant" && from !== "actor") return input.invalid();
+    if (keyword !== "participant" && keyword !== "actor") return input.invalid();
     const id = input.name();
     if (input.peek() === ";" || input.end()) return recordParticipant(id, input.number);
-    if (input.name() !== "as") return input.invalid();
+    if (input.name().toLowerCase() !== "as") return input.invalid();
     const alias = input.alias();
     if (!alias) return input.invalid();
     recordParticipant(id, input.number, alias);

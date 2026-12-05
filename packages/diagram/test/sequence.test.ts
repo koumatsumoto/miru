@@ -10,6 +10,23 @@ function sequence(statements: string) {
 
 const measure = (value: string) => [...value].length * 8;
 
+it("ignores keyword case in participant declarations without merging case-distinct actors", () => {
+  const diagram = sequence(
+    'PARTICIPANT Api AS "Reader; 受付"; AcToR api aS writerAPI\r\n' +
+      "Api->>api: read; api-->>Api: reply; PARTICIPANT Api",
+  );
+  expect(diagram.participants).toEqual([
+    { id: "Api", label: "Reader; 受付" },
+    { id: "api", label: "writerAPI" },
+  ]);
+  expect(diagram.messages.map(({ from, to }) => [from, to])).toEqual([
+    ["Api", "api"],
+    ["api", "Api"],
+  ]);
+  for (const malformed of ["ActorName Api", "Actor Api ASAP other", "Actor Api AS"])
+    expect(() => sequence(malformed)).toThrow("2行目");
+});
+
 it("places left, right, single and shared notes among messages with implicit participants", () => {
   const diagram = sequence(
     "NOTE left OF Reader: 受付#35;1#59;再確認; Reader->>Store: 依頼\r\n" +
