@@ -135,6 +135,17 @@ export function createTree(
     context.replaceChildren();
     if (focus?.isConnected) focus.focus({ preventScroll });
   };
+  // Folder restoration and retained Git rows can move an otherwise unchanged
+  // trigger. Keep the open menu only when it still belongs at that position.
+  function checkMenuAfterLayout() {
+    const anchor = menuTrigger?.element;
+    if (!anchor) return;
+    const top = anchor.getBoundingClientRect().top;
+    return () => {
+      if (menuTrigger?.element === anchor && anchor.getBoundingClientRect().top !== top)
+        close(context.contains(document.activeElement) ? anchor : undefined, true);
+    };
+  }
   // The menu follows viewport coordinates, not a row that just scrolled away.
   explorer.addEventListener(
     "scroll",
@@ -638,11 +649,13 @@ export function createTree(
           let listed: Folder[] | undefined;
           let pending: Promise<Entry[]> | undefined;
           function setExpanded(open: boolean) {
+            const checkMenu = checkMenuAfterLayout();
             nested.hidden = !open;
             icon
               .querySelector("path")
               ?.setAttribute("d", open ? iconPaths.folderOpen : iconPaths.folder);
             button.setAttribute("aria-expanded", String(open));
+            checkMenu?.();
           }
           return {
             id: entry.id,
@@ -906,8 +919,7 @@ export function createTree(
               );
               if (!active()) return;
               if (result.git === "ready") {
-                const anchor = menuTrigger?.element;
-                const top = anchor?.getBoundingClientRect().top;
+                const checkMenu = checkMenuAfterLayout();
                 for (const id of ids) {
                   const listing = listings.get(id);
                   const delta = result.folders[id];
@@ -919,14 +931,7 @@ export function createTree(
                         ? `Gitの変更を一部確認できませんでした。${delta.error}`
                         : "Gitの変更を一部確認できませんでした。ページを再読み込みしてください。";
                 }
-                // Inserting retained rows can move an open menu's owner even
-                // without scrolling. Never leave its actions over another row.
-                if (
-                  anchor &&
-                  menuTrigger?.element === anchor &&
-                  anchor.getBoundingClientRect().top !== top
-                )
-                  close(context.contains(document.activeElement) ? anchor : undefined, true);
+                checkMenu?.();
               }
               // The initial batch owns filter status and saved selection. Later
               // child batches update only their own rows.

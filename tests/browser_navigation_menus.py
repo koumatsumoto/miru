@@ -1,4 +1,5 @@
 """Desktop navigation preserves the latest keyboard action and its focus."""
+from contextlib import contextmanager
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
@@ -88,6 +89,7 @@ def check_navigation_menus(browser, build, home, env):
                 page.close()
     _check_menu_anchor_when_scrolling(browser, build, home, env)
     _check_menu_when_git_inserts_siblings(browser, build, home, env)
+    _check_menu_during_ordinary_folder_open(browser, build, home, env)
     _check_focus_when_git_removes_folder_shortcut(browser, build, home, env)
     _check_git_keeps_the_retained_entry_kind(browser, build, home, env)
     _restore_saved_siblings_while_opening_another_folder(browser, build, home, env)
@@ -749,19 +751,60 @@ def _check_menu_when_git_inserts_siblings(browser, build, home, env):
                     page.route(url + "/api", hold_git)
                     page.goto(url)
                     row = page.locator("#tree").get_by_role("button", name=name, exact=True)
-                    row.press("Shift+F10")
-                    first = page.get_by_role("menuitem", name="パスをコピー", exact=True)
-                    expect(first).to_be_focused()
-                    before = row.bounding_box()["y"]
-                    assert len(held) == 1
-                    held[0].continue_()
-                    expect(page.get_by_role("button", name="b-removed.txt · 削除済み · Gitの変更あり")).to_be_visible()
-                    assert (row.bounding_box()["y"] != before) == moves
-                    assert page.locator("#explorer").evaluate("el => el.scrollTop") == 0
-                    if moves:
-                        expect(first).to_be_hidden()
-                        expect(row).to_be_focused()
-                    else:
-                        expect(first).to_be_focused()
+                    with _opened_menu_during_layout(page, row, moves):
+                        assert len(held) == 1
+                        held.pop().continue_()
+                        expect(page.get_by_role("button", name="b-removed.txt · 削除済み · Gitの変更あり")).to_be_visible()
                 finally:
                     page.close()
+
+
+def _check_menu_during_ordinary_folder_open(browser, build, home, env):
+    with TemporaryDirectory(prefix="menu-folder-open-", dir=home) as directory:
+        root = Path(directory)
+        for name in ("a-stable", "b-opening", "c-moved"):
+            (root / name).mkdir()
+        (root / "b-opening" / "child.txt").write_text("visible after the listing")
+        with foreground(build, env, root, ".") as url:
+            for name, moves in (("a-stable", False), ("c-moved", True)):
+                page = browser.new_page()
+                held = []
+                try:
+                    page.goto(url)
+                    tree = page.locator("#tree")
+                    opening = tree.get_by_role("button", name="b-opening", exact=True)
+                    expect(opening).to_be_visible()
+
+                    def delay_listing(route):
+                        if route.request.post_data_json.get("op") == "list":
+                            held.append(route)
+                        else:
+                            route.continue_()
+
+                    page.route(url + "/api", delay_listing)
+                    with page.expect_request(lambda req: req.url == url + "/api"
+                                             and req.post_data_json.get("op") == "list"):
+                        opening.press("Enter")
+                    row = tree.get_by_role("button", name=name, exact=True)
+                    with _opened_menu_during_layout(page, row, moves):
+                        assert len(held) == 1
+                        held.pop().continue_()
+                        expect(tree.get_by_role("button", name="child.txt", exact=True)).to_be_visible()
+                finally:
+                    page.close()
+
+
+@contextmanager
+def _opened_menu_during_layout(page, row, moves):
+    row.press("Shift+F10")
+    first = page.get_by_role("menuitem", name="パスをコピー", exact=True)
+    expect(first).to_be_focused()
+    before = row.bounding_box()["y"]
+    yield
+    assert (row.bounding_box()["y"] != before) == moves
+    assert page.locator("#explorer").evaluate("el => el.scrollTop") == 0
+    if moves:
+        expect(first).to_be_hidden()
+        expect(row).to_be_focused()
+    else:
+        expect(first).to_be_focused()
