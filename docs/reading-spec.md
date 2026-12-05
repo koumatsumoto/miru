@@ -7,7 +7,7 @@
 | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | ライブラリをつないだ言語選択・原文区間         | [言語登録](../tests/highlight-dispatch.test.ts)・[原文位置](../tests/reading-pipeline.test.ts)・[ライブラリの独立利用](../tests/library-consumer.test.ts)                                                                  |
 | 実画面での色付け・原文への退避                 | [原文と DOM](../tests/token-dom.test.ts)・[ブラウザー受け入れ](../tests/browser.py)                                                                                                                                        |
-| JavaScript / TypeScript / JSX・Python の字句   | [式・文・宣言](../packages/highlight/test/expressions.test.ts)                                                                                                                                                             |
+| JavaScript / TypeScript / JSX の字句           | [式・文・宣言](../packages/highlight/test/expressions.test.ts)                                                                                                                                                             |
 | Python / YAML 固有の字句                       | [Python](../packages/highlight/test/python.test.ts)・[YAML](../packages/highlight/test/yaml.test.ts)                                                                                                                       |
 | C#のリテラル・補間・指令                       | [C#の字句](../packages/highlight/test/csharp.test.ts)                                                                                                                                                                      |
 | 設定ファイル・Git規則・dotenv                  | [設定形式](../packages/highlight/test/configuration.test.ts)                                                                                                                                                               |
@@ -21,6 +21,8 @@
 | 左右ペインの見出し・スクロール                 | [左右の見出し](../tests/browser.py)・[右ペインのスクロール](../tests/browser_viewer_scrollbars.py)                                                                                                                         |
 | Explorer の表示・操作と読み取り範囲            | [ツリーの段階読み込み](../tests/tree-progressive.test.ts)・[無視フォルダ](../tests/browser_ignored_folders.py)・[依存フォルダ](../tests/browser_dependency_folders.py)・[ファイル操作](../tests/viewer-operations.test.ts) |
 | ファイル名・全文検索の切替、読み取り範囲と結果 | [ツリーの検索](../tests/tree-search.test.ts)・[サーバーの全文検索](../tests/content-search.test.ts)・[検索の実画面](../tests/browser_content_search.py)                                                                    |
+
+Explorer の一括展開を打ち切った際の結果と再試行は、[ワークスペース](../tests/workspace.test.ts)と[ツリーの検索](../tests/tree-search.test.ts)を参照します。
 
 CommonMark/GFM の公開仕様例と拡張による違いは[適合テスト](../packages/markdown/test/conformance.test.ts)で確認できます。
 
