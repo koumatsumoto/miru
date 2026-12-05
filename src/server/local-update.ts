@@ -1,5 +1,6 @@
 import {
   builtHtmlAssetReferences,
+  builtViewerHtmlByteLimit,
   hasBuiltJavaScriptEntry,
   isReadingWorkerAsset,
   isWebAssetPath,
@@ -148,7 +149,7 @@ async function validateBuild(directory: string): Promise<Build> {
   const mermaid = "web/assets/mermaid.tiny.js";
   await Promise.all([requiredDirectory(web), requiredDirectory(assets)]);
   await Promise.all([ordinaryFile(cli), ordinaryFile(path.join(directory, licenses))]);
-  const html = await readSmallFile(path.join(directory, index), 512 * 1024);
+  const html = await readSmallFile(path.join(directory, index), builtViewerHtmlByteLimit);
   if (html.split("__EV_SESSION__").length !== 2)
     throw new Error("The staged viewer is missing its session marker.");
   if (!hasBuiltJavaScriptEntry(html))

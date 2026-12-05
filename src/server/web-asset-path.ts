@@ -1,3 +1,6 @@
+// Producers and staged updates agree on the maximum generated viewer page size.
+export const builtViewerHtmlByteLimit = 512 * 1024;
+
 // Bundled resources use literal, portable URL paths; workspace filenames are unrelated.
 export function isWebAssetPath(relative: string): boolean {
   return relative
