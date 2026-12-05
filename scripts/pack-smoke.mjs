@@ -55,239 +55,241 @@ try {
     "--cache",
     npmCache,
   ];
-  const info = JSON.parse(
+  const result = JSON.parse(
     runNpm([...pack, "--pack-destination", directory], { cwd: checkout, encoding: "utf8" }),
-  )[0];
-  const tarball = path.join(directory, info.filename);
-  try {
-    const packedFiles = archivePaths(info);
-    const install = path.join(directory, "install");
-    runNpm(
-      [
-        "install",
-        "--prefix",
-        install,
-        "--omit=dev",
-        "--offline",
-        "--no-update-notifier",
-        "--cache",
-        npmCache,
-        "--ignore-scripts",
-        "--no-audit",
-        "--no-fund",
-        tarball,
-      ],
-      { cwd: directory, stdio: "pipe" },
-    );
-    const root = path.join(install, "node_modules", "@koumatsumoto", "miru");
-    const manifest = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
-    checkDependencyFields(manifest);
-    if (manifest.bin.miru !== "dist/cli.mjs" || manifest.bin.ev !== "dist/cli.mjs")
-      throw new Error("Miru or compatibility CLI alias is missing.");
-    const projectLicense = await readFile(new URL("../LICENSE", import.meta.url), "utf8");
-    if (
-      manifest.license !== "0BSD" ||
-      !projectLicense.trim() ||
-      (await readFile(path.join(root, "LICENSE"), "utf8")) !== projectLicense
-    )
-      throw new Error("Packed 0BSD license is missing or does not match the project license.");
-    const bin = path.join(install, "node_modules", ".bin");
-    for (const name of ["miru", "ev"]) {
-      // Exercise npm's actual shims. The Windows command receives only fixed alias names and flags.
-      const help = windows
-        ? spawnSync("cmd.exe", ["/d", "/c", `.\\${name}.cmd`, "--help"], {
-            cwd: bin,
-            encoding: "utf8",
-            timeout: 5000,
-          })
-        : spawnSync(path.join(bin, name), ["--help"], { encoding: "utf8", timeout: 5000 });
-      if (help.status !== 0 || !help.stdout.startsWith("Miru (browser viewer)"))
-        throw new Error(`Installed ${name} command did not show the Miru help banner.`);
-    }
-    // Keep direct ownership of the long-running foreground Node process on Windows.
-    const launcher = windows ? process.execPath : path.join(bin, "miru");
-    const launcherArgs = windows ? [path.join(root, "dist", "cli.mjs")] : [];
-    if (windows) {
-      const resident = spawnSync(launcher, [...launcherArgs, "server"], {
-        encoding: "utf8",
-        timeout: 5000,
-      });
-      if (
-        resident.status !== 1 ||
-        resident.stdout !== "" ||
-        !resident.stderr.includes("miru --foreground <path>")
-      )
-        throw new Error("Native Windows must point to the foreground command instead.");
-    }
-    const missingHome = path.join(directory, "missing-home");
-    const failedLaunch = spawnSync(
-      process.execPath,
-      [path.join(root, "dist", "cli.mjs"), "--foreground"],
-      {
-        env: { ...process.env, HOME: missingHome, USERPROFILE: missingHome, MIRU_NO_OPEN: "1" },
-        encoding: "utf8",
-        timeout: 5000,
-      },
-    );
-    if (
-      failedLaunch.status !== 1 ||
-      failedLaunch.stdout !== "" ||
-      !failedLaunch.stderr.includes("ホームフォルダを開けません。")
-    )
-      throw new Error("Missing HOME must report an error before printing a viewer URL.");
-    execFileSync(
-      process.execPath,
-      [fileURLToPath(new URL("./licenses.mjs", import.meta.url)), "--check"],
-      {
-        cwd: checkout,
-        env: { ...process.env, MIRU_BUILD_DIR: path.join(root, "dist") },
-        stdio: "inherit",
-      },
-    );
-    const removed = new Set([
-      "@mermaid-js/tiny",
-      "@shikijs/engine-javascript",
-      "@shikijs/langs",
-      "@shikijs/primitive",
-      "@shikijs/themes",
-      "diff",
-      "dompurify",
-      "marked",
-      "pdfjs-dist",
-      "tm-grammars",
-      "tm-themes",
-    ]);
-    if (Object.keys(manifest.devDependencies ?? {}).some((name) => removed.has(name)))
-      throw new Error("Packed manifest has obsolete development dependencies.");
-    if (
-      info.files.some((file) =>
-        /(?:^|\/)(?:packages|node_modules)\/|\/(?:mermaid\.tiny\.js$|pdf\.worker[^/]*|pdfjs\/|typescript-[^/]*\.js|json-[^/]*\.js)/u.test(
-          file.path,
-        ),
-      )
-    )
-      throw new Error("Obsolete assets or workspace sources in tarball.");
-    const layout = JSON.parse(await readFile(path.join(root, "dist/build-manifest.json"), "utf8"));
-    function verifyContents(files) {
-      const assets = files.filter((file) => file.startsWith("dist/web/assets/")).sort();
-      if (
-        files.length !== requiredFiles.length + assets.length ||
-        JSON.stringify(assets) !== JSON.stringify(layout.webAssets.map((file) => "dist/" + file))
-      )
-        throw new Error("Tarball contents do not match the release manifest.");
-    }
-    if (
-      layout.format !== 3 ||
-      Object.hasOwn(layout.entries, "mermaid") ||
-      !layout.webAssets.includes(layout.entries.worker)
-    )
-      throw new Error("Invalid packed layout.");
-    verifyContents(packedFiles);
-    execFileSync(process.execPath, ["--check", path.join(root, "dist", layout.entries.worker)]);
-    // Users can pack a previously built checkout. Exercise npm's real inclusion
-    // rules without leaving a test artifact in the developer's dist directory.
-    await writeFile(path.join(root, "dist", "retired-cli-map.txt"), "old build output\n");
-    verifyContents(
-      archivePaths(JSON.parse(runNpm([...pack, "--dry-run"], { cwd: root, encoding: "utf8" }))[0]),
-    );
-    const viewRoot = path.join(directory, "view");
-    const home = path.join(directory, "home");
-    await mkdir(viewRoot);
-    await mkdir(home, { mode: 0o700 });
-    const fixture = path.join(viewRoot, "sample 日本語.txt");
-    const expectedText = "日本語のテキスト\r\nMIRU の配布テスト\r\n";
-    await writeFile(fixture, expectedText, "utf8");
-    child = spawn(launcher, [...launcherArgs, "--foreground", fixture + ":1-2"], {
-      cwd: viewRoot,
-      env: { ...process.env, HOME: home, USERPROFILE: home, MIRU_NO_OPEN: "1" },
-      stdio: ["ignore", "pipe", "ignore"],
+  );
+  const info = Array.isArray(result) ? result[0] : undefined;
+  const filename = info?.filename;
+  if (typeof filename !== "string" || !/^\w[\w.+-]*\.tgz$/u.test(filename))
+    throw new Error("npm pack did not report a local tarball filename.");
+  const tarball = path.join(directory, filename);
+  const packedFiles = archivePaths(info);
+  const install = path.join(directory, "install");
+  runNpm(
+    [
+      "install",
+      "--prefix",
+      install,
+      "--omit=dev",
+      "--offline",
+      "--no-update-notifier",
+      "--cache",
+      npmCache,
+      "--ignore-scripts",
+      "--no-audit",
+      "--no-fund",
+      tarball,
+    ],
+    { cwd: directory, stdio: "pipe" },
+  );
+  const root = path.join(install, "node_modules", "@koumatsumoto", "miru");
+  const manifest = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
+  checkDependencyFields(manifest);
+  if (manifest.bin.miru !== "dist/cli.mjs" || manifest.bin.ev !== "dist/cli.mjs")
+    throw new Error("Miru or compatibility CLI alias is missing.");
+  const projectLicense = await readFile(new URL("../LICENSE", import.meta.url), "utf8");
+  if (
+    manifest.license !== "0BSD" ||
+    !projectLicense.trim() ||
+    (await readFile(path.join(root, "LICENSE"), "utf8")) !== projectLicense
+  )
+    throw new Error("Packed 0BSD license is missing or does not match the project license.");
+  const bin = path.join(install, "node_modules", ".bin");
+  for (const name of ["miru", "ev"]) {
+    // Exercise npm's actual shims. The Windows command receives only fixed alias names and flags.
+    const help = windows
+      ? spawnSync("cmd.exe", ["/d", "/c", `.\\${name}.cmd`, "--help"], {
+          cwd: bin,
+          encoding: "utf8",
+          timeout: 5000,
+        })
+      : spawnSync(path.join(bin, name), ["--help"], { encoding: "utf8", timeout: 5000 });
+    if (help.status !== 0 || !help.stdout.startsWith("Miru (browser viewer)"))
+      throw new Error(`Installed ${name} command did not show the Miru help banner.`);
+  }
+  // Keep direct ownership of the long-running foreground Node process on Windows.
+  const launcher = windows ? process.execPath : path.join(bin, "miru");
+  const launcherArgs = windows ? [path.join(root, "dist", "cli.mjs")] : [];
+  if (windows) {
+    const resident = spawnSync(launcher, [...launcherArgs, "server"], {
+      encoding: "utf8",
+      timeout: 5000,
     });
-    const url = await foregroundOrigin(child);
-    const origin = new URL(url).origin;
-    const get = (target) => {
-      const endpoint = new URL(target, origin);
-      if (endpoint.origin !== origin) throw new Error("Packaged resource is not local.");
-      return fetch(endpoint, { signal: AbortSignal.timeout(3000), redirect: "error" });
-    };
-    const response = await get(url);
-    if (!response.ok) throw new Error("Packaged HTML unavailable.");
-    const html = await response.text();
-    if (!hasBuiltJavaScriptEntry(html))
-      throw new Error("Packaged HTML does not reference a JavaScript entry.");
-    const favicon = /<link rel="icon" type="image\/svg\+xml" href="([^"]+)"/u.exec(html)?.[1];
-    const brandIcon = /class="brand">\s*<img src="([^"]+)"/u.exec(html)?.[1];
-    if (!(html.includes("<title>Miru</title>") && favicon && favicon === brandIcon))
-      throw new Error("The Miru header and browser tab must share the brand icon.");
-    const assets = new Set(layout.webAssets);
-    for (const reference of builtHtmlAssetReferences(html)) {
-      if (!assets.has("web" + reference))
-        throw new Error("Packaged HTML refers to an unlisted asset: " + reference);
-    }
-    if (!assets.has("web" + favicon)) throw new Error("Packaged icon is not listed.");
-    for (const asset of assets) {
-      const resource = asset.slice("web".length);
-      const received = await get(resource);
-      if (!received.ok) throw new Error("Packaged asset missing: " + asset);
-      const bytes = Buffer.from(await received.arrayBuffer());
-      if (!bytes.equals(await readFile(path.join(root, "dist", asset))))
-        throw new Error("Served asset differs from the installed file: " + asset);
-      if (
-        resource === favicon &&
-        (received.headers.get("content-type") !== "image/svg+xml" ||
-          !bytes.equals(await readFile(new URL("../src/web/miru.svg", import.meta.url))))
-      )
-        throw new Error("The packaged Miru icon did not match its source.");
-    }
-    const token = /<meta name="ev-session" content="([a-f0-9]{64})"/u.exec(html)?.[1];
-    if (!token) throw new Error("Packaged foreground session unavailable.");
-    async function api(body) {
-      const response = await fetch(new URL("/api", url), {
-        method: "POST",
-        headers: { Origin: url, "X-Ev-Session": token, "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-        redirect: "error",
-        signal: AbortSignal.timeout(3000),
-      });
-      if (!response.ok) throw new Error(`Packaged ${body.op} failed: HTTP ${response.status}.`);
-      return response.json();
-    }
-    const { root: view, selected, diffMode, location } = await api({ op: "state" });
-    if (selected?.name !== path.basename(fixture))
-      throw new Error("Packaged CLI did not select the fixture file.");
-    if (location?.from !== 1 || location.to !== 2)
-      throw new Error("Packaged CLI did not open the requested inclusive line range.");
-    if ((await api({ op: "state" })).location !== undefined)
-      throw new Error("Packaged CLI repeated the one-time line range.");
-    const content = await api({
-      op: "read",
-      id: selected.id,
-      context: { root: view.displayPath, selected: selected.id, diffMode },
+    if (
+      resident.status !== 1 ||
+      resident.stdout !== "" ||
+      !resident.stderr.includes("miru --foreground <path>")
+    )
+      throw new Error("Native Windows must point to the foreground command instead.");
+  }
+  const missingHome = path.join(directory, "missing-home");
+  const failedLaunch = spawnSync(
+    process.execPath,
+    [path.join(root, "dist", "cli.mjs"), "--foreground"],
+    {
+      env: { ...process.env, HOME: missingHome, USERPROFILE: missingHome, MIRU_NO_OPEN: "1" },
+      encoding: "utf8",
+      timeout: 5000,
+    },
+  );
+  if (
+    failedLaunch.status !== 1 ||
+    failedLaunch.stdout !== "" ||
+    !failedLaunch.stderr.includes("ホームフォルダを開けません。")
+  )
+    throw new Error("Missing HOME must report an error before printing a viewer URL.");
+  execFileSync(
+    process.execPath,
+    [fileURLToPath(new URL("./licenses.mjs", import.meta.url)), "--check"],
+    {
+      cwd: checkout,
+      env: { ...process.env, MIRU_BUILD_DIR: path.join(root, "dist") },
+      stdio: "inherit",
+    },
+  );
+  const removed = new Set([
+    "@mermaid-js/tiny",
+    "@shikijs/engine-javascript",
+    "@shikijs/langs",
+    "@shikijs/primitive",
+    "@shikijs/themes",
+    "diff",
+    "dompurify",
+    "marked",
+    "pdfjs-dist",
+    "tm-grammars",
+    "tm-themes",
+  ]);
+  if (Object.keys(manifest.devDependencies ?? {}).some((name) => removed.has(name)))
+    throw new Error("Packed manifest has obsolete development dependencies.");
+  if (
+    info.files.some((file) =>
+      /(?:^|\/)(?:packages|node_modules)\/|\/(?:mermaid\.tiny\.js$|pdf\.worker[^/]*|pdfjs\/|typescript-[^/]*\.js|json-[^/]*\.js)/u.test(
+        file.path,
+      ),
+    )
+  )
+    throw new Error("Obsolete assets or workspace sources in tarball.");
+  const layout = JSON.parse(await readFile(path.join(root, "dist/build-manifest.json"), "utf8"));
+  function verifyContents(files) {
+    const assets = files.filter((file) => file.startsWith("dist/web/assets/")).sort();
+    if (
+      files.length !== requiredFiles.length + assets.length ||
+      JSON.stringify(assets) !== JSON.stringify(layout.webAssets.map((file) => "dist/" + file))
+    )
+      throw new Error("Tarball contents do not match the release manifest.");
+  }
+  if (
+    layout.format !== 3 ||
+    Object.hasOwn(layout.entries, "mermaid") ||
+    !layout.webAssets.includes(layout.entries.worker)
+  )
+    throw new Error("Invalid packed layout.");
+  verifyContents(packedFiles);
+  execFileSync(process.execPath, ["--check", path.join(root, "dist", layout.entries.worker)]);
+  // Users can pack a previously built checkout. Exercise npm's real inclusion
+  // rules without leaving a test artifact in the developer's dist directory.
+  await writeFile(path.join(root, "dist", "retired-cli-map.txt"), "old build output\n");
+  verifyContents(
+    archivePaths(JSON.parse(runNpm([...pack, "--dry-run"], { cwd: root, encoding: "utf8" }))[0]),
+  );
+  const viewRoot = path.join(directory, "view");
+  const home = path.join(directory, "home");
+  await mkdir(viewRoot);
+  await mkdir(home, { mode: 0o700 });
+  const fixture = path.join(viewRoot, "sample 日本語.txt");
+  const expectedText = "日本語のテキスト\r\nMIRU の配布テスト\r\n";
+  await writeFile(fixture, expectedText, "utf8");
+  child = spawn(launcher, [...launcherArgs, "--foreground", fixture + ":1-2"], {
+    cwd: viewRoot,
+    env: { ...process.env, HOME: home, USERPROFILE: home, MIRU_NO_OPEN: "1" },
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  const url = await foregroundOrigin(child);
+  const origin = new URL(url).origin;
+  const get = (target) => {
+    const endpoint = new URL(target, origin);
+    if (endpoint.origin !== origin) throw new Error("Packaged resource is not local.");
+    return fetch(endpoint, { signal: AbortSignal.timeout(3000), redirect: "error" });
+  };
+  const response = await get(url);
+  if (!response.ok) throw new Error("Packaged HTML unavailable.");
+  const html = await response.text();
+  if (!hasBuiltJavaScriptEntry(html))
+    throw new Error("Packaged HTML does not reference a JavaScript entry.");
+  const favicon = /<link rel="icon" type="image\/svg\+xml" href="([^"]+)"/u.exec(html)?.[1];
+  const brandIcon = /class="brand">\s*<img src="([^"]+)"/u.exec(html)?.[1];
+  if (!(html.includes("<title>Miru</title>") && favicon && favicon === brandIcon))
+    throw new Error("The Miru header and browser tab must share the brand icon.");
+  const assets = new Set(layout.webAssets);
+  for (const reference of builtHtmlAssetReferences(html)) {
+    if (!assets.has("web" + reference))
+      throw new Error("Packaged HTML refers to an unlisted asset: " + reference);
+  }
+  if (!assets.has("web" + favicon)) throw new Error("Packaged icon is not listed.");
+  for (const asset of assets) {
+    const resource = asset.slice("web".length);
+    const received = await get(resource);
+    if (!received.ok) throw new Error("Packaged asset missing: " + asset);
+    const bytes = Buffer.from(await received.arrayBuffer());
+    if (!bytes.equals(await readFile(path.join(root, "dist", asset))))
+      throw new Error("Served asset differs from the installed file: " + asset);
+    if (
+      resource === favicon &&
+      (received.headers.get("content-type") !== "image/svg+xml" ||
+        !bytes.equals(await readFile(new URL("../src/web/miru.svg", import.meta.url))))
+    )
+      throw new Error("The packaged Miru icon did not match its source.");
+  }
+  const token = /<meta name="ev-session" content="([a-f0-9]{64})"/u.exec(html)?.[1];
+  if (!token) throw new Error("Packaged foreground session unavailable.");
+  async function api(body) {
+    const response = await fetch(new URL("/api", url), {
+      method: "POST",
+      headers: { Origin: url, "X-Ev-Session": token, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      redirect: "error",
+      signal: AbortSignal.timeout(3000),
     });
-    if (content.mime !== "text/plain" || content.binary !== false || content.text !== expectedText)
-      throw new Error("Packaged CLI did not return the original UTF-8 text.");
+    if (!response.ok) throw new Error(`Packaged ${body.op} failed: HTTP ${response.status}.`);
+    return response.json();
+  }
+  const { root: view, selected, diffMode, location } = await api({ op: "state" });
+  if (selected?.name !== path.basename(fixture))
+    throw new Error("Packaged CLI did not select the fixture file.");
+  if (location?.from !== 1 || location.to !== 2)
+    throw new Error("Packaged CLI did not open the requested inclusive line range.");
+  if ((await api({ op: "state" })).location !== undefined)
+    throw new Error("Packaged CLI repeated the one-time line range.");
+  const content = await api({
+    op: "read",
+    id: selected.id,
+    context: { root: view.displayPath, selected: selected.id, diffMode },
+  });
+  if (content.mime !== "text/plain" || content.binary !== false || content.text !== expectedText)
+    throw new Error("Packaged CLI did not return the original UTF-8 text.");
 
-    const renderer = await get(url + "/renderer/mermaid");
-    if (renderer.status !== 404)
-      throw new Error("Obsolete Mermaid renderer route is still served.");
-    console.log(
-      "PASS: offline-installed CLI opens the requested range; file, HTML, assets, worker and licenses verified.",
-    );
-  } finally {
-    await rm(tarball, { force: true });
-  }
+  const renderer = await get(url + "/renderer/mermaid");
+  if (renderer.status !== 404) throw new Error("Obsolete Mermaid renderer route is still served.");
+  console.log(
+    "PASS: offline-installed CLI opens the requested range; file, HTML, assets, worker and licenses verified.",
+  );
 } finally {
-  if (child?.pid && child.exitCode === null && child.signalCode === null) {
-    const exited = once(child, "exit");
-    const escalation = setTimeout(() => child.kill("SIGKILL"), 1500);
-    try {
-      child.kill(process.platform === "win32" ? "SIGTERM" : "SIGINT");
-      await exited;
-    } finally {
-      clearTimeout(escalation);
-      child.stdout.destroy();
+  try {
+    if (child?.pid && child.exitCode === null && child.signalCode === null) {
+      const exited = once(child, "exit");
+      const escalation = setTimeout(() => child.kill("SIGKILL"), 1500);
+      try {
+        child.kill(process.platform === "win32" ? "SIGTERM" : "SIGINT");
+        await exited;
+      } finally {
+        clearTimeout(escalation);
+        child.stdout.destroy();
+      }
     }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
   }
-  await rm(directory, { recursive: true, force: true });
 }
 
 // The actual startup contract is one complete foreground announcement. Never

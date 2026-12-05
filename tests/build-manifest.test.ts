@@ -1,11 +1,20 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vite-plus/test";
 
 const buildManifest = fileURLToPath(new URL("../scripts/build-manifest.mjs", import.meta.url));
+const packSmoke = fileURLToPath(new URL("../scripts/pack-smoke.mjs", import.meta.url));
 const outputs = [
   "cli.mjs",
   "web/index.html",
@@ -19,6 +28,65 @@ const sessionMarker = '<meta name="ev-session" content="__EV_SESSION__">';
 const builtHtml =
   sessionMarker +
   '<script type="module" src="/assets/chunks/reader.js"></script><link rel="stylesheet" href="/assets/z-reader.css">';
+
+it.each([
+  ["missing metadata", [{ files: [] }], "npm pack did not report a local tarball filename."],
+  [
+    "malformed metadata",
+    [{ files: [], filename: 123 }],
+    "npm pack did not report a local tarball filename.",
+  ],
+  [
+    "a valid filename but missing files",
+    [{ files: [], filename: "miru-test.tgz" }],
+    "Tarball is missing",
+  ],
+  [
+    "a filename with version build metadata but missing files",
+    [{ files: [], filename: "miru-test-1.0.0+local.42.tgz" }],
+    "Tarball is missing",
+  ],
+] as const)("cleans the smoke-test staging directory after %s", (_name, report, diagnostic) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "miru-pack-stage-"));
+  try {
+    const temp = path.join(root, "temp");
+    mkdirSync(temp);
+    const untouched = path.join(temp, "existing-file.txt");
+    writeFileSync(untouched, "not part of the package test\n");
+    const npm = path.join(root, "npm");
+    writeFileSync(
+      npm,
+      `#!/usr/bin/env node
+const { join } = require("node:path");
+const { writeFileSync } = require("node:fs");
+const destination = process.argv[process.argv.indexOf("--pack-destination") + 1];
+writeFileSync(join(destination, "miru-test.tgz"), "uninstalled fixture");
+console.log(${JSON.stringify(JSON.stringify(report))});`,
+      { mode: 0o700 },
+    );
+    const result = spawnSync(process.execPath, [packSmoke], {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 4000,
+      env: {
+        ...process.env,
+        TMPDIR: temp,
+        TMP: temp,
+        TEMP: temp,
+        PATH: [root, path.dirname(process.execPath), process.env["PATH"] ?? ""].join(
+          path.delimiter,
+        ),
+        npm_execpath: npm,
+      },
+    });
+    expect(result.status, result.stderr).toBe(1);
+    expect(result.stderr).toContain(diagnostic);
+    expect(readdirSync(temp)).toEqual(["existing-file.txt"]);
+    expect(readFileSync(untouched, "utf8")).toBe("not part of the package test\n");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 interface Mutation {
   extraAssets?: string[];
