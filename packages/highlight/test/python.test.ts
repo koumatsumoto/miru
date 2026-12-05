@@ -570,3 +570,23 @@ it.each(["\n", "\r\n", "\r"])(
     expect(wildcards.map(({ from }) => from)).toEqual(expected);
   },
 );
+
+it("distinguishes relative import levels from the ellipsis value, including after a lazy or one-line suite head", () => {
+  const source = [
+    "from ...pkg.sub import Item",
+    "if ready: from .... import other",
+    "lazy from \\",
+    "    ...親 import 子",
+    "def f():",
+    "    yield from ...",
+    "raise error from ...",
+    "x = ...; from ...... import y",
+  ].join("\r\n");
+  expect(texts(source, "literal")).toEqual(["...", "...", "..."]);
+  const dots = scan(source).filter(
+    ({ kind, text }) => kind === "punctuation" && text.includes("."),
+  );
+  expect(dots.map(({ text }) => text)).toEqual(["...", ".", "....", "...", "......"]);
+  expect(dots[0]?.from).toBe(source.indexOf("...pkg"));
+  expect(dots.at(-1)?.to).toBe(source.indexOf(" import y"));
+});

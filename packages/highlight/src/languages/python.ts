@@ -400,6 +400,14 @@ export const python: Language = {
           else if (literals.has(id)) output(from, i, "literal");
           else if (keywords.has(id)) {
             output(from, i, "keyword");
+            if (simpleHead && id === "from") {
+              // Relative import levels are punctuation. "yield from ..." has an ellipsis value.
+              for (let dot = logicalSpaces(i); at(dot) === "."; dot = logicalSpaces(i)) {
+                i = dot + 1;
+                while (at(i) === ".") i++;
+                output(dot, i, "punctuation");
+              }
+            }
             if (id === "class" || id === "def") definition = id === "class" ? "type" : "function";
             if (id === "if" && !nested) pattern = false;
             if (head && suiteHeads.has(id)) suiteLambdas = 0;
@@ -430,6 +438,7 @@ export const python: Language = {
             ) {
               output(from, i, "keyword");
               if (id === "type") definition = "type";
+              else simple = true; // The following import/from still introduces the import statement.
             }
           }
           continue;
