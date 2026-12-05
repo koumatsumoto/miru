@@ -3,6 +3,7 @@ import { isBuiltin } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseSync } from "vite";
+import { checkDependencyFields } from "./dependency-fields.mjs";
 
 const root = realpathSync(process.argv[2] ?? fileURLToPath(new URL("../", import.meta.url)));
 const appDependencies = {
@@ -11,12 +12,6 @@ const appDependencies = {
   web: ["web", "shared"],
   shared: ["shared"],
 };
-const extraDependencies = [
-  "optionalDependencies",
-  "peerDependencies",
-  "bundleDependencies",
-  "bundledDependencies",
-];
 const manifestAt = (base) => JSON.parse(readFileSync(path.join(base, "package.json"), "utf8"));
 const relative = (file) => path.relative(root, file).split(path.sep).join("/");
 const codeFile = /\.(?:[cm]?[jt]s|[jt]sx)$/u;
@@ -34,15 +29,8 @@ function appLayer(file) {
       : undefined;
 }
 
-function rejectExtras(manifest, fields) {
-  for (const field of fields) {
-    const declaration = manifest[field];
-    if (declaration === true || Object.keys(declaration ?? {}).length)
-      throw new Error(manifest.name + " cannot declare " + field);
-  }
-}
 const appManifest = manifestAt(root);
-rejectExtras(appManifest, ["dependencies", ...extraDependencies]);
+checkDependencyFields(appManifest);
 
 const workspaces = new Map();
 const packages = path.join(root, "packages");
@@ -69,7 +57,7 @@ for (const entry of readdirSync(packages, { withFileTypes: true })) {
     )
       throw new Error(name + " must export a literal source entry: " + key);
   }
-  rejectExtras(manifest, extraDependencies);
+  checkDependencyFields(manifest, { workspace: true });
   workspaces.set(name, { name, version: manifest.version, source, exports, dependencies });
 }
 

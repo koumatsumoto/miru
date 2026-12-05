@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
+import { checkDependencyFields } from "./dependency-fields.mjs";
 import { builtHtmlAssetReferences } from "../src/server/web-asset-path.ts";
 const windows = process.platform === "win32";
 const npmCli = windows ? process.env.npm_execpath : undefined;
@@ -54,6 +55,7 @@ try {
     );
     const root = path.join(install, "node_modules", "@koumatsumoto", "miru");
     const manifest = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
+    checkDependencyFields(manifest);
     if (manifest.bin.miru !== "dist/cli.mjs" || manifest.bin.ev !== "dist/cli.mjs")
       throw new Error("Miru or compatibility CLI alias is missing.");
     const projectLicense = await readFile(new URL("../LICENSE", import.meta.url), "utf8");
@@ -125,11 +127,8 @@ try {
       "tm-grammars",
       "tm-themes",
     ]);
-    if (
-      Object.keys(manifest.dependencies ?? {}).length ||
-      Object.keys(manifest.devDependencies ?? {}).some((name) => removed.has(name))
-    )
-      throw new Error("Packed manifest has unexpected dependencies.");
+    if (Object.keys(manifest.devDependencies ?? {}).some((name) => removed.has(name)))
+      throw new Error("Packed manifest has obsolete development dependencies.");
     if (
       info.files.some((file) =>
         /(?:^|\/)(?:packages|node_modules)\/|\/(?:mermaid\.tiny\.js$|pdf\.worker[^/]*|pdfjs\/|typescript-[^/]*\.js|json-[^/]*\.js)/u.test(
