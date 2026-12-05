@@ -397,6 +397,18 @@ it("handles unborn HEAD, binary and Git-free folders", async () => {
   dirs.push(other);
   expect(await detectRepository(other)).toBeNull();
 });
+it("does not report Git failure for a bare repository or its metadata directory", async () => {
+  const root = await repo();
+  const bare = path.join(root, "bare");
+  git(root, "init", "--bare", "-q", bare);
+  for (const directory of [bare, path.join(root, ".git")]) {
+    await expect(repositoryState(directory)).resolves.toEqual({
+      repo: null,
+      changes: [],
+      gitMessage: null,
+    });
+  }
+});
 it("distinguishes an ignored file, an untracked file, and an empty tracked file in each stage", async () => {
   const root = await realpath(await repo());
   const ignored = path.join(root, "ignored.log");

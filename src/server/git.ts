@@ -16,6 +16,18 @@ const LIMIT = 2 * 1024 * 1024;
 import { checkoutEnvironment } from "./git-environment.js";
 type GitBounds = { timeout?: number; signal?: AbortSignal };
 
+class NoGitWorktree extends Error {}
+
+function noWorktreeDiagnostic(stderr: string) {
+  const line = stderr.split(/\r?\n/u, 1)[0] ?? "";
+  return (
+    line === "fatal: not a git repository" ||
+    line === "fatal: this operation must be run in a work tree" ||
+    line.startsWith("fatal: not a git repository (or any of the parent directories): ") ||
+    line.startsWith("fatal: not a git repository (or any parent up to mount point ")
+  );
+}
+
 async function gitOutput(
   repo: string,
   args: string[],
@@ -25,9 +37,9 @@ async function gitOutput(
 ): Promise<{ stdout: Buffer; incomplete: boolean }> {
   bounds?.signal?.throwIfAborted();
   const checkIgnore = args[0] === "check-ignore";
+  const findingRoot = args[0] === "rev-parse" && args[1] === "--show-toplevel";
   const discovering =
-    args[0] === "rev-parse" &&
-    (args[1] === "--show-toplevel" || args[1] === "--is-inside-work-tree");
+    findingRoot || (args[0] === "rev-parse" && args[1] === "--is-inside-work-tree");
   return new Promise((resolve, reject) => {
     const child = execFile(
       "git",
@@ -76,17 +88,20 @@ async function gitOutput(
         },
       },
       (error, stdout, stderr) => {
+        const discoveryMessage =
+          discovering && error?.code === 128 ? stderr?.toString("utf8") : undefined;
         if (!error || (checkIgnore && error.code === 1)) {
           resolve({ stdout, incomplete: (stderr?.length ?? 0) > 0 });
         } else if (
-          discovering &&
-          error.code === 128 &&
+          discoveryMessage &&
           /^fatal: (?:not a git repository|gitfile does not point to a valid repository): /mu.test(
-            stderr?.toString("utf8") ?? "",
+            discoveryMessage,
           )
         ) {
           // A reported gitdir path is not Git's ordinary "no repository in parent directories".
           reject(new GitDiscoveryUnavailable("metadata"));
+        } else if (findingRoot && discoveryMessage && noWorktreeDiagnostic(discoveryMessage)) {
+          reject(new NoGitWorktree());
         } else if (
           partial === "nul-paths" &&
           error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" &&
@@ -135,9 +150,9 @@ export async function detectRepository(top: string, signal?: AbortSignal): Promi
     return output.toString("utf8").replace(process.platform === "win32" ? /\r?\n$/u : /\n$/u, "");
   } catch (error) {
     signal?.throwIfAborted();
-    if (error instanceof GitDiscoveryUnavailable) throw error;
+    if (error instanceof NoGitWorktree) return null;
     if (nodeErrorCode(error) === "ENOENT") throw new GitDiscoveryUnavailable("executable");
-    return null;
+    throw error;
   }
 }
 

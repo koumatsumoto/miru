@@ -3,14 +3,14 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { searchWorktreePaths } from "../src/server/git";
+import { repositoryState, searchWorktreePaths } from "../src/server/git";
 import { parseTreeQuery, searchTree } from "../src/server/tree-search";
 import { Workspace } from "../src/server/workspace";
 import { startServer } from "../src/server/server";
 import type { ViewerInput, ViewerOperation, ViewerOutput } from "../src/shared/viewer-api";
 
 type GitFinish = (
-  error: (Error & { code: string | number }) | null,
+  error: (Error & { code: string | number | null }) | null,
   stdout: Buffer,
   stderr?: Buffer,
 ) => void;
@@ -48,7 +48,11 @@ vi.mock("node:child_process", async (importOriginal) => {
       }
       queueMicrotask(() => {
         const fail = (message: string, code: string | number) =>
-          callback(Object.assign(new Error(message), { code }), Buffer.alloc(0));
+          callback(
+            Object.assign(new Error(message), { code }),
+            Buffer.alloc(0),
+            Buffer.from(message + "\n"),
+          );
         if (gitProbe.mode === "missing") fail("spawn git ENOENT", "ENOENT");
         else if (gitProbe.mode === "outside") fail("fatal: not a git repository", 128);
         else if (args.includes("--show-toplevel"))
@@ -204,6 +208,37 @@ it("explains a missing Git executable without blocking files or treating the wor
     await rm(home, { recursive: true, force: true });
   }
 });
+
+it.each([
+  { reason: "a timed-out discovery", code: null, stderr: "", killed: true },
+  {
+    reason: "an unexpected Git failure",
+    code: 128,
+    stderr: "fatal: could not read repository configuration\n",
+    killed: false,
+  },
+])(
+  "keeps $reason distinct from a folder outside a Git worktree",
+  async ({ code, stderr, killed }) => {
+    gitProbe.inspectCommand = (args, _signal, finish) => {
+      expect(args).toContain("--show-toplevel");
+      finish(
+        Object.assign(new Error("Git discovery failed"), { code, killed }),
+        Buffer.alloc(0),
+        Buffer.from(stderr),
+      );
+    };
+    try {
+      await expect(repositoryState(os.tmpdir())).resolves.toEqual({
+        repo: null,
+        changes: [],
+        gitMessage: "Git状態を取得できません。ファイル閲覧は利用できます。",
+      });
+    } finally {
+      gitProbe.inspectCommand = undefined;
+    }
+  },
+);
 
 it.each(["unsupported", "different option", "cancelled"] as const)(
   "retries only when this Git lacks sparse inventory support: %s",
