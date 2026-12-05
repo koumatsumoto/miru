@@ -269,13 +269,14 @@ it("remembers an explicit choice within the tab if writing local storage fails",
   expect(pref.read()).toBe("code");
 });
 
-it("uses the launch range on the first successful read after a temporary failure", async () => {
+it("keeps the launch range until navigation returns a complete state", async () => {
   const location = { from: 2, to: 4 };
   const target = "/work/file.txt";
   const fetch = vi
     .fn()
     .mockResolvedValueOnce(Response.json({ token, target, diff: false, location }))
     .mockResolvedValueOnce(Response.json({ error: "ローカルの読み取り失敗" }, { status: 422 }))
+    .mockResolvedValueOnce(Response.json({ root: state.root, diffMode: false }))
     .mockResolvedValueOnce(Response.json(state))
     .mockResolvedValueOnce(Response.json(state));
   vi.stubGlobal("fetch", fetch);
@@ -286,10 +287,12 @@ it("uses the launch range on the first successful read after a temporary failure
   }));
 
   await expect(session.initialState()).rejects.toThrow("ローカルの読み取り失敗");
+  await expect(session.initialState()).rejects.toThrow("有効な応答");
   await expect(session.initialState()).resolves.toEqual({ ...state, location });
   await expect(session.initialState()).resolves.toEqual(state);
   expect(fetch.mock.calls.map(([, init]) => JSON.parse(init.body))).toEqual([
     { op: "connect" },
+    { op: "state", target },
     { op: "state", target },
     { op: "state", target },
     { op: "state", target },
