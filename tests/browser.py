@@ -24,6 +24,7 @@ from browser_diff_navigation import check_diff_navigation
 from browser_file_modes import check_file_modes
 from browser_ignored_folders import check_ignored_folders
 from browser_navigation_menus import check_navigation_menus
+from browser_settings_navigation import check_settings_during_navigation
 from browser_viewer_scrollbars import check_viewer_scrollbars
 from browser_fixtures import (
     build_workspace, folder_top_button, FLOW_DIAGRAM, FLOW_ALTERNATE, SEQUENCE_DIAGRAM, ER_DIAGRAM, PIE_DIAGRAM,
@@ -2831,6 +2832,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
 
             check_code_ranges(browser, url, home)
             check_navigation_menus(browser, build, home, env)
+            check_settings_during_navigation(browser, build, home, env)
             check_code_location(browser, build, home, env)
             check_content_search(browser, build, home, env)
 

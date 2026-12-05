@@ -32,13 +32,9 @@ let startupFailed = false;
 bindExplorerResize(element("explorer-resize"));
 const stage = element<HTMLSelectElement>("stage");
 stage.value = tab.current()?.stage ?? "unstaged";
-const workspaceControls = [
-  "explorer",
-  "explorer-resize",
-  "diff-options",
-  "content",
-  "settings-panel",
-];
+// Preferences are independent of the current top and remain keyboard-accessible
+// while local file navigation temporarily disables workspace commands.
+const workspaceControls = ["explorer", "explorer-resize", "diff-options", "content"];
 let selecting = false;
 
 function updateFileControls() {
