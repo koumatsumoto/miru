@@ -105,7 +105,7 @@ async function main() {
 
   const command = parsePublicCommand(raw);
   if (command.kind === "help") {
-    console.log(`Miru (read-only browser viewer)
+    console.log(`Miru (browser viewer)
 
   miru [path]           Open HOME, a directory, or a file
   miru diff             Open the current folder in diff mode

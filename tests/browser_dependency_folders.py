@@ -58,7 +58,7 @@ def check_dependency_folders(browser, url, home):
             page.goto(url)
             row(root.name).click(button="right")
             with page.expect_response(restored):
-                page.get_by_role("menuitem", name="ここをトップにして表示").click()
+                page.get_by_role("menuitem", name="トップにして表示").click()
             expect(page.locator("#folder-name")).to_have_text(root.name)
             node = row("node_modules")
             python = row(".venv")
@@ -96,7 +96,7 @@ def check_dependency_folders(browser, url, home):
             assert set(requests).isdisjoint(managed | {lib_id, collection_id}), requests
 
             page.locator("#folder-name").click(button="right")
-            page.get_by_role("menuitem", name="サブフォルダをすべて展開").click()
+            page.get_by_role("menuitem", name="フォルダ内を全て展開").click()
             expect(row("build-leaf.txt")).to_be_visible()
             expect(row("source-leaf.txt")).to_be_visible()
             assert set(requests).isdisjoint(managed | {lib_id, collection_id}), requests
@@ -122,7 +122,7 @@ def check_dependency_folders(browser, url, home):
 
             # A top with only a file has no bulk expansion action.
             row("output").press("Shift+F10")
-            page.get_by_role("menuitem", name="ここをトップにして表示").press("Enter")
+            page.get_by_role("menuitem", name="トップにして表示").press("Enter")
             heading = page.locator("#folder-name")
             expect(heading).to_have_text("output")
             leaf = row("build-leaf.txt")
@@ -130,8 +130,8 @@ def check_dependency_folders(browser, url, home):
             expect(leaf).to_have_attribute("aria-current", "true")
             heading.press("Shift+F10")
             menu = page.get_by_role("menu", name="フォルダの操作")
-            expect(menu.get_by_role("menuitem", name="サブフォルダをすべて展開")).to_have_count(0)
-            expect(menu.get_by_role("menuitem", name="最新に同期")).to_be_visible()
+            expect(menu.get_by_role("menuitem", name="フォルダ内を全て展開")).to_have_count(0)
+            expect(menu.get_by_role("menuitem", name="ファイルを追加")).to_be_visible()
             page.keyboard.press("Escape")
             expect(heading).to_be_focused()
             expect(leaf).to_have_attribute("aria-current", "true")

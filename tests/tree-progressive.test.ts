@@ -94,6 +94,7 @@ it.each(["list-batch", "tree-git"] as const)(
     const top = state.root!.id;
     const listing = await api("list", { id: top, ...filters, phase: "plain" }, context);
     const folder = listing.entries.find((entry) => entry.directory)!.id;
+    await mkdir(path.join(root, "folder", "nested"));
     const changedPath = path.join(root, "folder", "moved.txt");
     git.mockResolvedValue({
       repo: root,

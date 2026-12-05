@@ -16,6 +16,7 @@ import {
 import { readDiff, repositoryState } from "./git.js";
 import { searchContents } from "./content-search.js";
 import { localResource } from "./preview-resources.js";
+import { createEntry, deleteEntry } from "./entry-mutations.js";
 import { listBatch, listTree, filterTree, treeGit } from "./tree-operations.js";
 import {
   isRasterMime,
@@ -209,6 +210,8 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
       await workspace.top(body.id);
       return state(workspace, diffMode);
     },
+    "create-entry": ({ workspace, body }) => createEntry(workspace, body),
+    "delete-entry": ({ workspace, body }) => deleteEntry(workspace, body),
     read: async ({ workspace, body, signal }) => {
       try {
         const file = await readContent(await workspace.resolve(body.id), workspace.root!, signal);

@@ -1101,3 +1101,153 @@ it("rejects editor calls for directory, missing, escaping, binary and oversized 
   expect((await api("edit", { id: path.join(root, "other", "secret") })).status).toBe(400);
   expect(edited).toEqual([]);
 });
+
+async function mutationEntries(api: ReturnType<typeof tabClient>, id: string) {
+  const response = await api("list", { id, phase: "plain" });
+  expect(response.status).toBe(200);
+  const { entries } = (await response.json()) as { entries: { id: string; name: string }[] };
+  return new Map(entries.map((entry) => [entry.name, entry.id]));
+}
+
+it("creates empty files and folders exclusively and deletes entries of the confirmed kind", async () => {
+  const { root, api } = await fixture();
+  const { root: top } = await (await api("state")).json();
+  const folder = path.join(root, "files");
+  const create = (name: string, directory: boolean, id = top.id) =>
+    api("create-entry", { id, name, directory });
+  expect(await (await create("日本語.md", false)).json()).toEqual({ ok: true });
+  expect(await readFile(path.join(folder, "日本語.md"), "utf8")).toBe("");
+  expect(await (await create("notes", true)).json()).toEqual({ ok: true });
+
+  const entries = await mutationEntries(api, top.id);
+  const notes = entries.get("notes");
+  expect(notes).toBeDefined();
+  expect(await (await create("child.md", false, notes)).json()).toEqual({ ok: true });
+  expect((await create("test.md", false)).status).toBe(400);
+  expect((await create("notes", true)).status).toBe(400);
+  expect(await readFile(path.join(folder, "test.md"), "utf8")).toBe("# Local");
+  const deleting = (id: unknown, directory: unknown) => api("delete-entry", { id, directory });
+  expect((await deleting(top.id, true)).status).toBe(400);
+  expect((await deleting(notes, false)).status).toBe(400);
+  expect((await deleting(entries.get("日本語.md"), true)).status).toBe(400);
+  expect((await deleting(entries.get("日本語.md"), "false")).status).toBe(400);
+  expect(await (await deleting(entries.get("日本語.md"), false)).json()).toEqual({ ok: true });
+  expect(await (await deleting(notes, true)).json()).toEqual({ ok: true });
+  await expect(readFile(path.join(folder, "notes", "child.md"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+  expect(await mutationEntries(api, top.id)).toEqual(
+    new Map([["test.md", entries.get("test.md")]]),
+  );
+});
+
+it("rejects unsafe names, missing entry kinds, and IDs issued for another root", async () => {
+  const { root, api, newTab } = await fixture();
+  const { root: top } = await (await api("state")).json();
+  const other = newTab();
+  const { root: outside } = await (
+    await other("state", { target: path.join(root, "other") })
+  ).json();
+  const secret = (await mutationEntries(other, outside.id)).get("secret");
+  const rejected = ["", ".", "..", "../escape", "/escape", "sub/name", "sub\\name", "a\0b", ".GIT"];
+  if (process.platform === "win32")
+    rejected.push(
+      "file:stream",
+      "trailing ",
+      "trailing.",
+      "NUL.txt",
+      "LPT².txt",
+      "COM1",
+      ".git. ",
+      "git~1",
+    );
+  if (process.platform === "darwin") rejected.push(".g\u200cit");
+  for (const name of rejected) {
+    expect((await api("create-entry", { id: top.id, name, directory: false })).status, name).toBe(
+      400,
+    );
+  }
+  expect((await api("create-entry", { id: top.id, name: "untouched" })).status).toBe(400);
+  expect(
+    (await api("create-entry", { id: outside.id, name: "untouched", directory: false })).status,
+  ).toBe(400);
+  expect((await api("delete-entry", { id: secret, directory: false })).status).toBe(400);
+  expect([...(await mutationEntries(api, top.id)).keys()]).toEqual(["test.md"]);
+  expect(await readFile(path.join(root, "other", "secret"), "utf8")).toBe("secret");
+});
+
+it("protects Git metadata in a selected directory, nested repository, and Git browsing root", async () => {
+  const { root, api } = await fixture();
+  const folder = path.join(root, "files");
+  const nested = path.join(folder, "nested");
+  await mkdir(path.join(nested, ".git", "refs"), { recursive: true });
+  await writeFile(path.join(nested, "keep.txt"), "ordinary contents");
+  await writeFile(path.join(nested, ".git", "HEAD"), "Git metadata");
+  const { root: top } = await (await api("state")).json();
+  const nestedId = (await mutationEntries(api, top.id)).get("nested")!;
+  const gitId = (await mutationEntries(api, nestedId)).get(".git");
+  expect((await api("delete-entry", { id: gitId, directory: true })).status).toBe(400);
+  expect((await api("delete-entry", { id: nestedId, directory: true })).status).toBe(400);
+  expect(await readFile(path.join(nested, "keep.txt"), "utf8")).toBe("ordinary contents");
+
+  const { root: git } = await (await api("state", { target: path.join(nested, ".git") })).json();
+  const head = (await mutationEntries(api, git.id)).get("HEAD");
+  expect((await api("create-entry", { id: git.id, name: "new", directory: false })).status).toBe(
+    400,
+  );
+  expect((await api("delete-entry", { id: head, directory: false })).status).toBe(400);
+  expect(await readFile(path.join(nested, ".git", "HEAD"), "utf8")).toBe("Git metadata");
+});
+
+it("never follows symlinks when creating or removing Explorer entries", async () => {
+  const { root, api } = await fixture();
+  const folder = path.join(root, "files", "folder");
+  const outside = path.join(root, "other");
+  await mkdir(folder);
+  await writeFile(path.join(folder, "secret"), "temporary");
+  const { root: top } = await (await api("state")).json();
+  const folderId = (await mutationEntries(api, top.id)).get("folder")!;
+  const fileId = (await mutationEntries(api, folderId)).get("secret");
+  await rename(folder, path.join(root, "files", "moved"));
+  await symlink(outside, folder, "junction");
+  expect(
+    (await api("create-entry", { id: folderId, name: "outside", directory: false })).status,
+  ).toBe(400);
+  expect((await api("delete-entry", { id: folderId, directory: true })).status).toBe(400);
+  expect((await api("delete-entry", { id: fileId, directory: false })).status).toBe(400);
+
+  const moved = path.join(root, "files", "moved");
+  await symlink(outside, path.join(moved, "nested"), "junction");
+  const movedId = (await mutationEntries(api, top.id)).get("moved");
+  expect(await (await api("delete-entry", { id: movedId, directory: true })).json()).toEqual({
+    ok: true,
+  });
+  expect(await readFile(path.join(outside, "secret"), "utf8")).toBe("secret");
+  await expect(readFile(path.join(outside, "outside"))).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it.skipIf(process.platform !== "linux")(
+  "rejects a creation parent replaced while it is opened",
+  async () => {
+    const { root, api } = await fixture();
+    const folder = path.join(root, "files", "folder");
+    const moved = path.join(root, "files", "moved");
+    const outside = path.join(root, "other");
+    await mkdir(folder);
+    const { root: top } = await (await api("state")).json();
+    const id = (await mutationEntries(api, top.id)).get("folder");
+    fileOpen.afterOpen = async (target) => {
+      if (target !== folder) return;
+      await rename(folder, moved);
+      await symlink(outside, folder, "dir");
+    };
+    try {
+      const response = await api("create-entry", { id, name: "new.md", directory: false });
+      expect(response.status).toBe(400);
+    } finally {
+      fileOpen.afterOpen = undefined;
+    }
+    for (const parent of [outside, moved])
+      await expect(readFile(path.join(parent, "new.md"))).rejects.toMatchObject({ code: "ENOENT" });
+  },
+);

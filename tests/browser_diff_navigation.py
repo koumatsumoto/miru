@@ -82,15 +82,15 @@ def check_diff_navigation(browser, url, home, git_env):
         try:
             page.goto(url)
             row(root.name).click(button="right")
-            page.get_by_role("menuitem", name="ここをトップにして表示").click()
+            page.get_by_role("menuitem", name="トップにして表示").click()
             deleted_folder = row(archived.parent.name)
             expect(deleted_folder).to_have_attribute(
                 "aria-label", "retired · 削除済み · Gitの変更あり"
             )
             deleted_folder.press("Shift+F10")
             actions = page.get_by_role("menu", name="フォルダの操作", exact=True)
-            expect(actions.get_by_role("menuitem", name="ここをトップにして表示")).to_have_count(0)
-            expect(actions.get_by_role("menuitem", name="最新に同期", exact=True)).to_be_visible()
+            expect(actions.get_by_role("menuitem", name="トップにして表示")).to_have_count(0)
+            expect(actions.get_by_role("menuitem")).to_have_text(["パスをコピー"])
             page.keyboard.press("Escape")
             expect(deleted_folder).to_be_focused()
             requests.clear()
@@ -154,9 +154,10 @@ def check_diff_navigation(browser, url, home, git_env):
                 else:
                     route.continue_()
 
-            def sync_from_top():
+            def create_during_read(name):
                 page.locator("#folder-name").press("Shift+F10")
-                page.get_by_role("menuitem", name="最新に同期", exact=True).click()
+                page.once("dialog", lambda dialog: dialog.accept(name))
+                page.get_by_role("menuitem", name="ファイルを追加", exact=True).press("Enter")
 
             removed.write_text("# Recreated on disk\n", encoding="utf-8")
             page.route(endpoint, hold_restore)
@@ -165,7 +166,7 @@ def check_diff_navigation(browser, url, home, git_env):
                     page.expect_request(lambda request: restore_operation(request) == "read"),
                     page.expect_request(lambda request: restore_operation(request) == "list"),
                 ):
-                    sync_from_top()
+                    create_during_read("new-during-restore.txt")
                 expect(page.locator("body")).to_have_attribute("aria-busy", "true")
                 expect(page.locator("[data-mode=preview]")).to_have_attribute("aria-pressed", "true")
                 assert page.evaluate("window.restoreKeptOldDiff") is False
@@ -181,7 +182,8 @@ def check_diff_navigation(browser, url, home, git_env):
                     route.continue_()
                 page.unroute(endpoint, hold_restore)
                 removed.unlink()
-            sync_from_top()
+                (root / "new-during-restore.txt").unlink()
+            page.reload(wait_until="domcontentloaded")
             expect(deleted_file).to_have_attribute("aria-current", "true")
             expect(page.locator(".diff-side .removed")).to_contain_text("deleted on purpose")
 
@@ -387,7 +389,7 @@ def _check_diff_navigation_with_collapsed_selection(browser, url, home, git_env)
         try:
             page.goto(url)
             row(root.name).click(button="right")
-            page.get_by_role("menuitem", name="ここをトップにして表示").click()
+            page.get_by_role("menuitem", name="トップにして表示").click()
             # Keyboard input must target the new interactive tree, not an inert navigation frame.
             expect(page.locator("#folder-name")).to_have_text(root.name)
             expect(page.locator("body")).to_have_attribute("aria-busy", "false")
