@@ -578,11 +578,19 @@ def _check_diff_navigation_with_collapsed_selection(browser, url, home, git_env)
                     held.pop().continue_()
                 expect(content.locator("pre.code")).to_contain_text(f"base {left}")
                 expect(page.locator("#diff-options")).to_be_hidden()
+                status = page.locator("#status")
+                if stages_fail:
+                    expect(status).to_have_text("差分を取得できませんでした。ファイルを選び直して再試行してください。")
+                else:
+                    expect(status).to_be_empty()
                 expect(toggle if move_focus else content).to_be_focused()
                 if not move_focus:
                     page.keyboard.press("Tab")
                     expect(content.get_by_role("group", name="コードの行番号")).to_be_focused()
                 page.unroute(endpoint, hold_stages)
+            row(right).press("Enter")
+            expect(panel).to_contain_text(f"staged {right}")
+            expect(page.locator("#status")).to_be_empty()
             assert _fixture_snapshot(git, files) == after_edit
         finally:
             context.close()

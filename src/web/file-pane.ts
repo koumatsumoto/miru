@@ -6,7 +6,7 @@ import type {
   State,
   ViewContext,
 } from "../shared/viewer-api";
-import type { ViewerClient } from "./api";
+import { ApiError, reconnect, type ViewerClient } from "./api";
 import {
   externalKind,
   resolveMode,
@@ -15,7 +15,7 @@ import {
   unreadableContent,
 } from "./file-modes";
 import { renderDiff } from "./diff";
-import { element, errorMessage, notify } from "./dom";
+import { element, errorMessage, notify, notifyIfUnchanged } from "./dom";
 import { createLoadingSkeleton, skeletonDelay } from "./loading-skeleton";
 import { disposePreview, renderPreview, renderSource, type SourceView } from "./preview/document";
 import { readMode, type Mode, type TabView } from "./tab-view";
@@ -109,7 +109,11 @@ export function createFilePane(api: ViewerClient) {
         renderControls();
       },
       (error: unknown) => {
-        if (!signal.aborted) current.gitError = errorMessage(error);
+        if (!signal.aborted)
+          current.gitError =
+            error instanceof ApiError && error.status === 403
+              ? reconnect
+              : "差分を取得できませんでした。ファイルを選び直して再試行してください。";
       },
     );
     return current;
@@ -148,6 +152,7 @@ export function createFilePane(api: ViewerClient) {
     pendingRead = undefined;
     clearPaneNotice?.();
     clearPaneNotice = undefined;
+    const notifyFallback = notifyIfUnchanged();
     rangeGutter?.dispose();
     rangeGutter = undefined;
     themedPreview = false;
@@ -267,6 +272,9 @@ export function createFilePane(api: ViewerClient) {
         content.replaceChildren(renderedView);
         if (location) clearPaneNotice = notify("行番号はUTF-8のコード表示でのみ指定できます。");
       }
+      // A readable fallback does not make a failed comparison a successful empty diff.
+      if (view.mode === "diff" && resolved.mode !== "diff" && current.gitError && !clearPaneNotice)
+        clearPaneNotice = notifyFallback(current.gitError);
       committedMode = resolved.mode;
     } catch (error) {
       if (!signal.aborted) {

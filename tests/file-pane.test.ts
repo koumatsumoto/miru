@@ -6,7 +6,7 @@ import type {
   ViewContext,
   ViewerOperation,
 } from "../src/shared/viewer-api";
-import type { ViewerClient } from "../src/web/api";
+import { ApiError, reconnect, type ViewerClient } from "../src/web/api";
 import { createCodeRangeGutter } from "../src/web/reading/code-range-gutter";
 import { createFilePane } from "../src/web/file-pane";
 import { notify } from "../src/web/dom";
@@ -237,6 +237,57 @@ it("still reports the active read's error and clears it on the next selection", 
   (await next()).respond(text("recovered"));
   await current;
   expect(content.textContent).toBe("recovered");
+  expect(status.textContent).toBe("");
+});
+
+it("distinguishes an explained diff fallback from no changes and respects newer notices", async () => {
+  const { pane, next, content, status } = fixture("manual");
+  const reason = "競合が未解決です。Miruの外で解決してください。";
+  const conflicted = pane.show(entry("conflicted.txt"), view("diff"));
+  (await next("read")).respond(text("working copy"));
+  (await next("diff-stages")).respond({ stages: [], message: reason });
+  await conflicted;
+  expect(content.textContent).toBe("working copy");
+  expect(status.textContent).toBe(reason);
+
+  const clean = pane.show(entry("clean.txt"), view("diff"));
+  (await next("read")).respond(text("clean contents"));
+  (await next("diff-stages")).respond({ stages: [] });
+  await clean;
+  expect(status.textContent).toBe("");
+
+  const later = pane.show(entry("slow.txt"), view("diff"));
+  (await next("read")).respond(text("available"));
+  notify("パスをコピーしました。");
+  (await next("diff-stages")).fail(new Error("internal transport detail"));
+  await later;
+  expect(content.textContent).toBe("available");
+  expect(status.textContent).toBe("パスをコピーしました。");
+});
+
+it("keeps the reconnection instructions when the diff-stage request loses its session", async () => {
+  const { pane, next, content, status } = fixture("manual");
+  const shown = pane.show(entry("readable.txt"), view("diff"));
+  (await next("read")).respond(text("already available"));
+  (await next("diff-stages")).fail(new ApiError("internal detail", 403));
+  await shown;
+  expect(content.textContent).toBe("already available");
+  expect(status.textContent).toBe(reconnect);
+});
+
+it("does not publish a delayed diff fallback after the user selects another file", async () => {
+  const { pane, next, content, status } = fixture("manual");
+  const previous = pane.show(entry("slow.txt"), view("diff"));
+  (await next("read")).respond(text("old"));
+  const stale = await next("diff-stages");
+  const latest = pane.show(entry("current.txt"), view("code"));
+  (await next("read")).respond(text("current"));
+  (await next("diff-stages")).respond({ stages: [] });
+  await latest;
+  stale.respond({ stages: [], message: "以前のファイルは比較できません。" });
+  await previous;
+  expect(stale.signal?.aborted).toBe(true);
+  expect(content.textContent).toBe("current");
   expect(status.textContent).toBe("");
 });
 
