@@ -104,6 +104,7 @@
   }
 }
 #content {
+  --code-padding-start: var(--space-control);
   flex: 1;
   min-height: 0;
   overflow: auto;
@@ -126,6 +127,10 @@
   tab-size: 4;
   white-space: pre;
   min-height: 100%;
+}
+#content > .code,
+.code-range-view > .code {
+  padding-block-start: var(--code-padding-start);
 }
 .document-preview {
   width: 100%;
