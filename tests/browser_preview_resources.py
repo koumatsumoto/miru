@@ -166,6 +166,97 @@ def check_source_copy_after_highlight_timeout(page, origin, entry, source):
         page.evaluate("window.highlightDeadline.restore(); delete window.highlightDeadline")
 
 
+def check_diagram_theme_during_image_read(page, origin, entry):
+    endpoint = origin + "/api"
+    held = []
+    reads = []
+
+    def operation(request):
+        if request.url != endpoint:
+            return {}
+        return request.post_data_json or {}
+
+    def is_image_request(request):
+        body = operation(request)
+        return body.get("op") == "resource" and body.get("reference") == "theme-pixel.png"
+
+    def hold_first_image(route):
+        if operation(route.request).get("op") == "read":
+            reads.append(route.request)
+        if not held and is_image_request(route.request):
+            held.append(route)
+        else:
+            route.continue_()
+
+    # The first diagram has already rendered while its companion raster is pending.
+    page.evaluate("""() => {
+        const {postMessage} = Worker.prototype;
+        const {toDataURL} = HTMLCanvasElement.prototype;
+        const draws = [], parsers = [];
+        Worker.prototype.postMessage = function(message, ...args) {
+            if (message.op === 'parse') parsers.push(this);
+            return postMessage.call(this, message, ...args);
+        };
+        HTMLCanvasElement.prototype.toDataURL = function(...args) {
+            const png = toDataURL.apply(this, args);
+            draws.push(png);
+            document.documentElement.dataset.diagramDraws = String(draws.length);
+            return png;
+        };
+        window.themeDrawProbe = {
+            draws, reusedParser: () => parsers.length === 2 && parsers[0] === parsers[1],
+            restore: () => {
+                Worker.prototype.postMessage = postMessage;
+                HTMLCanvasElement.prototype.toDataURL = toDataURL;
+                delete document.documentElement.dataset.diagramDraws;
+            },
+        };
+    }""")
+    page.route(endpoint, hold_first_image)
+    settings = page.get_by_role("button", name="設定", exact=True)
+    panel = page.locator("#settings-panel")
+    theme = page.locator("html")
+    initial = theme.get_attribute("data-theme")
+    target = "dark" if initial == "light" else "light"
+    try:
+        with page.expect_request(is_image_request):
+            entry("theme-diagram.md").click()
+        expect(theme).to_have_attribute("data-diagram-draws", "1")
+        expect(page.locator("#content")).to_have_attribute("aria-busy", "true")
+        expect(page.locator("iframe.document-preview")).to_have_count(0)
+        assert len(held) == 1
+
+        settings.click()
+        with page.expect_event("requestfailed", predicate=is_image_request) as abandoned:
+            panel.locator(f'input[value="{target}"]').check()
+        assert abandoned.value == held[0].request
+        assert re.search(r"abort|cancel", abandoned.value.failure or "", re.IGNORECASE)
+        expect(theme).to_have_attribute("data-theme", target)
+        settings.click()
+
+        frame = page.frame_locator("iframe.document-preview")
+        expect(frame.get_by_role("heading", name="Current picture", exact=True)).to_be_visible()
+        expect(frame.locator("html")).to_have_attribute("data-theme", target)
+        expect(frame.get_by_alt_text("Companion")).to_have_attribute("src", re.compile("^data:image/png;base64,"))
+        diagram = frame.locator(".mermaid-figure img")
+        assert diagram.evaluate("async img => { await img.decode(); return img.naturalWidth; }") > 0
+        first, second = page.evaluate("window.themeDrawProbe.draws")
+        assert first != second
+        expect(diagram).to_have_attribute("src", second)
+        assert page.evaluate("window.themeDrawProbe.reusedParser()")
+        assert len(reads) == 1
+    finally:
+        page.unroute(endpoint, hold_first_image)
+        for route in held:
+            route.fallback()
+        page.evaluate("window.themeDrawProbe.restore(); delete window.themeDrawProbe")
+    settings.click()
+    panel.locator(f'input[value="{initial}"]').check()
+    expect(theme).to_have_attribute("data-theme", initial)
+    settings.click()
+    expect(frame.locator("html")).to_have_attribute("data-theme", initial)
+
+
 def check_preview_scroll_after_deletion(browser, build, home, env):
     with TemporaryDirectory(prefix="preview-deletion-", dir=home) as temporary:
         root = Path(temporary)
@@ -260,6 +351,12 @@ def check_preview_resources(browser, build, home, env):
             '# 資料\r\n\r\n~~~js\r\nconst city = "東京🐈";\r\n~~~\r\n'
             '\r\n~~~sql\r\nselect 1;\r\n~~~\r\n\r\n## 末尾\r\n'
         ).encode("utf-8"))
+        (root / "theme-diagram.md").write_text(
+            "# Current picture\n\n~~~mermaid\nflowchart LR\n  A[準備] --> B[完了]\n~~~\n"
+            "\n![Companion](theme-pixel.png)\n",
+            encoding="utf-8",
+        )
+        (root / "theme-pixel.png").write_bytes(pixel((0, 122, 245)))
         (root / "retry.md").write_text("# Recovered\n", encoding="utf-8")
         (root / "utf16.md").write_bytes("# not UTF-8".encode("utf-16"))
         (root / "exact.txt").write_bytes(b"x" * MAX_FILE_BYTES)
@@ -328,6 +425,7 @@ def check_preview_resources(browser, build, home, env):
                 assert page.locator("#content pre").text_content().count("x") == MAX_FILE_BYTES
                 check_optional_fence_highlighting(page, entry)
                 check_preview_status(page, url, entry)
+                check_diagram_theme_during_image_read(page, url, entry)
                 check_source_copy_after_highlight_timeout(page, url, entry, copy_source)
                 assert not remote, remote
             finally:
