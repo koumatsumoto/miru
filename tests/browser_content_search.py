@@ -276,6 +276,7 @@ def check_content_search(browser, build, home, env):
             check_search_after_changing_top(browser, origin, scope)
             check_repeated_matches(browser, origin, scope)
             check_keyboard_retry(browser, origin, name)
+            check_same_folder_names_in_one_tab(browser, origin, scope)
 
 
 def check_search_after_changing_top(browser, origin, scope):
@@ -453,3 +454,88 @@ def check_keyboard_retry(browser, origin, name):
             for route in blocked:
                 route.continue_()
             page.unroute(endpoint, handle)
+
+
+
+def check_same_folder_names_in_one_tab(browser, origin, scope):
+    directory = "同名閲覧室"
+    filename = "本文.txt"
+    marker = "VerifiedReadingLine"
+    fixtures = [
+        ("東分室", f"東の原文\r\n{marker}\r\n", 2),
+        ("西分室", f"西の原文\n追記\n{marker}\n", 3),
+    ]
+    for branch, source, _ in fixtures:
+        folder = scope / branch / directory
+        folder.mkdir(parents=True)
+        (folder / filename).write_bytes(source.encode())
+
+    with browser.new_context(viewport={"width": 800, "height": 620}) as context:
+        page = context.new_page()
+        page.goto(origin)
+        query = page.get_by_role("searchbox", name="ファイルを検索")
+        heading = page.locator("#folder-name")
+        tree = page.get_by_role("navigation", name="ファイルツリー")
+        content = page.get_by_role("region", name="ファイルの内容")
+        results = page.locator("#results .result")
+        parent = page.get_by_role("button", name="親を一段表示", exact=True)
+
+        def focus_visible(control):
+            expect(control).to_be_focused()
+            expect(control).to_be_in_viewport()
+            assert control.evaluate("el => el.matches(':focus-visible')")
+            expect(control).to_have_css("outline-style", "solid")
+
+        for branch, source, line in fixtures:
+            folder = scope / branch / directory
+            query.fill(directory)
+            path = f"▸ {branch}/{directory}"
+            expect(results.filter(has_text=path)).to_have_count(1)
+            query.press("ArrowDown")
+            focus_visible(results.first)
+            for _ in range(results.all_text_contents().index(path)):
+                page.keyboard.press("Tab")
+            focus_visible(results.filter(has_text=path))
+            page.keyboard.press("Enter")
+            expect(heading).to_have_attribute("title", str(folder.resolve()))
+            focus_visible(heading)
+            expect(tree.locator("[aria-current]")).to_have_count(0)
+            expect(content).to_be_empty()
+
+            # Starting from the new top heading reaches its own Explorer row,
+            # not a selected row from the last directory with the same name.
+            page.keyboard.press("Tab")
+            focus_visible(page.get_by_role("button", name="絞り込み", exact=True))
+            page.keyboard.press("Tab")
+            row = tree.get_by_role("button", name=filename, exact=True)
+            focus_visible(row)
+            page.keyboard.press("Enter")
+            focus_visible(row)
+            expect(row).to_have_attribute("aria-current", "true")
+            expect(content.locator("pre.code")).to_be_visible()
+            assert content.locator("pre.code").text_content() == source
+
+            query.fill(marker)
+            expect(page.locator("#search-summary")).to_have_text("0件")
+            query.press("ArrowDown")
+            focus_visible(page.get_by_role("button", name="全文", exact=True))
+            page.keyboard.press("Enter")
+            expect(results).to_have_count(1)
+            query.press("ArrowDown")
+            focus_visible(results.first)
+            expect(results.first).to_contain_text(f"{filename}:{line}")
+            page.keyboard.press("Enter")
+            focus_visible(content)
+            expect(content.locator(".code-range-status")).to_have_text(f"{line}行を選択")
+            expect(tree.locator("[aria-current]")).to_have_count(1)
+            expect(row).to_have_attribute("aria-current", "true")
+            assert content.locator("pre.code").text_content() == source
+            page.keyboard.press("Tab")
+            focus_visible(page.get_by_role("group", name="コードの行番号"))
+
+            for expected in (folder.parent, scope):
+                parent.press("Enter")
+                expect(heading).to_have_attribute("title", str(expected.resolve()))
+                focus_visible(heading)
+                expect(tree.locator("[aria-current]")).to_have_count(0)
+                expect(content).to_be_empty()
