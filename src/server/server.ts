@@ -233,7 +233,10 @@ export async function startServer(options: ServerOptions = {}) {
 async function readBody(request: IncomingMessage): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
   let bytes = 0;
-  for await (const chunk of request) {
+  const input: AsyncIterable<unknown> = request;
+  for await (const part of input) {
+    const chunk = typeof part === "string" ? Buffer.from(part) : part;
+    if (!Buffer.isBuffer(chunk)) throw new UserError("リクエストが不正です。");
     bytes += chunk.length;
     if (bytes > viewerRequestByteLimit) throw new UserError("リクエストが大きすぎます。");
     chunks.push(chunk);

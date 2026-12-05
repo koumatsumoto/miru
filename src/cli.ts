@@ -93,7 +93,8 @@ async function main() {
       for (const signal of foregroundStopSignals) process.on(signal, terminate);
     }
     try {
-      const [code] = await once(activeCli, "exit");
+      const exit: unknown[] = await once(activeCli, "exit");
+      const [code] = exit;
       process.exitCode = typeof code === "number" ? code : 1;
     } finally {
       if (forwardTermination) {
