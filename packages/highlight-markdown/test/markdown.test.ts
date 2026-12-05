@@ -212,3 +212,30 @@ it("applies embedded depth and language selection independently across sibling f
     noEmbedded.tokens.filter(({ kind }) => kind === "marker"),
   );
 });
+
+it("colors the task at its own source position without promoting checkbox-shaped table text", () => {
+  const source = [
+    "\uFEFF> -",
+    ">   [ ] **見積🐈**",
+    ">",
+    ">   | 名称 | 状態 |",
+    ">   | --- | --- |",
+    ">   | [X] | ~~暫定~~ |",
+  ].join("\r\n");
+  const result = tokenize(createRegistry([markdownLanguage]), markdownLanguage, source, {
+    maxTokens: 100,
+    maxEmbeddedDepth: 1,
+  });
+  if (result.status !== "ok") throw new Error(result.reason);
+  for (const [fragment, kind] of [
+    ["[ ]", "marker"],
+    ["見積🐈", "strong"],
+    ["| --- | --- |", "marker"],
+    ["暫定", "strike"],
+  ] as const) {
+    const from = source.indexOf(fragment);
+    expect(result.tokens).toContainEqual({ from, to: from + fragment.length, kind });
+  }
+  const literal = source.indexOf("[X]");
+  expect(result.tokens.some(({ from, to }) => from < literal + 3 && to > literal)).toBe(false);
+});
