@@ -56,6 +56,29 @@ it("discovers first-party workspaces and accepts their public entries in the cor
   expect(result.status).toBe(0);
 });
 
+it("accepts adjacent type-only files and a declared workspace's public types", () => {
+  const result = run({
+    "packages/text/src/index.ts": `
+      export const text = "example";
+      export interface Range { from: number; to: number; }
+    `,
+    "packages/diagram/src/index.ts": `
+      export { text as label } from "@example/text";
+      export type { Preview } from "./model.js";
+    `,
+    "packages/diagram/src/model.ts": `
+      import type { Span } from "./span.js";
+      export type Preview = { source: Span };
+    `,
+    "packages/diagram/src/span.d.ts": `
+      import type { Range } from "@example/text";
+      export interface Span extends Range { kind: "diagram"; }
+    `,
+  });
+  expect(result.stderr).toBe("");
+  expect(result.status).toBe(0);
+});
+
 it.each([
   [
     "src/web/view.ts",
