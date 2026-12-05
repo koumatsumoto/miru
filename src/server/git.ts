@@ -16,6 +16,7 @@ const LIMIT = 2 * 1024 * 1024;
 const GIT_TIMEOUT_MS = 6000;
 import { checkoutEnvironment } from "./git-environment.js";
 type GitBounds = { timeout?: number; signal?: AbortSignal };
+type GitOptions = GitBounds & { explicitPathspecs?: true };
 
 class NoGitWorktree extends Error {}
 class GitStatusTooLarge extends Error {}
@@ -34,7 +35,7 @@ async function gitOutput(
   repo: string,
   args: string[],
   input?: Buffer,
-  bounds?: GitBounds,
+  bounds?: GitOptions,
   overflow?: "keep-complete-paths" | "status-too-large",
 ): Promise<{ stdout: Buffer; incomplete: boolean }> {
   bounds?.signal?.throwIfAborted();
@@ -49,7 +50,7 @@ async function gitOutput(
         "--no-optional-locks",
         // check-ignore rejects even plain names under --literal-pathspecs.
         // Its caller passes ./-prefixed, NUL-delimited names via stdin instead.
-        ...(checkIgnore ? [] : ["--literal-pathspecs"]),
+        ...(checkIgnore || bounds?.explicitPathspecs ? [] : ["--literal-pathspecs"]),
         "-c",
         "core.fsmonitor=false",
         "-c",
@@ -129,7 +130,7 @@ async function git(
   repo: string,
   args: string[],
   input?: Buffer,
-  bounds?: GitBounds,
+  bounds?: GitOptions,
 ): Promise<Buffer> {
   return (await gitOutput(repo, args, input, bounds)).stdout;
 }
@@ -518,9 +519,17 @@ async function blob(
       repo,
       rev
         ? ["ls-tree", "-z", "HEAD", "--", relative]
-        : ["ls-files", "--stage", "-z", "--", relative],
+        : [
+            "ls-files",
+            "--stage",
+            "-z",
+            "--",
+            // A plain pathspec also lists every indexed child if a directory replaced the file.
+            `:(literal)${relative}`,
+            `:(exclude,literal)${relative}/`,
+          ],
       undefined,
-      bounds,
+      rev ? bounds : { ...bounds, explicitPathspecs: true },
     )
   )
     .toString("utf8")

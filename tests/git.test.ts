@@ -710,6 +710,52 @@ it("shows deletion in the right stage when a selected file becomes a directory",
   expect(await diff("unstaged")).toEqual({ before: "", after: "", binary: false });
   expect(await readFile(index)).toEqual(beforeRead);
 });
+it.each(["false", "true"])(
+  "keeps a selected deletion readable after many indexed children replace the file (status.renames=%s)",
+  async (renames) => {
+    const root = await repo();
+    const name = "chapter.txt";
+    const file = path.join(root, name);
+    await writeFile(file, "Short chapter.\n");
+    git(root, "add", "--", name);
+    git(root, "commit", "-qm", "Track the chapter");
+    const key = Buffer.alloc(32, 49);
+    const workspace = new Workspace(root, key);
+    await workspace.open(root);
+    const id = workspace.id(file);
+    const context = { root, selected: id, diffMode: true };
+    const operation = createViewerOperation({ home: root }, key);
+    git(root, "rm", "-q", "--", name);
+    await mkdir(file);
+    // Populate a real index without creating thousands of unrelated worktree files.
+    const oid = git(root, "rev-parse", "HEAD:" + name).trim();
+    const rows = Array.from(
+      { length: 13_000 },
+      (_, n) => `100644 ${oid}\t${name}/${"part-".repeat(20)}${n}.txt\0`,
+    ).join("");
+    execFileSync("git", ["-C", root, "update-index", "-z", "--index-info"], {
+      input: rows,
+      env: { ...process.env, GIT_CONFIG_COUNT: "0" },
+    });
+    git(root, "config", "status.renames", renames);
+    const index = path.join(root, ".git", "index");
+    const originalIndex = await readFile(index);
+    await expect(operation({ op: "diff-stages", context, id })).resolves.toEqual({
+      stages: ["staged"],
+    });
+    await expect(operation({ op: "diff", context, id, stage: "staged" })).resolves.toEqual({
+      before: "Short chapter.\n",
+      after: "",
+      binary: false,
+    });
+    await expect(operation({ op: "diff", context, id, stage: "unstaged" })).resolves.toMatchObject({
+      before: "",
+      after: "",
+      binary: false,
+    });
+    expect(await readFile(index)).toEqual(originalIndex);
+  },
+);
 it.each(["chapter", "chapter/section"])(
   "keeps a tracked deletion readable when the enclosing %s folder is replaced by a regular file",
   async (replaced) => {
