@@ -98,6 +98,22 @@ it("keeps sequence ordinals off by default and continues counting when they are 
   expect(messages[0]).not.toHaveProperty("number");
 });
 
+it("keeps unnumbered messages after the last representable ordinal and allows an explicit reset", () => {
+  const reachingLimit = "autonumber 90071992547409.91 .01\r\nA->>B: 最後の番号";
+  const hidden = reachingLimit + "\rautonumber off\nB-->>A: 番号なし";
+  const { messages } = sequence(hidden + "\nautonumber 1 .01\nA->>B: 番号を再設定");
+  expect(messages.map(({ number, label }) => [number, label])).toEqual([
+    ["90071992547409.91", "最後の番号"],
+    [undefined, "番号なし"],
+    ["1", "番号を再設定"],
+  ]);
+  expect(messages[1]).not.toHaveProperty("number");
+  for (const resume of ["autonumber", "autonumber 0 .01"])
+    expect(() => sequence(hidden + "\n" + resume + "\nA->>B: 上限超過")).toThrow(
+      /連番が上限を超えています.*7行目/u,
+    );
+});
+
 it("sets decimal start and step without rounding drift and uses step one for a lone start", () => {
   const { messages } = sequence(
     "autonumber 10.19 .01; A->>B: 一\n" +
