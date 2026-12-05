@@ -28,6 +28,16 @@ def check_content_search(browser, build, home, env):
                 query = page.locator("#query")
                 results = page.locator("#results")
                 button = page.get_by_role("button", name="全文", exact=True)
+                # Interacting with the viewer must not reset an already closed search panel.
+                page.wait_for_selector("#query:enabled")
+                assert page.evaluate("""() => {
+                  const observer = new MutationObserver(() => {});
+                  observer.observe(document.querySelector('#search-panel'), { attributes: true, childList: true, subtree: true });
+                  document.querySelector('.brand').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+                  const writes = observer.takeRecords().length;
+                  observer.disconnect();
+                  return writes;
+                }""") == 0
                 query.fill(marker)
                 expect(page.locator("#status")).to_have_text("0件")
                 expect(results).to_be_hidden()

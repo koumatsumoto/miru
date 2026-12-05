@@ -210,17 +210,15 @@ export function bindHeaderSearch({
     if (panel.hidden && !composing && hasTwoSearchCharacters(query.value.trim()))
       queueSearch("path");
   });
-  document.addEventListener("pointerdown", (event) => {
-    if (event.target instanceof Node && !form.contains(event.target)) dismissResults();
-  });
-  form.addEventListener("focusout", (event) => {
-    if (event.relatedTarget instanceof Node && !form.contains(event.relatedTarget))
-      dismissResults();
-  });
+  function dismissOutside(target: EventTarget | null) {
+    if (!panel.hidden && target instanceof Node && !form.contains(target)) dismissResults();
+  }
+  document.addEventListener("pointerdown", (event) => dismissOutside(event.target));
+  form.addEventListener("focusout", (event) => dismissOutside(event.relatedTarget));
   document.defaultView?.addEventListener("blur", () => {
+    if (panel.hidden) return;
     const focused = document.activeElement;
-    if (form.contains(focused) || (!panel.hidden && focused?.matches("iframe.document-preview")))
-      dismissResults();
+    if (form.contains(focused) || focused?.matches("iframe.document-preview")) dismissResults();
   });
   form.addEventListener("keydown", (event) => {
     if (composing || event.isComposing) return;
