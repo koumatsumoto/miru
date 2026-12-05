@@ -20,6 +20,7 @@ def check_content_search(browser, build, home, env):
         (root / "outside.md").write_text(marker, encoding="utf-8")
         (scope / ".env").write_text(marker, encoding="utf-8")
         with foreground(build, env, root, "scope") as origin:
+            check_search_during_initial_listing(browser, origin, name, marker)
             context = browser.new_context(viewport={"width": 960, "height": 700})
             try:
                 page = context.new_page()
@@ -277,6 +278,90 @@ def check_content_search(browser, build, home, env):
             check_repeated_matches(browser, origin, scope)
             check_keyboard_retry(browser, origin, name)
             check_same_folder_names_in_one_tab(browser, origin, scope)
+
+
+
+def check_search_during_initial_listing(browser, origin, filename, marker):
+    """Search only becomes available after the first real Explorer listing."""
+    endpoint = origin + "/api"
+    script_url = origin + "/assets/index-*.js"
+    held_script = []
+    held_api = []
+    operations = []
+
+    def is_operation(request, op):
+        return request.url == endpoint and (request.post_data_json or {}).get("op") == op
+
+    def gate(route):
+        op = (route.request.post_data_json or {}).get("op")
+        operations.append(op)
+        if op in ("list", "content-search"):
+            held_api.append(route)
+        else:
+            route.continue_()
+
+    with browser.new_context() as context:
+        page = context.new_page()
+        page.route(script_url, lambda route: held_script.append(route), times=1)
+        page.route(endpoint, gate)
+        try:
+            with page.expect_request(script_url):
+                page.goto(origin, wait_until="commit")
+            query = page.get_by_role("searchbox", name="ファイルを検索")
+            body = page.locator("body")
+            form = page.get_by_role("search", name="表示中のフォルダ内を検索")
+            panel = page.locator("#search-panel")
+            summary = page.locator("#search-summary")
+            results = page.locator("#results")
+            status = page.locator("#status")
+            expect(query).to_be_disabled()
+            expect(body).to_have_attribute("aria-busy", "true")
+            expect(panel).to_be_hidden()
+            expect(status).to_be_empty()
+
+            assert len(held_script) == 1
+            with page.expect_request(lambda request: is_operation(request, "list")):
+                held_script.pop().continue_()
+            expect(body).to_have_attribute("aria-busy", "true")
+            expect(query).to_be_disabled()
+            expect(panel).to_be_hidden()
+            expect(status).to_be_empty()
+            assert "search" not in operations and "content-search" not in operations
+            assert len(held_api) == 1
+            held_api.pop().continue_()
+
+            expect(body).to_have_attribute("aria-busy", "false")
+            expect(query).to_be_enabled()
+            expect(page.get_by_role("navigation", name="ファイルツリー")).to_contain_text(filename)
+            for term, count in ((marker, 1), ("StartupNoSuchResult", 0)):
+                query.fill(term)
+                expect(status).to_have_text("0件")
+                query.press("ArrowDown")
+                full_text = page.get_by_role("button", name="全文", exact=True)
+                expect(full_text).to_be_focused()
+                with page.expect_request(lambda request: is_operation(request, "content-search")):
+                    page.keyboard.press("Enter")
+                expect(form).to_have_attribute("aria-busy", "true")
+                expect(summary).to_have_text("検索中…")
+                expect(page.locator("#search-loading")).to_be_visible()
+                expect(results).to_be_hidden()
+                expect(status).to_be_empty()
+                assert len(held_api) == 1
+                held_api.pop().continue_()
+                expect(summary).to_have_text(f"{count}行")
+                expect(status).to_have_text(f"全文検索 {count}件")
+                expect(form).not_to_have_attribute("aria-busy", "true")
+                expect(page.locator("#search-loading")).to_be_hidden()
+                if count:
+                    expect(results.get_by_role("button", name=f"{filename}:3", exact=False)).to_be_visible()
+                else:
+                    expect(results).to_be_hidden()
+                    expect(results).to_be_empty()
+            assert operations.count("search") == operations.count("content-search") == 2
+        finally:
+            for route in [*held_script, *held_api]:
+                route.abort()
+
 
 
 def check_search_after_changing_top(browser, origin, scope):
