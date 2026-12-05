@@ -62,7 +62,7 @@ async function readSmallFile(
     if (privateFile && uid !== undefined && (info.uid !== uid || (info.mode & 0o077) !== 0))
       throw new Error("The active Miru build marker is not private.");
     // A bounded read, including if another build replaces/grows the file after lstat.
-    const data = await readFilePrefix(file, limit + 1);
+    const data = await readFilePrefix(file, limit + 1, info.size);
     if (data.length > limit) throw new Error("A Miru build file exceeds its size limit.");
     return data.toString("utf8");
   } finally {

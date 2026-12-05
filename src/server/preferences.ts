@@ -137,7 +137,7 @@ export async function readPreferences(home: string): Promise<{ theme?: Theme }> 
             // Reopen once rather than restoring the browser default immediately.
             if (!sameFile(current, info)) continue;
           }
-          const buffer = await readFilePrefix(handle, sizeLimit + 1);
+          const buffer = await readFilePrefix(handle, sizeLimit + 1, info.size);
           if (buffer.length > sizeLimit) throw new UserError(oversizedMessage);
           try {
             const data: unknown = JSON.parse(
