@@ -45,6 +45,7 @@ export function externalKind(target: string): ExternalKind | null {
 
 type Selection =
   | { file: SelectedFile }
+  | { inaccessible: true; id: string }
   | { missing: string; id: string; name: string; path: string };
 export async function inspectSelection(
   workspace: Workspace,
@@ -59,11 +60,15 @@ export async function inspectSelection(
       if (!(await lstat(target)).isFile()) return null;
       return { file: { ...selection, externalKind: externalKind(target) } };
     } catch (error) {
-      return missingPath(error) || nodeErrorCode(error) === "ENOTDIR"
-        ? { ...selection, missing: target }
-        : null;
+      if (missingPath(error) || nodeErrorCode(error) === "ENOTDIR")
+        return { ...selection, missing: target };
+      throw error;
     }
-  } catch {
+  } catch (error) {
+    // The ID is authenticated against this root before filesystem access. Keep only the ID while
+    // permissions prevent inspection, not a path, readable file, or Git deletion.
+    const code = nodeErrorCode(error);
+    if (code === "EACCES" || code === "EPERM") return { inaccessible: true, id };
     // Malformed, stale, or escaping selections do not prevent the rest of the tab from opening.
     return null;
   }

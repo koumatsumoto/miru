@@ -733,6 +733,66 @@ it("recovers the same selection across two refreshes when a file disappears and 
   expect(await (await api("refresh")).json()).toMatchObject({ selected: opened.selected });
 });
 
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "remembers a selected file across reloads without treating a temporary permission failure as a deletion",
+  async () => {
+    const { root, api, newTab } = await fixture();
+    const top = path.join(root, "files");
+    const folder = path.join(top, "drafts");
+    const target = path.join(folder, "notes.txt");
+    await mkdir(folder);
+    await writeFile(target, "First draft");
+    fixtureGit(top, "init", "-q", "--template=");
+    fixtureGit(top, "add", "--", "drafts/notes.txt");
+
+    const opened: unknown = await (await api("state")).json();
+    if (!isNavigationState(opened) || !opened.root) throw new Error("Missing root");
+    const rootId = opened.root.id;
+    const folderId = (await mutationEntries(api, rootId)).get("drafts");
+    if (!folderId) throw new Error("Missing folder");
+    const id = (await mutationEntries(api, folderId)).get("notes.txt");
+    if (!id) throw new Error("Missing file");
+    const context = { root: top, selected: id, diffMode: false };
+    const initial: unknown = await (await api("state", { context })).json();
+    expect(initial).toMatchObject({ selected: { id } });
+
+    const peer = newTab();
+    const other: unknown = await (
+      await peer("state", { target: path.join(top, "test.md") })
+    ).json();
+    if (!isNavigationState(other) || !other.selected) throw new Error("Missing peer file");
+
+    await chmod(folder, 0);
+    try {
+      for (const op of ["refresh", "state"]) {
+        const result = await api(op);
+        expect(result.status).toBe(200);
+        expect(await result.json()).toMatchObject({ selected: null, pendingSelection: id });
+      }
+      const listed = await api("tree-git", { ids: [rootId] });
+      expect(listed.status).toBe(200);
+      const overlay: unknown = await listed.json();
+      expect(overlay).toMatchObject({ git: "ready" });
+      expect(overlay).not.toHaveProperty("selected");
+      const denied = await api("read", { id });
+      expect(denied.ok).toBe(false);
+      expect(await (await peer("refresh")).json()).toEqual(other);
+      expect(await (await peer("read", { id: other.selected.id })).json()).toMatchObject({
+        text: "# Local",
+      });
+    } finally {
+      await chmod(folder, 0o700);
+    }
+
+    await writeFile(target, "Revised");
+    expect(await (await api("state")).json()).toEqual(initial);
+    expect(await (await api("read", { id })).json()).toMatchObject({
+      text: "Revised",
+      relativePath: "drafts/notes.txt",
+    });
+  },
+);
+
 it("reports a stale selected file consistently if its former parent is now a file", async () => {
   const { root, api } = await fixture();
   const current = path.join(root, "files");

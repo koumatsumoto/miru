@@ -131,7 +131,7 @@ async function settleSelection(
   const checked = await inspectSelection(workspace, selected);
   // A file recreated while Git was pending is a normal filesystem selection.
   if (checked && "file" in checked) return { selected: checked.file };
-  if (!snapshot.repo || snapshot.gitMessage) return {};
+  if ((checked && "inaccessible" in checked) || !snapshot.repo || snapshot.gitMessage) return {};
   if (
     checked &&
     "missing" in checked &&

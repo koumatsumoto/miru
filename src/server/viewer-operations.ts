@@ -69,7 +69,7 @@ async function state(
       canParent: path.dirname(root) !== root,
     },
     selected: inspected && "file" in inspected ? inspected.file : null,
-    ...(inspected && "missing" in inspected ? { pendingSelection: inspected.id } : {}),
+    ...(inspected && !("file" in inspected) ? { pendingSelection: inspected.id } : {}),
     diffMode,
   };
 }
