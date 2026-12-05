@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vite-plus/test";
 import { execFileSync } from "node:child_process";
+import { isUtf8 } from "node:buffer";
 import {
   chmod,
   mkdtemp,
@@ -225,6 +226,88 @@ it.skipIf(process.platform !== "linux")(
         truncated: false,
       },
     );
+  },
+);
+it.skipIf(process.platform !== "linux")(
+  "keeps the selection until a line is opened from a byte-limited Git search",
+  async () => {
+    const root = await repo();
+    const first = "00-四半期\t草稿\n第2版.txt";
+    const late = "zz-集計.txt";
+    const previous = "00-目次.txt";
+    const source = "Notes\nQuarterly report\nQuarterly summary\n";
+    const query = "quarterly";
+    await writeFile(path.join(root, first), source);
+    await writeFile(path.join(root, late), "Quarterly totals\n");
+    await writeFile(path.join(root, previous), "Table of contents\n");
+    git(root, "add", "--", first, late, previous);
+    const index = path.join(root, ".git", "index");
+    const small = await readFile(index);
+    const object = git(root, "rev-parse", ":" + first).trim();
+    // Tracked dependencies count toward Git's byte budget even when Miru
+    // doesn't open them. Large real Git output needs no files on disk here.
+    const padding = ["計".repeat(70), "画".repeat(72), "図".repeat(74)].join("/");
+    const input = Array.from(
+      { length: 3_400 },
+      (_, n) => `100644 ${object}\tnode_modules/${String(n).padStart(4, "0")}/${padding}.txt\0`,
+    ).join("");
+    execFileSync("git", ["-C", root, "update-index", "-z", "--index-info"], {
+      input,
+      env: { ...checkoutEnvironment(), GIT_CONFIG_COUNT: "0" },
+    });
+    const large = await readFile(index);
+    const raw = execFileSync("git", ["-C", root, "ls-files", "--cached", "-z"], {
+      env: { ...checkoutEnvironment(), GIT_CONFIG_COUNT: "0" },
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    expect(raw.length).toBeGreaterThan(2 * 1024 * 1024);
+    expect(isUtf8(raw.subarray(0, 2 * 1024 * 1024))).toBe(false);
+    const key = Buffer.alloc(32, 7);
+    const operation = createViewerOperation({ home: root, target: path.join(root, previous) }, key);
+    const state = await operation({ op: "state" });
+    if (!("root" in state) || !state.root || !state.selected)
+      throw new Error("Expected the original selection");
+    const context = { root, selected: state.selected.id, diffMode: false };
+    const search = async () => {
+      const result = await operation({ op: "content-search", query, context });
+      if (!("results" in result)) throw new Error("Expected a search result");
+      return result;
+    };
+
+    const partial = await search();
+    expect(partial.truncated).toBe(true);
+    expect(partial.results).toMatchObject([
+      { displayPath: first, line: 2 },
+      { displayPath: first, line: 3 },
+    ]);
+    const [hit, second] = partial.results;
+    if (!hit || !second || !("line" in second)) throw new Error("Expected both visible lines");
+    expect(hit.id).toBe(second.id);
+    // Results do not select anything until the caller opens one.
+    await expect(operation({ op: "refresh", context })).resolves.toMatchObject({
+      selected: { name: previous, id: state.selected.id },
+    });
+    const location = { from: second.line, to: second.line };
+    const opened = await operation({ op: "openSearch", id: second.id, context, location });
+    expect(opened).toMatchObject({ selected: { name: first }, location });
+    if (!("selected" in opened) || !opened.selected)
+      throw new Error("Expected the newly selected file");
+    expect(opened.selected.id).not.toBe(hit.id);
+    await expect(
+      operation({
+        op: "read",
+        id: opened.selected.id,
+        context: { ...context, selected: opened.selected.id },
+      }),
+    ).resolves.toMatchObject({ text: source });
+    expect(await readFile(index)).toEqual(large);
+
+    await writeFile(index, small);
+    const full = await search();
+    expect(full.truncated).toBe(false);
+    expect(full.results.slice(0, 2)).toEqual(partial.results);
+    expect(full.results.slice(2)).toMatchObject([{ displayPath: late, line: 1 }]);
+    expect(await readFile(index)).toEqual(small);
   },
 );
 it("reads staged/unstaged/rename/deletion/untracked/Japanese paths without changing index", async () => {
