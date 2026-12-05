@@ -117,6 +117,36 @@ it("matches file names and relative paths recursively without reading content or
   await expect(searchTree(workspace, "x".repeat(257), defaultOptions)).rejects.toThrow("長すぎ");
 });
 
+it("does not report an empty completed filter if the displayed top moves before enumeration", async () => {
+  const { home, root } = await setup();
+  await put(root, "release-note.md");
+  const archived = path.join(home, "archived");
+  const handle = createViewerOperation({ home, target: root }, Buffer.alloc(32));
+  const search = () =>
+    handle({
+      op: "tree-search",
+      context: { root, selected: null, diffMode: false },
+      query: "note",
+      excludeGit: true,
+      excludeIgnored: false,
+      changedOnly: false,
+    });
+  const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  const baseline = await search();
+  expect(baseline).toMatchObject({ entries: [{ name: "release-note.md" }], truncated: false });
+
+  vi.mocked(opendir).mockImplementationOnce(async (...args) => {
+    expect(args[0]).toBe(root);
+    // The request already restored its root, but the folder moved before the first listing.
+    await rename(root, archived);
+    return fs.opendir(...args);
+  });
+  const interrupted = await search();
+  expect(interrupted).toMatchObject({ entries: [], truncated: true });
+  await rename(archived, root);
+  expect(await search()).toEqual(baseline);
+});
+
 it.skipIf(process.platform === "win32" || process.getuid?.() === 0).each([
   ["loses read permission", "EACCES", true],
   ["is moved away", "ENOENT", false],

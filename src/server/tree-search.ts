@@ -254,8 +254,8 @@ export async function searchTree(
         }
       } catch (error) {
         signal?.throwIfAborted();
-        // A disappearing or unreadable folder should not erase other matches.
-        if (!missingPath(error)) truncated = true;
+        // A vanished child has no remaining matches. Without the top itself nothing was verified.
+        if (folder.target === root || !missingPath(error)) truncated = true;
       }
     }
     for (const [base, { repo: owner, candidates, directories }] of groups) {
