@@ -38,11 +38,14 @@ function identifierEnd(source: string, from: number) {
 // Match ASCII keywords after escaping, without changing original source ranges.
 function keywordName(value: string) {
   if (value.includes("\\")) {
-    value = value.replace(/\\(?:([0-9a-f]{1,6})(?:\r\n|[\t\n\f\r ])?|(.))/giu, (_, hex, letter) => {
-      if (!hex) return letter;
-      const code = Number.parseInt(hex, 16);
-      return code <= 0x7f ? String.fromCharCode(code) : "\ufffd";
-    });
+    value = value.replace(
+      /\\(?:([0-9a-f]{1,6})(?:\r\n|[\t\n\f\r ])?|(.))/giu,
+      (_, hex: string | undefined, letter: string = "") => {
+        if (!hex) return letter;
+        const code = Number.parseInt(hex, 16);
+        return code <= 0x7f ? String.fromCharCode(code) : "\ufffd";
+      },
+    );
   }
   return value.toLowerCase();
 }
