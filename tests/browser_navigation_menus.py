@@ -774,18 +774,26 @@ def _check_menu_during_ordinary_folder_open(browser, build, home, env):
                     page.goto(url)
                     tree = page.locator("#tree")
                     opening = tree.get_by_role("button", name="b-opening", exact=True)
+                    expect(page.locator("body")).to_have_attribute("aria-busy", "false")
                     expect(opening).to_be_visible()
+                    child_id = opening.get_attribute("aria-controls").removeprefix("children-")
+                    endpoint = url + "/api"
+
+                    def opening_child(request):
+                        return (request.url == endpoint and request.post_data_json.get("op") == "list"
+                                and request.post_data_json.get("id") == child_id)
 
                     def delay_listing(route):
-                        if route.request.post_data_json.get("op") == "list":
+                        if opening_child(route.request):
                             held.append(route)
+                            page.evaluate("document.body.dataset.childListing = 'held'")
                         else:
                             route.continue_()
 
-                    page.route(url + "/api", delay_listing)
-                    with page.expect_request(lambda req: req.url == url + "/api"
-                                             and req.post_data_json.get("op") == "list"):
+                    page.route(endpoint, delay_listing)
+                    with page.expect_request(opening_child):
                         opening.press("Enter")
+                    expect(page.locator("body")).to_have_attribute("data-child-listing", "held")
                     row = tree.get_by_role("button", name=name, exact=True)
                     with _opened_menu_during_layout(page, row, moves):
                         assert len(held) == 1
@@ -829,6 +837,7 @@ def _check_late_bulk_expansion_diagnostic(browser, build, home, env):
                     page.goto(url)
                     tree = page.locator("#tree")
                     branch = tree.get_by_role("button", name=folder.name, exact=True)
+                    expect(page.locator("body")).to_have_attribute("aria-busy", "false")
                     expect(branch).to_be_visible()
                     branch_id = branch.get_attribute("aria-controls").removeprefix("children-")
                     endpoint = url + "/api"
@@ -841,6 +850,7 @@ def _check_late_bulk_expansion_diagnostic(browser, build, home, env):
                     def hold_child(route):
                         if is_child_list(route.request):
                             held.append(route)
+                            page.evaluate("document.body.dataset.childListing = 'held'")
                         else:
                             route.continue_()
 
@@ -849,6 +859,7 @@ def _check_late_bulk_expansion_diagnostic(browser, build, home, env):
                     heading.press("Shift+F10")
                     with page.expect_request(is_child_list):
                         page.get_by_role("menuitem", name="フォルダ内を全て展開", exact=True).press("Enter")
+                    expect(page.locator("body")).to_have_attribute("data-child-listing", "held")
                     status = page.locator("#status")
                     if newer_copy:
                         row = tree.get_by_role("button", name=note.name, exact=True)

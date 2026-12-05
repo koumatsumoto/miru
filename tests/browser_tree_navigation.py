@@ -353,6 +353,8 @@ def check_filter_scope_recovery(browser, url, root):
             root_id = listing.value.post_data_json["id"]
             sub = page.locator("#tree").get_by_role("button", name=re.compile("^new-top(?: ·|$)"))
             expect(sub).to_have_attribute("aria-label", re.compile("Gitの変更あり"))
+            expect(page.locator("body")).to_have_attribute("aria-busy", "false")
+            child_id = sub.get_attribute("aria-controls").removeprefix("children-")
             page.locator("#tree-query").press("Escape")
             hold_child = True
 
@@ -361,9 +363,10 @@ def check_filter_scope_recovery(browser, url, root):
                 request = route.request.post_data_json
                 if request.get("op") != "list":
                     route.continue_()
-                elif request["id"] != root_id and hold_child:
+                elif request["id"] == child_id and hold_child:
                     hold_child = False
                     child.append(route)
+                    page.evaluate("document.body.dataset.childListing = 'held'")
                 elif request["id"] == root_id and lose_listing and not errors:
                     root.rename(moved_root)
                     try:
@@ -378,8 +381,11 @@ def check_filter_scope_recovery(browser, url, root):
 
             page.route(endpoint, transition)
             git_path.rename(saved_git)
-            with page.expect_request(lambda req: req.url == endpoint and req.post_data_json.get("op") == "list"):
+            with page.expect_request(lambda req: req.url == endpoint and req.post_data_json.get("op") == "list"
+                                     and req.post_data_json.get("id") == child_id):
                 sub.press("Enter")
+            # Request events can arrive before the interception handler has run.
+            expect(page.locator("body")).to_have_attribute("data-child-listing", "held")
             assert len(child) == 1
             if not lose_listing:
                 page.locator("#settings-toggle").press("Enter")
