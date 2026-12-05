@@ -22,6 +22,7 @@ def check_navigation_menus(browser, build, home, env):
             try:
                 page.goto(url)
                 tree_file = page.locator("#tree").get_by_role("button", name=name, exact=True)
+                _check_path_copy_after_permission_change(page, url, root, tree_file)
                 _check_independent_file_actions(page, url, tree_file)
                 _collapse_while_children_restore(page, url)
                 tree_file.press("Shift+F10")
@@ -106,6 +107,68 @@ def _resize_with_focus(page, menu, trigger, last_label):
     page.keyboard.press("Escape")
     expect(menu).to_be_hidden()
     expect(trigger).to_be_focused()
+
+
+def _check_path_copy_after_permission_change(page, url, root, row):
+    """A denied clipboard write can be retried from the same row without a reload."""
+    other = root / "another.txt"
+    heading = page.locator("#folder-name")
+    pane = page.locator("#content")
+    menu = page.get_by_role("menu", name="ファイルの操作", exact=True)
+    copy_path = menu.get_by_role("menuitem", name="パスをコピー", exact=True)
+    status = page.locator("#status")
+    menu_trigger = page.locator("#tree").get_by_role("button", name=other.name, exact=True)
+    expect(row).to_have_attribute("aria-current", "true")
+    expect(pane).to_contain_text("one row")
+    expect(heading).to_have_text(root.name)
+    old_clipboard = "clipboard before Explorer copy"
+
+    cdp = page.context.new_cdp_session(page)
+    target = cdp.send("Target.getTargetInfo")["targetInfo"]
+
+    def set_write_permission(setting):
+        # Override the browser's permission for writeText without replacing the clipboard API.
+        cdp.send("Browser.setPermission", {
+            "browserContextId": target["browserContextId"],
+            "origin": url,
+            "permission": {"name": "clipboard-write", "allowWithoutSanitization": False},
+            "setting": setting,
+        })
+        assert page.evaluate(
+            "async () => (await navigator.permissions.query({name: 'clipboard-write'})).state"
+        ) == setting
+
+    try:
+        page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=url)
+        page.evaluate("(text) => navigator.clipboard.writeText(text)", old_clipboard)
+        set_write_permission("denied")
+
+        menu_trigger.focus()
+        page.keyboard.press("Shift+F10")
+        expect(copy_path).to_be_focused()
+        page.keyboard.press("Enter")
+        expect(menu).to_be_hidden()
+        expect(menu_trigger).to_be_focused()
+        expect(status).to_have_text(
+            "パスをコピーできませんでした。ブラウザーのクリップボード設定を確認してください。"
+        )
+        assert page.evaluate("navigator.clipboard.readText()") == old_clipboard
+        expect(row).to_have_attribute("aria-current", "true")
+        expect(pane).to_contain_text("one row")
+
+        set_write_permission("granted")
+        page.keyboard.press("Shift+F10")
+        expect(copy_path).to_be_focused()
+        page.keyboard.press("Enter")
+        expect(menu).to_be_hidden()
+        expect(menu_trigger).to_be_focused()
+        expect(status).to_have_text("パスをコピーしました。")
+        assert page.evaluate("navigator.clipboard.readText()") == str(other.resolve())
+        expect(row).to_have_attribute("aria-current", "true")
+        expect(pane).to_contain_text("one row")
+    finally:
+        page.context.clear_permissions()
+        cdp.detach()
 
 
 def _check_independent_file_actions(page, url, tree_file):
