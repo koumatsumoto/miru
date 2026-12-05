@@ -315,6 +315,8 @@ it.each([
 it.each([
   '<script type="module" crossorigin src="/assets/chunks/reader.js"></script>',
   '<script src="/assets/chunks/reader.js"></script>',
+  `<SCRIPT TYPE=module SRC = '/assets/chunks/reader.js'></SCRIPT>`,
+  '<script type="module" nomodule src="/assets/chunks/reader.js"></script>',
 ])(
   "records a real script entry alongside preloaded code and other asset references: %s",
   (entry) => {
@@ -329,6 +331,31 @@ it.each([
     expect(result.manifest).toContain("web/assets/chunks/preloaded.js");
   },
 );
+
+it("keeps inert examples out of the packaged viewer's required asset list", () => {
+  const notes = [
+    '<!-- <script src="/assets/previous.js"></script> -->',
+    `<div data-src="/assets/example.png" title='src="/assets/quoted.js"'></div>`,
+    '<textarea><img src="/assets/example.svg"></textarea>',
+  ];
+  const result = generate({ html: notes.join("") + builtHtml });
+  expect(result.status, result.error).toBe(0);
+  expect(JSON.parse(result.manifest ?? "").webAssets).toContain("web/assets/chunks/reader.js");
+});
+
+it("checks the actual first href of a generated link regardless of quoting or case", () => {
+  const missing = "web/assets/missing.css";
+  const result = generate({
+    html:
+      builtHtml +
+      '<script>const note = "<!--";</script>' +
+      `<link rel="stylesheet" HREF = '/assets/missing.css' href="/assets/z-reader.css">`,
+    previous: "previous manifest",
+  });
+  expect(result.status).not.toBe(0);
+  expect(result.error).toContain(missing);
+  expect(result.manifest).toBe("previous manifest");
+});
 
 it("does not record a directory in place of the built HTML file", () => {
   const result = generate({ directory: "web/index.html" });
