@@ -19,6 +19,7 @@ import os from "node:os";
 import path from "node:path";
 import { parseTreeQuery, searchTree as preparedSearchTree } from "../src/server/tree-search.js";
 import { createViewerOperation } from "../src/server/viewer-operations.js";
+import { listDirectory, readRegular, searchInRoot } from "../src/server/files.js";
 import { Workspace } from "../src/server/workspace.js";
 import { startServer } from "../src/server/server.js";
 import type {
@@ -78,6 +79,41 @@ function git(root: string, ...args: string[]) {
     },
   );
 }
+
+it.skipIf(process.platform !== "linux").each(["list", "header", "filter"] as const)(
+  "%s exposes only round-trippable names when a legacy byte name resembles a real replacement character",
+  async (view) => {
+    const { root, workspace } = await setup();
+    const raw = (suffix: string) =>
+      Buffer.concat([Buffer.from(root + "/report-"), Buffer.from([0xff]), Buffer.from(suffix)]);
+    const name = "report-�.md";
+    const target = path.join(root, name);
+    await put(root, name, "readable note");
+    const check = async (partial: boolean) => {
+      if (view === "list") {
+        const rows = await listDirectory(workspace, root, []);
+        expect(rows.map(({ name, directory }) => [name, directory])).toEqual([[name, false]]);
+        expect(await readRegular(await workspace.resolve(rows[0].id))).toEqual(
+          Buffer.from("readable note"),
+        );
+      } else if (view === "header") {
+        const result = await searchInRoot(workspace, "report-");
+        expect(result.results.map(({ displayPath }) => displayPath)).toEqual([name]);
+        expect(workspace.searchPath(root, result.results[0].id)).toBe(target);
+        expect(result.truncated).toBe(partial);
+      } else {
+        const result = await searchTree(workspace, "report-", defaultOptions);
+        expect(result.entries.map(({ path }) => path)).toEqual([target]);
+        expect(result.truncated).toBe(partial);
+      }
+    };
+    await check(false); // U+FFFD is itself a valid filename character.
+    await writeFile(raw(".md"), "unrepresentable sibling");
+    await writeFile(raw("-legacy.txt"), "no representable counterpart");
+    await mkdir(raw("-archive"));
+    await check(true);
+  },
+);
 
 it("matches file names and relative paths recursively without reading content or changing scope", async () => {
   const { home, root, workspace } = await setup();

@@ -1,6 +1,7 @@
 import { compareTreeNames } from "../shared/tree-order.js";
 import { missingPath, nodeErrorCode } from "./node-errors.js";
-import { lstat, opendir, realpath } from "node:fs/promises";
+import { directoryName, openDirectory } from "./directory-names.js";
+import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
 import { setImmediate as yieldToIo } from "node:timers/promises";
 import { detectRepository, ignoredNames, type GitChange } from "./git.js";
@@ -221,16 +222,22 @@ export async function searchTree(
           }
         }
         signal?.throwIfAborted();
-        for await (const dirent of await opendir(folder.target)) {
+        for await (const dirent of await openDirectory(folder.target)) {
           if (++visited > entryLimit || overBudget()) {
             truncated = true;
             break;
           }
-          if (options.excludeGit && dirent.name === ".git") continue;
-          const target = path.join(folder.target, dirent.name);
           const directory = dirent.isDirectory();
+          if (!directory && !dirent.isFile()) continue;
+          const name = directoryName(dirent.name);
+          if (name === null) {
+            truncated = true;
+            continue;
+          }
+          if (options.excludeGit && name === ".git") continue;
+          const target = path.join(folder.target, name);
           if (directory && dependencyFolderKind(target)) continue;
-          if (!directory && !(dirent.isFile() && matches(target))) continue;
+          if (!directory && !matches(target)) continue;
           const include = () => {
             if (directory) queue.push({ target, repo: owner });
             else add(target, false);
@@ -244,7 +251,7 @@ export async function searchTree(
           // names; wildcard/pathspec filenames are checked from their parent.
           const literal = /[?*[\\]/u.test(relative);
           const base = literal ? folder.target : owner;
-          const candidate = literal ? dirent.name : relative;
+          const candidate = literal ? name : relative;
           let group = groups.get(base);
           if (!group) {
             group = { repo: owner, candidates: new Map(), directories: new Set() };

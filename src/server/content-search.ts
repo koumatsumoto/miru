@@ -1,5 +1,5 @@
-import { isUtf8 } from "node:buffer";
-import { lstat, opendir, realpath } from "node:fs/promises";
+import { directoryName, openDirectory } from "./directory-names.js";
+import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
 import { setImmediate as yieldToIo } from "node:timers/promises";
 import { dependencyFolderKind } from "../shared/dependency-folders.js";
@@ -82,21 +82,13 @@ async function* regularCandidates(
         }
         continue;
       }
-      // Node supports byte names in its buffered directory iterator, but its
-      // type declarations do not include this encoding or the resulting Buffer name.
-      const directory =
-        process.platform === "win32"
-          ? await opendir(dir)
-          : await opendir(dir, { encoding: "buffer" as BufferEncoding });
-      for await (const entry of directory) {
+      for await (const entry of await openDirectory(dir)) {
         if (!visit()) return;
         const folder = entry.isDirectory();
         if (!folder && !entry.isFile()) continue;
-        const raw: unknown = entry.name;
-        const bytes = Buffer.isBuffer(raw) ? raw : null;
-        const name = bytes?.toString("utf8") ?? entry.name;
-        if (excludedContentName(name)) continue;
-        if (bytes && !isUtf8(bytes)) {
+        const name = directoryName(entry.name);
+        if (excludedContentName(name ?? String(entry.name))) continue;
+        if (name === null) {
           // An undecodable name can affect completeness but must not be opened as U+FFFD.
           incomplete();
           continue;

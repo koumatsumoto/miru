@@ -10,7 +10,8 @@ import {
   type SelectedFile,
 } from "../shared/viewer-api.js";
 import { dependencyFolderKind } from "../shared/dependency-folders.js";
-import { lstat, opendir, open, realpath } from "node:fs/promises";
+import { directoryName, openDirectory } from "./directory-names.js";
+import { lstat, open, realpath } from "node:fs/promises";
 import path from "node:path";
 import { constants } from "node:fs";
 import { isUtf8 } from "node:buffer";
@@ -192,12 +193,16 @@ export async function listDirectory(
   type DirectoryEntry = Omit<Entry, "id" | "path">;
   const entries = new Map<string, DirectoryEntry>();
   const key = (name: string) => (process.platform === "win32" ? name.toLowerCase() : name);
-  function addEntry(entry: DirectoryEntry) {
-    entries.set(key(entry.name), entry);
-    if (entries.size > 10_000)
+  let skipped = 0;
+  function checkLimit() {
+    if (entries.size + skipped > 10_000)
       throw new UserError(
         "1万件を超えるフォルダは表示できません。小さなフォルダを指定してください。",
       );
+  }
+  function addEntry(entry: DirectoryEntry) {
+    entries.set(key(entry.name), entry);
+    checkLimit();
   }
   let missingDirectory = false;
   const changed = () => new UserError("フォルダが変わりました。ページを再読み込みしてください。");
@@ -206,20 +211,26 @@ export async function listDirectory(
     signal?.throwIfAborted();
     openedDirectory = await lstat(target);
     if (!openedDirectory.isDirectory()) throw changed();
-    for await (const entry of await opendir(target)) {
+    for await (const entry of await openDirectory(target)) {
       signal?.throwIfAborted();
+      const name = directoryName(entry.name);
+      if (name === null) {
+        skipped++;
+        checkLimit();
+        continue;
+      }
       const item = {
-        name: entry.name,
+        name,
         directory: entry.isDirectory(),
         deleted: false,
         symlink: entry.isSymbolicLink(),
-        externalKind: entry.isFile() ? externalKind(entry.name) : null,
+        externalKind: entry.isFile() ? externalKind(name) : null,
         changed: false,
       };
       addEntry(item);
       if (entry.isSymbolicLink() && workspace.root) {
         try {
-          const actual = await realpath(path.join(target, entry.name));
+          const actual = await realpath(path.join(target, name));
           if (inside(workspace.root, actual)) {
             const info = await lstat(actual);
             item.directory = info.isDirectory();
@@ -300,24 +311,27 @@ export async function searchInRoot(
         interrupted = true;
         break;
       }
-      for await (const entry of await opendir(directory)) {
+      for await (const entry of await openDirectory(directory)) {
         if (signal?.aborted) break;
         visited++;
         const isDirectory = entry.isDirectory();
-        if (entry.name !== ".git" && !entry.isSymbolicLink() && (isDirectory || entry.isFile())) {
+        const name = directoryName(entry.name);
+        const searchable = !entry.isSymbolicLink() && (isDirectory || entry.isFile());
+        if (searchable && name === null) interrupted = true;
+        else if (searchable && name !== null && name !== ".git") {
           // The queued prefix is already relative to the search root. Unmatched
           // files never need an absolute path or a second path normalization.
-          const relative = prefix + entry.name;
+          const relative = prefix + name;
           const folded = foldSearchText(relative);
           const value = path.sep === "/" ? folded : folded.replaceAll(path.sep, "/");
           const matches =
             value.includes(needle) || (portableNeedle !== needle && value.includes(portableNeedle));
           if (isDirectory || matches) {
-            const target = path.join(directory, entry.name);
+            const target = path.join(directory, name);
             if (matches) {
               results.push({
                 id: workspace.searchId(root, target),
-                name: entry.name,
+                name,
                 displayPath: relative,
                 directory: isDirectory,
               });

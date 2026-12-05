@@ -13,7 +13,8 @@ import {
   type TreeListing,
   type TreeSearch,
 } from "../shared/viewer-api.js";
-import { lstat, opendir, realpath } from "node:fs/promises";
+import { directoryName, openDirectory } from "./directory-names.js";
+import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
 import { changedChildren, inspectSelection, isGitDeletion, listDirectory } from "./files.js";
 import { type GitChange, ignoredNames, repositoryState } from "./git.js";
@@ -337,13 +338,15 @@ async function projectIgnoredFolders(
     const pending = signal ? AbortSignal.any([signal, timeout]) : timeout;
     const directories: string[] = [];
     const changed = new Set(changedIds);
-    for await (const entry of await opendir(folder)) {
+    for await (const entry of await openDirectory(folder)) {
       signal?.throwIfAborted();
       if (timeout.aborted || performance.now() >= deadline) return [];
-      if (!entry.isDirectory() || (excludeGit && entry.name === ".git")) continue;
-      if (changed.has(workspace.id(path.join(folder, entry.name)))) continue;
+      if (!entry.isDirectory()) continue;
+      const name = directoryName(entry.name);
+      if (name === null || (excludeGit && name === ".git")) continue;
+      if (changed.has(workspace.id(path.join(folder, name)))) continue;
       if (directories.length >= 10_000) return [];
-      directories.push(entry.name);
+      directories.push(name);
     }
     const ignored = await ignoredNames(repo, folder, directories, new Set(directories), pending);
     return [...ignored].map((name) => workspace.id(path.join(folder, name)));
