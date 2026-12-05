@@ -1,4 +1,4 @@
-import { moveMenuFocus } from "./menu-keyboard";
+import { createMenuPosition, moveMenuFocus } from "./navigation-menu";
 import { compareTreeEntries } from "../shared/tree-order.js";
 import type { LineLocation } from "../shared/viewer-api";
 import { dependencyFolderKind } from "../shared/dependency-folders.js";
@@ -110,9 +110,11 @@ export function createTree(
   const tree = element("tree");
   const heading = element("folder-name");
   const context = element("context-menu");
+  const menuPosition = createMenuPosition(context, 0);
   let menuTrigger: { element: HTMLElement; entry: Entry | null } | null = null;
   const close = (restoreFocus = false) => {
     if (context.hidden) return;
+    menuPosition.close();
     const trigger = menuTrigger?.element;
     menuTrigger = null;
     context.hidden = true;
@@ -207,8 +209,7 @@ export function createTree(
     );
     context.toggleAttribute("data-keyboard", !(event instanceof MouseEvent));
     context.hidden = false;
-    context.style.left = `${Math.max(0, Math.min(x, window.innerWidth - context.offsetWidth - 4))}px`;
-    context.style.top = `${Math.max(0, Math.min(y, window.innerHeight - context.offsetHeight - 4))}px`;
+    menuPosition.open(x, y);
     context.querySelector<HTMLButtonElement>("button")?.focus();
   }
   function keyboardMenu(
