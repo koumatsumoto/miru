@@ -163,7 +163,7 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
       await workspace.openHome();
       return state(workspace, false);
     },
-    state: async ({ body, context, workspace, diffMode }) => {
+    state: async ({ body, context, workspace, diffMode, signal }) => {
       if (body.target !== undefined || !context?.root) {
         const target = body.target !== undefined ? absolutePath(body.target) : options.target;
         if (target !== undefined)
@@ -175,6 +175,8 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
         // The foreground server has one launch selection. Only its first
         // authenticated default state can carry the position bound to that file.
         if (body.target !== undefined || context || !initialLocation) return result;
+        // A tab that closed while resolving the selection did not receive its line range.
+        signal?.throwIfAborted();
         const location = initialLocation;
         initialLocation = undefined;
         return result.selected && !result.diffMode ? { ...result, location } : result;

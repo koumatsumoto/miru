@@ -12,9 +12,10 @@ import { createServer, Server } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { expect, it, vi } from "vite-plus/test";
+import * as files from "../src/server/files";
 import * as inventory from "../src/server/git";
 import { Workspace } from "../src/server/workspace";
-import { isNavigationState } from "../src/shared/viewer-api";
+import { isNavigationState, type LineLocation } from "../src/shared/viewer-api";
 import { startServer } from "../src/server/server";
 
 vi.mock("node:fs/promises", async (load) => {
@@ -61,6 +62,7 @@ type Send = (body: Record<string, unknown>, signal?: AbortSignal) => Promise<Res
 
 async function withViewer(
   check: (home: string, send: Send, responseClosed: () => Promise<void>) => Promise<void>,
+  location?: LineLocation,
 ) {
   const home = await mkdtemp(path.join(os.tmpdir(), "miru-operation-lifetime-"));
   try {
@@ -69,6 +71,7 @@ async function withViewer(
     const viewer = await startServer({
       target,
       home,
+      ...(location && { location }),
       loadedAssets: { index: "__EV_SESSION__", assets: new Map() },
     });
     try {
@@ -109,6 +112,52 @@ async function readSelected(send: Send, target?: string) {
   const context = { root: state.root.displayPath, selected: id, diffMode: false };
   return (signal?: AbortSignal) => send({ op: "read", id, context }, signal);
 }
+
+it("keeps the foreground launch line range when the first tab closes during selection", async () => {
+  const location = { from: 2, to: 3 };
+  await withViewer(async (home, send, nextResponseClosed) => {
+    await writeFile(path.join(home, name), original + "2行目\n3行目\n");
+    const selected = gate();
+    const release = gate();
+    const dispatched = gate();
+    const inspect = files.inspectSelection;
+    const held = vi.spyOn(files, "inspectSelection").mockImplementationOnce(async (...args) => {
+      const result = await inspect(...args);
+      selected.release();
+      await release.reached;
+      // The synchronous state completion runs before the next event-loop turn.
+      setImmediate(dispatched.release);
+      return result;
+    });
+    const pending = new AbortController();
+    try {
+      const closed = nextResponseClosed();
+      const abandoned = send({ op: "state" }, pending.signal).then(
+        () => null,
+        (error: unknown) => error,
+      );
+      await selected.reached;
+      pending.abort();
+      expect(await abandoned).toMatchObject({ name: "AbortError" });
+      await closed;
+      release.release();
+      await dispatched.reached;
+
+      const retry = await send({ op: "state" });
+      expect(retry.status).toBe(200);
+      expect(await retry.json()).toMatchObject({ selected: { name }, location });
+      const openedAgain = await send({ op: "state" });
+      expect(openedAgain.status).toBe(200);
+      const alreadyOpened: unknown = await openedAgain.json();
+      expect(alreadyOpened).toMatchObject({ selected: { name } });
+      expect(alreadyOpened).not.toHaveProperty("location");
+    } finally {
+      pending.abort();
+      release.release();
+      held.mockRestore();
+    }
+  }, location);
+});
 
 it("hands a cancelled full-text search to the next query only after the old inventory drains", async () => {
   await withViewer(async (home, send, nextResponseClosed) => {
