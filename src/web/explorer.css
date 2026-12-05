@@ -317,19 +317,19 @@ aside {
   letter-spacing: inherit;
   overflow-wrap: anywhere;
 }
-#context-menu button:focus-visible {
+.navigation-popover[role="menu"] button:focus-visible {
   outline: none;
 }
 .navigation-item:not(:has(:disabled)):hover,
 .navigation-item:has(:focus-visible),
-#context-menu[data-keyboard] button:focus {
+.navigation-popover[role="menu"][data-keyboard] button:focus {
   background: color-mix(in srgb, var(--fg) 7%, var(--bg));
 }
-#context-menu[data-keyboard] button:focus {
+.navigation-popover[role="menu"][data-keyboard] button:focus {
   box-shadow: inset 2px 0 var(--accent);
 }
 @media (forced-colors: active) {
-  #context-menu[data-keyboard] button:focus {
+  .navigation-popover[role="menu"][data-keyboard] button:focus {
     outline: 1px solid Highlight;
     outline-offset: -1px;
   }

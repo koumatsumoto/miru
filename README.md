@@ -216,9 +216,12 @@ do not navigate there expecting Miru.
   as a drive path. On Linux (including WSL) and macOS, use
   `miru -- 'name:42'` for a filename that ends in a literal colon and number.
   Native Windows does not allow colons in filenames.
-  In source views, drag over the line numbers to mark a range. Right-click a
-  line number to copy its location, or the whole selected range when the line
-  is within it. This copies the local reference, not the source text.
+  In Code, click a line number to select it and click it again to clear the
+  single-line selection. Drag or Shift-click line numbers to select a range.
+  Right-click a line number to open the menu for that line or its selected
+  range. Choose 「行のパスをコピー」 to copy its relative path with line numbers,
+  or 「行の内容をコピー」 to copy the selected source, including whitespace and
+  line breaks between selected lines.
 - In a diff, use the previous/next change buttons to read consecutive change blocks.
   Matching changed lines line up across the two panes, with a stronger tint on
   the characters that changed.

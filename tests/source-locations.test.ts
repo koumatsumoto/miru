@@ -1,5 +1,9 @@
 import { expect, it } from "vite-plus/test";
-import { countSourceLines, locationReference } from "../src/web/reading/source-locations";
+import {
+  countSourceLines,
+  locationReference,
+  sourceLineContent,
+} from "../src/web/reading/source-locations";
 
 it.each(["\n", "\r\n", "\r"])(
   "counts each physical break and the last empty line (%j)",
@@ -18,4 +22,13 @@ it("counts an empty file as one line and a mixed CRLF pair as one break", () => 
 it("formats the same compact reference for the CLI and clipboard", () => {
   expect(locationReference("src/日本 語.ts", { from: 42, to: 48 })).toBe("src/日本 語.ts:42-48");
   expect(locationReference("src/file.ts", { from: 42, to: 42 })).toBe("src/file.ts:42");
+});
+
+it("copies selected source lines with their original whitespace and interior line breaks", () => {
+  const source = "first\r  second  \r\n\n\t猫\r\n";
+  expect(sourceLineContent(source, { from: 2, to: 2 })).toBe("  second  ");
+  expect(sourceLineContent(source, { from: 2, to: 4 })).toBe("  second  \r\n\n\t猫");
+  expect(sourceLineContent(source, { from: 4, to: 5 })).toBe("\t猫\r\n");
+  expect(sourceLineContent(source, { from: 5, to: 5 })).toBe("");
+  expect(sourceLineContent("", { from: 1, to: 1 })).toBe("");
 });

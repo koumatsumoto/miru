@@ -51,12 +51,12 @@ def check_code_location(browser, build, home, env):
                     "el => parseFloat(el.style.getPropertyValue('--code-range-size')) > 0"
                 )
                 page.mouse.click(x, y(40), button="right")
-                page.get_by_role("menuitem", name="行の範囲をコピー", exact=True).click()
+                page.get_by_role("menuitem", name="行のパスをコピー", exact=True).click()
                 reference = page.evaluate("navigator.clipboard.readText()")
                 assert reference == f"src/{filename}:39-43"
 
                 page.mouse.click(x, y(45), button="right")
-                page.get_by_role("menuitem", name="行をコピー", exact=True).click()
+                page.get_by_role("menuitem", name="行のパスをコピー", exact=True).click()
                 assert page.evaluate("navigator.clipboard.readText()") == f"src/{filename}:45"
 
             # A same-named sibling makes a wrong reference observable, not just missing.
@@ -72,7 +72,7 @@ def check_code_location(browser, build, home, env):
                 # Direct-file launch makes its parent the top, not the caller's cwd.
                 gutter = page.locator(".code-range-gutter")
                 gutter.press("Shift+F10")
-                page.get_by_role("menuitem", name="行の範囲をコピー", exact=True).click()
+                page.get_by_role("menuitem", name="行のパスをコピー", exact=True).click()
                 direct_reference = page.evaluate("navigator.clipboard.readText()")
                 assert direct_reference == f"{filename}:39-43"
                 page.reload()
@@ -92,7 +92,7 @@ def check_code_location(browser, build, home, env):
                 gutter.press("Home")
                 gutter.press("Shift+ArrowDown")
                 gutter.press("Shift+F10")
-                page.get_by_role("menuitem", name="行の範囲をコピー", exact=True).click()
+                page.get_by_role("menuitem", name="行のパスをコピー", exact=True).click()
                 assert page.evaluate("navigator.clipboard.readText()") == f"{filename}:1-2"
 
             # A terminal CRLF opens a real empty last line, not the line after it.
