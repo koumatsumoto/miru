@@ -193,7 +193,11 @@ export async function searchContents(
   const shouldStop = () => signal.aborted || bytes >= totalLimit || results.length >= resultLimit;
   const batchLimit = () =>
     Math.min(workers, Math.max(1, Math.floor((totalLimit - bytes) / fileLimit)));
-  async function read(target: string): Promise<Buffer | "budget" | null> {
+  // Account for physical reads even if an append or cancellation later discards their result.
+  const account = (length: number) => {
+    bytes += length;
+  };
+  async function read(target: string, allowance: number): Promise<Buffer | "budget" | null> {
     const mime = mediaType(target);
     if (mime === "application/pdf" || isRasterMime(mime)) return null;
     try {
@@ -201,9 +205,12 @@ export async function searchContents(
       // or symbolic link; readRegular repeats the scope and identity checks.
       const file = await lstat(target);
       if (signal.aborted || !file.isFile() || file.size > fileLimit) return null;
-      const remaining = Math.min(fileLimit, totalLimit - bytes);
+      const remaining = Math.min(fileLimit, allowance);
       if (file.size > remaining) return "budget";
-      const body = await readRegular(target, remaining, root, true, signal);
+      const body = await readRegular(target, remaining, root, true, signal, {
+        allowOverflowByte: allowance > remaining,
+        onRead: account,
+      });
       return body;
     } catch (error) {
       // Git's inventory can contain a path whose file or parent no longer exists.
@@ -214,10 +221,12 @@ export async function searchContents(
   try {
     let batch: string[] = [];
     async function consume() {
-      const originals = await Promise.all(batch.map(read));
+      // Reserve each member's share before concurrent reads start; a size probe also counts.
+      const allowance = Math.floor((totalLimit - bytes) / batch.length);
+      const originals = await Promise.all(batch.map((target) => read(target, allowance)));
       for (const [i, target] of batch.entries()) {
         const body = originals[i];
-        if (shouldStop()) {
+        if (signal.aborted || results.length >= resultLimit) {
           truncated = true;
           return;
         }
@@ -227,7 +236,6 @@ export async function searchContents(
           truncated = true;
           return;
         }
-        bytes += body.length;
         if (!isTextContent(body)) continue;
         let file: { id: string; displayPath: string } | undefined;
         for await (const match of matchingLines(body.toString("utf8"), needle, signal)) {

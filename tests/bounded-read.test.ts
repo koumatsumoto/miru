@@ -2,6 +2,8 @@ import { execFileSync } from "node:child_process";
 import {
   appendFile,
   chmod,
+  link,
+  mkdir,
   mkdtemp,
   open,
   readFile,
@@ -20,7 +22,9 @@ import { createViewerOperation } from "../src/server/viewer-operations";
 import { Workspace } from "../src/server/workspace";
 
 const readObserver = vi.hoisted(() => ({
-  afterRead: undefined as (() => void | Promise<void>) | undefined,
+  afterRead: undefined as
+    | ((file: Parameters<typeof open>[0], bytes: number) => void | Promise<void>)
+    | undefined,
   maxChunk: 3,
 }));
 
@@ -43,7 +47,7 @@ vi.mock("node:fs/promises", async (load) => {
             Math.min(length, readObserver.maxChunk),
             position,
           );
-          await readObserver.afterRead?.();
+          await readObserver.afterRead?.(args[0], result.bytesRead);
           return result;
         },
       };
@@ -132,6 +136,89 @@ it("retains a small buffer when a file grows slightly during a preview read", as
   } finally {
     readObserver.afterRead = undefined;
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("detects growth without reading a sentinel beyond the last available bytes", async () => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-search-last-bytes-")));
+  try {
+    const target = path.join(root, "last.txt");
+    await writeFile(target, "boundary");
+    let read = 0;
+    readObserver.afterRead = async (_file, length) => {
+      read += length;
+      if (read === 3) await appendFile(target, "!");
+    };
+    const account = vi.fn();
+    await expect(
+      readRegular(target, 8, root, true, undefined, { allowOverflowByte: false, onRead: account }),
+    ).rejects.toThrow("上限サイズ");
+    expect(read).toBe(8);
+    expect(account.mock.calls.map(([bytes]) => bytes)).toEqual([3, 3, 2]);
+  } finally {
+    readObserver.afterRead = undefined;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("charges a growing file to the full-text budget and returns the final line that still fits", async () => {
+  const home = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-search-budget-")));
+  const root = path.join(home, "scope");
+  const fileLimit = 512 * 1024;
+  const budget = 64 * 1024 * 1024;
+  // Timeouts have separate coverage. Isolate the byte limit from machine speed.
+  const clock = vi
+    .spyOn(AbortSignal, "timeout")
+    .mockImplementation(() => new AbortController().signal);
+  try {
+    await mkdir(root);
+    const env = {
+      ...checkoutEnvironment(),
+      GIT_CONFIG_COUNT: "0",
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: os.devNull,
+    };
+    execFileSync("git", ["init", "-q", "--template=", root], { env });
+    execFileSync("git", ["-C", root, "config", "--local", "core.excludesFile", os.devNull], {
+      env,
+    });
+    const growing = path.join(root, "000.log");
+    const filler = path.join(home, "filler");
+    await writeFile(growing, Buffer.alloc(fileLimit));
+    await writeFile(filler, Buffer.alloc(fileLimit));
+    // Git lists these in name order. The links each count as a separate search path
+    // without requiring 63 MiB of distinct fixture data on disk.
+    for (let i = 1; i <= 126; i++) await link(filler, path.join(root, String(i).padStart(3, "0")));
+    const tail = "\nSearchMarker";
+    await writeFile(path.join(root, "127.txt"), "x".repeat(fileLimit - 1 - tail.length) + tail);
+    await writeFile(path.join(root, "128.txt"), "SearchMarker");
+    let totalRead = 0;
+    let appended = false;
+    readObserver.maxChunk = Infinity;
+    readObserver.afterRead = async (file, count) => {
+      totalRead += count;
+      if (file === growing && !appended && count > 0) {
+        appended = true;
+        await appendFile(growing, "x");
+      }
+    };
+    const operation = createViewerOperation({ home }, Buffer.alloc(32));
+    const result = await operation({
+      op: "content-search",
+      context: { root, selected: null, diffMode: false },
+      query: "SearchMarker",
+    });
+    expect(appended).toBe(true);
+    expect(totalRead).toBe(budget);
+    expect(result).toMatchObject({
+      truncated: true,
+      results: [{ displayPath: "127.txt", line: 2, snippet: "SearchMarker" }],
+    });
+  } finally {
+    clock.mockRestore();
+    readObserver.maxChunk = 3;
+    readObserver.afterRead = undefined;
+    await rm(home, { recursive: true, force: true });
   }
 });
 

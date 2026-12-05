@@ -9,7 +9,12 @@ export async function readFilePrefix(
   {
     signal,
     position = "start",
-  }: { signal?: AbortSignal | undefined; position?: "start" | "current" } = {},
+    onRead,
+  }: {
+    signal?: AbortSignal | undefined;
+    position?: "start" | "current";
+    onRead?: ((bytes: number) => void) | undefined;
+  } = {},
 ): Promise<Buffer> {
   // The size from fstat is only a hint. The extra byte distinguishes EOF
   // from post-stat growth without reserving the full limit on ordinary reads.
@@ -29,6 +34,7 @@ export async function readFilePrefix(
       buffer.length - offset,
       position === "start" ? offset : null,
     );
+    onRead?.(bytesRead);
     signal?.throwIfAborted();
     if (bytesRead === 0) break;
     offset += bytesRead;

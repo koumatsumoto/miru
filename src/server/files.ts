@@ -75,6 +75,7 @@ export async function readRegular(
   root?: string,
   exactPath = false,
   signal?: AbortSignal,
+  budget?: { allowOverflowByte: boolean; onRead: (bytes: number) => void },
 ): Promise<Buffer> {
   signal?.throwIfAborted();
   const handle = await open(
@@ -108,11 +109,19 @@ export async function readRegular(
         throw error;
       }
     }
-    const bytes = await readFilePrefix(handle, limit + 1, info.size, {
+    const capacity = budget?.allowOverflowByte === false ? limit : limit + 1;
+    const bytes = await readFilePrefix(handle, capacity, info.size, {
       signal,
       position: "current",
+      onRead: budget?.onRead,
     });
-    if (bytes.length > limit) throw new UserError("読み込み中にファイルが上限サイズを超えました。");
+    // A batch that has exactly enough bytes left cannot spend an extra byte probing EOF.
+    // In that case recheck size on this same open file, not its potentially changed path.
+    if (
+      bytes.length > limit ||
+      (capacity === limit && bytes.length === limit && (await handle.stat()).size > limit)
+    )
+      throw new UserError("読み込み中にファイルが上限サイズを超えました。");
     return bytes;
   } finally {
     await handle.close();
