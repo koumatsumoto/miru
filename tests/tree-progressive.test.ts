@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vite-plus/test";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -23,6 +23,13 @@ vi.mock("../src/server/git", async (original) => ({
 
 const git = vi.mocked(repositoryState);
 const temporary: string[] = [];
+// Fixture Git commands and the real status subprocess must see the same plain
+// configuration. An ambient Git LFS filter intentionally disables Miru status.
+beforeAll(() => {
+  vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+  vi.stubEnv("GIT_CONFIG_GLOBAL", os.devNull);
+});
+afterAll(() => vi.unstubAllEnvs());
 beforeEach(() => git.mockReset());
 afterEach(async () => {
   for (const dir of temporary.splice(0)) await rm(dir, { recursive: true, force: true });
@@ -66,7 +73,7 @@ it.each(["list", "list-batch", "tree-git", "tree-search"] as const)(
       execFileSync(
         "git",
         ["-C", root, "-c", "user.name=Miru test", "-c", "user.email=test@example.test", ...args],
-        { env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: os.devNull } },
+        { env: { ...process.env, GIT_CONFIG_COUNT: "0" } },
       );
     run("init", "--quiet");
     run("add", "--", name);
@@ -88,6 +95,7 @@ it.each(["list", "list-batch", "tree-git", "tree-search"] as const)(
     git.mockImplementation(actual);
     git.mockImplementationOnce(async (...args) => {
       const snapshot = await actual(...args);
+      expect(snapshot).toMatchObject({ repo: root, gitMessage: null });
       expect(snapshot.changes).toContainEqual(
         expect.objectContaining({ path: target, worktreeStatus: "D" }),
       );
