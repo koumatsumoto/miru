@@ -27,6 +27,22 @@ it("ignores keyword case in participant declarations without merging case-distin
     expect(() => sequence(malformed)).toThrow("2行目");
 });
 
+it("keeps escaped punctuation in an actor alias without consuming the next statement", () => {
+  const diagram = sequence(
+    "actor Queue as Queue#35;2#59; ready; participant Ui as 表示 %% note\r\n" +
+      'participant Audit as "Audit #59; log"; Queue->>Ui: deliver; Ui-->>Audit: record',
+  );
+  expect(diagram.participants).toEqual([
+    { id: "Queue", label: "Queue#2; ready" },
+    { id: "Ui", label: "表示" },
+    { id: "Audit", label: "Audit #59; log" },
+  ]);
+  expect(diagram.messages.map(({ from, to }) => [from, to])).toEqual([
+    ["Queue", "Ui"],
+    ["Ui", "Audit"],
+  ]);
+});
+
 it("places left, right, single and shared notes among messages with implicit participants", () => {
   const diagram = sequence(
     "NOTE left OF Reader: 受付#35;1#59;再確認; Reader->>Store: 依頼\r\n" +

@@ -178,7 +178,7 @@ export function sequenceBody() {
     const id = input.name();
     if (input.peek() === ";" || input.end()) return recordParticipant(id, input.number);
     if (input.name().toLowerCase() !== "as") return input.invalid();
-    const alias = input.alias();
+    const alias = input.message(true);
     if (!alias) return input.invalid();
     recordParticipant(id, input.number, alias);
   }
