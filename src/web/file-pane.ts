@@ -96,22 +96,27 @@ export function createFilePane(api: ViewerClient) {
     busy = pending;
     renderControls();
   }
+  async function readSource(current: FileData, context: ViewContext, signal: AbortSignal) {
+    try {
+      const file = await api("read", { id: current.entry.id }, context, signal);
+      if (signal.aborted) return;
+      current.file = file;
+      delete current.sourceError;
+    } catch (error) {
+      if (signal.aborted) return;
+      delete current.file;
+      current.sourceError = errorMessage(error);
+    }
+    if (!sourceModes(current.file).code && document.activeElement?.matches("[data-mode=code]"))
+      content.focus({ preventScroll: true });
+    renderControls();
+  }
   function loadData(entry: SelectedFile, context: ViewContext): FileData {
     const controller = new AbortController();
     const { signal } = controller;
     const current: FileData = { entry, controller, stages: [] };
-    if (!entry.deleted && externalKind(entry) !== "pdf") {
-      current.sourceReady = api("read", { id: entry.id }, context, signal).then(
-        (file) => {
-          if (signal.aborted) return;
-          current.file = file;
-          renderControls();
-        },
-        (error: unknown) => {
-          if (!signal.aborted) current.sourceError = errorMessage(error);
-        },
-      );
-    }
+    if (!entry.deleted && externalKind(entry) !== "pdf")
+      current.sourceReady = readSource(current, context, signal);
     current.stagesReady = api("diff-stages", { id: entry.id }, context, signal).then(
       (result) => {
         if (signal.aborted) return;
@@ -189,7 +194,8 @@ export function createFilePane(api: ViewerClient) {
     rangeGutter = undefined;
     themedPreview = false;
     const { context } = view;
-    if (data?.entry !== entry) {
+    const sameData = data?.entry === entry;
+    if (!sameData) {
       const parkedSource = keepPosition ? data?.parkedSource : undefined;
       data?.controller.abort();
       data = entry ? loadData(entry, context) : undefined;
@@ -231,8 +237,18 @@ export function createFilePane(api: ViewerClient) {
       // A regular file can render as soon as its content is ready. Only an
       // explicit/requested Diff or a missing source mode needs to wait for Git.
       if (view.mode === "diff" && current.stagesReady) await current.stagesReady;
-      if ((view.mode !== "diff" || !current.stages.length) && current.sourceReady)
-        await current.sourceReady;
+      if (view.mode !== "diff" || !current.stages.length) {
+        // An editor may have saved the working file while its Git comparison was open.
+        if (
+          !keepContent &&
+          !location &&
+          sameData &&
+          previousMode === "diff" &&
+          view.mode === "code"
+        )
+          await readSource(current, context, signal);
+        else if (current.sourceReady) await current.sourceReady;
+      }
       if (signal.aborted) return;
       const resolve = () =>
         resolveMode(

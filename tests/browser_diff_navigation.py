@@ -843,6 +843,20 @@ def _check_source_position_across_diff(browser, url, home, git_env):
             next_file = page.get_by_role("button", name="次の変更ファイル", exact=True)
             previous_file = page.get_by_role("button", name="前の変更ファイル", exact=True)
 
+            operations = []
+            endpoint = url + "/api"
+
+            def operation(request):
+                if request.url == endpoint:
+                    return request.post_data_json.get("op")
+
+            def record(request):
+                op = operation(request)
+                if op:
+                    operations.append(op)
+
+            page.on("request", record)
+
             def find(marker, line):
                 page.locator("#query").fill(marker)
                 page.get_by_role("button", name="全文", exact=True).click()
@@ -878,8 +892,15 @@ def _check_source_position_across_diff(browser, url, home, git_env):
             page.get_by_role("menuitem", name="ファイルを追加", exact=True).press("Enter")
             expect(tree.get_by_text("temp.txt", exact=True)).to_be_visible()
             expect(new_side).to_contain_text("staged edit")
+            # Another editor can save the file while we are still reading its comparison.
+            saved_line = lines[44]
+            lines[44] = "Saved in another editor"
+            write_primary()
+            operations.clear()
             code.press("Enter")
             expect(selection).to_have_text("67〜69行を選択")
+            expect(content.locator("pre.code")).to_contain_text("Saved in another editor")
+            assert operations == ["read"], operations
             assert position() == before_diff
             assert content.locator("pre.code").text_content() == primary.read_text(encoding="utf-8")
             gutter.press("Shift+F10")
@@ -909,6 +930,38 @@ def _check_source_position_across_diff(browser, url, home, git_env):
             find("SecondMarker", 40)
             left, top = position()
             assert left == 0 and 0 < top < before_diff[1]
+
+            # A transient source failure still shows the known stage, not cached source
+            # or an empty diff. An in-app refresh can try the same source again.
+            compare()
+            expect(new_side).to_contain_text("staged edit")
+
+            def fail_read(route):
+                if operation(route.request) == "read":
+                    route.fulfill(status=503, json={"error": "原文を一時的に取得できません。"})
+                else:
+                    route.continue_()
+
+            page.route(endpoint, fail_read)
+            try:
+                with page.expect_request(lambda request: operation(request) == "read"):
+                    code.press("Enter")
+                expect(page.locator("#status")).to_have_text("原文を一時的に取得できません。")
+                expect(new_side).to_contain_text("staged edit")
+                expect(content).to_be_focused()
+                expect(content.locator("pre.code")).to_have_count(0)
+            finally:
+                page.unroute(endpoint, fail_read)
+            page.locator("#folder-name").press("Shift+F10")
+            page.once("dialog", lambda dialog: dialog.accept("retry.txt"))
+            page.get_by_role("menuitem", name="ファイルを追加", exact=True).press("Enter")
+            expect(selection).to_have_text("40行を選択")
+            expect(content.locator("pre.code")).to_contain_text("Saved in another editor")
+            assert position() == [left, top]
+
+            lines[44] = saved_line
+            write_primary()
+            (root / "retry.txt").unlink()
             (root / "temp.txt").unlink()
             assert _fixture_snapshot(git, (primary, other)) == before
         finally:
