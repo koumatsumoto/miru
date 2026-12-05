@@ -226,7 +226,8 @@ it("keeps a usable raster in place and explains a decode error only in the curre
   }
 });
 
-it("does not build a source fallback for a superseded Markdown parse", async () => {
+const pendingSources = ["# Obsolete notes", " \t\r\n"];
+it.each(pendingSources)("discards a superseded Markdown parse (%j)", async (source) => {
   const createElement = vi.fn((localName: string) => ({
     localName,
     className: "",
@@ -244,7 +245,7 @@ it("does not build a source fallback for a superseded Markdown parse", async () 
   );
   try {
     const preview = renderPreview(
-      { mime: "text/markdown", binary: false, text: "# Obsolete notes", data: "" },
+      { mime: "text/markdown", binary: false, text: source, data: "" },
       "light",
       "notes.md",
       vi.fn(),
