@@ -21,7 +21,7 @@ export function sourceLineContent(source: string, { from, to }: LineLocation) {
   let start = 0;
   for (let line = 1; line <= to; line++) {
     const nextBreak = breaks.exec(source);
-    if (!nextBreak) return source.slice(start);
+    if (!nextBreak) return line < from ? "" : source.slice(start);
     if (line === to) return source.slice(start, nextBreak.index);
     if (line === from - 1) start = breaks.lastIndex;
   }

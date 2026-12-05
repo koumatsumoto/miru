@@ -32,3 +32,7 @@ it("copies selected source lines with their original whitespace and interior lin
   expect(sourceLineContent(source, { from: 5, to: 5 })).toBe("");
   expect(sourceLineContent("", { from: 1, to: 1 })).toBe("");
 });
+
+it("does not return the last line when the requested line no longer exists", () => {
+  expect(sourceLineContent("only remaining match", { from: 2, to: 2 })).toBe("");
+});

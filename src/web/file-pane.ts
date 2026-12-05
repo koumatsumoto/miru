@@ -21,6 +21,11 @@ import { disposePreview, renderPreview, renderSource, type SourceView } from "./
 import { readMode, type Mode, type TabView } from "./tab-view";
 import { currentTheme } from "./theme";
 import { createCodeRangeGutter, type SourceSelection } from "./reading/code-range-gutter";
+import { sourceLineContent } from "./reading/source-locations";
+import { foldSearchText } from "../shared/search-case";
+
+/** A search hint lives only until this read or its same-file retry completes. */
+export type ReadingLocation = LineLocation & { searchTerm?: string };
 
 type FileData = {
   entry: SelectedFile;
@@ -52,12 +57,12 @@ export function createFilePane(api: ViewerClient) {
         requestedMode: Mode;
         selection: SourceSelection | undefined;
         retainedSource: HTMLElement | undefined;
-        location: LineLocation | undefined;
+        location: ReadingLocation | undefined;
         recoveredPosition: SourcePosition | undefined;
       }
     | undefined;
   // A failed same-file sync can be retried without losing the reader's view.
-  let unreadLocation: LineLocation | undefined;
+  let unreadLocation: ReadingLocation | undefined;
   let unreadPosition: SourcePosition | undefined;
   let themedPreview = false;
   let rangeGutter: ReturnType<typeof createCodeRangeGutter> | undefined;
@@ -141,7 +146,7 @@ export function createFilePane(api: ViewerClient) {
     entry: State["selected"],
     view: TabView,
     keepContent = false,
-    location?: LineLocation,
+    location?: ReadingLocation,
   ) {
     // An in-app sync keeps this file and mode. Keep its range even if another
     // sync supersedes the replacement read before a new gutter can render.
@@ -281,14 +286,26 @@ export function createFilePane(api: ViewerClient) {
       }
       if (signal.aborted) return;
       if (lineSource) {
+        // The file may have changed since the search. Never relocate an ambiguous match.
+        const staleMatch =
+          location?.searchTerm !== undefined &&
+          !foldSearchText(sourceLineContent(lineSource.source, location)).includes(
+            foldSearchText(location.searchTerm),
+          );
         rangeGutter = createCodeRangeGutter(lineSource.element, {
           source: lineSource.source,
           relativePath: lineSource.relativePath,
-          ...(location ? { location } : {}),
+          ...(location && !staleMatch
+            ? { location: { from: location.from, to: location.to } }
+            : {}),
           ...(selection ? { selection } : {}),
           clipboard: (text) => navigator.clipboard.writeText(text),
         });
-        if (rangeGutter.locationOutOfRange)
+        if (staleMatch)
+          clearPaneNotice = notifyReadResult(
+            "検索結果の行に語句が見つかりません。もう一度検索してください。",
+          );
+        else if (rangeGutter.locationOutOfRange)
           clearPaneNotice = notifyReadResult("指定された行はファイルの範囲外です。");
         content.replaceChildren(rangeGutter.element);
         if (recoveredPosition) content.scrollTo(recoveredPosition.left, recoveredPosition.top);

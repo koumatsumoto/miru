@@ -8,7 +8,7 @@ import { detectRepository, ignoredNames, type GitChange } from "./git.js";
 import { externalKind, isGitDeletion } from "./files.js";
 import { dependencyFolderKind } from "../shared/dependency-folders.js";
 import type { ExternalKind } from "../shared/viewer-api.js";
-import { foldSearchText } from "./search-case.js";
+import { foldSearchText } from "../shared/search-case.js";
 import { inside, UserError, type Workspace } from "./workspace.js";
 
 interface SearchOptions {

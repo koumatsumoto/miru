@@ -3,7 +3,6 @@ import {
   readLineLocation,
   type Entry,
   type FileAction,
-  type LineLocation,
   type State,
   type TreeFilters,
 } from "../shared/viewer-api";
@@ -12,7 +11,7 @@ import { openBrowserTab } from "./tab-session";
 import { element, errorMessage, notify, notifyOnCompletion } from "./dom";
 import { createTree, type NavigateArgs } from "./tree";
 import { createModePreference, externalKind } from "./file-modes";
-import { createFilePane } from "./file-pane";
+import { createFilePane, type ReadingLocation } from "./file-pane";
 import { createTabView, diffStage, readMode } from "./tab-view";
 import { bindTreeFilterControls } from "./tree-filter-controls";
 import { currentTheme, setTheme } from "./theme";
@@ -42,7 +41,7 @@ function updateFileControls() {
   filePane.updateControls(selected, busy);
   setExternalBusy();
 }
-function show(keepContent = false, location?: LineLocation) {
+function show(keepContent = false, location?: ReadingLocation) {
   const view = tab.current();
   if (!view) return;
   return filePane.show(selected, view, keepContent, location);
@@ -132,7 +131,14 @@ async function renderTree(
   }
 }
 
-async function apply(state: State, keepMode = false, revealFolder?: string) {
+async function apply(
+  state: State,
+  {
+    keepMode = false,
+    revealFolder,
+    searchTerm,
+  }: { keepMode?: boolean; revealFolder?: string; searchTerm?: string } = {},
+) {
   const { sameFolder, keepContent } = tab.apply(state, keepMode, modePreference.read);
   const { location: launchLocation, ...openedState } = state;
   currentState = openedState;
@@ -144,7 +150,7 @@ async function apply(state: State, keepMode = false, revealFolder?: string) {
   filters.reset(sameFolder, revealFolder !== undefined);
   notify("");
   // The reader owns its own pending state. A slow preview cannot disable the tree.
-  void show(keepContent, location);
+  void show(keepContent, location && searchTerm ? { ...location, searchTerm } : location);
   await renderTree(undefined, undefined, revealFolder);
 }
 function setBusy(value: boolean, selectingFile = false) {
@@ -226,7 +232,7 @@ async function navigate(...[op, id, location]: NavigateArgs) {
         : api(op, { id }, context));
     // The new top is already selected even if loading its ordinary listing fails.
     applied = true;
-    await apply(state);
+    await apply(state, location && searchValue ? { searchTerm: searchValue.trim() } : {});
   } catch (error) {
     notify(errorMessage(error));
   } finally {
@@ -393,7 +399,7 @@ async function mutateEntry(entry: Entry, change: { name: string; directory: bool
       if (change || !entry.directory) throw error;
     }
     const state = await api("refresh", {}, context);
-    await apply(state, true, change ? entry.path : undefined);
+    await apply(state, { keepMode: true, ...(change ? { revealFolder: entry.path } : {}) });
     notify(failure ?? success);
   } catch (error) {
     notify(failure ?? `${success}表示の更新に失敗しました。${errorMessage(error)}`);
@@ -486,7 +492,7 @@ async function initialize() {
     const state = initialState();
     // Preferences may arrive after the first file. Its pane already observes theme changes.
     void loadTheme();
-    await apply(await state, true);
+    await apply(await state, { keepMode: true });
   } catch (error) {
     startupFailed = currentState === null;
     notify(errorMessage(error));

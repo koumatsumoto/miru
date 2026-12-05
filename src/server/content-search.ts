@@ -9,7 +9,7 @@ import { excludedContentDirectory, excludedContentName } from "./content-search-
 import { isTextContent, mediaType, readRegular } from "./files.js";
 import { GitDiscoveryUnavailable, searchWorktreePaths } from "./git.js";
 import { nodeErrorCode } from "./node-errors.js";
-import { foldSearchText } from "./search-case.js";
+import { foldSearchText } from "../shared/search-case.js";
 import { inside, UserError, type Workspace } from "./workspace.js";
 
 export const contentSearchTimeoutMs = 2_000;

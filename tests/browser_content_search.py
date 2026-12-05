@@ -280,6 +280,7 @@ def check_content_search(browser, build, home, env):
             check_same_folder_names_in_one_tab(browser, origin, scope)
     check_content_search_dismissed_by_file_selection(browser, build, home, env)
     check_empty_full_text_keyboard(browser, build, home, env)
+    check_changed_match_before_open(browser, build, home, env)
 
 
 
@@ -765,3 +766,51 @@ def check_empty_full_text_keyboard(browser, build, home, env):
                 expect(content).to_be_focused()
                 page.keyboard.press("Tab")
                 expect(content.get_by_role("group", name="コードの行番号")).to_be_focused()
+
+
+def check_changed_match_before_open(browser, build, home, env):
+    """A search result is a line hint, not permission to mark unrelated updated text as a hit."""
+    with TemporaryDirectory(prefix="changed-content-hit-", dir=home) as folder:
+        root = Path(folder)
+        target = root / "notes.txt"
+        term = "κόσμος"
+        # English/default Unicode lowercasing yields final ς at the word boundary,
+        # but the search contract also accepts σ and does not depend on browser locale.
+        original = "start\r\nΚΌΣΜΟΣ previously\rfinish"
+        cases = [
+            ("added\nstart\nΚΌΣΜΟΣ previously\nfinish", False),
+            ("Start\rCurrent κόσμοσ\rUpdated", True),
+            ("ΚΌΣΜΟΣ on the only remaining line", False),
+        ]
+        with foreground(build, env, target=str(root)) as origin:
+            for replacement, still_matches in cases:
+                target.write_bytes(original.encode())
+                with browser.new_context(locale="tr-TR") as context:
+                    page = context.new_page()
+                    requests = []
+                    page.on("request", lambda r: requests.append(r.post_data_json) if r.url == origin + "/api" else None)
+                    page.goto(origin)
+                    query = page.get_by_role("searchbox", name="ファイルを検索")
+                    query.fill(term)
+                    page.get_by_role("button", name="全文", exact=True).click()
+                    hit = page.locator("#results").get_by_role("button", name="notes.txt:2", exact=False)
+                    expect(hit).to_be_visible()
+                    target.write_bytes(replacement.encode())
+                    hit.press("Enter")
+                    content = page.get_by_role("region", name="ファイルの内容")
+                    expect(content).to_be_focused()
+                    expect(content.locator("pre.code")).to_be_visible()
+                    selection = content.locator(".code-range-status")
+                    if still_matches:
+                        expect(selection).to_have_text("2行を選択")
+                        expect(page.locator("#status")).to_be_empty()
+                    else:
+                        expect(selection).to_be_empty()
+                        expect(page.locator("#status")).to_have_text("検索結果の行に語句が見つかりません。もう一度検索してください。")
+                    # Recheck the displayed bytes, not a second file read or persisted query.
+                    assert [r["op"] for r in requests].count("read") == 1
+                    opening = next(r for r in requests if r["op"] == "openSearch")
+                    assert term not in str(opening) and opening["location"] == {"from": 2, "to": 2}
+                    assert page.evaluate("""q => [localStorage, sessionStorage].every(storage =>
+                      Object.values(storage).every(value => !value.includes(q)))""", term)
+                    assert target.read_bytes() == replacement.encode()
