@@ -162,6 +162,26 @@ it("explains supported text encoding in both Preview and Code without showing un
   }
 });
 
+it("explains an empty Markdown preview without changing its empty source", async () => {
+  vi.stubGlobal("document", {
+    createElement: (localName: string) => ({ localName, textContent: "", className: "" }),
+  });
+  const content = { mime: "text/markdown", binary: false, text: "", data: "" };
+  try {
+    const view = await renderPreview(content, "light", "notes.md", vi.fn());
+    expect(view?.element).toMatchObject({
+      localName: "p",
+      textContent: "このMarkdownファイルは空です。",
+    });
+    expect(await renderSource(content, "notes.md")).toMatchObject({
+      source: "",
+      element: { localName: "pre", textContent: "" },
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("keeps a usable raster in place and explains a decode error only in the current preview", async () => {
   const makeImage = () =>
     Object.assign(new EventTarget(), { src: "", alt: "", replaceWith: vi.fn() });

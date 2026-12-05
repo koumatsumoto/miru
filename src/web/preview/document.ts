@@ -207,6 +207,7 @@ export async function renderPreview(
   if (content.binary) return contentNotice(unsupportedContent);
   if (isRasterMime(content.mime) && !content.data) return contentNotice("画像ファイルが空です。");
   if (content.mime === "text/markdown") {
+    if (content.text === "") return contentNotice("このMarkdownファイルは空です。");
     const element = await markdown(content.text, theme, resource);
     return element ? { element } : undefined;
   }
