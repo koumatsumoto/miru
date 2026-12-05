@@ -154,9 +154,63 @@ def check_tree_navigation(browser, url, home, env):
         finally:
             page.close()
 
+        with tempfile.TemporaryDirectory(prefix="no-repository-", dir=home) as plain:
+            check_late_git_filter_focus(browser, url, Path(plain))
+
         check_moved_folder_retry_focus(browser, url, old_top)
         check_saved_selection_during_folder_restoration(browser, url, old_top)
         check_filter_scope_recovery(browser, url, old_top)
+
+
+def check_late_git_filter_focus(browser, url, root):
+    """Late Git availability must not strand the keyboard or steal it from another control."""
+    (root / "note.txt").touch()
+    for target in ("exclude-git", "settings", "exclude-ignored", "changed-only"):
+        page = browser.new_page()
+        held = []
+        try:
+            def hold_git(route):
+                data = route.request.post_data_json
+                if data.get("op") == "tree-git" and data["context"]["root"] == str(root):
+                    response = route.fetch()
+                    assert response.ok and response.json()["git"] == "unavailable"
+                    held.append((route, response))
+                    page.evaluate("document.body.dataset.filterGit = 'held'")
+                else:
+                    route.continue_()
+
+            page.goto(url)
+            page.route(url + "/api", hold_git)
+            folder_top_button(page.get_by_role("button", name=root.name, exact=True)).press("Enter")
+            expect(page.locator("body")).to_have_attribute("data-filter-git", "held")
+            expect(page.locator("body")).to_have_attribute("aria-busy", "false")
+            toggle = page.get_by_role("button", name="絞り込み", exact=True)
+            toggle.press("Enter")
+            query = page.locator("#tree-query")
+            expect(query).to_be_focused()
+            if target == "settings":
+                page.locator("#settings-toggle").click()
+                focus = page.locator("#settings-title")
+            else:
+                for control in ("exclude-git", "exclude-ignored", "changed-only"):
+                    page.keyboard.press("Tab")
+                    expect(page.locator("#" + control)).to_be_focused()
+                    if control == target:
+                        break
+                focus = page.locator("#exclude-git") if target == "exclude-git" else query
+
+            route, response = held.pop()
+            route.fulfill(response=response)
+            expect(page.locator("#changed-only")).to_be_disabled()
+            expect(page.locator("#exclude-ignored")).to_be_disabled()
+            expect(focus).to_be_focused()
+            if target != "settings":
+                expect(query).to_be_visible()
+                page.keyboard.press("Escape")
+                expect(toggle).to_be_focused()
+                expect(query).to_be_hidden()
+        finally:
+            page.close()
 
 
 def check_moved_folder_retry_focus(browser, url, root):

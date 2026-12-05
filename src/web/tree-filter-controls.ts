@@ -73,6 +73,9 @@ export function bindTreeFilterControls(
       const input = filterInputs[key];
       const reason = status?.unavailable[key] ?? "";
       if (next || !isBusy()) input.checked = displayed?.[key] ?? key === "excludeGit";
+      // Late Git metadata may disable the control reached by Tab after the plain listing.
+      if (reason && !isBusy() && document.activeElement === input)
+        treeQuery.focus({ preventScroll: true });
       // A failed first listing still lets the user turn off a saved filter and retry.
       input.disabled = isBusy() || (status ? Boolean(reason) : !requested?.[key]);
       input.parentElement!.title = reason;
