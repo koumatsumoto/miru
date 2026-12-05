@@ -438,8 +438,10 @@ async function initialize() {
   setBusy(true, true);
   startupFailed = false;
   try {
-    const [state] = await Promise.all([initialState(), loadTheme()]);
-    await apply(state, true);
+    const state = initialState();
+    // Preferences may arrive after the first file. Its pane already observes theme changes.
+    void loadTheme();
+    await apply(await state, true);
   } catch (error) {
     startupFailed = true;
     notify(errorMessage(error));

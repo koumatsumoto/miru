@@ -16,6 +16,7 @@ def check_settings_during_navigation(browser, build, home, env):
         workspace = root / "workspace"
         nested = workspace / "subfolder"
         nested.mkdir(parents=True)
+        (workspace / "notes.md").write_text("# 現在の文書", encoding="utf-8")
         (nested / "new.txt").write_text("a different top", encoding="utf-8")
         settings_env = {**env, "HOME": str(test_home), "USERPROFILE": str(test_home)}
         with foreground(build, settings_env, workspace, ".") as url:
@@ -60,3 +61,37 @@ def check_settings_during_navigation(browser, build, home, env):
                 expect(page.locator("html")).to_have_attribute("data-theme", "dark")
             finally:
                 page.close()
+
+            # The previous tab saved a real dark theme. Delay only its response on a fresh launch.
+            _read_before_saved_theme_arrives(browser, url)
+
+
+def _read_before_saved_theme_arrives(browser, url):
+    probe = browser.new_page(color_scheme="light")
+    held = []
+
+    def delay_preferences(route):
+        if (route.request.post_data_json or {}).get("op") == "preferences":
+            held.append(route)
+        else:
+            route.continue_()
+
+    try:
+        probe.route(url + "/api", delay_preferences)
+        probe.goto(url)
+        expect(probe.locator("body")).to_have_attribute("aria-busy", "false")
+        notes = probe.locator("#tree").get_by_role("button", name="notes.md", exact=True)
+        notes.press("Enter")
+        document = probe.frame_locator("iframe.document-preview")
+        expect(document.get_by_role("heading", name="現在の文書")).to_be_visible()
+        expect(document.locator("html")).to_have_attribute("data-theme", "light")
+
+        assert len(held) == 1
+        with probe.expect_response(lambda r: (r.request.post_data_json or {}).get("op") == "preferences") as restored:
+            held.pop().continue_()
+        assert restored.value.json() == {"theme": "dark"}
+        expect(document.locator("html")).to_have_attribute("data-theme", "dark")
+        expect(document.get_by_role("heading", name="現在の文書")).to_be_visible()
+        expect(notes).to_be_focused()
+    finally:
+        probe.close()
