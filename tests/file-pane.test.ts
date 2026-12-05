@@ -240,6 +240,23 @@ it("still reports the active read's error and clears it on the next selection", 
   expect(status.textContent).toBe("");
 });
 
+it.each(["read", "diff"] as const)(
+  "shows a late %s error in its pane without replacing a newer action's status",
+  async (op) => {
+    const { pane, next, content, status } = fixture(op === "diff" ? ["unstaged"] : []);
+    const opening = pane.show(entry("report.txt"), view(op === "diff" ? "diff" : "code"));
+    if (op === "diff") (await next("read")).respond(text("working copy"));
+    const pending = await next(op);
+    notify("パスをコピーしました。");
+    pending.fail(new Error("File is no longer available"));
+    await opening;
+    expect(content.textContent).toBe("File is no longer available");
+    expect(status.textContent).toBe("パスをコピーしました。");
+    await pane.show(null, view());
+    expect(status.textContent).toBe("パスをコピーしました。");
+  },
+);
+
 it("distinguishes an explained diff fallback from no changes and respects newer notices", async () => {
   const { pane, next, content, status } = fixture("manual");
   const reason = "競合が未解決です。Miruの外で解決してください。";

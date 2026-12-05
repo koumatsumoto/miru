@@ -16,6 +16,8 @@ def check_viewer_header_controls(browser, build, home, env):
         nested = root / ("プロジェクト資料" * 7 + " 第2版")
         nested.mkdir()
         second = nested / file.name
+        delayed = nested / "delayed.txt"
+        delayed.write_text("unpinned source", encoding="utf-8")
 
         def git(*args):
             subprocess.run(
@@ -29,7 +31,7 @@ def check_viewer_header_controls(browser, build, home, env):
         html.write_text("<p>Raw HTML</p>", encoding="utf-8")
         second.write_text("# Nested original\n", encoding="utf-8")
         git("init", "-q")
-        git("add", file.name, html.name, str(second.relative_to(root)))
+        git("add", file.name, html.name, str(second.relative_to(root)), str(delayed.relative_to(root)))
         git("commit", "-qm", "baseline")
         file.write_text("# Staged\n", encoding="utf-8")
         git("add", file.name)
@@ -134,6 +136,37 @@ def check_viewer_header_controls(browser, build, home, env):
                 expect(heading).to_have_attribute("title", str(second.resolve()))
                 assert heading.evaluate("node => node.scrollWidth > node.clientWidth")
                 copy_with_keyboard(row(second), second)
+
+                # While the ordinary file read is pending the Explorer remains usable.
+                # Its later clipboard confirmation stays separate from the reader's error.
+                endpoint = url + "/api"
+                held = []
+
+                def is_read(request):
+                    return request.url == endpoint and request.post_data_json.get("op") == "read"
+
+                def hold_read(route):
+                    if is_read(route.request):
+                        held.append(route)
+                    else:
+                        route.continue_()
+
+                page.route(endpoint, hold_read)
+                with page.expect_response(lambda response: response.url == endpoint and
+                                          response.request.post_data_json.get("op") == "diff-stages") as stages:
+                    with page.expect_request(is_read):
+                        row(delayed).press("Enter")
+                assert stages.value.json()["stages"] == []
+                expect(heading).to_have_text(delayed.name)
+                copy_with_keyboard(row(delayed), delayed)
+                delayed.rename(nested / "moved.txt")
+                assert len(held) == 1
+                with page.expect_response(lambda response: is_read(response.request)) as failed:
+                    held.pop().continue_()
+                assert failed.value.status == 400
+                expect(pane.locator(".message")).to_have_text(failed.value.json()["error"])
+                expect(page.locator("#status")).to_have_text("パスをコピーしました。")
+                expect(row(delayed)).to_be_focused()
             finally:
                 page.close()
     _check_mode_while_changing_top(browser, build, home, env)

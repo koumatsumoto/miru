@@ -152,7 +152,7 @@ export function createFilePane(api: ViewerClient) {
     pendingRead = undefined;
     clearPaneNotice?.();
     clearPaneNotice = undefined;
-    const notifyFallback = notifyIfUnchanged();
+    const notifyReadResult = notifyIfUnchanged();
     rangeGutter?.dispose();
     rangeGutter = undefined;
     themedPreview = false;
@@ -215,7 +215,7 @@ export function createFilePane(api: ViewerClient) {
           (entry.deleted ? "表示できる差分がありません。" : undefined);
         if (problem) message(problem);
         else content.replaceChildren();
-        if (problem && current.sourceError) clearPaneNotice = notify(problem);
+        if (problem && current.sourceError) clearPaneNotice = notifyReadResult(problem);
         else if (location)
           clearPaneNotice = notify("行番号はUTF-8のコード表示でのみ指定できます。");
         return;
@@ -274,13 +274,13 @@ export function createFilePane(api: ViewerClient) {
       }
       // A readable fallback does not make a failed comparison a successful empty diff.
       if (view.mode === "diff" && resolved.mode !== "diff" && current.gitError && !clearPaneNotice)
-        clearPaneNotice = notifyFallback(current.gitError);
+        clearPaneNotice = notifyReadResult(current.gitError);
       committedMode = resolved.mode;
     } catch (error) {
       if (!signal.aborted) {
         const text = errorMessage(error);
         message(text);
-        clearPaneNotice = notify(text);
+        clearPaneNotice = notifyReadResult(text);
       }
     } finally {
       clearTimeout(loadingTimer);
