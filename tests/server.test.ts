@@ -1142,6 +1142,19 @@ describe("Explorer filesystem operations", () => {
     );
   });
 
+  it("creates and reopens ordinary names containing a device-like first word", async () => {
+    const { root, api, edited } = await fixture();
+    const { root: top } = await (await api("state")).json();
+    const name = "COM1 measurements.txt";
+    const creation = await api("create-entry", { id: top.id, name, directory: false });
+    expect(creation.status).toBe(200);
+    expect(await readFile(path.join(root, "files", name), "utf8")).toBe("");
+    const id = (await mutationEntries(api, top.id)).get(name);
+    expect(id).toBeDefined();
+    expect((await api("edit", { id })).status).toBe(200);
+    expect(edited).toEqual([path.join(root, "files", name)]);
+  });
+
   it.skipIf(process.platform !== "linux")(
     "explains an overlong component and lets the same tab create a shorter UTF-8 name",
     async () => {

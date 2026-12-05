@@ -3,6 +3,7 @@ import { lstat, mkdir, open, opendir, realpath, rmdir, unlink } from "node:fs/pr
 import path from "node:path";
 import type { ReceivedInput, ViewerOutput } from "../shared/viewer-api.js";
 import { nodeErrorCode } from "./node-errors.js";
+import { isWindowsFileName } from "./windows-file-name.js";
 import { UserError, type Workspace } from "./workspace.js";
 
 const deletionEntryLimit = 100_000;
@@ -27,10 +28,7 @@ function entryName(value: unknown): string {
     value === ".." ||
     /[/\\\uD800-\uDFFF]/u.test(value) ||
     value.includes("\0") ||
-    (process.platform === "win32" &&
-      ([...value].some((character) => character.charCodeAt(0) < 32) ||
-        /[<>:"|?*]|[. ]$/u.test(value) ||
-        /^(?:con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³]) *(?:\.|$)/iu.test(value)))
+    (process.platform === "win32" && !isWindowsFileName(value))
   )
     throw new UserError("区切り文字を含まない有効な名前を指定してください。");
   return value;

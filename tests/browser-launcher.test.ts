@@ -230,6 +230,22 @@ it("chooses the same explicit editor for Windows drive paths", async () => {
   expect(Buffer.from(input!, "base64").toString("utf8")).toBe(file);
 });
 
+it("opens regular names containing a device-like word and ordinary spaces on Windows and WSL", async () => {
+  const name = "COM1 measurements.txt";
+  const file = "/mnt/d/AUX notes/" + name;
+  const win = "D:\\AUX notes\\" + name;
+  for (const platform of ["wsl", "windows"] as const) {
+    const run = vi.fn(async (cmd: string, _args: string[], _input?: string) =>
+      cmd === "wslpath" ? win + "\n" : "",
+    );
+    if (platform === "wsl") await editFile(file, { platform: "linux", release: "microsoft", run });
+    else await editFile(win, { platform: "win32", release: "", run });
+    const handoff = run.mock.calls.at(-1)!;
+    expect(handoff[0]).toBe("powershell.exe");
+    expect(Buffer.from(handoff[2]!, "base64").toString("utf8")).toBe(win);
+  }
+});
+
 it("does not reinterpret non-representable WSL names as Windows paths, switches or devices", async () => {
   const run = vi.fn(async (_command: string, _args: string[], _input?: string) => "");
   const env = { platform: "linux", release: "microsoft", run } as const;
