@@ -38,6 +38,8 @@ def check_ignored_folders(browser, url, home, git_env):
             ignored = row("output")
             retained = row("retained")
             expect(ignored).to_have_accessible_name(re.compile("Gitで無視"))
+            assert ignored.get_attribute("title") is None
+            expect(ignored.locator("[title], svg title")).to_have_count(0)
             expect(retained).not_to_have_accessible_name(re.compile("Gitで無視"))
             expect(ignored.locator(".tree-package-badge")).to_have_count(0)
             dependency = row("node_modules")

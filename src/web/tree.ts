@@ -566,7 +566,6 @@ export function createTree(
             entry.ignored && !entry.deleted ? "Gitで無視" : "",
             entry.changed ? "Gitの変更あり" : "",
           ].filter(Boolean);
-          button.title = statuses.join(" · ");
           button.setAttribute(
             "aria-label",
             [entry.displayPath ?? entry.name, ...statuses].join(" · "),
