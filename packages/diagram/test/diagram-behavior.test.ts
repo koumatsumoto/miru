@@ -366,14 +366,26 @@ describe("renderDiagramPng", () => {
       ["more categories than colors", [1, 2, 3, 4, 5, 6, 7, 8]],
       ["only two positive categories with zeros between", [1, 0, 0, 0, 0, 0, 0, 1]],
     ])("distinguishes touching wedges with %s and matches their legend colors", (_name, values) => {
-      const { fills, rectangleFills } = canvasSurface();
+      const { fills, rectangleFills, frames } = canvasSurface();
       const rows = values.map((value, index) => '"Category ' + (index + 1) + '": ' + value);
       expect(renderDiagramPng(["pie", ...rows].join("\n"), palette).kind).toBe("pie");
       const swatches = rectangleFills.slice(1);
-      expect(swatches).toHaveLength(values.length);
-      expect(fills).toEqual(swatches.filter((_, index) => values[index] !== 0));
+      expect(frames).toHaveLength(values.filter((value) => value === 0).length);
+      expect(fills).toEqual(swatches);
       for (const [index, color] of fills.entries())
         expect(color).not.toBe(fills[(index + 1) % fills.length]);
+    });
+
+    it("uses an unfilled legend square only for zeros, not for a very small positive share", () => {
+      const { fills, rectangleFills, frames, labels } = canvasSurface();
+      const source = 'pie\n"未割当": 0\n"少量": 0.01\n"契約済": 200\n"取消": 0';
+      expect(renderDiagramPng(source, palette)).toEqual({ kind: "pie", png: mockPng });
+      expect(fills).toHaveLength(2);
+      expect(rectangleFills.slice(1)).toEqual(fills);
+      expect(frames).toHaveLength(2);
+      expect(frames[0][0]).toBe(frames[1][0]);
+      expect(frames[0][1]).toBeLessThan(frames[1][1]);
+      expect(labels).toEqual(["未割当 · 0%", "少量 · <0.01%", "契約済 · >99.99%", "取消 · 0%"]);
     });
 
     it("gives equally sized visible wedges distinct colors even with empty categories", () => {
@@ -384,7 +396,7 @@ describe("renderDiagramPng", () => {
       );
       expect(renderDiagramPng(["pie", ...rows].join("\n"), palette).kind).toBe("pie");
       expect(new Set(fills).size).toBe(4);
-      expect(fills).toEqual(rectangleFills.slice(1).filter((_, index) => values[index] > 0));
+      expect(fills).toEqual(rectangleFills.slice(1));
       expect(labels.filter((label) => label.endsWith("· 25%"))).toHaveLength(4);
     });
   });
