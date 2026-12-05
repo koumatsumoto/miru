@@ -231,14 +231,14 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
     resource: ({ workspace, body, signal }) =>
       localResource(workspace, body.id, body.reference, signal),
     "diff-stages": async ({ workspace, body, signal }) => {
-      const target = await workspace.resolve(body.id, true);
+      const target = await workspace.resolveGitFile(body.id);
       if (path.relative(workspace.entryPath(body.id), target) !== "") return { stages: [] };
       return readDiffStages(workspace.root!, target, signal);
     },
     diff: async ({ workspace, body, signal }) => {
       if (body.stage !== "staged" && body.stage !== "unstaged")
         throw new UserError("比較対象を選んでください。");
-      const target = await workspace.resolve(body.id, true);
+      const target = await workspace.resolveGitFile(body.id);
       // Source display may follow a link. Git compares the selected path, not its target.
       if (path.relative(workspace.entryPath(body.id), target) !== "")
         return {

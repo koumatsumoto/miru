@@ -611,16 +611,18 @@ export async function readDiff(
   }
   if (staged) after = await blob(repo, "", file, "変更後", bounds);
   else if (change || before !== undefined) {
+    const deleted = status === "D" || change?.indexStatus === "D";
     try {
       signal?.throwIfAborted();
       // A directory at a deleted file's path has no working-tree file contents.
       const replacedByDirectory =
-        (status === "D" || change?.indexStatus === "D") &&
+        deleted &&
         (await lstat(file)).isDirectory() &&
         path.relative(file, await realpath(file)) === "";
       if (!replacedByDirectory) after = await readRegular(file, LIMIT, root, false, signal);
     } catch (error) {
-      if (!missingPath(error)) throw error;
+      // A regular file replacing an ancestor also leaves no working-tree side.
+      if (!missingPath(error) && !(deleted && nodeErrorCode(error) === "ENOTDIR")) throw error;
     }
   }
   signal?.throwIfAborted();

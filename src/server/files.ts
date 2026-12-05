@@ -51,14 +51,16 @@ export async function inspectSelection(
 ): Promise<Selection | null> {
   if (!id) return null;
   try {
-    const target = await workspace.resolve(id, true);
+    const target = await workspace.resolveGitFile(id);
     const entryPath = workspace.entryPath(id);
     const selection = { id, name: path.basename(entryPath), path: entryPath };
     try {
       if (!(await lstat(target)).isFile()) return null;
       return { file: { ...selection, externalKind: externalKind(target) } };
     } catch (error) {
-      return missingPath(error) ? { ...selection, missing: target } : null;
+      return missingPath(error) || nodeErrorCode(error) === "ENOTDIR"
+        ? { ...selection, missing: target }
+        : null;
     }
   } catch {
     // Malformed, stale, or escaping selections do not prevent the rest of the tab from opening.

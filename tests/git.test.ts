@@ -606,6 +606,60 @@ it("shows deletion in the right stage when a selected file becomes a directory",
   expect(await diff("unstaged")).toEqual({ before: "", after: "", binary: false });
   expect(await readFile(index)).toEqual(beforeRead);
 });
+it.each(["chapter", "chapter/section"])(
+  "keeps a tracked deletion readable when the enclosing %s folder is replaced by a regular file",
+  async (replaced) => {
+    const root = await repo();
+    const file = path.join(root, "chapter/section/notes.txt");
+    const body = "Original tracked notes.\n";
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, body);
+    git(root, "add", ".");
+    git(root, "commit", "-qm", "Track nested notes");
+    const draft = path.join(path.dirname(file), "draft.txt");
+    await writeFile(draft, "Untracked draft.\n");
+    const key = Buffer.alloc(32, 37);
+    const workspace = new Workspace(root, key);
+    await workspace.open(root);
+    const id = workspace.id(file);
+    const context = { root, selected: id, diffMode: true };
+    const operation = createViewerOperation({ home: root }, key);
+    const stages = () => operation({ op: "diff-stages", context, id });
+    const diff = (stage: "staged" | "unstaged") => operation({ op: "diff", context, id, stage });
+    await expect(operation({ op: "read", context, id })).resolves.toMatchObject({ text: body });
+
+    const blocker = path.join(root, replaced);
+    await rm(blocker, { recursive: true });
+    await writeFile(blocker, "Consolidated notes.\n");
+    const index = path.join(root, ".git", "index");
+    const beforeRead = await readFile(index);
+
+    await expect(operation({ op: "read", context, id })).rejects.toThrow("見つかりません");
+    await expect(
+      operation({ op: "tree-git", ids: [workspace.id(root)], excludeGit: true, context }),
+    ).resolves.toMatchObject({ selected: { id, deleted: true } });
+    await expect(stages()).resolves.toEqual({ stages: ["unstaged"] });
+    const deletion = { before: body, after: "", binary: false };
+    await expect(diff("unstaged")).resolves.toEqual(deletion);
+    const draftId = workspace.id(draft);
+    await expect(operation({ op: "diff-stages", context, id: draftId })).resolves.toEqual({
+      stages: [],
+    });
+    await expect(
+      operation({ op: "diff", context, id: draftId, stage: "unstaged" }),
+    ).resolves.toMatchObject({
+      before: "",
+      after: "",
+      message: expect.stringContaining("比較対象ではありません"),
+    });
+    expect(await readFile(index)).toEqual(beforeRead);
+
+    git(root, "add", "-A");
+    await expect(stages()).resolves.toEqual({ stages: ["staged"] });
+    await expect(diff("staged")).resolves.toEqual(deletion);
+    await expect(diff("unstaged")).resolves.toEqual({ before: "", after: "", binary: false });
+  },
+);
 it.each(["変更前", "変更後"] as const)(
   "explains an oversized Git %s without blocking ordinary file reading",
   async (side) => {
