@@ -236,7 +236,7 @@ async function navigate(...[op, id, location]: NavigateArgs) {
     // Do not take focus back from another control while navigation was pending.
     const focused = document.activeElement;
     if (focused === document.body || focused === trigger) {
-      if (location && selected) element("content").focus({ preventScroll: true });
+      if (op === "openSearch" && selected) element("content").focus({ preventScroll: true });
       else element("folder-name").focus();
     }
   } else if (searchInput && searchValue !== undefined) {
