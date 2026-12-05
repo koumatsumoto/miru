@@ -337,7 +337,8 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
         if (!parens.length) statement = true;
         if (currentDeclaration()) declarations.pop();
       }
-      previous = op?.[0] ?? char;
+      // A generator star is part of the function head, not the owner of its name.
+      if (previous !== "function" || op?.[0] !== "*") previous = op?.[0] ?? char;
     }
     return i;
   }

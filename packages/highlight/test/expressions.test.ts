@@ -315,6 +315,23 @@ describe("Function names that resemble language words", () => {
       ],
     },
     {
+      behavior:
+        "keeps the explicit name of a generator distinct from keywords and type annotations",
+      filename: "readers.ts",
+      fence: "ts",
+      source:
+        "async function /* head */ * /* name */ get() { yield 1; } " +
+        "const make = function* string(value: string) { yield value; }; " +
+        "const scale = holder.function * amount;",
+      excerpts: [
+        ["get", "function"],
+        ["string", "function"],
+        ["string", "type", 2],
+        ["function", "property", 3],
+        ["amount", "plain"],
+      ],
+    },
+    {
       behavior: "keeps type and declaration words in their ordinary roles outside function names",
       filename: "reader.ts",
       fence: "ts",
