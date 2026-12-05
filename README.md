@@ -302,7 +302,9 @@ do not navigate there expecting Miru.
 - File menus offer **パスをコピー**, **ファイルマネージャーで開く**,
   **ファイルを編集**, and **ファイルを削除**. The edit action opens supported text files
   in Notepad on Windows/WSL or TextEdit on macOS. Save source edits in the external
-  editor. The file manager reveals files and opens folders.
+  editor. The file manager reveals files. On macOS, Finder also reveals folders
+  in their parent instead of opening them, so selecting an app bundle does not launch it.
+  On Windows, WSL, and Linux, the file manager opens the selected folder.
 
 ## Security boundary
 
