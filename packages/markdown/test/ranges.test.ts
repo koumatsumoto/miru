@@ -1119,3 +1119,58 @@ it.each(["\n", "\r\n", "\r"])(
     }
   },
 );
+
+it.each(["\n", "\r\n", "\r"])(
+  "leaves a rejected multiline reference title as prose that later definitions cannot interrupt (%j)",
+  (eol) => {
+    const release = "[Release]: ./guide.md";
+    const visible = ['  "詳細 🐈', '   続き" 続きを読む', "[backup]: ./draft.md"];
+    const supplement = ["[補足]: ./notes.md", "  (補足 🐈", "   続き)"];
+    const source = [
+      "読む [Release] と [backup]。",
+      "",
+      release,
+      ...visible,
+      "",
+      ...supplement,
+      "",
+      "[補足]",
+    ].join(eol);
+    const original = ({ from, to }: { from: number; to: number }) => source.slice(from, to);
+
+    for (const dialect of ["commonmark", "gfm"] as const) {
+      const doc = parseMarkdown(source, { dialect });
+      expect(doc.children).toMatchObject([
+        {
+          kind: "paragraph",
+          children: [
+            { kind: "text", value: "読む " },
+            { kind: "link", destination: "./guide.md", title: null },
+            { kind: "text", value: " と [backup]。" },
+          ],
+        },
+        { kind: "definition", label: "release", destination: "./guide.md", title: null },
+        {
+          kind: "paragraph",
+          children: [
+            { kind: "text", value: '"詳細 🐈' },
+            { kind: "softBreak" },
+            { kind: "text", value: '続き" 続きを読む' },
+            { kind: "softBreak" },
+            { kind: "text", value: "[backup]: ./draft.md" },
+          ],
+        },
+        { kind: "definition", label: "補足", destination: "./notes.md", title: "補足 🐈\n続き" },
+        {
+          kind: "paragraph",
+          children: [{ kind: "link", destination: "./notes.md", title: "補足 🐈\n続き" }],
+        },
+      ]);
+
+      const [, definition, prose, accepted] = doc.children;
+      expect(original(definition.range)).toBe(release + eol);
+      expect(original(prose.range)).toBe(visible.join(eol) + eol);
+      expect(original(accepted.range)).toBe(supplement.join(eol) + eol);
+    }
+  },
+);
