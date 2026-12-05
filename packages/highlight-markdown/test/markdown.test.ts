@@ -96,3 +96,63 @@ it.each([
     expect(tags.map(({ from, to }) => source.slice(from, to)).join("")).toBe(expected);
   },
 );
+
+it.each([
+  ["emphasis", "*", "*"],
+  ["strong", "**", "**"],
+  ["strike", "~~", "~~"],
+  ["code", "\x60", "\x60"],
+  ["link", "[", "](guide.md)"],
+  ["link", "![", "](figure.png)"],
+] as const)("leaves the next line's container prefix uncolored in %s", (kind, open, close) => {
+  for (const [first, next] of [
+    ["- ", "  "],
+    ["> ", ">\t"],
+    ["> - ", ">   "],
+  ]) {
+    const source = first + open + "最初🐈\r\n" + next + "次の行" + close;
+    const result = tokenize(createRegistry([markdownLanguage]), markdownLanguage, source, {
+      maxTokens: 100,
+      maxEmbeddedDepth: 1,
+    });
+    if (result.status !== "ok") throw new Error(result.reason);
+    expect(
+      result.tokens
+        .filter((token) => token.kind === kind)
+        .map(({ from, to }) => source.slice(from, to)),
+    ).toEqual(["最初🐈\r\n", "次の行", ...(kind === "link" ? [close.slice(1)] : [])]);
+  }
+});
+
+it.each(["\n", "\r", "\r\n"])(
+  "projects a fence's embedded multiline token across its original line endings (%j)",
+  (eol) => {
+    const source = [
+      "\uFEFF> - Intro",
+      ">",
+      ">    ~~~ts",
+      ">    /* 猫🐈",
+      ">   \t  注記 */",
+      ">    const 値 = 42;",
+    ].join(eol);
+    const result = tokenize(
+      createRegistry([markdownLanguage, typescript]),
+      markdownLanguage,
+      source,
+      {
+        maxTokens: 100,
+        maxEmbeddedDepth: 1,
+      },
+    );
+    if (result.status !== "ok") throw new Error(result.reason);
+    const spans = (kind: string) =>
+      result.tokens
+        .filter((token) => token.kind === kind)
+        .map(({ from, to }) => source.slice(from, to));
+    expect(spans("comment")).toEqual(["/* 猫🐈" + eol, "\t  注記 */"]);
+    expect(spans("keyword")).toEqual(["const"]);
+    expect(spans("number")).toEqual(["42"]);
+    expect(spans("marker")).toEqual([">", "-", ">", ">", "~~~ts", ">", ">", ">"]);
+    expect(result.tokens.at(-1)?.to).toBe(source.length);
+  },
+);

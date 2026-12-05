@@ -57,7 +57,10 @@ function scan(context: ScanContext) {
     for (const node of nodes) {
       const kind = inlineKinds[node.kind];
       if (node.kind === "rawHtml") rawHtml(node, depth);
-      else if (kind) add(node.range, kind, kind === "code" ? 400 : depth);
+      else if (kind) {
+        const parts = ("sourceRanges" in node && node.sourceRanges) || [node.range];
+        for (const part of parts) add(part, kind, kind === "code" ? 400 : depth);
+      }
       markers(node.marks);
       if ("children" in node) inlines(node.children, depth + 1);
     }
