@@ -23,6 +23,8 @@ const beforeExpression = words(
 );
 const control = words("if while for with catch switch");
 const blockLead = words("catch do else finally try");
+// A bare name immediately after one of these cannot end the constraint of a conditional type.
+const valueChoiceStarts = words("= ( [ , return throw yield");
 const nestingLimit = 128;
 const operator =
   />>>=|===|!==|\*\*=|>>>|>>=|<<=|\?\?=|&&=|\|\|=|=>|\.\.\.|\?\.(?![0-9])|==|!=|<=|>=|\+\+|--|\*\*|&&|\|\||\?\?|<<|>>|[-+*/%&|^]=|[=+*/%!~<>?:&|^-]/y;
@@ -101,6 +103,9 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
     let possibleLabel = false;
     let previous = "";
     let typeHint = false;
+    let nextChoiceArm = expression && !inTypeArguments ? skipTrivia(source, start) : -1;
+    let pendingChoices = 0;
+    let valueColon = -1;
     let declarationLead = false;
     let lineBreak = false;
     let pendingStatementEnd: "jump" | "complete" | undefined;
@@ -208,7 +213,21 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
       if (id) {
         const word = id[0];
         i = identifier.lastIndex;
-        const following = source[skipTrivia(source, i)];
+        const after = skipTrivia(source, i);
+        const following = source[after];
+        // Trace only named operands connected by ? and :. Exact source positions
+        // break the chain on any other syntax (notably a typed arrow parameter).
+        if (!inTypeArguments) {
+          const inChoice = at === nextChoiceArm;
+          if (following === "?" && (inChoice || !typed || valueChoiceStarts.has(previous))) {
+            pendingChoices = (inChoice ? pendingChoices : 0) + 1;
+            nextChoiceArm = skipTrivia(source, after + 1);
+          } else if (inChoice && pendingChoices > 0 && following === ":") {
+            valueColon = after;
+            pendingChoices--;
+            nextChoiceArm = skipTrivia(source, after + 1);
+          }
+        }
         const forOf: boolean =
           word === "of" &&
           parens.at(-1) === "for" &&
@@ -217,7 +236,14 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
           !["const", "let", "var", "using"].includes(previous);
         let kind: TokenKind | undefined;
         // A bare value immediately after a conditional ? is not the owner of its colon.
-        if (afterDot || (following === ":" && previous !== "?" && !keywords.has(word) && !typeHint))
+        if (
+          afterDot ||
+          (following === ":" &&
+            after !== valueColon &&
+            previous !== "?" &&
+            !keywords.has(word) &&
+            !typeHint)
+        )
           kind = "property";
         else if (literals.has(word)) kind = "literal";
         else if (
@@ -326,7 +352,7 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
           (op[0] === "++" || op[0] === "--" || (typed && op[0] === "!"))
         )
           expectsValue = false;
-        typeHint = typed && char === ":";
+        typeHint = typed && char === ":" && at !== valueColon;
       } else {
         if (/[()[\]{},;.]/u.test(char)) emit(at, i, "punctuation");
         afterDot = char === ".";

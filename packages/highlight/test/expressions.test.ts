@@ -104,6 +104,31 @@ describe("Selection and display limits", () => {
 });
 
 describe("JavaScript lexical context", () => {
+  it.each(["js", "jsx", "ts", "tsx"])(
+    "keeps nested named alternatives as values, not properties or types, in %s",
+    (extension) => {
+      expectHighlights({
+        behavior: "named value choices nest and associate to the right across trivia",
+        filename: "paths." + extension,
+        fence: extension,
+        source:
+          "const simple = flag ? first : second; " +
+          "const nested = outer ? inner ? middle : other : tail ? end : last; " +
+          "function path(flag) { return flag /* choose */ ? yes /* left */ : no; }",
+        excerpts: [
+          ["first", "plain"],
+          ["second", "plain"],
+          ["middle", "plain"],
+          ["other", "plain"],
+          ["end", "plain"],
+          ["last", "plain"],
+          ["yes", "plain"],
+          ["no", "plain"],
+        ],
+      });
+    },
+  );
+
   it("colors the whole sparse result of a regexp statement after a debugger line", () => {
     const source = "debugger\r\n/雨/u;";
     const result = tokenize(registry, registry.forFilename("inspect.js"), source, options);
@@ -349,6 +374,35 @@ describe("Function names that resemble language words", () => {
 });
 
 describe("TypeScript expressions and declarations", () => {
+  it("preserves optional and conditional type annotations alongside value choices in TSX", () => {
+    expectHighlights({
+      behavior: "a question mark inside a type is not a runtime choice",
+      filename: "rows.tsx",
+      fence: "tsx",
+      source:
+        "type Result<T> = T extends () => Item ? Left : Right; " +
+        "type Flags<T> = { [K in keyof T]?: Option }; " +
+        "type Named<T> = T extends Bound ? Chosen : Alternate; " +
+        "const factory = ready ? (x: Input): Output => x : backup; " +
+        "const choose = (flag: boolean, input?: Input): Output => { " +
+        "return flag ? local : remote; }; " +
+        "const label = <Label content={ready ? primary : secondary} />;",
+      excerpts: [
+        ["Right", "type"],
+        ["Option", "type"],
+        ["Alternate", "type"],
+        ["Input", "type"],
+        ["Output", "type"],
+        ["Input", "type", 2],
+        ["Output", "type", 2],
+        ["local", "plain"],
+        ["remote", "plain"],
+        ["Label", "tag"],
+        ["primary", "plain"],
+        ["secondary", "plain"],
+      ],
+    });
+  });
   examples([
     {
       behavior: "reads a nested template type and a nested runtime template in a generic function",
