@@ -1,11 +1,11 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { expect, it } from "vite-plus/test";
 
-it("rebuilds a staged checkout after CLI and workspace edits and recovers after a config-only fix", async () => {
+it("rebuilds after CLI edits, config-only fixes and repeated atomic saves in the root and workspace", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "miru-dev-"));
   const staged = path.join(root, "src", "開発 output");
   try {
@@ -16,6 +16,13 @@ it("rebuilds a staged checkout after CLI and workspace edits and recovers after 
       new URL("../scripts/dev.mjs", import.meta.url),
       path.join(root, "scripts/dev.mjs"),
     );
+    const manifest = path.join(root, "package.json");
+    const replace = async (file: string, value: string) => {
+      const temporary = file + ".save";
+      await writeFile(temporary, value);
+      await rename(temporary, file);
+    };
+    await writeFile(manifest, '{"version":"0.1.0"}');
     const cli = path.join(root, "src/cli/help.txt");
     const reader = path.join(root, "packages/reader/src/text.txt");
     const config = path.join(root, "packages/reader/tsconfig.json");
@@ -31,6 +38,7 @@ mkdirSync(output, { recursive: true });
 const cli = readFileSync("src/cli/help.txt", "utf8");
 const config = JSON.parse(readFileSync("packages/reader/tsconfig.json", "utf8"));
 if (config.state === "broken") { writeFileSync(path.join(output, "failure"), "config"); process.exit(1); }
+writeFileSync(path.join(output, "version"), JSON.parse(readFileSync("package.json", "utf8")).version);
 writeFileSync(path.join(output, "result"), [cli, readFileSync("packages/reader/src/text.txt", "utf8"), config.state].join("/"));`,
     );
     const child = spawn(process.execPath, ["scripts/dev.mjs"], {
@@ -49,8 +57,14 @@ writeFileSync(path.join(output, "result"), [cli, readFileSync("packages/reader/s
       await produced("failure").toBe("config");
       await writeFile(config, '{"state":"recovered"}');
       await produced("result").toBe("second/reader/recovered");
-      await writeFile(reader, "updated");
-      await produced("result").toBe("second/updated/recovered");
+      for (const version of ["0.1.1", "0.1.2"]) {
+        await replace(manifest, JSON.stringify({ version }));
+        await produced("version").toBe(version);
+      }
+      for (const content of ["updated", "updated again"]) {
+        await replace(reader, content);
+        await produced("result").toBe("second/" + content + "/recovered");
+      }
     } finally {
       child.kill();
       await exited;
