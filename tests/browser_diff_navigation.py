@@ -446,6 +446,7 @@ def check_diff_navigation(browser, url, home, git_env):
             context.close()
 
     _check_diff_navigation_with_collapsed_selection(browser, url, home, git_env)
+    _check_diff_navigation_at_comparison_limits(browser, url, home, git_env)
 
 
 def _check_diff_navigation_with_collapsed_selection(browser, url, home, git_env):
@@ -626,5 +627,112 @@ def _check_diff_navigation_with_collapsed_selection(browser, url, home, git_env)
             expect(panel).to_contain_text(f"staged {right}")
             expect(page.locator("#status")).to_be_empty()
             assert _fixture_snapshot(git, files) == after_edit
+        finally:
+            context.close()
+
+
+def _check_diff_navigation_at_comparison_limits(browser, url, home, git_env):
+    with TemporaryDirectory(prefix="diff-limits-", dir=home) as directory:
+        root = Path(directory)
+        normal, line_limit, work_limit = files = tuple(
+            root / name for name in ("01-normal.txt", "02-line-limit.txt", "03-work-limit.txt")
+        )
+
+        def git(*args):
+            return subprocess.run(
+                ["git", "-C", str(root), "-c", "user.name=Miru", "-c", "user.email=miru@example.test", *args],
+                env=git_env, check=True, capture_output=True, text=True,
+            ).stdout
+
+        normal.write_bytes(b"old first\nshared\nold last\n")
+        line_limit.write_bytes(b"same\n" * 15_000)
+        work_limit.write_bytes(b"left\n" * 750 + b"middle\n" + b"left\n" * 750)
+        git("init", "-q")
+        git("add", "--", *(file.name for file in files))
+        git("commit", "-qm", "before")
+        normal.write_bytes(b"new first\nshared\nnew last\n")
+        line_limit.write_bytes(b"same\n" * 15_000 + b"one more\n")
+        work_limit.write_bytes(b"right\n" * 750 + b"middle\n" + b"right\n" * 750)
+        before = _fixture_snapshot(git, files)
+
+        context = browser.new_context()
+        page = context.new_page()
+        content = page.locator("#content")
+        selected = page.locator("#file-name")
+        position = page.locator(".diff-navigation-status")
+        previous = page.get_by_role("button", name="前の変更", exact=True)
+        following = page.get_by_role("button", name="次の変更", exact=True)
+        previous_file = page.get_by_role("button", name="前の変更ファイル", exact=True)
+        following_file = page.get_by_role("button", name="次の変更ファイル", exact=True)
+
+        def row(name):
+            return page.locator("#tree button.tree-entry").filter(
+                has=page.locator(".tree-label", has_text=re.compile("^" + re.escape(name) + "$"))
+            )
+
+        def expect_unavailable(message):
+            expect(content.locator(".message")).to_contain_text(message)
+            expect(position).to_have_text("変更位置を表示できません")
+            expect(content.locator(".diff-grid")).to_have_count(0)
+            expect(previous).to_be_disabled()
+            expect(following).to_be_disabled()
+
+        try:
+            page.goto(url)
+            row(root.name).hover()
+            folder_top_button(row(root.name)).click()
+            row(normal.name).click()
+            page.get_by_role("button", name="差分", exact=True).click()
+            expect(position).to_have_text("– / 2")
+            following.press("Enter")
+            expect(position).to_have_text("1 / 2")
+            expect(content.locator("[data-current-hunk]").first).to_be_attached()
+
+            # Hold arrival of one real Git reply, even after its original selection is aborted.
+            page.evaluate("""() => {
+                const original = window.fetch;
+                window.fetch = async function(input, init) {
+                    if (input !== '/api' || JSON.parse(init.body).op !== 'diff')
+                        return original.call(this, input, init);
+                    window.fetch = original;
+                    const response = await original.call(this, input, init);
+                    const body = await response.json();
+                    response.json = () => new Promise(resolve => {
+                        window.releaseOldDiff = () => resolve(body);
+                    });
+                    return response;
+                };
+            }""")
+            following_file.press("Enter")
+            expect(selected).to_have_text(line_limit.name)
+            page.wait_for_function("() => typeof window.releaseOldDiff === 'function'")
+            expect(position).to_have_text("読み込み中")
+            expect(previous).to_be_disabled()
+            expect(following).to_be_disabled()
+            expect(content.locator("[data-current-hunk]")).to_have_count(0)
+
+            following_file.press("Enter")
+            expect(selected).to_have_text(work_limit.name)
+            expect_unavailable("この差分は複雑すぎるため表示できません")
+            expect(following_file).to_be_focused()
+            page.evaluate("""async () => {
+                window.releaseOldDiff();
+                await new Promise(requestAnimationFrame);
+            }""")
+            expect(selected).to_have_text(work_limit.name)
+            expect_unavailable("この差分は複雑すぎるため表示できません")
+
+            previous_file.press("Enter")
+            expect(selected).to_have_text(line_limit.name)
+            expect_unavailable("行数が多すぎます")
+            previous_file.press("Enter")
+            expect(selected).to_have_text(normal.name)
+            expect(position).to_have_text("– / 2")
+            expect(previous).to_be_disabled()
+            expect(following).to_be_enabled()
+            expect(content.locator("[data-current-hunk]")).to_have_count(0)
+            following.press("Enter")
+            expect(position).to_have_text("1 / 2")
+            assert _fixture_snapshot(git, files) == before
         finally:
             context.close()
