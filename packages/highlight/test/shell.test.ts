@@ -35,6 +35,21 @@ it("marks only the reserved in between a for/case subject and its list or patter
   }
 });
 
+it("recognizes a Bash select loop without reserving its variable, list words or arguments", () => {
+  for (const [source, expected] of [
+    ["select in in select in; do printf %s select in; done", ["select", "in", "do", "done"]],
+    ["select item # choose from the list\nin a b; do :; done", ["select", "in", "do", "done"]],
+    ["select select; do :; done", ["select", "do", "done"]],
+    ["printf select in; : >select; 'select' in", []],
+  ] as const) {
+    expect(
+      ranges(source)
+        .filter(([kind]) => kind === "keyword")
+        .map(([, word]) => word),
+    ).toEqual(expected);
+  }
+});
+
 it("marks shebang and word-start comments without turning hashes inside shell words into comments", () => {
   const source = [
     "\ufeff#!/usr/bin/env bash",

@@ -1,7 +1,7 @@
 import type { Language, ScanContext } from "../index.ts";
 
 const commandWords = new Set(
-  "if then elif else fi for while until do done case esac function".split(" "),
+  "if then elif else fi for select while until do done case esac function".split(" "),
 );
 const commandFollows = new Set(["if", "then", "elif", "else", "while", "until", "do"]);
 // Longest spelling first for each leading character.
@@ -269,7 +269,7 @@ class CommandScope {
   private position: "command" | "prefix" | "argument" = "command";
   private redirect: "target" | "word" | undefined;
   private functionName = false;
-  private forHeader: "subject" | "delimiter" | undefined;
+  private loopHeader: "subject" | "delimiter" | undefined;
 
   constructor(pending: HereDoc[]) {
     this.pending = pending;
@@ -277,7 +277,7 @@ class CommandScope {
 
   private takeWord() {
     if (this.wordStart) {
-      this.forHeader = this.forHeader === "subject" ? "delimiter" : undefined;
+      this.loopHeader = this.loopHeader === "subject" ? "delimiter" : undefined;
       const last = this.cases.length - 1;
       if (this.cases[last] === "subject") this.cases[last] = "delimiter";
       else if (this.cases[last] === "arm") this.cases[last] = "pattern";
@@ -310,7 +310,7 @@ class CommandScope {
       this.position = "command";
       this.redirect = undefined;
       this.functionName = false;
-      if (this.forHeader !== "delimiter") this.forHeader = undefined;
+      if (this.loopHeader !== "delimiter") this.loopHeader = undefined;
       return at;
     }
     if (this.wordStart && c === "#") {
@@ -346,7 +346,7 @@ class CommandScope {
     if (
       this.wordStart &&
       this.redirect === undefined &&
-      (this.position !== "argument" || this.forHeader !== undefined || !inCommands)
+      (this.position !== "argument" || this.loopHeader !== undefined || !inCommands)
     ) {
       const at = this.name(source, start, phase, emit);
       if (at !== undefined) return at;
@@ -367,7 +367,7 @@ class CommandScope {
     const pattern = phase === "arm" || phase === "pattern";
     const [op, end] = operatorAt(source, start);
     this.functionName = false;
-    this.forHeader = undefined;
+    this.loopHeader = undefined;
     if (c === "(" && phase === "arm") {
       this.cases[last] = "pattern";
     } else if (c === "(" && phase === "pattern") {
@@ -423,9 +423,9 @@ class CommandScope {
     const word = raw.includes("\\") ? raw.replace(/\\(?:\r\n?|\n)/g, "") : raw;
     const bare = isBoundary(source[at]);
     const assignment = source.startsWith("+=", at) ? 2 : source[at] === "=" ? 1 : 0;
-    if (bare && word === "in" && (phase === "delimiter" || this.forHeader === "delimiter")) {
+    if (bare && word === "in" && (phase === "delimiter" || this.loopHeader === "delimiter")) {
       if (phase === "delimiter") this.cases[last] = "arm";
-      this.forHeader = undefined;
+      this.loopHeader = undefined;
       this.position = "argument";
     } else if (
       bare &&
@@ -442,7 +442,7 @@ class CommandScope {
       return at + assignment;
     } else if (
       inCommands &&
-      this.forHeader !== "subject" &&
+      this.loopHeader !== "subject" &&
       this.position === "command" &&
       bare &&
       commandWords.has(word)
@@ -451,7 +451,7 @@ class CommandScope {
         if (this.cases.length >= maxGroupDepth) return source.length;
         this.cases.push("subject");
       }
-      this.forHeader = word === "for" ? "subject" : undefined;
+      this.loopHeader = word === "for" || word === "select" ? "subject" : undefined;
       this.functionName = word === "function";
       if (!commandFollows.has(word)) this.position = "argument";
     } else {
