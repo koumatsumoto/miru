@@ -126,9 +126,20 @@ function ruleBlockAfterColon(source: string, from: number) {
   return false;
 }
 
+type Block = "style" | "descriptors" | "page" | "rules";
+
+function childBlock(parent: Block | undefined, atRule: string): Block {
+  if (!atRule || (parent === "style" && nestedStyleGroupAtRules.has(atRule))) return "style";
+  if (atRule === "page") return "page";
+  if (declarationAtRules.has(atRule) || (parent === "page" && pageMarginBox.test(atRule)))
+    return "descriptors";
+  return "rules";
+}
+
 function scan({ source, emit }: ScanContext) {
-  const blocks: ("style" | "descriptors" | "page" | "rules")[] = [];
+  const blocks: Block[] = [];
   let brackets = 0;
+  let valueBraces = 0;
   let head = true;
   let value = false;
   let atRule = "";
@@ -211,21 +222,15 @@ function scan({ source, emit }: ScanContext) {
       i = end;
       continue;
     }
+    if (/[{}:;,()[\]=>+~]/u.test(c)) emit(i, i + 1, "punctuation");
     if (c === "(" || c === "[") brackets++;
     else if ((c === ")" || c === "]") && brackets > 0) brackets--;
-    else if (!brackets && c === "{") {
-      if (!atRule || (blocks.at(-1) === "style" && nestedStyleGroupAtRules.has(atRule)))
-        blocks.push("style");
-      else if (atRule === "page") blocks.push("page");
-      else
-        blocks.push(
-          declarationAtRules.has(atRule) || (blocks.at(-1) === "page" && pageMarginBox.test(atRule))
-            ? "descriptors"
-            : "rules",
-        );
-    } else if (!brackets && c === "}") blocks.pop();
-    if (/[{}:;,()[\]=>+~]/u.test(c)) emit(i, i + 1, "punctuation");
-    if (!brackets && (c === "{" || c === "}" || c === ";")) {
+    // A declaration value can contain balanced blocks; their contents are not declarations.
+    else if (value && c === "{") valueBraces++;
+    else if (valueBraces && c === "}") valueBraces--;
+    else if (!brackets && !valueBraces && (c === "{" || c === "}" || c === ";")) {
+      if (c === "{") blocks.push(childBlock(blocks.at(-1), atRule));
+      else if (c === "}") blocks.pop();
       head = true;
       value = false;
       atRule = "";

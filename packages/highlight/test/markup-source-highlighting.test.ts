@@ -236,6 +236,30 @@ describe("CSS source", () => {
     },
   );
 
+  it("keeps braces and semicolons in custom property values out of the surrounding rule list", () => {
+    const source =
+      '.theme { --tokens: { main: #abc; next: { shade: #def; label: "}; 🐈" } } tail; ' +
+      "color: var(--tokens); & .child { padding: 1px; } }";
+    expectHighlighted(css, source, {
+      property: ["--tokens", "color", "padding"],
+      attribute: [".theme", ".child"],
+      literal: ["#abc", "#def"],
+      string: ['"}; 🐈"'],
+      tag: [],
+    });
+  });
+
+  it("keeps a partly written custom value in value context through EOF", () => {
+    const source = String.raw`.theme { \2d -tokens: prefix { label: fn([#abc]); /* } */ nested: { raw: #def`;
+    expectHighlighted(css, source, {
+      property: [String.raw`\2d -tokens`],
+      literal: ["#abc", "#def"],
+      function: ["fn"],
+      comment: ["/* } */"],
+      tag: [],
+    });
+  });
+
   it("retains ordinary declarations through quoted braces and incomplete strings", () => {
     const source =
       '.panel { @media (pointer: fine) { p:where([data-mark="{;"]) { padding: 1rem; } ' +
