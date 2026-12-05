@@ -16,7 +16,8 @@ const isNewline = (c: string | undefined) => c === "\r" || c === "\n";
 const isBlank = (c: string | undefined) => c === " " || c === "\t";
 const isBoundary = (c: string | undefined) =>
   c === undefined || isNewline(c) || isBlank(c) || "|&;()<>".includes(c);
-const name = /[A-Za-z_][A-Za-z_0-9]*/y;
+// A trailing join before a separator is not part of the parameter's last character.
+const parameterName = /[A-Za-z_][A-Za-z_0-9]*(?:(?:\\(?:\r\n?|\n))+[A-Za-z_0-9]+)*/y;
 // A descriptor number or Bash's unquoted {name} must touch the redirection.
 const redirectFd = /(?:[0-9](?:[0-9]|\\(?:\r\n?|\n))*|\{[A-Za-z_][A-Za-z_0-9]*\})(?=[<>])/y;
 const maxPendingHereDocs = 32;
@@ -38,6 +39,11 @@ function escapeEnd(source: string, at: number) {
   return isNewline(source[at + 1]) ? nextLine(source, at + 1) : Math.min(at + 2, source.length);
 }
 
+function afterLineJoins(source: string, at: number) {
+  while (source[at] === "\\" && isNewline(source[at + 1])) at = escapeEnd(source, at);
+  return at;
+}
+
 function operatorAt(source: string, start: number) {
   for (const operator of operators[source.charAt(start)] ?? []) {
     if (source.startsWith(operator, start)) return [operator, start + operator.length] as const;
@@ -45,7 +51,7 @@ function operatorAt(source: string, start: number) {
     let at = start + 1;
     let index = 1;
     for (; index < operator.length; index++) {
-      while (source[at] === "\\" && isNewline(source[at + 1])) at = escapeEnd(source, at);
+      at = afterLineJoins(source, at);
       if (source[at] !== operator[index]) break;
       at++;
     }
@@ -68,7 +74,7 @@ function frame(close: Group, pending?: HereDoc[]): GroupFrame {
 
 function substitutionHereDocs(source: string, contentStart: number): HereDoc[] | undefined {
   // $( starts a new command scope; $(( uses << as a shift.
-  return source[contentStart] === "(" ? undefined : [];
+  return source[afterLineJoins(source, contentStart)] === "(" ? undefined : [];
 }
 
 // Walk nested words iteratively. Command groups use exactly the outer command lexer,
@@ -79,7 +85,8 @@ function groupEnd(source: string, at: number, close: Group, pending?: HereDoc[])
     const state = stack.at(-1);
     if (!state) break;
     const c = source.charAt(at);
-    const next = source[at + 1];
+    const following = c === "$" ? afterLineJoins(source, at + 1) : at + 1;
+    const next = source[following];
     const step = state.command?.step(source, at);
     if (typeof step === "number") {
       at = step;
@@ -105,8 +112,8 @@ function groupEnd(source: string, at: number, close: Group, pending?: HereDoc[])
       let nestedHereDocs: HereDoc[] | undefined;
       if (c === "$" && (next === "{" || next === "(" || (!inQuote && next === "'"))) {
         nested = next === "{" ? "}" : next === "(" ? ")" : "ansi";
-        if (next === "(") nestedHereDocs = substitutionHereDocs(source, at + 2);
-        at++;
+        if (next === "(") nestedHereDocs = substitutionHereDocs(source, following + 1);
+        at = following;
       } else if (c === "`" || (!inQuote && (c === '"' || c === "'"))) {
         nested = c;
       } else if (top === ")" && c === "(") {
@@ -125,17 +132,17 @@ function groupEnd(source: string, at: number, close: Group, pending?: HereDoc[])
   return at;
 }
 
-function substitutionEnd(source: string, start: number) {
-  const at = start + 2;
+function substitutionEnd(source: string, openParen: number) {
+  const at = openParen + 1;
   return groupEnd(source, at, ")", substitutionHereDocs(source, at));
 }
 
-function parameterEnd(source: string, at: number) {
-  const c = source[at + 1];
-  if (c === "{") return groupEnd(source, at + 2, "}");
-  if (c !== undefined && /[0-9*@#?$!-]/.test(c)) return at + 2;
-  name.lastIndex = at + 1;
-  return name.test(source) ? name.lastIndex : at;
+function parameterEnd(source: string, dollar: number, following: number) {
+  const c = source[following];
+  if (c === "{") return groupEnd(source, following + 1, "}");
+  if (c !== undefined && /[0-9*@#?$!-]/.test(c)) return following + 1;
+  parameterName.lastIndex = following;
+  return parameterName.test(source) ? parameterName.lastIndex : dollar;
 }
 
 function doubleQuoted({ source, emit }: ScanContext, start: number) {
@@ -143,13 +150,14 @@ function doubleQuoted({ source, emit }: ScanContext, start: number) {
   let plain = start;
   while (at < source.length) {
     const c = source.charAt(at);
-    const next = source[at + 1];
+    const following = c === "$" ? afterLineJoins(source, at + 1) : at + 1;
+    const next = source[following];
     if (c === "\\" && isDoubleEscape(next)) {
       at = escapeEnd(source, at);
     } else if (c === "`" || (c === "$" && next === "(")) {
-      at = c === "$" ? substitutionEnd(source, at) : groupEnd(source, at + 1, "`");
+      at = c === "$" ? substitutionEnd(source, following) : groupEnd(source, at + 1, "`");
     } else if (c === "$") {
-      const end = parameterEnd(source, at);
+      const end = parameterEnd(source, at, following);
       if (end > at) {
         if (at > plain) emit(plain, at, "string");
         emit(at, end, "property");
@@ -476,16 +484,17 @@ export const shell: Language = {
         if (at > start + 3 && source.slice(at - 2, at) === "))") emit(at - 2, at, "operator");
       } else {
         const c = source.charAt(at);
-        const next = source[at + 1];
+        const following = c === "$" ? afterLineJoins(source, at + 1) : at + 1;
+        const next = source[following];
         if (c === '"') at = doubleQuoted(context, at);
         else if (c === "$" && next !== "'" && next !== "(") {
-          at = parameterEnd(source, at);
+          at = parameterEnd(source, at, following);
           if (at > start) emit(start, at, "property");
           else at++;
         } else {
           if (c === "'" || c === "`") at = groupEnd(source, at + 1, c);
-          else if (next === "'") at = groupEnd(source, at + 2, "ansi");
-          else at = substitutionEnd(source, at);
+          else if (next === "'") at = groupEnd(source, following + 1, "ansi");
+          else at = substitutionEnd(source, following);
           emit(start, at, "string");
         }
       }

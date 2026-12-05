@@ -426,3 +426,38 @@ it.each(["[[ ok && case == x ]]", "[[ ok && case ]]"])(
     ).toEqual(["if", "then", "fi"]);
   },
 );
+
+it.each(["\n", "\r\n", "\r"])(
+  "locates shell expansions across escaped physical lines without changing their original ranges (%j)",
+  (eol) => {
+    const join = "\\" + eol;
+    const name = "$" + join + "value" + join + join + "_2";
+    const special = "$" + join + "?";
+    const braced = "$" + join + "{label:-default}";
+    const command = "$" + join + '(printf "%s" "$inside")';
+    const nested = '$(printf "%s" "' + command + '")';
+    expect(
+      ranges(
+        ["printf", name, '"' + special + " " + braced + '"', command, nested, "$after"].join(" "),
+      ),
+    ).toEqual([
+      ["property", name],
+      ["string", '"'],
+      ["property", special],
+      ["string", " "],
+      ["property", braced],
+      ["string", '"'],
+      ["string", command],
+      ["string", nested],
+      ["property", "$after"],
+    ]);
+    expect(ranges('printf "$value' + join + ' end"')).toEqual([
+      ["string", '"'],
+      ["property", "$value"],
+      ["string", join + ' end"'],
+    ]);
+    expect(ranges("printf '" + name + "' " + "\\$" + join + "no")).toEqual([
+      ["string", "'" + name + "'"],
+    ]);
+  },
+);
