@@ -223,3 +223,27 @@ it("keeps hash-prefixed SQLite binds opaque and leaves numeric registers unbound
   expect(marks).toContainEqual(["number", "42"]);
   expect(ranges("SELECT #2;").some(([kind]) => kind === "property")).toBe(false);
 });
+
+it("keeps the adjacent arithmetic separate from hex digits and exponent notation", () => {
+  const source =
+    "SELECT 0xC_A_FE+2, 0x1e-4_3, 1_2.3_4e+1_0, .5_0e-2, 1. " + "AS \"計算𐐨\", x'00ff' AS `値🐈`;";
+  const marks = ranges(source);
+  expect(marks.filter(([kind]) => kind === "number").map(([, text]) => text)).toEqual([
+    "0xC_A_FE",
+    "2",
+    "0x1e",
+    "4_3",
+    "1_2.3_4e+1_0",
+    ".5_0e-2",
+    "1.",
+  ]);
+  expect(marks.filter(([kind]) => kind === "operator")).toEqual([
+    ["operator", "+"],
+    ["operator", "-"],
+  ]);
+  expect(marks.filter(([kind]) => kind === "property")).toEqual([
+    ["property", '"計算𐐨"'],
+    ["property", "`値🐈`"],
+  ]);
+  expect(marks.filter(([kind]) => kind === "string")).toEqual([["string", "x'00ff'"]]);
+});
