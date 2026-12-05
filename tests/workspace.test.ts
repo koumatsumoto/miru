@@ -136,6 +136,36 @@ describe("explicit scope and bounded files", () => {
       folders: { [id]: { entries: [{ name: "file.md" }, { name: "next.md" }] } },
     });
   });
+  it.each(["plain", "complete"] as const)(
+    "does not start the %s batch directory read after resolving the folder exhausts its budget",
+    async (phase) => {
+      const { ws } = await fixture();
+      const id = ws.id(ws.root!);
+      const body = phase === "plain" ? { ids: [id], phase } : { ids: [id] };
+      const resolve = ws.resolve.bind(ws);
+      const resolving = vi.spyOn(ws, "resolve");
+      let count = 0;
+      let now = 0;
+      resolving.mockImplementation(async (...args) => {
+        const actual = await resolve(...args);
+        // A complete batch preflights the ID once before collecting its Git snapshot.
+        if (++count === (phase === "plain" ? 1 : 2)) now = 5000;
+        return actual;
+      });
+      const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+      vi.mocked(opendir).mockClear();
+      try {
+        const result = await listBatch(ws, body);
+        expect(result.folders[id]).toEqual({ limited: true });
+        expect(opendir).not.toHaveBeenCalled();
+      } finally {
+        clock.mockRestore();
+        resolving.mockRestore();
+      }
+      const retry = await listBatch(ws, body);
+      expect(retry.folders[id]).toMatchObject({ entries: [{ name: "file.md" }] });
+    },
+  );
   it("lists ten thousand entries individually without issuing discarded batch row IDs, and refuses a larger directory", async () => {
     const { ws } = await fixture();
     const top = ws.root!;

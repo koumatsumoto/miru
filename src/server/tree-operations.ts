@@ -271,6 +271,10 @@ export async function listBatch(
     }
     try {
       const target = await resolveFolder(workspace, id, !plain);
+      if (performance.now() >= deadline) {
+        folders[id] = { limited: true };
+        continue;
+      }
       const entries = await filteredEntries(
         workspace,
         target,
