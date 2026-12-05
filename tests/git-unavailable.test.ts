@@ -319,6 +319,12 @@ it.each([
   },
 );
 
+// These cases inspect the complete inventory. Normal searches only consume its needed prefix.
+async function materializeInventory(signal: AbortSignal) {
+  const inventory = await searchWorktreePaths(os.tmpdir(), signal);
+  return inventory && { ...inventory, paths: [...inventory.paths] };
+}
+
 it.each(["unsupported", "different option", "cancelled"] as const)(
   "retries only when this Git lacks sparse inventory support: %s",
   async (scenario) => {
@@ -336,7 +342,7 @@ it.each(["unsupported", "different option", "cancelled"] as const)(
       finish(Object.assign(new Error(message), { code: 129 }), Buffer.from("partial"));
     };
     try {
-      const result = searchWorktreePaths(os.tmpdir(), controller.signal);
+      const result = materializeInventory(controller.signal);
       if (scenario === "unsupported") {
         await expect(result).resolves.toEqual({ paths: ["dir/report.txt"], incomplete: false });
         expect(sparseAttempts).toEqual([true, false]);
@@ -512,6 +518,30 @@ it.each([
   }
 });
 
+it("decodes only the consumed Git path prefix while reporting invalid names past it", async () => {
+  const first = "概要.txt";
+  const prefix = Buffer.from(first + "\0");
+  const suffix = Buffer.from("follow-up.txt\0".repeat(1024));
+  const raw = Buffer.concat([prefix, suffix, Buffer.from([0xff, 0])]);
+  const decode = vi.spyOn(raw, "toString");
+  gitProbe.inspectCommand = (args, _signal, finish) => {
+    finish(null, args.includes("rev-parse") ? Buffer.from("true\n") : raw);
+  };
+  try {
+    const inventory = await searchWorktreePaths(os.tmpdir(), new AbortController().signal);
+    if (!inventory) throw new Error("Expected a Git inventory");
+    expect(inventory.incomplete).toBe(true);
+    for (const name of inventory.paths) {
+      expect(name).toBe(first);
+      break;
+    }
+    expect(decode.mock.calls).toEqual([["utf8", 0, prefix.length - 1]]);
+  } finally {
+    decode.mockRestore();
+    gitProbe.inspectCommand = undefined;
+  }
+});
+
 it.each([
   "stdout byte limit",
   "exact success",
@@ -555,7 +585,7 @@ it.each([
       queueMicrotask(() => finish(error, stdout, stderr));
     };
     try {
-      const result = searchWorktreePaths(os.tmpdir(), control.signal);
+      const result = materializeInventory(control.signal);
       if (scenario === "stdout byte limit") {
         await expect(result).resolves.toEqual({ paths: ["readme.txt"], incomplete: true });
       } else if (scenario === "exact success") {

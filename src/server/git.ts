@@ -167,7 +167,7 @@ export async function detectRepository(top: string, signal?: AbortSignal): Promi
 export async function searchWorktreePaths(
   top: string,
   signal: AbortSignal,
-): Promise<{ paths: string[]; incomplete: boolean } | null> {
+): Promise<{ paths: Iterable<string>; incomplete: boolean } | null> {
   const bounds = { timeout: 750, signal };
   try {
     const insideWorktree = await git(
@@ -236,21 +236,21 @@ export async function searchWorktreePaths(
       throw error;
     return inventory(false);
   });
-  // Git can return readable paths alongside warnings about skipped directories.
-  if (isUtf8(stdout))
-    return { paths: stdout.toString("utf8").split("\0").filter(Boolean), incomplete };
+  // Validate the bounded byte inventory even if a hit limit stops iteration early.
+  // Decode a filename only as the search consumes it, not every name in a large index.
+  const valid = isUtf8(stdout);
+  return { paths: names(), incomplete: incomplete || !valid };
 
-  // POSIX filenames can use legacy encodings. Keep the usable names without
-  // ever decoding an invalid path to a different name with replacement characters.
-  const paths: string[] = [];
-  for (let start = 0; start < stdout.length;) {
-    const end = stdout.indexOf(0, start);
-    if (end < 0) break;
-    const name = stdout.subarray(start, end);
-    if (name.length && isUtf8(name)) paths.push(name.toString("utf8"));
-    start = end + 1;
+  function* names() {
+    for (let start = 0; start < stdout.length;) {
+      const end = stdout.indexOf(0, start);
+      if (end < 0) return;
+      // A legacy-encoded POSIX name must not select a different file containing U+FFFD.
+      if (end > start && (valid || isUtf8(stdout.subarray(start, end))))
+        yield stdout.toString("utf8", start, end);
+      start = end + 1;
+    }
   }
-  return { paths, incomplete: true };
 }
 
 // Never pass directory contents as a shell command or one unbounded argument

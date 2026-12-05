@@ -443,10 +443,11 @@ it("honors the top folder in a Git worktree and skips ignored, tracked secret, d
   const inventory = await gitInventory.searchWorktreePaths(root, AbortSignal.timeout(1_000));
   if (!inventory) throw new Error("Expected the Git worktree inventory");
   expect(inventory.incomplete).toBe(false);
-  expect(inventory.paths).toContain("code.ts");
-  expect(inventory.paths).not.toContain("node_modules/pkg/index.js");
-  expect(inventory.paths).not.toContain(".venv/lib/code.py");
-  expect(inventory.paths).not.toContain(".nuget/packages/folder/manifest.txt");
+  const paths = [...inventory.paths];
+  expect(paths).toContain("code.ts");
+  expect(paths).not.toContain("node_modules/pkg/index.js");
+  expect(paths).not.toContain(".venv/lib/code.py");
+  expect(paths).not.toContain(".nuget/packages/folder/manifest.txt");
   const result = await searchContents(workspace, "ContentMarker");
   expect(result.truncated).toBe(false);
   expect(result.results.map(({ displayPath }) => displayPath).sort()).toEqual([
