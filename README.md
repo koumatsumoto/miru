@@ -191,6 +191,7 @@ do not navigate there expecting Miru.
   uncheck **.git を除外** to show it. `node_modules` stays visible by default. The funnel
   beside the folder heading filters the current tree by filename, relative path,
   Git ignore rules, or Git changes. Matching paths appear in the tree itself.
+  Move the pointer over the file tree to show indentation guides for expanded folders.
   Double-click a folder or activate the button at the right of its row to make it the
   top. The button appears on hover or keyboard focus. Use the ↑ button to show one parent level.
   To open a context menu, right-click a row or the top name, or focus it and press

@@ -112,7 +112,7 @@ aside {
   outline-offset: -1px;
 }
 #tree {
-  --tree-indent: 13px;
+  --tree-indent: 8px;
   --tree-hover: color-mix(in srgb, var(--fg) 7%, var(--canvas));
   --tree-inactive-selection: color-mix(in srgb, var(--fg) 13%, var(--canvas));
   --tree-active-selection: color-mix(in srgb, var(--accent) 25%, var(--canvas));
@@ -264,12 +264,13 @@ aside {
 .tree-children {
   position: relative;
 }
-.tree-children::before {
+#tree:hover .tree-children::before {
   content: "";
   position: absolute;
   inset-block: 0;
   inset-inline-start: calc(
-    var(--tree-pad) + 6px + min(var(--tree-depth) * var(--tree-indent), 38%)
+    var(--tree-pad) + var(--tree-chevron-size) / 2 +
+      min(var(--tree-depth) * var(--tree-indent), 38%)
   );
   /* Above hover/selection, but never part of the row's hit target. When the
      row indentation hits its cap, do not paint the same lane repeatedly. */
@@ -279,7 +280,7 @@ aside {
   pointer-events: none;
 }
 @media (forced-colors: active) {
-  .tree-children::before {
+  #tree:hover .tree-children::before {
     forced-color-adjust: none;
     background: GrayText;
   }
