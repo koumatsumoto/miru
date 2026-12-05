@@ -244,7 +244,7 @@ const settingsPanel = element("settings-panel");
 const themeFields = element<HTMLFieldSetElement>("theme");
 const themeMessage = element("theme-message");
 let pendingTheme: symbol | "save" | undefined;
-let themeLoadFailed = false;
+let themeNeedsRetry = false;
 element("version-value").textContent = __MIRU_VERSION__;
 
 function setSettings(open: boolean, focus = false) {
@@ -252,7 +252,7 @@ function setSettings(open: boolean, focus = false) {
   element("file-pane").hidden = open;
   settingsToggle.setAttribute("aria-expanded", String(open));
   if (focus) (open ? element("settings-title") : settingsToggle).focus();
-  if (open && themeLoadFailed && pendingTheme === undefined) void loadTheme();
+  if (open && themeNeedsRetry && pendingTheme === undefined) void loadTheme();
 }
 settingsToggle.onclick = () => setSettings(settingsPanel.hasAttribute("hidden"), true);
 element("settings-close").onclick = () => setSettings(false, true);
@@ -279,32 +279,31 @@ async function loadTheme() {
   if (pendingTheme === "save") return;
   const read = Symbol();
   pendingTheme = read;
-  themeFields.disabled = true;
   try {
     const prefs = await api("preferences", {});
     if (pendingTheme !== read) return;
     if (prefs.theme !== undefined) applyTheme(prefs.theme);
-    themeLoadFailed = false;
+    themeNeedsRetry = false;
     themeMessage.textContent = "";
   } catch (error) {
     if (pendingTheme === read) {
-      themeLoadFailed = true;
+      themeNeedsRetry = true;
       themeMessage.textContent = errorMessage(error);
     }
   } finally {
     if (pendingTheme === read) {
       pendingTheme = undefined;
       showSelectedTheme();
-      themeFields.disabled = false;
     }
   }
 }
-themeFields.addEventListener("change", async (event) => {
+async function chooseTheme(event: Event) {
   const control = event.target;
   if (
     !(control instanceof HTMLInputElement) ||
     !control.checked ||
-    pendingTheme !== undefined ||
+    pendingTheme === "save" ||
+    (pendingTheme === undefined && !themeNeedsRetry && control.value === currentTheme()) ||
     !isTheme(control.value)
   )
     return;
@@ -313,9 +312,10 @@ themeFields.addEventListener("change", async (event) => {
   try {
     const prefs = await api("set-theme", { theme: control.value });
     applyTheme(prefs.theme);
-    themeLoadFailed = false;
+    themeNeedsRetry = false;
     themeMessage.textContent = "";
   } catch (error) {
+    themeNeedsRetry = true;
     themeMessage.textContent = errorMessage(error);
   } finally {
     pendingTheme = undefined;
@@ -323,7 +323,10 @@ themeFields.addEventListener("change", async (event) => {
     themeFields.disabled = false;
     if (!settingsPanel.hidden && document.activeElement === document.body) control.focus();
   }
-});
+}
+// An explicit click also confirms an already-selected fallback while its saved value is unknown.
+themeFields.addEventListener("click", (event) => void chooseTheme(event));
+themeFields.addEventListener("change", (event) => void chooseTheme(event));
 showSelectedTheme();
 element("parent").onclick = () => {
   void navigate("parent");

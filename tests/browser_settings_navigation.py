@@ -1,4 +1,5 @@
 """Settings use their own controls and focus while the Explorer changes top."""
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -64,6 +65,9 @@ def check_settings_during_navigation(browser, build, home, env):
 
             # The previous tab saved a real dark theme. Delay only its response on a fresh launch.
             _read_before_saved_theme_arrives(browser, url)
+            _choose_theme_before_saved_read_returns(browser, url, "dark", "light", during_save=True)
+            _choose_theme_before_saved_read_returns(browser, url, "light", "dark", during_save=False)
+            assert json.loads((test_home / ".miru" / "settings.json").read_text()) == {"theme": "dark"}
 
 
 def _read_before_saved_theme_arrives(browser, url):
@@ -93,5 +97,76 @@ def _read_before_saved_theme_arrives(browser, url):
         expect(document.locator("html")).to_have_attribute("data-theme", "dark")
         expect(document.get_by_role("heading", name="現在の文書")).to_be_visible()
         expect(notes).to_be_focused()
+    finally:
+        probe.close()
+
+
+def _choose_theme_before_saved_read_returns(browser, url, saved, choice, *, during_save):
+    probe = browser.new_page(color_scheme="light")
+    held, writes, operations = [], [], []
+
+    def intercept(route):
+        op = (route.request.post_data_json or {}).get("op")
+        operations.append(op)
+        if op == "preferences":
+            held.append((route, route.fetch()))
+            probe.locator("html").evaluate("el => el.dataset.preferenceCaptured = 'true'")
+        elif op == "set-theme":
+            writes.append(route)
+        else:
+            route.continue_()
+
+    def send_old_read():
+        route, response = held.pop()
+        assert response.json() == {"theme": saved}
+        with probe.expect_response(lambda r: (r.request.post_data_json or {}).get("op") == "preferences"):
+            route.fulfill(response=response)
+        probe.evaluate("() => new Promise(requestAnimationFrame)")
+
+    try:
+        probe.route(url + "/api", intercept)
+        probe.goto(url)
+        shell = probe.locator("html")
+        expect(shell).to_have_attribute("data-preference-captured", "true")
+        expect(probe.locator("body")).to_have_attribute("aria-busy", "false")
+        probe.get_by_role("button", name="設定", exact=True).press("Enter")
+        light = probe.get_by_role("radio", name="ライト", exact=True)
+        target = light if choice == "light" else probe.get_by_role("radio", name="ダーク", exact=True)
+        expect(light).to_be_checked()
+        expect(light).to_be_enabled()
+        with probe.expect_request(lambda req: (req.post_data_json or {}).get("op") == "set-theme"):
+            # Clicking confirms the displayed fallback; an arrow changes the native radio.
+            if choice == "light":
+                light.click()
+            else:
+                light.press("ArrowRight")
+        assert len(writes) == 1 and writes[0].request.post_data_json["theme"] == choice
+        if during_save:
+            with probe.expect_response(lambda r: r.status == 503):
+                writes.pop().fulfill(status=503, json={"error": "保存を再試行してください。"})
+            expect(probe.locator("#theme-message")).to_have_text("保存を再試行してください。")
+            expect(target).to_be_enabled()
+            expect(target).to_be_checked()
+            expect(shell).to_have_attribute("data-theme", "light")
+            with probe.expect_request(lambda req: (req.post_data_json or {}).get("op") == "set-theme"):
+                target.click()
+            assert len(writes) == 1
+            send_old_read()
+            expect(target).to_be_disabled()
+            expect(target).to_be_checked()
+            expect(shell).to_have_attribute("data-theme", "light")
+        with probe.expect_response(lambda r: (r.request.post_data_json or {}).get("op") == "set-theme") as done:
+            writes.pop().continue_()
+        assert done.value.json() == {"theme": choice}
+        expect(target).to_be_enabled()
+        expect(shell).to_have_attribute("data-theme", choice)
+        if not during_save:
+            send_old_read()
+        expect(shell).to_have_attribute("data-theme", choice)
+        expect(target).to_be_checked()
+        expect(target).to_be_focused()
+        expect(probe.locator("#theme-message")).to_be_empty()
+        assert operations.count("preferences") == 1
+        assert operations.count("set-theme") == (2 if during_save else 1)
     finally:
         probe.close()
