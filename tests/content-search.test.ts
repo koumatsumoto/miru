@@ -286,6 +286,24 @@ it("keeps each matching body paired with its file and line after another file is
   ]);
 });
 
+it("issues one openable search ID per matching file regardless of its number of matching lines", async () => {
+  const { root, workspace } = await fixture();
+  await put(root, "many.txt", "Marker\n".repeat(148));
+  await put(root, "one.txt", "skipped line\nMarker");
+  await put(root, "none.txt", "unrelated");
+  const issued = vi.spyOn(workspace, "searchId");
+  const { results, truncated } = await searchContents(workspace, "Marker");
+  expect(results).toHaveLength(149);
+  expect(truncated).toBe(false);
+  expect(issued.mock.calls.map(([, target]) => path.basename(target)).sort()).toEqual([
+    "many.txt",
+    "one.txt",
+  ]);
+  expect(
+    results.every((row) => workspace.searchPath(root, row.id) === path.join(root, row.displayPath)),
+  ).toBe(true);
+});
+
 it("honors the top folder in a Git worktree and skips ignored, tracked secret, dependency and binary bodies", async () => {
   const { root, home, workspace } = await fixture();
   git(home, "init", "-q");

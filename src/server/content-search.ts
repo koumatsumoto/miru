@@ -193,13 +193,17 @@ export async function searchContents(
         }
         bytes += body.length;
         if (!isTextContent(body)) continue;
-        const displayPath = path.relative(root, target).split(path.sep).join("/");
+        let file: { id: string; displayPath: string } | undefined;
         for (const match of matchingLines(body.toString("utf8"), needle)) {
           if (signal.aborted || results.length === resultLimit) {
             truncated = true;
             return;
           }
-          results.push({ id: workspace.searchId(root, target), displayPath, ...match });
+          file ??= {
+            id: workspace.searchId(root, target),
+            displayPath: path.relative(root, target).split(path.sep).join("/"),
+          };
+          results.push({ ...file, ...match });
         }
       }
     }
