@@ -14,12 +14,14 @@ def check_navigation_menus(browser, build, home, env):
         name = "resize.txt"
         (root / "folder").mkdir()
         (root / "folder" / "entry.txt").touch()
+        (root / "another.txt").touch()
         (root / name).write_text("one row\n" * 100, encoding="utf-8")
         with foreground(build, env, root, name) as url:
             page = browser.new_page(viewport={"width": 1050, "height": 720})
             try:
                 page.goto(url)
                 tree_file = page.locator("#tree").get_by_role("button", name=name, exact=True)
+                _check_independent_file_actions(page, url, tree_file)
                 tree_file.press("Shift+F10")
                 file_menu = page.get_by_role("menu", name="ファイルの操作")
                 _resize_with_focus(page, file_menu, tree_file, "ファイルを削除")
@@ -102,3 +104,52 @@ def _resize_with_focus(page, menu, trigger, last_label):
     page.keyboard.press("Escape")
     expect(menu).to_be_hidden()
     expect(trigger).to_be_focused()
+
+
+def _check_independent_file_actions(page, url, tree_file):
+    # Only desktop handoffs are intercepted; do not launch the OS file manager or editor.
+    pending = []
+    seen = []
+
+    def hold_desktop(route):
+        op = route.request.post_data_json.get("op")
+        if op in ("reveal", "edit", "open-folder"):
+            seen.append(op)
+            pending.append(route)
+        else:
+            route.continue_()
+
+    def choose(trigger, name):
+        trigger.press("Shift+F10")
+        page.get_by_role("menuitem", name=name, exact=True).press("Enter")
+
+    api = url + "/api"
+    manager = "ファイルマネージャーで開く"
+    page.route(api, hold_desktop)
+    try:
+        with page.expect_request(lambda r: r.url == api and r.post_data_json.get("op") == "reveal"):
+            choose(tree_file, manager)
+        choose(tree_file, manager)  # Same handoff pending: never open a duplicate.
+        with page.expect_request(lambda r: r.url == api and r.post_data_json.get("op") == "edit"):
+            choose(tree_file, "ファイルを編集")
+        other = page.locator("#tree").get_by_role("button", name="another.txt", exact=True)
+        with page.expect_request(lambda r: r.url == api and r.post_data_json.get("op") == "reveal"):
+            choose(other, manager)
+        folder = page.locator("#tree").get_by_role("button", name="folder", exact=True)
+        with page.expect_request(lambda r: r.url == api and r.post_data_json.get("op") == "open-folder"):
+            choose(folder, manager)
+        assert seen == ["reveal", "edit", "reveal", "open-folder"]
+        pending.pop().fulfill(status=200, json={"ok": True})
+        status = page.locator("#status")
+        expect(status).to_have_text("ファイルマネージャーでフォルダを表示しました。")
+        while pending:
+            route = pending.pop()
+            with page.expect_event("requestfinished", predicate=lambda r: r == route.request):
+                route.fulfill(status=422, json={"error": "older handoff failed"})
+        page.evaluate("() => new Promise(requestAnimationFrame)")
+        expect(status).to_have_text("ファイルマネージャーでフォルダを表示しました。")
+        expect(folder).to_be_focused()
+    finally:
+        for route in pending:
+            route.abort()
+        page.unroute(api, hold_desktop)

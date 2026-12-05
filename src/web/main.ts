@@ -214,14 +214,17 @@ async function navigate(...[op, id, location]: NavigateArgs) {
     searchInput.value = searchValue;
   } else restoreWorkspaceFocus(trigger);
 }
-let openingFileAction = false;
+const pendingFileActions = new Set<string>();
 async function openFileAction(op: FileAction, id: string) {
-  if (busy || openingFileAction || !currentState) return;
+  const context = tab.current()?.context;
+  if (busy || !currentState || !context) return;
+  const key = JSON.stringify([context.root, id, op]);
+  if (pendingFileActions.has(key)) return;
+  pendingFileActions.add(key);
   const state = currentState;
   const finish = notifyOnCompletion();
-  openingFileAction = true;
   try {
-    await api(op, { id }, tab.current()?.context);
+    await api(op, { id }, context);
     if (state === currentState)
       finish(
         {
@@ -233,7 +236,7 @@ async function openFileAction(op: FileAction, id: string) {
   } catch (error) {
     if (state === currentState) finish(errorMessage(error));
   } finally {
-    openingFileAction = false;
+    pendingFileActions.delete(key);
   }
 }
 const settingsToggle = element<HTMLButtonElement>("settings-toggle");
