@@ -231,3 +231,69 @@ it("still accepts a single dash in a GFM alignment cell when it is not a list ma
     expect(parseMarkdown(source, { dialect: "commonmark" }).children[0]?.kind).toBe("paragraph");
   }
 });
+
+it.each(["\n", "\r\n", "\r"])(
+  "keeps a wrapped reference directly after a quoted list's table with line ending %j",
+  (eol) => {
+    const source = [
+      "[仕事][手順 表]",
+      "",
+      "> - 向け先",
+      ">",
+      ">   | 作業 | 版 |",
+      ">   | --- | :-: |",
+      ">   | [問い合わせ][手順 表] | `猫🐈\\|栞` |",
+      ">   [手順",
+      ">   表]:",
+      '>   /manual "案内"',
+    ].join(eol);
+    const [before, quote] = parseMarkdown(source, { dialect: "gfm" }).children;
+    expect(before).toMatchObject({
+      children: [{ kind: "link", destination: "/manual", title: "案内" }],
+    });
+    if (quote.kind !== "blockQuote" || quote.children[0]?.kind !== "list")
+      throw new Error("Expected a quoted list");
+    const [, table, definition] = quote.children[0].children[0].children;
+    if (table?.kind !== "table" || definition?.kind !== "definition")
+      throw new Error("Expected a table followed by a definition");
+    expect(table).toMatchObject({
+      align: [null, "center"],
+      rows: [
+        [
+          { children: [{ kind: "link", destination: "/manual" }] },
+          { children: [{ kind: "codeSpan", value: "猫🐈|栞" }] },
+        ],
+      ],
+    });
+    const code = table.rows[0][1].children[0];
+    expect(source.slice(code.range.from, code.range.to)).toBe("`猫🐈\\|栞`");
+    expect(definition).toMatchObject({ label: "手順 表", destination: "/manual", title: "案内" });
+    expect(definition.marks.map(({ range }) => source.slice(range.from, range.to))).toEqual([
+      "手順",
+      eol,
+      "表",
+    ]);
+  },
+);
+
+it("preserves structural table rows and leaves an unfinished wrapped reference literal", () => {
+  const source = [
+    "| 作業 | 版 |",
+    "| --- | --- |",
+    "[段階",
+    "概要]: /manual | 既存",
+    "[未定",
+    "次の行",
+  ].join("\n");
+  expect(parseMarkdown(source, { dialect: "gfm" }).children).toMatchObject([
+    {
+      kind: "table",
+      rows: [
+        [{ children: [{ value: "[段階" }] }, { children: [] }],
+        [{ children: [{ value: "概要]: /manual" }] }, { children: [{ value: "既存" }] }],
+        [{ children: [{ value: "[未定" }] }, { children: [] }],
+        [{ children: [{ value: "次の行" }] }, { children: [] }],
+      ],
+    },
+  ]);
+});

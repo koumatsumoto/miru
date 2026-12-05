@@ -32,7 +32,7 @@ import {
   trimLineEnd,
   type Line,
 } from "./lines.ts";
-import { definitionAt } from "./references.ts";
+import { definitionAt, startsDefinition } from "./references.ts";
 
 const blank = (line: Line) => /^[ \t]*$/u.test(line.text);
 const thematic = /^(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/u;
@@ -170,24 +170,27 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
   // Without its container prefix, a list marker starts a new block rather than
   // interrupting a paragraph in the old container (including non-1 and empty items).
   const canBeLazy = (line: Line) => !blank(line) && !interrupts(line, false) && !infoForList(line);
-  function tableEndsAtDefinition(line: Line, next?: Line) {
-    // Structural pipes belong to the open table, even in a definition-shaped line.
-    if (definitionAt(line.text, 0, gfm)) return tableRow(line).pipes.length === 0;
-    // A definition can put its destination on the next physical line.
-    // Leave explicit table rows and independent block openers alone.
-    if (
-      !next ||
-      next.lazy ||
-      !trimLineEnd(line.text).endsWith("]:") ||
-      tableRow(next).pipes.length ||
-      matchBlock(next, setext) ||
-      interrupts(next)
-    )
-      return false;
-    return (
-      Boolean(definitionAt(line.text + "\n" + next.text, 0, gfm)) &&
-      tableRow(line).pipes.length === 0
-    );
+  function tableEndsAtDefinition(lines: Line[], at: number) {
+    const line = lines[at];
+    // Structural pipes stay in the table, including in definition-shaped rows.
+    if (!trimIndent(line.text).startsWith("[") || tableRow(line).pipes.length) return false;
+    // Reference labels and their destinations can extend onto following lines.
+    // Only look within the same container before the next independent block.
+    function* continuation() {
+      for (let i = at + 1; i < lines.length; i++) {
+        const next = lines[i];
+        if (
+          next.lazy ||
+          blank(next) ||
+          tableRow(next).pipes.length ||
+          matchBlock(next, setext) ||
+          interrupts(next)
+        )
+          break;
+        yield next.text;
+      }
+    }
+    return startsDefinition(line.text, continuation(), gfm);
   }
   type ContainerPrefix = { kind: "quote" } | { kind: "list"; width: number; empty: boolean };
   function quoteContent(line: Line) {
@@ -675,7 +678,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
           !list.test(lines[i].text) &&
           !interrupts(lines[i], false) &&
           !htmlBlock(trimIndent(lines[i].text), gfm) &&
-          !tableEndsAtDefinition(lines[i], lines[i + 1]) &&
+          !tableEndsAtDefinition(lines, i) &&
           !tableStart(lines[i], lines[i + 1])
         )
           rows.push(makeCells(lines[i++]));

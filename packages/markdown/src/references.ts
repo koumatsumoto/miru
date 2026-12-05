@@ -14,20 +14,28 @@ export function labelKey(value: string, gfm: boolean) {
   return caseFold(value).replace(whitespace, " ").replace(/^ | $/gu, "");
 }
 
-export function labelAt(text: string, at: number) {
+const unfinishedLabel = Symbol("unfinished label");
+function scanLabel(text: string, at: number) {
   if (text[at] !== "[") return;
-  for (let i = at + 1, count = 0; i < text.length && count <= 999; count++) {
+  let count = 0;
+  for (let i = at + 1; i < text.length; count++) {
+    if (count > 999 || text[i] === "[") return;
     if (text[i] === "\\" && /[[\]\\]/u.test(text[i + 1] ?? "")) {
       i += 2;
       count++;
       continue;
     }
-    if (text[i] === "[") return;
     if (text[i] === "]") return { value: text.slice(at + 1, i), end: i + 1 };
     i += text.codePointAt(i)! > 0xffff ? 2 : 1;
   }
-  return undefined;
+  return count <= 999 ? unfinishedLabel : undefined;
 }
+
+export function labelAt(text: string, at: number) {
+  const found = scanLabel(text, at);
+  return found === unfinishedLabel ? undefined : found;
+}
+
 export function destinationAt(text: string, at: number, empty: boolean) {
   if (text[at] === "<") {
     angleDestination.lastIndex = at;
@@ -144,4 +152,23 @@ export function definitionAt(text: string, from: number, gfm: boolean) {
       end: targetEnd,
     };
   return undefined;
+}
+
+// Test a possible block boundary without reading beyond a valid label and its
+// destination. The ordinary paragraph parser still owns the definition node.
+export function startsDefinition(line: string, following: Iterator<string, void>, gfm: boolean) {
+  let start = 0;
+  while (line[start] === " " || line[start] === "\t") start++;
+  let label = scanLabel(line, start);
+  while (label === unfinishedLabel) {
+    const next = following.next();
+    if (next.done) return false;
+    line += "\n" + next.value;
+    label = scanLabel(line, start);
+  }
+  if (!label || line[label.end] !== ":") return false;
+  if (definitionAt(line, 0, gfm)) return true;
+  if (space(line, label.end + 1, gfm) !== line.length) return false;
+  const next = following.next();
+  return !next.done && definitionAt(line + "\n" + next.value, 0, gfm) !== undefined;
 }
