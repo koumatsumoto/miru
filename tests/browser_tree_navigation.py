@@ -156,6 +156,7 @@ def check_tree_navigation(browser, url, home, env):
 
         check_moved_folder_retry_focus(browser, url, old_top)
         check_saved_selection_during_folder_restoration(browser, url, old_top)
+        check_filter_scope_recovery(browser, url, old_top)
 
 
 def check_moved_folder_retry_focus(browser, url, root):
@@ -329,3 +330,77 @@ def check_saved_selection_during_folder_restoration(browser, url, root):
         expect(old_file).to_have_count(0)
     finally:
         page.close()
+
+
+def check_filter_scope_recovery(browser, url, root):
+    """If Git disappears during expansion, rebuild the visible tree as one recoverable listing."""
+    endpoint = url + "/api"
+    git_path = root / ".git"
+    saved_git = root.with_name(root.name + "-git")
+    moved_root = root.with_name(root.name + "-absent")
+    for lose_listing in (True, False):
+        page = browser.new_page()
+        child = []
+        errors = []
+        try:
+            page.goto(url)
+            folder_top_button(page.get_by_role("button", name=root.name, exact=True)).press("Enter")
+            page.get_by_role("button", name="絞り込み", exact=True).click()
+            changed = page.locator("#changed-only")
+            with page.expect_request(lambda req: req.url == endpoint and req.post_data_json.get("op") == "list"
+                                     and req.post_data_json.get("changedOnly")) as listing:
+                changed.check()
+            root_id = listing.value.post_data_json["id"]
+            sub = page.locator("#tree").get_by_role("button", name=re.compile("^new-top(?: ·|$)"))
+            expect(sub).to_have_attribute("aria-label", re.compile("Gitの変更あり"))
+            page.locator("#tree-query").press("Escape")
+            hold_child = True
+
+            def transition(route):
+                nonlocal hold_child
+                request = route.request.post_data_json
+                if request.get("op") != "list":
+                    route.continue_()
+                elif request["id"] != root_id and hold_child:
+                    hold_child = False
+                    child.append(route)
+                elif request["id"] == root_id and lose_listing and not errors:
+                    root.rename(moved_root)
+                    try:
+                        reply = route.fetch()
+                        assert not reply.ok
+                        errors.append(reply.json()["error"])
+                    finally:
+                        moved_root.rename(root)
+                    route.fulfill(response=reply)
+                else:
+                    route.continue_()
+
+            page.route(endpoint, transition)
+            git_path.rename(saved_git)
+            with page.expect_request(lambda req: req.url == endpoint and req.post_data_json.get("op") == "list"):
+                sub.press("Enter")
+            assert len(child) == 1
+            if not lose_listing:
+                page.locator("#settings-toggle").press("Enter")
+            child.pop().continue_()
+            heading = page.locator("#folder-name")
+            if lose_listing:
+                status = page.locator("#status")
+                expect(status).not_to_be_empty()
+                assert errors and status.text_content() == errors[0]
+                expect(heading).to_be_focused()
+                heading.press("Shift+F10")
+                retry = page.get_by_role("menuitem", name="再試行", exact=True)
+                expect(retry).to_be_visible()
+                retry.press("Enter")
+                expect(heading).to_be_focused()
+                expect(status).to_be_empty()
+            expect(changed).to_be_disabled()
+            expect(page.get_by_role("button", name="new-note.txt", exact=True)).to_be_visible()
+            if not lose_listing:
+                expect(page.locator("#settings-title")).to_be_focused()
+        finally:
+            if saved_git.exists():
+                saved_git.rename(git_path)
+            page.close()

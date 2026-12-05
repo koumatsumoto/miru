@@ -111,6 +111,7 @@ export function createTree(
   fileAction: (op: FileAction, id: string) => Promise<void>,
   mutateEntry: (entry: Entry, change: { name: string; directory: boolean } | null) => Promise<void>,
   retry: () => (() => Promise<void>) | undefined,
+  refreshFilters: (restoreExpanded: boolean) => Promise<void>,
   expansionChanged: (id: string, expanded: boolean) => void,
   presentStatus: (result: TreeStatus) => string | null | undefined,
   presentSelectedDeletion: (wasDeleted: (file: SelectedFile) => boolean) => void,
@@ -422,19 +423,15 @@ export function createTree(
         // A directory can gain or lose Git support between two listings. Keep
         // the entire tree on one set of filters, using the original preferences.
         if (opening()) expansionChanged(id, true);
+        // The old rows will be replaced. Keep keyboard users in the Explorer,
+        // without moving focus from Settings or another independent control.
+        if (tree.contains(document.activeElement) || context.contains(document.activeElement))
+          heading.focus({ preventScroll: true });
         const nextGeneration = generation + 1;
         try {
-          await render(
-            state,
-            { ...view, selected: selectedId ?? pendingId },
-            expandedFolders,
-            filters,
-            query,
-            currentQuery,
-            pendingId,
-            // A mismatch during automatic expansion must not restart the same walk.
-            !walking,
-          );
+          // The ordinary listing owner also supplies recovery if this reload fails.
+          // A mismatch during automatic expansion must not restart the same walk.
+          await refreshFilters(!walking);
         } catch (error) {
           if (generation === nextGeneration && currentQuery()) report(error);
         }

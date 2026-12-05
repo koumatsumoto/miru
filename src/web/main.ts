@@ -66,6 +66,7 @@ const tree = createTree(
   openFileAction,
   mutateEntry,
   () => (startupFailed ? retryStartup : retryListing ? retryTree : undefined),
+  (restoreExpanded) => renderTree(undefined, undefined, { restoreExpanded }),
   tab.rememberFolder,
   (result) => {
     filters.update(tab.current()?.filters, result.filters);
@@ -107,7 +108,7 @@ bindDiffNavigation(element("diff-options"), element("content"), element("tree"),
 async function renderTree(
   query = filters.query(),
   current = filters.currentQuery(),
-  revealFolder?: string,
+  options: { revealFolder?: string; restoreExpanded?: boolean } = {},
 ) {
   const view = tab.current();
   const pending = currentState?.pendingSelection;
@@ -122,11 +123,11 @@ async function renderTree(
       query,
       current,
       !selected && pending === view.context.selected ? pending : null,
-      true,
-      revealFolder,
+      options.restoreExpanded ?? true,
+      options.revealFolder,
     );
   } catch (error) {
-    if (current()) retryListing = () => renderTree(undefined, undefined, revealFolder);
+    if (current()) retryListing = () => renderTree(undefined, undefined, options);
     throw error;
   }
 }
@@ -151,7 +152,7 @@ async function apply(
   notify("");
   // The reader owns its own pending state. A slow preview cannot disable the tree.
   void show(keepContent, location && searchTerm ? { ...location, searchTerm } : location);
-  await renderTree(undefined, undefined, revealFolder);
+  await renderTree(undefined, undefined, revealFolder ? { revealFolder } : {});
 }
 function setBusy(value: boolean, selectingFile = false) {
   busy = value;
