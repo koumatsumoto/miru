@@ -7,12 +7,8 @@ const escape = (text: string) =>
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
 function href(text: string) {
-  return escape(
-    encodeURI(text)
-      .replace(/%25(?=[a-f\d]{2})/giu, "%")
-      .replaceAll("[", "%5B")
-      .replaceAll("]", "%5D"),
-  );
+  // cmark preserves authored percent signs and escapes apostrophes only in URL attributes.
+  return escape(encodeURI(text).replaceAll("%25", "%")).replaceAll("'", "&#x27;");
 }
 export function renderSpecHtml(doc: DocumentNode): string {
   function plain(nodes: Inline[]): string {

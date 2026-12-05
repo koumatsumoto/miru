@@ -1225,3 +1225,42 @@ it.each(["\n", "\r\n", "\r"])(
     }
   },
 );
+
+it.each(["commonmark", "gfm"] as const)(
+  "%s keeps a local image path intact while the reference HTML escapes its attribute",
+  (dialect) => {
+    const destination = "./Owner's 90% [Final] %25.png";
+    const open = '<span data-note="A &amp; B">';
+    const description = open + "**図🐈**</span>";
+    const target = "(<" + destination + ">)";
+    const authored = "![" + description + "]" + target;
+    const source = "\uFEFF展示 " + authored;
+    const doc = parseMarkdown(source, { dialect });
+    const [paragraph] = doc.children;
+    if (paragraph.kind !== "paragraph") throw new Error("expected paragraph");
+    const image = paragraph.children[1];
+    if (image.kind !== "image") throw new Error("expected image");
+
+    const original = ({ from, to }: { from: number; to: number }) => source.slice(from, to);
+    expect(image.destination).toBe(destination);
+    expect(original(image.range)).toBe(authored);
+    expect(image.children).toMatchObject([
+      { kind: "rawHtml", value: open },
+      { kind: "strong", children: [{ kind: "text", value: "図🐈" }] },
+      { kind: "rawHtml", value: "</span>" },
+    ]);
+    expect(image.children.map((node) => original(node.range))).toEqual([
+      open,
+      "**図🐈**",
+      "</span>",
+    ]);
+    expect(image.marks.find((mark) => mark.role === "linkDestination")?.range).toEqual({
+      from: source.length - target.length,
+      to: source.length,
+    });
+    expect(renderSpecHtml(doc)).toBe(
+      '<p>展示 <img src="./Owner&#x27;s%2090%%20%5BFinal%5D%20%25.png" ' +
+        'alt="&lt;span data-note=&quot;A &amp;amp; B&quot;&gt;図🐈&lt;/span&gt;" /></p>\n',
+    );
+  },
+);
