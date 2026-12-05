@@ -238,9 +238,21 @@ export async function searchWorktreePaths(
       throw error;
     return inventory(false);
   });
-  if (!isUtf8(stdout)) throw new UserError("ファイル名を読み取れません。");
-  // Git can return the readable paths and warn about skipped directories even on success.
-  return { paths: stdout.toString("utf8").split("\0").filter(Boolean), incomplete };
+  // Git can return readable paths alongside warnings about skipped directories.
+  if (isUtf8(stdout))
+    return { paths: stdout.toString("utf8").split("\0").filter(Boolean), incomplete };
+
+  // POSIX filenames can use legacy encodings. Keep the usable names without
+  // ever decoding an invalid path to a different name with replacement characters.
+  const paths: string[] = [];
+  for (let start = 0; start < stdout.length;) {
+    const end = stdout.indexOf(0, start);
+    if (end < 0) break;
+    const name = stdout.subarray(start, end);
+    if (name.length && isUtf8(name)) paths.push(name.toString("utf8"));
+    start = end + 1;
+  }
+  return { paths, incomplete: true };
 }
 
 // Never pass directory contents as a shell command or one unbounded argument

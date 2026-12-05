@@ -191,6 +191,40 @@ it.skipIf(process.platform !== "linux")(
     });
   },
 );
+it.skipIf(process.platform !== "linux")(
+  "searches supported names in a checkout that still has a legacy-encoded filename",
+  async () => {
+    const root = await repo();
+    // An archived Japanese report still has its CP932 basename ("日本.txt").
+    const legacy = Buffer.concat([
+      Buffer.from(root + "/"),
+      Buffer.from([0x93, 0xfa, 0x96, 0x7b]),
+      Buffer.from(".txt"),
+    ]);
+    const name = "四半期 明細.txt";
+    await writeFile(legacy, "quarterly report from archive\n");
+    await writeFile(path.join(root, name), "quarterly report\n");
+    const operation = createViewerOperation({ home: root }, Buffer.alloc(32, 7));
+    const context = { root, selected: null, diffMode: false };
+    const result = await operation({ op: "content-search", query: "quarterly", context });
+    expect(result).toMatchObject({
+      truncated: true,
+      results: [{ displayPath: name, line: 1, snippet: "quarterly report" }],
+    });
+    const [hit] = result.results;
+    if (!hit) throw new Error("Expected a searchable UTF-8 filename");
+    await expect(operation({ op: "openSearch", id: hit.id, context })).resolves.toMatchObject({
+      selected: { name },
+    });
+    await rm(legacy);
+    await expect(operation({ op: "content-search", query: "quarterly", context })).resolves.toEqual(
+      {
+        ...result,
+        truncated: false,
+      },
+    );
+  },
+);
 it("reads staged/unstaged/rename/deletion/untracked/Japanese paths without changing index", async () => {
   const root = await repo();
   await mkdir(path.join(root, "sub"));

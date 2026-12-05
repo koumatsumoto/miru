@@ -548,7 +548,8 @@ it.each([
       if (scenario === "stderr byte limit") stderr = Buffer.alloc(limit, 0x64);
       if (scenario === "stdout limit with warning") stderr = Buffer.from("warning\n");
       if (scenario === "non-buffer Git failure") code = 128;
-      if (scenario === "invalid complete record") stdout[0] = 0xff;
+      if (scenario === "invalid complete record")
+        Buffer.from([0xff, 0, ...Buffer.from("next.txt\0")]).copy(stdout, "readme.txt\0".length);
       if (scenario === "interrupted inventory") control.abort();
       const error = code === null ? null : Object.assign(new Error("fixture"), { code });
       queueMicrotask(() => finish(error, stdout, stderr));
@@ -562,7 +563,10 @@ it.each([
         expect(complete?.incomplete).toBe(false);
         expect(complete?.paths.length).toBe(1024);
       } else if (scenario === "invalid complete record") {
-        await expect(result).rejects.toThrow("ファイル名を読み取れません");
+        await expect(result).resolves.toEqual({
+          paths: ["readme.txt", "next.txt"],
+          incomplete: true,
+        });
       } else {
         await expect(result).rejects.toThrow("fixture");
       }
