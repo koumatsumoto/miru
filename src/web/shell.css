@@ -193,6 +193,10 @@ main {
 #explorer-resize:hover::before {
   opacity: var(--opacity-divider-hover);
 }
+#explorer-resize:focus-visible {
+  /* The divider line indicates focus at the pane boundary. */
+  outline: none;
+}
 #explorer-resize:focus-visible::before,
 main[data-resizing] #explorer-resize::before {
   opacity: 1;
