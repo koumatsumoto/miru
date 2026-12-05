@@ -68,7 +68,8 @@ def check_dependency_folders(browser, url, home):
             node = row("node_modules")
             python = row(".venv")
             expect(node).to_have_accessible_name(re.compile("Node.js の依存フォルダ"))
-            expect(node).to_have_attribute("title", "Node.js の依存フォルダ")
+            assert node.get_attribute("title") is None
+            expect(node.locator("[title], svg title")).to_have_count(0)
             expect(python).to_have_accessible_name(re.compile("Python の仮想環境"))
             expect(node.locator(".tree-package-badge")).to_be_visible()
             node_id, python_id = folder_id(node), folder_id(python)

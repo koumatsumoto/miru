@@ -68,18 +68,22 @@
   align-items: center;
   justify-content: space-between;
   gap: 15px;
-  padding: 15px var(--space-panel-inline);
-  min-height: 64px;
+  /* Count the bottom rule in the lower inset to center the title in the whole bar. */
+  padding: 6px var(--space-panel-inline) 5px;
+  min-height: var(--pane-heading-min-height);
   border-bottom: 1px solid var(--border);
 }
 .viewer-title {
   margin: 0;
   font-size: var(--text-ui);
+  line-height: 20px;
   font-weight: 700;
   overflow-wrap: anywhere;
 }
 #file-name {
+  flex: 1;
   min-inline-size: 0;
+  max-inline-size: max-content;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -272,8 +276,11 @@ select {
 }
 @media (max-width: 700px) {
   .viewer-bar {
-    padding: 10px;
+    padding-inline: 10px;
     flex-wrap: wrap;
+  }
+  #file-name {
+    flex-basis: auto;
   }
   .settings-content {
     padding-inline: 10px;

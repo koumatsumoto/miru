@@ -561,6 +561,19 @@ def check_long_file_heading(browser, build, home, env):
                 expect(heading).to_have_css("text-overflow", "ellipsis")
                 assert heading.evaluate("el => el.scrollWidth > el.clientWidth")
                 assert long_name in heading.aria_snapshot()
+
+                first_row = tree.locator(".tree-entry").first
+                folder_heading = page.locator("#folder-name")
+                file_bar = page.locator("#file-bar")
+
+                def check_aligned_headings(bar, title):
+                    bar_bounds = bar.bounding_box()
+                    row_bounds = first_row.bounding_box()
+                    assert abs(bar_bounds["y"] + bar_bounds["height"] - row_bounds["y"]) < 1, (bar_bounds, row_bounds)
+                    left, right = folder_heading.bounding_box(), title.bounding_box()
+                    assert abs(left["y"] + left["height"] / 2 - right["y"] - right["height"] / 2) < 1
+
+                check_aligned_headings(file_bar, heading)
                 for control in ("コード", "既定のアプリで開く"):
                     button = page.get_by_role("button", name=control, exact=True)
                     expect(button).to_be_in_viewport()
@@ -568,13 +581,26 @@ def check_long_file_heading(browser, build, home, env):
                     expect(button).to_be_focused()
                 settings = page.get_by_role("button", name="設定", exact=True)
                 settings.press("Enter")
-                expect(page.get_by_role("heading", name="設定")).to_be_focused()
+                settings_heading = page.get_by_role("heading", name="設定")
+                expect(settings_heading).to_be_focused()
+                check_aligned_headings(page.locator("#settings-panel .viewer-bar"), settings_heading)
                 page.keyboard.press("Escape")
                 expect(settings).to_be_focused()
                 page.set_viewport_size({"width": 1280, "height": 800})
                 tree.get_by_text("short.html", exact=True).click()
                 expect(heading).to_have_attribute("title", str(root / "short.html"))
                 assert heading.evaluate("el => el.scrollWidth <= el.clientWidth")
+                expect(source).to_be_in_viewport()
+                check_aligned_headings(file_bar, heading)
+
+                page.set_viewport_size({"width": 680, "height": 650})
+                check_aligned_headings(file_bar, heading)
+
+                page.set_viewport_size({"width": 500, "height": 650})
+                modes = page.locator("#file-modes").bounding_box()
+                external = page.locator("#external").bounding_box()
+                assert external["y"] >= modes["y"] + modes["height"]
+                expect(page.locator("#external")).to_be_in_viewport()
                 expect(source).to_be_in_viewport()
 
                 page.set_viewport_size({"width": 900, "height": 650})
@@ -583,7 +609,8 @@ def check_long_file_heading(browser, build, home, env):
                 for name in folders:
                     row = tree.get_by_role("button", name=name, exact=True)
                     row.hover()
-                    expect(row).to_have_attribute("title", "")
+                    expect(row.locator("[title], svg title")).to_have_count(0)
+                    assert row.get_attribute("title") is None
                     folder_top_button(row).click()
                     expect(folder_heading).to_have_text(name)
                     expect(folder_heading).to_have_attribute("title", str(root / name))
@@ -964,7 +991,7 @@ def check_directory_display_order(browser, url, home, git_env):
             expect(deleted).to_have_text("ä.txt")
             expect(labels).to_have_text(browser_order)
             deleted_row = page.get_by_role("button", name="ä.txt · 削除済み · Gitの変更あり", exact=True)
-            expect(deleted_row).to_have_attribute("title", "削除済み · Gitの変更あり")
+            assert deleted_row.get_attribute("title") is None
             deleted.click()
             heading = page.locator("#file-name")
             expect(heading).to_have_text("ä.txt")
@@ -2601,9 +2628,9 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             assert folder_button.locator(".tree-icon-folder path").get_attribute("d") != folder_shape_closed
             assert child_button.locator(".tree-label").bounding_box()["x"] - folder_button.locator(".tree-label").bounding_box()["x"] == 8
             long_row = page.get_by_role("button", name=fixture.long_name, exact=True)
-            expect(long_row).to_have_attribute("title", "")
+            assert long_row.get_attribute("title") is None
             expect(folder_button).to_have_accessible_name("nested · Gitの変更あり")
-            expect(folder_button).to_have_attribute("title", "Gitの変更あり")
+            assert folder_button.get_attribute("title") is None
             expect(long_row).to_have_css("height", "24px")
             assert long_row.locator(".tree-label").evaluate("(label) => label.scrollWidth > label.clientWidth")
             assert page.locator("#tree").evaluate("(tree) => tree.scrollWidth <= tree.clientWidth")
