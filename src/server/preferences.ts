@@ -168,6 +168,10 @@ export async function readPreferences(home: string): Promise<{ theme?: Theme }> 
         throw new UserError(
           "テーマ設定を読み込めませんでした。.miru の設定を読み取れる状態か確認して、設定を開き直してください。",
         );
+      if (code === "EIO")
+        throw new UserError(
+          "テーマ設定の読み取り中にストレージエラーが発生しました。.miru があるストレージの状態を確認し、設定を開き直してください。",
+        );
       throw error;
     })) ?? {}
   );
@@ -217,6 +221,10 @@ export async function setThemePreference(home: string, theme: unknown): Promise<
     if (code === "EACCES" || code === "EPERM" || code === "EROFS")
       throw new UserError(
         "テーマを保存できませんでした。.miru に書き込める状態か確認して、もう一度選んでください。",
+      );
+    if (code === "EIO")
+      throw new UserError(
+        "テーマの保存を確認できませんでした。.miru があるストレージの状態を確認し、もう一度選んでください。",
       );
     throw error;
   });

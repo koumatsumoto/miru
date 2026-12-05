@@ -15,6 +15,7 @@ import {
 } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { startServer } from "../src/server/server.js";
 import { readPreferences, setThemePreference } from "../src/server/preferences.js";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -187,14 +188,6 @@ it.each(["EACCES", "EPERM"])(
   },
 );
 
-it("keeps an unrelated preference read failure distinct from denied access", async () => {
-  const { home } = await fixture();
-  await setThemePreference(home, "dark");
-  const failure = Object.assign(new Error("unrelated I/O failure"), { code: "EIO" });
-  vi.mocked(open).mockRejectedValueOnce(failure);
-  await expect(readPreferences(home)).rejects.toBe(failure);
-});
-
 it.each(["EACCES", "EPERM", "EROFS"])(
   "identifies a denied theme save (%s) without replacing the current setting; a new selection can retry",
   async (code) => {
@@ -232,14 +225,62 @@ it.skipIf(!process.getuid || process.getuid() === 0)(
   },
 );
 
-it("keeps an unrelated save failure distinct from a permission or read-only failure", async () => {
-  const { home, file } = await fixture();
+it("reports a storage fault in the settings panel without losing the previous theme", async () => {
+  const { home, directory, file } = await fixture();
   await setThemePreference(home, "dark");
-  const original = await readFile(file);
-  const failure = Object.assign(new Error("unrelated I/O failure"), { code: "EIO" });
-  vi.mocked(rename).mockRejectedValueOnce(failure);
-  await expect(setThemePreference(home, "light")).rejects.toBe(failure);
-  expect(await readFile(file)).toEqual(original);
+  const previous = await readFile(file);
+  const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  const server = await startServer({
+    home,
+    loadedAssets: { index: "__EV_SESSION__", assets: new Map() },
+  });
+  try {
+    const token = await (await fetch(server.url)).text();
+    const api = (body: object) =>
+      fetch(server.url + "/api", {
+        method: "POST",
+        headers: {
+          Origin: server.url,
+          "X-EV-Session": token,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+      });
+    const load = () => api({ op: "preferences" });
+    const save = () => api({ op: "set-theme", theme: "light" });
+    const diskError = Object.assign(new Error("private I/O detail"), { code: "EIO" });
+    vi.mocked(open).mockImplementation(async (name, flags, mode) => {
+      const handle = await fs.open(name, flags, mode);
+      if (typeof name === "string" && path.basename(name) === "settings.json")
+        vi.spyOn(handle, "read").mockRejectedValueOnce(diskError);
+      if (flags === "wx") vi.spyOn(handle, "sync").mockRejectedValueOnce(diskError);
+      return handle;
+    });
+
+    const failedRead = await load();
+    expect(failedRead.status).toBe(400);
+    expect(await failedRead.json()).toEqual({
+      error:
+        "テーマ設定の読み取り中にストレージエラーが発生しました。.miru があるストレージの状態を確認し、設定を開き直してください。",
+    });
+    expect((await api({ op: "state", target: home })).status).toBe(200);
+    const failedSave = await save();
+    expect(failedSave.status).toBe(400);
+    expect(await failedSave.json()).toEqual({
+      error:
+        "テーマの保存を確認できませんでした。.miru があるストレージの状態を確認し、もう一度選んでください。",
+    });
+    expect(await readFile(file)).toEqual(previous);
+    expect(await readdir(directory)).toEqual(["settings.json"]);
+
+    vi.mocked(open).mockImplementation(fs.open);
+    expect(await (await load()).json()).toEqual({ theme: "dark" });
+    expect(await (await save()).json()).toEqual({ theme: "light" });
+    expect(await (await load()).json()).toEqual({ theme: "light" });
+  } finally {
+    vi.mocked(open).mockReset();
+    await server.close();
+  }
 });
 
 it("uses complete atomic replacements for concurrent writes", async () => {
