@@ -421,3 +421,24 @@ it("finishes the current filename search before Enter can retry a completed empt
   expect(results.hidden).toBe(false);
   expect(searchContents).not.toHaveBeenCalled();
 });
+
+it("keeps the requested first match when Enter follows ArrowDown before the filename debounce", async () => {
+  const search = vi.fn(async () => ({
+    results: [{ id: "report", name: "report.txt", displayPath: "report.txt", directory: false }],
+    truncated: false,
+  }));
+  const searchContents = vi.fn(async () => ({ results: [], truncated: false }));
+  const { form, query, results } = searchPanel("report", { search, searchContents });
+  Object.assign(form.ownerDocument, { activeElement: query });
+  const focus = vi.fn();
+  Object.assign(results, { querySelector: () => ({ focus }) });
+
+  query.emit("input");
+  form.emit("keydown", { key: "ArrowDown", target: query, preventDefault() {} });
+  form.onsubmit?.({ preventDefault() {} });
+  await vi.advanceTimersByTimeAsync(220);
+
+  expect(search).toHaveBeenCalledExactlyOnceWith("report", expect.any(AbortSignal));
+  expect(searchContents).not.toHaveBeenCalled();
+  expect(focus).toHaveBeenCalledOnce();
+});

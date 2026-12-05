@@ -211,6 +211,7 @@ export function bindHeaderSearch({
     if (
       !composing &&
       results.hidden &&
+      resultFocus !== "requested" &&
       modeOnScreen === "path" &&
       activeGeneration !== generation &&
       pending?.generation !== generation
