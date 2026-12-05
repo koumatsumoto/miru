@@ -709,11 +709,14 @@ export async function readDiff(
       binary: false,
       message: "未追跡のファイルにはステージ済みの差分がありません。「未ステージ」で確認できます。",
     };
-  const source = status === "R" || status === "C" ? (change?.originalPath ?? file) : file;
+  const original = change?.originalPath;
+  const source = status === "R" || status === "C" ? (original ?? file) : file;
   if (
     binaryDiffPath(file) ||
-    (source !== file && binaryDiffPath(source)) ||
-    (!changed && change?.originalPath && binaryDiffPath(change.originalPath))
+    (original &&
+      (source === original || !changed) &&
+      inside(boundary, original) &&
+      binaryDiffPath(original))
   ) {
     return changed
       ? { before: "", after: "", binary: true, message: "バイナリの差分はテキスト表示できません。" }
