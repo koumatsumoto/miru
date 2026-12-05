@@ -299,3 +299,36 @@ it("treats a carriage return inside an attributes rule as field whitespace, not 
     ["attribute", "diff"],
   ]);
 });
+
+it("resumes TOML inline-table keys after a nested table and array of dates and times", () => {
+  const date = "1979-05-27 07:32:00.125-08:00";
+  const clock = "07:32:00.00001";
+  const slope = "+1_2.3_4e-5_6";
+  const label = "'1979-05-27 # 表示🐈'";
+  const source = [
+    "thresholds = [",
+    `  { target."評価🐈" = { at = ${date}, slope = ${slope} }, clocks = [${clock}], label = ${label} },`,
+    "]",
+    '[seen."機能𐐨"]',
+    "value = 1979-05-27",
+  ].join("\r\n");
+  const tokens = ranges(toml, source);
+  const of = (selected: string) =>
+    tokens.filter(([kind]) => kind === selected).map(([, raw]) => raw);
+  expect(of("property")).toEqual([
+    "thresholds",
+    "target",
+    '"評価🐈"',
+    "at",
+    "slope",
+    "clocks",
+    "label",
+    "seen",
+    '"機能𐐨"',
+    "value",
+  ]);
+  expect(of("literal")).toEqual([date, clock, "1979-05-27"]);
+  expect(of("number")).toEqual([slope]);
+  expect(of("string")).toEqual([label]);
+  expect(of("comment")).toEqual([]);
+});
