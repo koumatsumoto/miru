@@ -465,6 +465,42 @@ it.each(["\n", "\r\n", "\r"])(
   },
 );
 
+it("keeps a block value and its siblings distinct after a collection used as a key", () => {
+  const source = [
+    "record:",
+    "  &region [area, [east, west]]: |2-",
+    "    setting: true # literal",
+    "  first: false",
+    "list:",
+    "  - {family: groups} :",
+    "      |2-",
+    "      field: 41 # text",
+    "    second: 7",
+    "last: true",
+  ].join("\r\n");
+  expect(spans(source, "property")).toEqual([
+    "record",
+    "first",
+    "list",
+    "family",
+    "second",
+    "last",
+  ]);
+  expect(spans(source, "attribute")).toEqual(["&region"]);
+  expect(spans(source, "marker")).toEqual(["|2-", "|2-"]);
+  expect(spans(source, "string")).toEqual([
+    "area",
+    "east",
+    "west",
+    "setting: true # literal",
+    "groups",
+    "field: 41 # text",
+  ]);
+  expect(spans(source, "comment")).toEqual([]);
+  expect(spans(source, "literal")).toEqual(["false", "true"]);
+  expect(spans(source, "number")).toEqual(["7"]);
+});
+
 it("recognizes clear adjacent plain-scalar continuations without swallowing properties", () => {
   const source = [
     "root: true",

@@ -194,6 +194,8 @@ function scan({ source, emit }: ScanContext) {
 
     // A block key can start with node properties, or be an alias followed by a separated colon.
     let keyColumn: number | undefined;
+    // An implicit collection key in a block must start and finish on the same line.
+    let flowKeyColumn: number | undefined;
     while ((i = skipSpace(source, i, line.end)) < line.end) {
       const column = keyColumn ?? i - line.start;
       keyColumn = undefined;
@@ -206,7 +208,10 @@ function scan({ source, emit }: ScanContext) {
       }
       atDocumentStart = false;
       if (c === "[" || c === "{") {
-        if (!inFlow) flowFloor = nodeFloor;
+        if (!inFlow) {
+          flowFloor = nodeFloor;
+          flowKeyColumn = column;
+        }
         flow.push({ close: c === "[" ? "]" : "}", key: c === "{" });
         explicitKey = tagged = false;
         pending = undefined;
@@ -223,6 +228,10 @@ function scan({ source, emit }: ScanContext) {
         if (c !== "," && colon(source, next, line.end, true, true)) {
           const parent = flow.at(-1);
           if (parent) parent.key = false;
+          else if (flowKeyColumn !== undefined) {
+            nodeFloor = flowKeyColumn;
+            pending = { floor: nodeFloor, tagged: false };
+          }
           emit(next, next + 1, "punctuation");
           i = next + 1;
         }
