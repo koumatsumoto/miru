@@ -18,7 +18,7 @@ import path from "node:path";
 import { checkoutEnvironment } from "../src/server/git-environment";
 import { loadWebAssets, startServer } from "../src/server/server";
 import { randomBytes } from "node:crypto";
-import { isNavigationState } from "../src/shared/viewer-api";
+import { isNavigationState, type ViewerOutput } from "../src/shared/viewer-api";
 
 const fileOpen = vi.hoisted(() => ({
   afterOpen: undefined as ((target: string) => Promise<void>) | undefined,
@@ -368,6 +368,161 @@ it("excludes only Git-ignored entries on request, retaining changed or deleted r
   expect(fallbackSearch.filters).toEqual(fallback.filters);
   expect(fallbackSearch.entries).toMatchObject([{ name: "test.md", changed: false }]);
 });
+it("keeps same-named files distinct across plain expansion, full listing and tree filtering", async () => {
+  const { root, api } = await fixture();
+  const top = path.join(root, "files");
+  const names = ["drafts", "empty", "shared"] as const;
+  const filename = "作業メモ.txt";
+  for (const folder of names) await mkdir(path.join(top, folder));
+  await writeFile(path.join(top, "drafts", filename), "下書き");
+  await writeFile(path.join(top, "shared", filename), "共有版");
+
+  const start: unknown = await (await api("state")).json();
+  if (!isNavigationState(start) || !start.root) throw new Error("Expected an Explorer root");
+  const topId = start.root.id;
+  const flags = { excludeGit: true, excludeIgnored: false, changedOnly: false };
+  const getListing = async (phase?: "plain") => {
+    const response = await api("list", { id: topId, ...flags, phase });
+    expect(response.status).toBe(200);
+    return (await response.json()) as ViewerOutput<"list">;
+  };
+  const plain = await getListing("plain");
+  const full = await getListing();
+  expect(plain).toMatchObject({ git: "pending", filters: { applied: flags } });
+  expect(full).toMatchObject({ git: "unavailable", filters: { applied: flags } });
+  expect(full.entries).toEqual(plain.entries);
+  expect(plain.entries.map(({ name }) => name)).toEqual([...names, "test.md"]);
+  const entry = (name: string) => {
+    const found = plain.entries.find((item) => item.name === name);
+    if (!found) throw new Error(`Explorer did not list ${name}`);
+    return found.id;
+  };
+
+  const drafts = entry("drafts");
+  const empty = entry("empty");
+  const shared = entry("shared");
+  const file = entry("test.md");
+  const batched = await api("list-batch", {
+    ids: [drafts, file, empty, shared, drafts],
+    phase: "plain",
+    ...flags,
+  });
+  expect(batched.status).toBe(200);
+  const batch = (await batched.json()) as ViewerOutput<"list-batch">;
+  expect(batch.git).toBe("pending");
+  expect(new Set(Object.keys(batch.folders))).toEqual(new Set([drafts, file, empty, shared]));
+  expect(batch.folders[file]).toEqual({ error: "表示できるフォルダを選んでください。" });
+  expect(batch.folders[empty]).toEqual({ entries: [] });
+  const draftsEntry = batch.folders[drafts];
+  const sharedEntry = batch.folders[shared];
+  if (!draftsEntry || !("entries" in draftsEntry) || !sharedEntry || !("entries" in sharedEntry))
+    throw new Error("Expected both ordinary folder listings");
+  const ids = [draftsEntry, sharedEntry].map(({ entries }) => {
+    expect(entries).toMatchObject([{ name: filename, directory: false }]);
+    return entries[0]!.id;
+  });
+  expect(ids[0]).not.toBe(ids[1]);
+
+  const filtered = await api("tree-search", { query: filename, ...flags });
+  expect(filtered.status).toBe(200);
+  const result = (await filtered.json()) as ViewerOutput<"tree-search">;
+  expect(result).toMatchObject({ git: "unavailable", truncated: false });
+  expect(result.entries.map(({ id, displayPath }) => [id, displayPath])).toEqual([
+    [ids[0], `drafts/${filename}`],
+    [ids[1], `shared/${filename}`],
+  ]);
+  for (const [index, text] of ["下書き", "共有版"].entries()) {
+    const read = await api("read", { id: ids[index] });
+    expect(read.status).toBe(200);
+    expect(await read.json()).toMatchObject({
+      text,
+      relativePath: result.entries[index]!.displayPath,
+    });
+  }
+  expect(await (await api("refresh")).json()).toEqual(start);
+});
+
+it("opens the intended same-named file through either search without changing a peer's view", async () => {
+  const { root, newTab } = await fixture();
+  const top = path.join(root, "files");
+  const draft = path.join(top, "draft");
+  const shared = path.join(top, "shared");
+  const filename = "作業メモ.txt";
+  await mkdir(draft);
+  await mkdir(shared);
+  await writeFile(path.join(draft, filename), "まだレビューしていない。");
+  const reviewed = "1行目：見出し\n確認済みの共有メモ。\n";
+  await writeFile(path.join(shared, filename), reviewed);
+  const a = newTab();
+  const b = newTab();
+  for (const tab of [a, b]) {
+    const response = await tab("state", { target: top, diffMode: true });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      root: { displayPath: top },
+      selected: null,
+      diffMode: true,
+    });
+  }
+  const flags = { excludeGit: true, excludeIgnored: false, changedOnly: false };
+  const sidebar = await a("tree-search", { query: `draft/${filename}`, ...flags });
+  expect(sidebar.status).toBe(200);
+  const tree = (await sidebar.json()) as ViewerOutput<"tree-search">;
+  expect(tree.entries).toMatchObject([{ displayPath: `draft/${filename}` }]);
+  const target = await a("openEntry", { id: tree.entries[0]!.id });
+  expect(target.status).toBe(200);
+  const draftState: unknown = await target.json();
+  if (!isNavigationState(draftState) || !draftState.selected)
+    throw new Error("Expected the draft to open");
+  expect(draftState).toMatchObject({
+    root: { displayPath: draft },
+    selected: { name: filename },
+    diffMode: true,
+  });
+
+  const header = await b("content-search", { query: "確認済みの共有メモ" });
+  expect(header.status).toBe(200);
+  const search = (await header.json()) as ViewerOutput<"content-search">;
+  expect(search.results).toMatchObject([{ displayPath: `shared/${filename}`, line: 2 }]);
+  const hit = search.results[0]!;
+  const selected = await b("openSearch", {
+    id: hit.id,
+    location: { from: hit.line, to: hit.line },
+  });
+  expect(selected.status).toBe(200);
+  const sharedState: unknown = await selected.json();
+  if (!isNavigationState(sharedState) || !sharedState.selected)
+    throw new Error("Expected the shared file to open");
+  expect(sharedState).toMatchObject({
+    root: { displayPath: shared },
+    selected: { name: filename },
+    diffMode: false,
+    location: { from: 2, to: 2 },
+  });
+  expect(sharedState.selected.id).not.toBe(draftState.selected.id);
+  expect(await (await b("read", { id: sharedState.selected.id })).json()).toMatchObject({
+    text: reviewed,
+    relativePath: filename,
+  });
+  expect(await (await a("refresh")).json()).toEqual(draftState);
+  expect(await (await a("read", { id: draftState.selected.id })).json()).toMatchObject({
+    text: "まだレビューしていない。",
+    relativePath: filename,
+  });
+
+  expect(await (await b("parent")).json()).toMatchObject({
+    root: { displayPath: top },
+    selected: null,
+    diffMode: false,
+  });
+  const reopened = await b("openSearch", { id: hit.id });
+  expect(reopened.status).toBe(200);
+  const reopenedState: unknown = await reopened.json();
+  if (!isNavigationState(reopenedState)) throw new Error("Expected to reopen after going up");
+  expect(reopenedState.selected).toEqual(sharedState.selected);
+  expect(reopenedState.location).toBeUndefined();
+});
+
 it("searches under the current top, revalidates results and refuses symlink escapes", async () => {
   const { root, api } = await fixture();
   await api("state");
