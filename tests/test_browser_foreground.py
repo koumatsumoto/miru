@@ -1,13 +1,61 @@
 """Exercise the browser harness against a synthetic CLI, without a browser or a server."""
+from contextlib import ExitStack
 import os
 from pathlib import Path
 import signal
 from subprocess import Popen
 from tempfile import TemporaryDirectory
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from browser_foreground import chromium_executable, foreground
+from browser_foreground import chromium_executable, foreground, save_smoke_failure
+
+
+class SmokeFailureDiagnosticsTests(TestCase):
+    def test_only_the_failed_foreground_page_in_the_fixture_home_is_captured(self):
+        origin = "http://127.0.0.1:12345"
+        with TemporaryDirectory() as folder:
+            home = Path(folder) / "home"
+            home.mkdir()
+            destination = Path(folder) / "failure.png"
+            for label, error, closed, url, location, eligible in (
+                ("fixture workspace", AssertionError, False, origin + "/", str(home / "project"), True),
+                ("successful run", None, False, origin + "/", str(home), False),
+                ("closed page", AssertionError, True, origin + "/", str(home), False),
+                ("different page", AssertionError, False, origin + "/details", str(home), False),
+                ("unknown location", AssertionError, False, origin + "/", None, False),
+                ("relative location", AssertionError, False, origin + "/", "project", False),
+                ("outside the fixture", AssertionError, False, origin + "/", folder, False),
+            ):
+                with self.subTest(label=label):
+                    page = Mock(url=url)
+                    page.is_closed.return_value = closed
+                    page.locator.return_value.get_attribute.return_value = location
+                    save_smoke_failure(error, page, origin, home, destination)
+                    if eligible:
+                        page.screenshot.assert_called_once()
+                        self.assertEqual(page.screenshot.call_args.kwargs["path"], str(destination))
+                    else:
+                        page.screenshot.assert_not_called()
+
+    def test_a_diagnostic_error_preserves_the_original_smoke_failure(self):
+        with TemporaryDirectory() as folder:
+            home = Path(folder)
+            origin = "http://127.0.0.1:12345"
+            for where in ("location", "screenshot"):
+                with self.subTest(where=where):
+                    page = Mock(url=origin + "/")
+                    page.is_closed.return_value = False
+                    location = page.locator.return_value.get_attribute
+                    location.return_value = str(home)
+                    attempted = location if where == "location" else page.screenshot
+                    attempted.side_effect = RuntimeError("synthetic diagnostic failure")
+                    primary = AssertionError("original smoke failure")
+                    with self.assertRaises(AssertionError) as caught, ExitStack() as cleanup:
+                        cleanup.push(lambda kind, *_: save_smoke_failure(kind, page, origin, home, home / "failure.png"))
+                        raise primary
+                    self.assertIs(caught.exception, primary)
+                    attempted.assert_called_once()
 
 
 class ChromiumSelectionTests(TestCase):

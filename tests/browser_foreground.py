@@ -1,4 +1,4 @@
-"""Launch the browser acceptance fixture and select its Chromium executable."""
+"""Setup, launch and failure diagnostics for the foreground browser acceptance fixture."""
 from contextlib import contextmanager
 import os
 from pathlib import Path
@@ -6,6 +6,25 @@ from queue import Empty, Queue
 import re
 from subprocess import PIPE, Popen, TimeoutExpired
 from threading import Event, Thread
+
+
+def save_smoke_failure(exc_type, page, origin, home, destination):
+    # Only the known foreground page showing this test's disposable HOME is eligible.
+    # No browser traces or DOM dumps: they can contain the local session credential.
+    if exc_type is None:
+        return
+    try:
+        if page.is_closed() or page.url != origin + "/":
+            return
+        root = page.locator("#location").get_attribute("title", timeout=500)
+        if not root or not Path(root).is_absolute():
+            return
+        if not Path(root).resolve().is_relative_to(home.resolve()):
+            return
+        page.screenshot(path=str(destination), timeout=2000, animations="disabled")
+    except Exception:
+        # Diagnostics must not replace the exception/traceback explaining the failure.
+        pass
 
 
 def chromium_executable(env, system=Path("/usr/bin/chromium")):

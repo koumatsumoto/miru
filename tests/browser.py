@@ -16,7 +16,7 @@ import time
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright, expect
 
-from browser_foreground import chromium_executable, foreground
+from browser_foreground import chromium_executable, foreground, save_smoke_failure
 from browser_code_location import check_code_location
 from browser_code_range import check_code_ranges
 from browser_content_search import check_content_search
@@ -35,25 +35,6 @@ ROOT = Path(__file__).resolve().parents[1]
 (ROOT / ".cache").mkdir(exist_ok=True)
 FAILURE_IMAGE = ROOT / ".cache" / "miru-browser-failure.png"
 FAILURE_IMAGE.unlink(missing_ok=True)
-
-
-def save_smoke_failure(exc_type, page, origin, home, destination):
-    # Only the known foreground page showing this test's disposable HOME is eligible.
-    # No browser traces or DOM dumps: they can contain the local session credential.
-    if exc_type is None:
-        return
-    try:
-        if page.is_closed() or page.url != origin + "/":
-            return
-        root = page.locator("#location").get_attribute("title", timeout=500)
-        if not root or not Path(root).is_absolute():
-            return
-        if not Path(root).resolve().is_relative_to(home.resolve()):
-            return
-        page.screenshot(path=str(destination), timeout=2000, animations="disabled")
-    except Exception:
-        # Diagnostics must not replace the exception/traceback explaining the failure.
-        pass
 
 
 def sync_from_heading_in(page, keyboard=False):
