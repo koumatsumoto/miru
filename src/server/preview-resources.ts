@@ -2,7 +2,7 @@ import { isRasterMime, type Resource } from "../shared/viewer-api.js";
 import path from "node:path";
 import { lstat, realpath } from "node:fs/promises";
 import { MAX_BYTES, mediaType, readRegular } from "./files.js";
-import { inside, UserError, Workspace } from "./workspace.js";
+import { inside, UserError, type Workspace } from "./workspace.js";
 export async function localResource(
   workspace: Workspace,
   id: unknown,

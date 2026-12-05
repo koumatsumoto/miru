@@ -15,7 +15,7 @@ import path from "node:path";
 import { constants } from "node:fs";
 import { isUtf8 } from "node:buffer";
 import { foldSearchText } from "./search-case.js";
-import { inside, UserError, Workspace } from "./workspace.js";
+import { inside, UserError, type Workspace } from "./workspace.js";
 import type { GitChange } from "./git.js";
 export const MAX_BYTES = 2 * 1024 * 1024;
 export const mediaType = (target: string): string =>
