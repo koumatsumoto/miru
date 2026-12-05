@@ -1529,6 +1529,58 @@ describe("Explorer filesystem operations", () => {
     expect(await readFile(drafts, "utf8")).toBe("Moved to archive");
   });
 
+  it.skipIf(process.platform === "win32").each([false, true])(
+    "preserves trailing spaces and dots in ordinary Unicode POSIX names (directory: %s)",
+    async (directory) => {
+      const { root, api } = await fixture();
+      const state: unknown = await (await api("state")).json();
+      if (!isNavigationState(state) || !state.root) throw new Error("Missing fixture root");
+      const top = state.root.id;
+      const files = path.join(root, "files");
+      const names = ["記録", "記録 ", "記録."];
+      const contentPath = (name: string) => (directory ? `${name}/確認.txt` : name);
+      for (const [index, name] of names.entries()) {
+        const created = await api("create-entry", { id: top, name, directory });
+        expect(created.status).toBe(200);
+        expect(await created.json()).toEqual({ ok: true });
+        const actual = path.join(files, name);
+        if (directory) expect(await readdir(actual)).toEqual([]);
+        else expect(await readFile(actual, "utf8")).toBe("");
+        await writeFile(path.join(files, contentPath(name)), `内容 ${index + 1}`);
+      }
+
+      const entries = await mutationEntries(api, top);
+      expect([...entries.keys()].sort()).toEqual(["test.md", ...names].sort());
+      expect(new Set(entries.values()).size).toBe(entries.size);
+      for (const [index, name] of names.entries()) {
+        const id = entries.get(name);
+        if (!id) throw new Error("Missing created entry");
+        const readId = directory ? (await mutationEntries(api, id)).get("確認.txt") : id;
+        const response = await api("read", { id: readId });
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({
+          text: `内容 ${index + 1}`,
+          relativePath: contentPath(name),
+        });
+      }
+
+      const remaining = new Set(names);
+      for (const name of names.slice(1)) {
+        const deleted = await api("delete-entry", { id: entries.get(name), directory });
+        expect(deleted.status).toBe(200);
+        expect(await deleted.json()).toEqual({ ok: true });
+        remaining.delete(name);
+        expect((await readdir(files)).sort()).toEqual(["test.md", ...remaining].sort());
+        for (const [index, survivor] of names.entries()) {
+          if (remaining.has(survivor))
+            expect(await readFile(path.join(files, contentPath(survivor)), "utf8")).toBe(
+              `内容 ${index + 1}`,
+            );
+        }
+      }
+    },
+  );
+
   it("creates and reopens ordinary names containing a device-like first word", async () => {
     const { root, api, edited } = await fixture();
     const { root: top } = await (await api("state")).json();
