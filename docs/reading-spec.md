@@ -16,6 +16,10 @@
 | Markdownの構造、フェンスと元の区間           | [文書構造](../packages/markdown/test/document-reading-behavior.test.ts)・[原文位置](../packages/markdown/test/ranges.test.ts)・[フェンス](../packages/highlight-markdown/test/markdown.test.ts) |
 | Mermaidの構文・配置・画像化                  | [図](../packages/diagram/test/)                                                                                                                                                                 |
 | 改行を残す差分とGitの表示                    | [行差分](../packages/diff/test/line-comparison.test.ts)・[Gitからの取得](../tests/git.test.ts)・[差分の画面](../tests/diff-view.test.ts)                                                        |
+| コードの行指定・範囲選択・コピー             | [行指定](../tests/browser_code_location.py)・[行番号メニュー](../tests/browser_code_range.py)                                                                                                   |
+| ファイルの表示モードと差分の切り替え         | [表示モード](../tests/browser_file_modes.py)・[差分表示の移動](../tests/browser_diff_navigation.py)                                                                                             |
+| 左右ペインの見出し・スクロール               | [左右の見出し](../tests/browser.py)・[右ペインのスクロール](../tests/browser_viewer_scrollbars.py)                                                                                              |
+| Explorer の表示・操作と読み取り範囲          | [ツリーの段階読み込み](../tests/tree-progressive.test.ts)・[無視フォルダ](../tests/browser_ignored_folders.py)・[ファイル操作](../tests/viewer-operations.test.ts)                              |
 
 CommonMark/GFM の公開仕様例と拡張による違いは[適合テスト](../packages/markdown/test/conformance.test.ts)で確認できます。
 
