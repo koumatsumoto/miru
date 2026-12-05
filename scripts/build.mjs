@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const vp = path.join(root, "node_modules", "vite-plus", "bin", "vp");
+const restoreTools = "npm ci --include=dev --include=optional --ignore-scripts";
 // npm packs the checkout's dist even when a staged build uses another directory.
 const env =
   process.argv[2] === "--package"
@@ -17,9 +18,7 @@ const viteEntry = await stat(vp).catch((error) => {
   throw error;
 });
 if (!viteEntry?.isFile())
-  throw new Error(
-    "Vite+ is missing or incomplete in this checkout. Run npm ci --include=dev --include=optional --ignore-scripts first.",
-  );
+  throw new Error(`Vite+ is missing or incomplete in this checkout. Run ${restoreTools} first.`);
 await access(vp, constants.R_OK);
 
 // Once an in-place build starts to write, the previous manifest can no longer
@@ -48,10 +47,14 @@ async function run(file, args = []) {
   process.on("SIGTERM", stop);
   try {
     const [status] = await once(child, "exit");
-    if (!interrupted && status !== 0)
-      throw new Error(
-        `Miru build step failed: ${path.basename(file)}${args.length ? " " + args.join(" ") : ""}`,
-      );
+    if (!interrupted && status !== 0) {
+      const step = path.basename(file) + (args.length ? " " + args.join(" ") : "");
+      const hint =
+        file === vp
+          ? `\nIf Vite+ cannot load its native dependencies, keep package-lock.json and run ${restoreTools}.`
+          : "";
+      throw new Error(`Miru build step failed: ${step}${hint}`);
+    }
   } finally {
     process.off("SIGINT", stop);
     process.off("SIGTERM", stop);

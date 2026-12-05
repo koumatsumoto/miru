@@ -388,7 +388,10 @@ import path from "node:path";
 const output = process.env.MIRU_BUILD_DIR ?? "dist";
 const files = process.argv[2] === "pack" ? ["cli.mjs"] : ${JSON.stringify(webFiles)};
 const generation = process.env.MIRU_TEST_BUILD_GENERATION;
-if (process.argv[2] === "pack" && generation === "incomplete") process.exit(1);
+if (process.argv[2] === "pack" && generation === "incomplete") {
+  console.error("Reported compiler error");
+  process.exit(1);
+}
 for (const file of files) {
   const target = path.join(output, file);
   mkdirSync(path.dirname(target), { recursive: true });
@@ -432,7 +435,11 @@ for (const file of files) {
 
     const failedPackage = build(["--package"], "incomplete");
     expect(failedPackage.status).toBe(1);
+    expect(failedPackage.stderr).toContain("Reported compiler error");
     expect(failedPackage.stderr).toContain("Miru build step failed: vp pack");
+    expect(failedPackage.stderr).toContain(
+      "If Vite+ cannot load its native dependencies, keep package-lock.json and run npm ci --include=dev --include=optional --ignore-scripts.",
+    );
     expect(readFileSync(path.join(dist, "web/assets/chunks/reader.js"), "utf8")).toBe("incomplete");
     expect(readFileSync(path.join(dist, "cli.mjs"), "utf8")).toBe("release");
     expect(existsSync(packed)).toBe(false);
