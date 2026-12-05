@@ -617,8 +617,8 @@ def _check_git_keeps_the_retained_entry_kind(browser, build, home, env):
         folder.touch()
         file.unlink()
         file.mkdir()
-        transient = file / "transient.txt"
-        transient.touch()
+        transient = file / "transient.html"
+        transient.write_text("<p>temporary reading</p>", encoding="utf-8")
         with foreground(build, env, root, ".") as url:
             page = browser.new_page()
             hold = []
@@ -641,6 +641,9 @@ def _check_git_keeps_the_retained_entry_kind(browser, build, home, env):
                                     ":scope > .tree-group > .tree-folder-row .tree-label")
                 expect(rows).to_have_text([file.name, "m-directory", "b-file", folder.name])
                 entry(file.name).press("Enter")
+                entry(transient.name).press("Enter")
+                expect(page.locator("#content")).to_contain_text("temporary reading")
+                expect(page.locator("#external")).to_be_visible()
                 entry(transient.name).press("Shift+F10")
                 expect(page.get_by_role("menuitem", name="パスをコピー")).to_be_focused()
                 folder.unlink()
@@ -654,6 +657,8 @@ def _check_git_keeps_the_retained_entry_kind(browser, build, home, env):
                 expect(rows).to_have_text(["m-directory", folder.name, file.name, "b-file"])
                 expect(page.get_by_role("menu")).to_be_hidden()
                 expect(entry(file.name)).to_be_focused()
+                expect(page.locator("#content")).to_contain_text("temporary reading")
+                expect(page.locator("#external")).to_be_hidden()
                 assert entry(file.name).get_attribute("aria-expanded") is None
                 expect(entry(folder.name)).to_have_attribute("aria-expanded", "false")
                 entry(file.name).press("Enter")

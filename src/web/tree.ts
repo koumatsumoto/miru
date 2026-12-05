@@ -776,6 +776,11 @@ export function createTree(
       const changed = new Set(delta.changedIds);
       const ignored = new Set(delta.ignoredIds);
       const deleted = new Map(delta.deleted.map((entry) => [entry.id, entry]));
+      // Git reports the historical kind; descendants can also belong to a
+      // working-tree directory that replaced a tracked file and has now gone.
+      const deletedDirectories = delta.deleted
+        .filter((entry) => entry.directory || listing.rows.get(entry.id)?.entry.directory)
+        .map((entry) => childPath(childPath(listing.parent.path, entry.name), ""));
       let removedSubtree = false;
       let restoreFocusTo: string | undefined;
       for (const row of listing.rows.values()) {
@@ -831,12 +836,7 @@ export function createTree(
         presentSelectedDeletion(
           ({ id, path }) =>
             deleted.has(id) ||
-            (path !== undefined &&
-              delta.deleted.some(
-                (entry) =>
-                  entry.directory &&
-                  path.startsWith(childPath(childPath(listing.parent.path, entry.name), "")),
-              )),
+            (path !== undefined && deletedDirectories.some((prefix) => path.startsWith(prefix))),
         );
       const additional: Entry[] = delta.deleted
         .filter(({ id }) => !listing.rows.has(id))
