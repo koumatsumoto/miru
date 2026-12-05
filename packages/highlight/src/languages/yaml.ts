@@ -166,11 +166,13 @@ function scan({ source, emit }: ScanContext) {
       i += 3;
     } else if (
       line.first === line.start &&
-      ((source.startsWith("%YAML", i) && separated(source, i + 5, line.end)) ||
-        (source.startsWith("%TAG", i) && separated(source, i + 4, line.end)))
+      source[i] === "%" &&
+      !separated(source, i + 1, line.end)
     ) {
-      const yamlVersion = source[i + 1] === "Y";
-      const end = i + (yamlVersion ? 5 : 4);
+      // Reserved directives have opaque parameters, not nodes in the document.
+      let end = i + 1;
+      while (end < line.end && !space(source[end])) end++;
+      const yamlVersion = source.slice(i, end) === "%YAML";
       emit(i, end, "keyword");
       const value = skipSpace(source, end, line.end);
       let next = value;

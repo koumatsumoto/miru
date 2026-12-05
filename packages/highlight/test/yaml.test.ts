@@ -374,6 +374,39 @@ it("colors directives, document markers, anchors, aliases and inert tags", () =>
   expect(spans(source, "string")).toEqual(["!ex! tag:example.test,2026:", "12", "false"]);
 });
 
+it.each(["\n", "\r\n", "\r"])(
+  "keeps reserved directives and their opaque parameters separate from document data with %j",
+  (eol) => {
+    const source = [
+      "\uFEFF%CHECK file: true &ref [1,2] key#part # 注記🐈",
+      "%YAML-extra 1.2",
+      "%EMPTY # no parameters",
+      "---",
+      "note: start",
+      "  %CHECK more",
+      "block: |",
+      "  %CHECK # text",
+      "...",
+      "%YAML 1.2",
+      "%TAG !r! tag:example.test,2026:",
+      "--- !r!sample 42",
+    ].join(eol);
+    expect(spans(source, "keyword")).toEqual(["%CHECK", "%YAML-extra", "%EMPTY", "%YAML", "%TAG"]);
+    expect(spans(source, "string")).toEqual([
+      "file: true &ref [1,2] key#part",
+      "1.2",
+      `start${eol}  %CHECK more`,
+      "%CHECK # text",
+      "!r! tag:example.test,2026:",
+      "42",
+    ]);
+    expect(spans(source, "comment")).toEqual(["# 注記🐈", "# no parameters"]);
+    expect(spans(source, "property")).toEqual(["note", "block"]);
+    expect(spans(source, "number")).toEqual(["1.2"]);
+    expect(spans(source, "tag")).toEqual(["!r!sample"]);
+  },
+);
+
 it("retains standalone tag and anchor context until the value, then resets on the next node", () => {
   const source = [
     "label: !!str",
