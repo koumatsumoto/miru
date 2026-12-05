@@ -87,7 +87,11 @@ try {
     "--no-audit",
     "--no-fund",
   ];
-  runNpm(["install", ...globalArgs, "--omit=dev", tarball], { cwd: directory, stdio: "pipe" });
+  // npm normally treats engines as advisory. CI must fail if the manifest excludes its runtime.
+  runNpm(["install", ...globalArgs, "--engine-strict", "--omit=dev", tarball], {
+    cwd: directory,
+    stdio: "pipe",
+  });
   const root = path.join(prefix, windows ? "" : "lib", "node_modules", "@koumatsumoto", "miru");
   const manifest = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
   checkDependencyFields(manifest);
