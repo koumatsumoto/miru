@@ -881,3 +881,75 @@ it.each(["\u2028", "\u2029"])(
     }
   },
 );
+
+it("projects each row of a long mixed-ending code fence without inventing a source character at EOF", () => {
+  const start = "\uFEFF> - 実行例\r\n>\r\n>    ~~~ts\r\n";
+  const rows = Array.from({ length: 360 }, (_, i) => ({
+    rawBody: "const 例" + i + ' = "🐈e\u0301";',
+    eol: i === 359 ? "" : ["\n", "\r", "\r\n"][i % 3],
+  }));
+  const source = start + rows.map(({ rawBody, eol }) => ">   \t" + rawBody + eol).join("");
+  const [quote] = parseMarkdown(source, { dialect: "gfm" }).children;
+  if (quote.kind !== "blockQuote" || quote.children[0]?.kind !== "list")
+    throw new Error("nested fence missing");
+  const code = quote.children[0].children[0]?.children[1];
+  if (code?.kind !== "codeBlock") throw new Error("nested fence missing");
+  const recovered = originalCodeWithMap(code, source);
+  let originalOffset = start.length;
+  let valueOffset = 0;
+  let normalizedOffset = 0;
+  const parts: string[] = [];
+  for (const { rawBody, eol } of rows) {
+    const tabFrom = originalOffset + ">   ".length;
+    const value = "   " + rawBody;
+    parts.push(value + eol);
+    const emojiFrom = "   ".length + rawBody.indexOf("🐈");
+    expect(originalRanges(recovered.sourceMap, valueOffset + 1, valueOffset + 2)).toEqual([
+      { from: tabFrom, to: tabFrom + 1 },
+    ]);
+    expect(
+      originalRanges(
+        recovered.sourceMap,
+        valueOffset + emojiFrom,
+        valueOffset + emojiFrom + "🐈e\u0301".length,
+      ),
+    ).toEqual([
+      {
+        from: tabFrom + 1 + rawBody.indexOf("🐈"),
+        to: tabFrom + 1 + rawBody.indexOf("🐈") + "🐈e\u0301".length,
+      },
+    ]);
+    const lineBreakOffset = tabFrom + 1 + rawBody.length;
+    expect(
+      originalRanges(
+        code.sourceMap,
+        normalizedOffset + value.length,
+        normalizedOffset + value.length + 1,
+      ),
+    ).toEqual(eol ? [{ from: lineBreakOffset, to: lineBreakOffset + eol.length }] : []);
+    valueOffset += value.length + eol.length;
+    normalizedOffset += value.length + 1;
+    originalOffset = lineBreakOffset + eol.length;
+  }
+  expect(recovered.value).toBe(parts.join(""));
+  expect(recovered.sourceMap.at(-1)?.valueTo).toBe(recovered.value.length);
+  expect(normalizedOffset).toBe(code.value.length);
+  expect(originalOffset).toBe(source.length);
+});
+
+it("maps an unescaped GFM table pipe back to both authored code units in an inline tag", () => {
+  const tag = '<mark data-label="猫🐈\\|花">';
+  const source = "| 更新 | 章 |\r\n| --- | --- |\r\n| 確認 " + tag + " | 次 |";
+  const [table] = parseMarkdown(source, { dialect: "gfm" }).children;
+  if (table.kind !== "table") throw new Error("table missing");
+  const node = table.rows[0][0].children.find((n) => n.kind === "rawHtml");
+  if (!node) throw new Error("inline tag missing");
+  expect(node.value).toBe('<mark data-label="猫🐈|花">');
+  const pipeFrom = source.indexOf("\\|");
+  const inValue = node.value.indexOf("|");
+  expect(originalRanges(node.sourceMap, inValue, inValue + 1)).toEqual([
+    { from: pipeFrom, to: pipeFrom + 2 },
+  ]);
+  expect(source.slice(node.range.from, node.range.to)).toBe(tag);
+  expect(originalRanges(node.sourceMap, inValue, inValue)).toEqual([]);
+});
