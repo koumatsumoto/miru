@@ -182,3 +182,36 @@ it.each(languages)(
     expect(tokenizeWith(definition, source, 8)).toEqual({ status: "plain", reason: "limit" });
   },
 );
+
+it("counts the trailing plain span at the display ceiling without charging CRLF or emoji units separately", () => {
+  const source = Array.from({ length: 15 }, () => "葉,".repeat(400)).join("\r\n");
+  const budget = 12_000;
+  const tokens = colored(grammars.csv, source, budget);
+  expect(tokens).toHaveLength(6_000);
+  expect(expectExactSource(source, tokens)).toBe(budget);
+  expect(displayIntervals(source, tokens)).toBe(budget);
+  expect(tokenizeWith(grammars.csv, source + "🐈", budget)).toEqual({
+    status: "plain",
+    reason: "limit",
+  });
+  expect(tokenizeWith(grammars.csv, source + "🐈", budget + 1)).toEqual({ status: "ok", tokens });
+});
+
+it.each([
+  { from: 1, to: 2, reason: "overlaps the first token" },
+  { from: 2, to: 3, reason: "splits a surrogate pair" },
+])("does not expose earlier colors when a later range $reason", ({ from, to }) => {
+  const definition: Language = {
+    id: "invalid-range",
+    extensions: [],
+    aliases: [],
+    scan({ emit }) {
+      emit(0, 2, "string");
+      emit(from, to, "comment");
+    },
+  };
+  expect(tokenizeWith(definition, "葉次🐈")).toEqual({
+    status: "plain",
+    reason: "invalid-tokens",
+  });
+});
