@@ -38,7 +38,7 @@ const blank = (line: Line) => /^[ \t]*$/u.test(line.text);
 const thematic = /^(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/u;
 const quote = /^[ \t]*>/u;
 const heading = /^[ \t]*(#{1,6})(?:[ \t]+|$)/u;
-const fence = /^[ \t]*(\x60{3,}|~{3,})(.*)$/u;
+const fence = /^[ \t]*(\x60{3,}|~{3,})(.*)$/su;
 const fenceEnd = /^[ \t]*(\x60+|~+)[ \t]*$/u;
 const list = /^[ \t]*([-+*]|\d{1,9}[.)])(?=[ \t]|$)/u;
 const setext = /^[ \t]*(=+|-+)[ \t]*$/u;

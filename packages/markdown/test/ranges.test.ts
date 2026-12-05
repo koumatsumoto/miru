@@ -857,3 +857,27 @@ it("rejects NaN limits instead of silently parsing with that bound disabled", ()
     ).toEqual(parseMarkdown(source, { dialect }));
   }
 });
+
+it.each(["\u2028", "\u2029"])(
+  "keeps the Unicode separator %j inside fenced code metadata",
+  (separator) => {
+    for (const dialect of ["commonmark", "gfm"] as const) {
+      for (const fence of ["~~~", "```"]) {
+        const info = "ts" + separator + "例🐈";
+        const source = "> " + fence + info + "\r\n> *literal*\r\n> " + fence;
+        const [outer] = parseMarkdown(source, { dialect }).children;
+        if (outer.kind !== "blockQuote") throw new Error("quote missing");
+        const [code] = outer.children;
+        if (code.kind !== "codeBlock" || outer.children.length !== 1)
+          throw new Error("expected one fenced block");
+        expect(code.info).toBe(info);
+        expect(originalCodeText(code, source)).toBe("*literal*\r\n");
+        expect(code.marks.map(({ range }) => source.slice(range.from, range.to))).toEqual([
+          fence,
+          info,
+          fence,
+        ]);
+      }
+    }
+  },
+);
