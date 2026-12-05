@@ -9,7 +9,7 @@ import {
   excludedContentDirectory,
   excludedContentName,
 } from "./content-search-scope.js";
-import { externalKind, isTextContent, mediaType, readRegular } from "./files.js";
+import { isTextContent, mediaType, readRegular } from "./files.js";
 import { inside, UserError } from "./workspace.js";
 export interface GitChange {
   path: string;
@@ -641,13 +641,18 @@ function diffChange(file: string, stage: Stage, changes: GitChange[]) {
   return { change, status, changed: hasChange(status) };
 }
 
+function binaryDiffPath(target: string) {
+  const mime = mediaType(target);
+  return mime === "application/pdf" || isRasterMime(mime);
+}
+
 export async function readDiffStages(
   root: string,
   file: string,
   signal?: AbortSignal,
 ): Promise<DiffStages> {
   signal?.throwIfAborted();
-  if (externalKind(file) === "pdf" || isRasterMime(mediaType(file))) return { stages: [] };
+  if (binaryDiffPath(file)) return { stages: [] };
   const { repo, changes, gitMessage, incomplete } = await repositoryState(root, signal, file);
   if (gitMessage) return { stages: [], message: gitMessage };
   if (!repo) return { stages: [] };
@@ -706,9 +711,9 @@ export async function readDiff(
     };
   const source = status === "R" || status === "C" ? (change?.originalPath ?? file) : file;
   if (
-    externalKind(file) === "pdf" ||
-    externalKind(source) === "pdf" ||
-    (!changed && change?.originalPath && externalKind(change.originalPath) === "pdf")
+    binaryDiffPath(file) ||
+    (source !== file && binaryDiffPath(source)) ||
+    (!changed && change?.originalPath && binaryDiffPath(change.originalPath))
   ) {
     return changed
       ? { before: "", after: "", binary: true, message: "バイナリの差分はテキスト表示できません。" }

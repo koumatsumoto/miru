@@ -21,6 +21,7 @@ import {
   getStatus,
   ignoredNames,
   readDiff,
+  readDiffStages,
   repositoryState,
 } from "../src/server/git";
 import { checkoutEnvironment } from "../src/server/git-environment";
@@ -1031,43 +1032,61 @@ it.each([
   },
 );
 
-it("uses metadata for PDF renames and only reports changes in the selected stage", async () => {
-  const root = await repo();
-  const pdf = "%PDF-1.4\n% ASCII-only PDF fixture\n%%EOF\n";
-  await writeFile(path.join(root, "original.pdf"), pdf);
-  git(root, "add", "original.pdf");
-  git(root, "commit", "-qm", "PDF");
-  git(root, "mv", "original.pdf", "renamed.txt");
-  await writeFile(path.join(root, "untracked.pdf"), pdf);
-  const changes = await getStatus(root, root);
-  const diff = (file: string, stage: "staged" | "unstaged") =>
-    readDiff(root, path.join(root, file), stage, changes, root);
-  expect(await diff("renamed.txt", "staged")).toMatchObject({
-    binary: true,
-    before: "",
-    after: "",
-  });
-  expect(await diff("renamed.txt", "unstaged")).toEqual({ binary: false, before: "", after: "" });
-  expect(await diff("untracked.pdf", "unstaged")).toMatchObject({
-    binary: true,
-    before: "",
-    after: "",
-  });
-  expect(await diff("untracked.pdf", "staged")).toEqual({
-    binary: false,
-    before: "",
-    after: "",
-    message: "未追跡のファイルにはステージ済みの差分がありません。「未ステージ」で確認できます。",
-  });
-  const edited = pdf + "Review complete.\n";
-  await writeFile(path.join(root, "renamed.txt"), edited);
-  const updated = await getStatus(root, root);
-  expect(await readDiff(root, path.join(root, "renamed.txt"), "unstaged", updated, root)).toEqual({
-    binary: false,
-    before: pdf,
-    after: edited,
-  });
-});
+it.each([
+  ["pdf", "%PDF-1.4\n% ASCII-only PDF fixture\n%%EOF\n"],
+  [
+    "png",
+    "version https://git-lfs.github.com/spec/v1\noid sha256:" + "a".repeat(64) + "\nsize 8192\n",
+  ],
+])(
+  "uses metadata for a .%s rename and exposes only readable comparison stages",
+  async (extension, body) => {
+    const root = await repo();
+    const original = `original.${extension}`;
+    const untracked = `untracked.${extension}`;
+    await writeFile(path.join(root, original), body);
+    git(root, "add", original);
+    git(root, "commit", "-qm", "Track the source asset");
+    git(root, "mv", original, "renamed.txt");
+    await writeFile(path.join(root, untracked), body);
+    const changes = await getStatus(root, root);
+    const diff = (file: string, stage: "staged" | "unstaged") =>
+      readDiff(root, path.join(root, file), stage, changes, root);
+    const renamed = path.join(root, "renamed.txt");
+    expect(await readDiffStages(root, renamed)).toEqual({
+      stages: [],
+      message: "バイナリの差分はテキスト表示できません。",
+    });
+    expect(await diff("renamed.txt", "staged")).toMatchObject({
+      binary: true,
+      before: "",
+      after: "",
+    });
+    expect(await diff("renamed.txt", "unstaged")).toEqual({ binary: false, before: "", after: "" });
+    expect(await diff(untracked, "unstaged")).toMatchObject({
+      binary: true,
+      before: "",
+      after: "",
+    });
+    expect(await diff(untracked, "staged")).toEqual({
+      binary: false,
+      before: "",
+      after: "",
+      message: "未追跡のファイルにはステージ済みの差分がありません。「未ステージ」で確認できます。",
+    });
+    const edited = body + "Review complete.\n";
+    await writeFile(path.join(root, "renamed.txt"), edited);
+    const updated = await getStatus(root, root);
+    expect(await readDiffStages(root, renamed)).toEqual({ stages: ["unstaged"] });
+    expect(await readDiff(root, path.join(root, "renamed.txt"), "unstaged", updated, root)).toEqual(
+      {
+        binary: false,
+        before: body,
+        after: edited,
+      },
+    );
+  },
+);
 it.each(["R", "C"] as const)("uses PDF metadata for unstaged %s", async (status) => {
   const root = await repo();
   git(root, "config", "status.renames", status === "R" ? "true" : "copies");
