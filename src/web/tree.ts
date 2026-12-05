@@ -41,7 +41,13 @@ const iconPaths = {
 } as const;
 type Icon = keyof typeof iconPaths;
 type TreeStatus = Pick<TreeListing, "filters" | "git" | "gitMessage" | "selected">;
-type TreeRow = { entry: Entry; group: HTMLElement; button: HTMLButtonElement; decorate(): void };
+type TreeRow = {
+  entry: Entry;
+  group: HTMLElement;
+  button: HTMLButtonElement;
+  folder?: Folder;
+  decorate(): void;
+};
 type Listing = {
   parent: Entry;
   container: HTMLElement;
@@ -611,7 +617,6 @@ export function createTree(
         row.append(button);
         if (topButton) row.append(topButton);
         container.insertBefore(group, before);
-        listing?.rows.set(entry.id, { entry, group, button, decorate });
         let clearFolderFailure: (() => void) | undefined;
         function createFolder(): Folder {
           const nested = document.createElement("div");
@@ -643,7 +648,7 @@ export function createTree(
             collapse: () => setExpanded(false),
             needsListing: () => !listed && !pending,
             async open(wanted, budget, batch) {
-              if (!active() || !wanted()) return [];
+              if (!active() || !button.isConnected || !wanted()) return [];
               if (!listed) {
                 pending ??= list(entry.id, wanted, Boolean(budget), batch, entry.deleted).finally(
                   () => {
@@ -651,7 +656,7 @@ export function createTree(
                   },
                 );
                 const next = await pending;
-                if (!active() || !wanted()) return [];
+                if (!active() || !button.isConnected || !wanted()) return [];
                 if (!listed) {
                   if (budget) {
                     if (next.length > budget.rows) throw new ExpansionLimit();
@@ -668,6 +673,7 @@ export function createTree(
           };
         }
         const folder = entry.directory ? createFolder() : undefined;
+        listing?.rows.set(entry.id, { entry, group, button, ...(folder && { folder }), decorate });
         if (folder) {
           folders.push(folder);
           const recursive = () => (folder.recursive ? () => expandAll([folder]) : undefined);
@@ -702,7 +708,7 @@ export function createTree(
                 const descendants = await folder.open(active).finally(() => {
                   opening = false;
                 });
-                if (!active()) return;
+                if (!active() || !button.isConnected) return;
                 expansionChanged(entry.id, true);
                 // An explicit click under an install folder lists only the directory chosen.
                 if (!dependency && !button.closest(".tree-children[data-defer-restore]"))
@@ -710,7 +716,7 @@ export function createTree(
               }
             } else selectFile();
           } catch (error) {
-            if (active()) {
+            if (active() && button.isConnected) {
               // Only a successful retry of this folder may clear its own diagnostic.
               if (!folder) report(error);
               else if (folderAction === expansion)
@@ -759,8 +765,8 @@ export function createTree(
       const changed = new Set(delta.changedIds);
       const ignored = new Set(delta.ignoredIds);
       const deleted = new Set(delta.deleted.map(({ id }) => id));
-      const existing = Array.from(listing.rows.values());
-      for (const row of existing) {
+      let replacedFolder = false;
+      for (const row of listing.rows.values()) {
         const isIgnored = row.entry.directory && !row.entry.symlink && ignored.has(row.entry.id);
         const isDeleted = deleted.has(row.entry.id);
         if (
@@ -769,6 +775,28 @@ export function createTree(
           Boolean(row.entry.ignored) === isIgnored
         )
           continue;
+        // A live directory listing (including one in flight) is not a listing
+        // of Git's retained children. Retire that subtree rather than exposing
+        // stale untracked files; reopening the folder reads the Git-backed list.
+        if (isDeleted && !row.entry.deleted && row.folder && !row.folder.needsListing()) {
+          const ownedMenu = menuTrigger && row.group.contains(menuTrigger.element);
+          const restoreFocus =
+            row.group.contains(document.activeElement) ||
+            (ownedMenu && context.contains(document.activeElement));
+          if (ownedMenu) close();
+          row.entry.deleted = true;
+          draw(
+            [{ ...row.entry, changed: true, ignored: false, externalKind: null }],
+            listing.container,
+            listing.depth,
+            listing,
+            row.group,
+          );
+          row.group.remove();
+          replacedFolder = true;
+          if (restoreFocus) listing.rows.get(row.entry.id)?.button.focus({ preventScroll: true });
+          continue;
+        }
         const menuChanged = row.entry.deleted !== isDeleted && menuTrigger?.entry === row.entry;
         row.entry.changed = changed.has(row.entry.id) || isDeleted;
         row.entry.deleted = isDeleted;
@@ -777,6 +805,13 @@ export function createTree(
         row.decorate();
         if (menuChanged)
           close(context.contains(document.activeElement) ? row.button : undefined, true);
+      }
+      if (replacedFolder) {
+        for (const [id, child] of listings) {
+          if (child.container.isConnected) continue;
+          queued.delete(id);
+          listings.delete(id);
+        }
       }
       if (selectedId && deleted.has(selectedId)) presentSelectedDeletion(selectedId);
       const additional: Entry[] = delta.deleted
@@ -792,7 +827,7 @@ export function createTree(
         .sort(compareTreeEntries);
       if (!additional.length) return;
       listing.container.querySelector(":scope > .tree-empty")?.remove();
-      const siblings = existing.values();
+      const siblings = Array.from(listing.rows.values()).values();
       let sibling = siblings.next().value;
       for (const added of additional) {
         while (sibling && compareTreeEntries(sibling.entry, added) < 0)

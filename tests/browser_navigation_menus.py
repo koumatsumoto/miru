@@ -130,13 +130,16 @@ def _check_menu_anchor_when_scrolling(browser, build, home, env):
 
 
 def _check_focus_when_git_removes_folder_shortcut(browser, build, home, env):
-    for owner in ("shortcut", "menu", "unrelated control"):
+    for owner in ("shortcut", "menu", "unrelated control", "child menu", "pending child"):
         with TemporaryDirectory(prefix="git-folder-focus-", dir=home) as directory:
             root = Path(directory)
             folder = root / "tracked-folder"
             folder.mkdir()
             file = folder / "entry.txt"
             file.write_text("preserved in Git\n", encoding="utf-8")
+
+            temporary = folder / "untracked.txt"
+            temporary.touch()
 
             def git(*args):
                 subprocess.run(
@@ -147,18 +150,37 @@ def _check_focus_when_git_removes_folder_shortcut(browser, build, home, env):
 
             git("init", "-q")
             git("add", str(file.relative_to(root)))
+            removed_sibling = root / "already-removed"
+            if owner == "child menu":
+                removed_sibling.mkdir()
+                (removed_sibling / "kept.txt").touch()
+                git("add", removed_sibling.name)
             git("commit", "-qm", "initial")
+            if removed_sibling.exists():
+                (removed_sibling / "kept.txt").unlink()
+                removed_sibling.rmdir()
             with foreground(build, env, root, ".") as url:
                 page = browser.new_page()
                 endpoint = url + "/api"
                 held = []
 
+                errors = []
+                page.on("pageerror", lambda error: errors.append(str(error)))
+                child_reply = []
+                hold_child = False
+                hold_root = True
+
                 def is_git(request):
                     return request.url == endpoint and (request.post_data_json or {}).get("op") == "tree-git"
 
                 def hold_first_git(route):
-                    if is_git(route.request):
+                    nonlocal hold_root
+                    if hold_root and is_git(route.request):
+                        hold_root = False
                         held.append(route)
+                    elif hold_child and route.request.post_data_json.get("op") == "list":
+                        child_reply.append((route, route.fetch()))
+                        page.evaluate("document.body.dataset.childListing = 'held'")
                     else:
                         route.continue_()
 
@@ -181,8 +203,19 @@ def _check_focus_when_git_removes_folder_shortcut(browser, build, home, env):
                         expect(menu.get_by_role("menuitem", name="パスをコピー")).to_be_focused()
                     elif owner == "unrelated control":
                         settings.focus()
+                    elif owner == "child menu":
+                        row.press("Enter")
+                        page.get_by_role("button", name=temporary.name, exact=True).press("Shift+F10")
+                        expect(page.get_by_role("menuitem", name="パスをコピー")).to_be_focused()
+                    elif owner == "pending child":
+                        hold_child = True
+                        with page.expect_request(lambda q: q.url == endpoint and q.post_data_json.get("op") == "list"):
+                            row.press("Enter")
+                        expect(page.locator("body")).to_have_attribute("data-child-listing", "held")
+                        hold_child = False
 
                     file.unlink()
+                    temporary.unlink()
                     folder.rmdir()
                     assert len(held) == 1
                     with page.expect_response(lambda response: is_git(response.request)) as git_result:
@@ -193,11 +226,36 @@ def _check_focus_when_git_removes_folder_shortcut(browser, build, home, env):
                     expect(menu).to_be_hidden()
                     expect(settings if owner == "unrelated control" else row).to_be_focused()
                     expect(page.locator("#folder-name")).to_have_text(root.name)
+                    if owner in ("child menu", "pending child"):
+                        # The old disk listing (even if delivered late) cannot be
+                        # reused as the contents of the now Git-only directory.
+                        if owner == "pending child":
+                            assert len(child_reply) == 1
+                            pending, real = child_reply.pop()
+                            assert {e["name"] for e in real.json()["entries"]} == {file.name, temporary.name}
+                            with page.expect_response(lambda r: r.request == pending.request):
+                                pending.fulfill(response=real)
+                        expect(row).to_have_attribute("aria-expanded", "false")
+                        expect(page.get_by_text(temporary.name, exact=True)).to_have_count(0)
+                        expect(page.get_by_role("menu")).to_be_hidden()
+                        if owner == "child menu":
+                            expect(page.locator("#tree > .tree-group .tree-label")).to_have_text(
+                                [removed_sibling.name, folder.name]
+                            )
                     if owner != "unrelated control":
                         page.keyboard.press("Enter")
                         expect(row).to_have_attribute("aria-expanded", "true")
                         retained = page.get_by_text(file.name, exact=True)
                         expect(retained).to_be_visible()
+                        expect(page.get_by_text(temporary.name, exact=True)).to_have_count(0)
+                        if owner in ("child menu", "pending child"):
+                            expect(retained.locator("..")).to_have_attribute(
+                                "aria-label", file.name + " · 削除済み · Gitの変更あり"
+                            )
+                            expect(page.locator("#status")).to_be_empty()
+                            retained.locator("..").press("Enter")
+                            expect(page.locator(".diff-side .removed")).to_contain_text("preserved in Git")
+                    assert not errors, errors
                 finally:
                     page.close()
 
