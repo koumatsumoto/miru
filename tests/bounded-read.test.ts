@@ -8,6 +8,7 @@ import {
   open,
   readFile,
   realpath,
+  rename,
   rm,
   writeFile,
 } from "node:fs/promises";
@@ -117,6 +118,33 @@ it("reads identical source across byte boundaries without confusing empty text a
     }
   } finally {
     readObserver.maxChunk = 3;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("does not publish the previous file under an editor's atomically replaced path", async () => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-saved-draft-")));
+  try {
+    const target = path.join(root, "draft.md");
+    const replacement = path.join(root, "next.md");
+    await writeFile(target, "Old draft");
+    await writeFile(replacement, "New draft");
+    const key = Buffer.alloc(32);
+    const workspace = new Workspace(root, key);
+    await workspace.open(root);
+    const id = workspace.id(target);
+    const operation = createViewerOperation({ home: root }, key);
+    const read = () =>
+      operation({ op: "read", id, context: { root, selected: id, diffMode: false } });
+    readObserver.afterRead = async (file, count) => {
+      if (file !== target || !count) return;
+      readObserver.afterRead = undefined;
+      await rename(replacement, target);
+    };
+    await expect(read()).rejects.toThrow("ファイルが変わりました");
+    await expect(read()).resolves.toMatchObject({ text: "New draft", relativePath: "draft.md" });
+  } finally {
+    readObserver.afterRead = undefined;
     await rm(root, { recursive: true, force: true });
   }
 });

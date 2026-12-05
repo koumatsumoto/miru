@@ -95,24 +95,23 @@ export async function readRegular(
       throw new UserError(
         `大きすぎるため表示できません（上限 ${Math.round(limit / 1024 / 1024)} MiB）。`,
       );
+    const changed = () => new UserError("ファイルが変わりました。更新して再度選んでください。");
+    const changedIfMissing = (error: unknown): never => {
+      if (missingPath(error) || nodeErrorCode(error) === "ENOTDIR") throw changed();
+      throw error;
+    };
+    async function verifyName() {
+      const current = await lstat(target).catch(changedIfMissing);
+      if (current.ino !== info.ino || current.dev !== info.dev) throw changed();
+    }
     if (root) {
-      const changed = () => new UserError("ファイルが変わりました。更新して再度選んでください。");
-      try {
-        const actual = await realpath(
-          process.platform === "linux" ? `/proc/self/fd/${handle.fd}` : target,
-        );
-        // A save or folder move can keep the opened inode alive at another path.
-        // Recheck the selected pathname after resolving the descriptor: a mismatch is a change,
-        // even when the moved descriptor also no longer lies within the reading top.
-        const current = await lstat(target);
-        if (current.ino !== info.ino || current.dev !== info.dev) throw changed();
-        if (!inside(root, actual) || (exactPath && path.relative(target, actual) !== ""))
-          throw new UserError("ファイルが表示範囲外です。");
-      } catch (error) {
-        // The name can be replaced after open. This is not a missing file at open.
-        if (missingPath(error) || nodeErrorCode(error) === "ENOTDIR") throw changed();
-        throw error;
-      }
+      const actual = await realpath(
+        process.platform === "linux" ? `/proc/self/fd/${handle.fd}` : target,
+      ).catch(changedIfMissing);
+      // A save or folder move can keep the opened inode alive at another path.
+      await verifyName();
+      if (!inside(root, actual) || (exactPath && path.relative(target, actual) !== ""))
+        throw new UserError("ファイルが表示範囲外です。");
     }
     const capacity = budget?.allowOverflowByte === false ? limit : limit + 1;
     const bytes = await readFilePrefix(handle, capacity, info.size, {
@@ -127,6 +126,9 @@ export async function readRegular(
       (capacity === limit && bytes.length === limit && (await handle.stat()).size > limit)
     )
       throw new UserError("読み込み中にファイルが上限サイズを超えました。");
+    // The editor may also replace the selected path during the body read. Keep
+    // appends on the same file, but never label the previous file as its replacement.
+    if (root) await verifyName();
     return bytes;
   } finally {
     await handle.close();
