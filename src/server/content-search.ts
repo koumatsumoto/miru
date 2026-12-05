@@ -35,6 +35,9 @@ async function* regularCandidates(
 ) {
   const pending = [root];
   for (const [i, dir] of pending.entries()) {
+    // Read candidates from the preceding folder before any I/O under the next
+    // one can spend the deadline, whether that next folder uses Git or not.
+    if (i !== 0 && !signal.aborted) yield null;
     if (signal.aborted) return;
     try {
       if (path.relative(dir, await realpath(dir)) !== "") continue;
@@ -47,11 +50,7 @@ async function* regularCandidates(
             if (!missingEntry(error)) throw error;
             return null;
           }));
-        if (metadata) {
-          // Flush already discovered siblings before another Git process can spend the deadline.
-          if (i !== 0) yield null;
-          repository = await searchWorktreePaths(dir, signal);
-        }
+        if (metadata) repository = await searchWorktreePaths(dir, signal);
       } catch (error) {
         incomplete(i === 0 ? error : undefined);
         continue;

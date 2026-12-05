@@ -17,6 +17,7 @@ import os from "node:os";
 import path from "node:path";
 import { searchContents } from "../src/server/content-search";
 import { readContent, searchInRoot } from "../src/server/files";
+import * as directories from "../src/server/directory-names";
 import * as gitInventory from "../src/server/git";
 import { checkoutEnvironment } from "../src/server/git-environment";
 import { parseTreeQuery, searchTree } from "../src/server/tree-search";
@@ -1116,6 +1117,39 @@ it("closes an in-flight file without reading its body or opening more files afte
       await held?.close();
     }
   }
+});
+
+it("keeps the current folder's matches if the search deadline falls during the next plain folder", async () => {
+  const { root, workspace } = await fixture();
+  await put(root, "report.txt", "ResultsMarker: root");
+  await put(root, "archive/report.txt", "ResultsMarker: archive");
+  const deadline = new AbortController();
+  const clock = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+  const openFolder = directories.openDirectory;
+  const directoriesRead = vi.spyOn(directories, "openDirectory").mockImplementation((dir) => {
+    if (dir === path.join(root, "archive")) deadline.abort();
+    return openFolder(dir);
+  });
+  try {
+    vi.mocked(open).mockClear();
+    const result = await searchContents(workspace, "ResultsMarker");
+    expect(result.truncated).toBe(true);
+    expect(result.results.map(({ displayPath, snippet }) => [displayPath, snippet])).toEqual([
+      ["report.txt", "ResultsMarker: root"],
+    ]);
+    expect(vi.mocked(open).mock.calls.map(([target]) => target)).toEqual([
+      path.join(root, "report.txt"),
+    ]);
+  } finally {
+    directoriesRead.mockRestore();
+    clock.mockRestore();
+  }
+  const retry = await searchContents(workspace, "ResultsMarker");
+  expect(retry.truncated).toBe(false);
+  expect(retry.results.map(({ displayPath }) => displayPath)).toEqual([
+    "report.txt",
+    "archive/report.txt",
+  ]);
 });
 
 it("uses nested repository ignore rules when the displayed top itself is not a repository", async () => {
