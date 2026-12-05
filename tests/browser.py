@@ -541,6 +541,7 @@ def check_long_file_heading(browser, build, home, env):
                 for name in folders:
                     row = tree.get_by_role("button", name=name, exact=True)
                     row.hover()
+                    expect(row).to_have_attribute("title", "")
                     folder_top_button(row).click()
                     expect(folder_heading).to_have_text(name)
                     expect(folder_heading).to_have_attribute("title", str(root / name))
@@ -2479,8 +2480,8 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             assert child_button.locator(".tree-label").bounding_box()["x"] - folder_button.locator(".tree-label").bounding_box()["x"] == 13
             long_row = page.get_by_role("button", name=fixture.long_name, exact=True)
             expect(long_row).to_have_attribute("title", "")
-            expect(folder_button).to_have_accessible_name("nested")
-            expect(folder_button).to_have_attribute("title", "")
+            expect(folder_button).to_have_accessible_name("nested · Gitの変更あり")
+            expect(folder_button).to_have_attribute("title", "Gitの変更あり")
             expect(long_row).to_have_css("height", "24px")
             assert long_row.locator(".tree-label").evaluate("(label) => label.scrollWidth > label.clientWidth")
             assert page.locator("#tree").evaluate("(tree) => tree.scrollWidth <= tree.clientWidth")
