@@ -350,6 +350,8 @@ node scripts/pack-smoke.mjs   # pack, install into temp dir, start packaged CLI
 npm pack                     # distributable tarball, builds via prepack
 ```
 
+To rebuild on source or build-config changes, run `npm run dev`. It rebuilds the CLI and viewer without starting the server.
+
 On native Windows, use `npm run test:pack` after building to run the package smoke
 through npm's JavaScript entry point instead of launching `npm.cmd` directly.
 
