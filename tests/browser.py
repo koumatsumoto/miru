@@ -1561,6 +1561,19 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
                 expect(page.locator("footer #settings")).to_have_css("border-right-width", "1px")
             expect(sidebar).to_have_css("width", "300px")
             check_footer_alignment()
+            page.emulate_media(reduced_motion="reduce")
+            page.mouse.move(0, 300)
+            page.locator("#content").press("Shift+Tab")
+            expect(splitter).to_be_focused()
+            for forced_colors in ["none", "active"]:
+                page.emulate_media(forced_colors=forced_colors)
+                expect(splitter).to_have_css("outline-style", "none")
+                assert splitter.evaluate("""el => {
+                  const line = getComputedStyle(el, '::before');
+                  return [line.opacity, line.left, line.width];
+                }""") == ["1", "0px", "2px"]
+            page.emulate_media(forced_colors="none")
+            page.keyboard.press("Tab")
             page.emulate_media(reduced_motion="no-preference")
             splitter.hover()
             page.wait_for_function("""() => getComputedStyle(
