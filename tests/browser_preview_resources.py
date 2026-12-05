@@ -257,6 +257,44 @@ def check_diagram_theme_during_image_read(page, origin, entry):
     expect(frame.locator("html")).to_have_attribute("data-theme", initial)
 
 
+def check_preview_for_resolved_modes(page, entry):
+    pane = page.locator("#content")
+    frame = page.frame_locator("iframe.document-preview")
+    code = page.locator("[data-mode=code]")
+    preview = page.locator("[data-mode=preview]")
+    entry("handoff.md").click()
+    expect(frame.get_by_role("heading", name="Continue reading", exact=True)).to_be_visible()
+    details = frame.locator("details")
+    expect(details.locator("summary")).to_have_text("Report & notes")
+    expect(details.locator("kbd")).to_have_text("Alt")
+    good = details.get_by_alt_text("Readable")
+    bad = details.get_by_alt_text("Unavailable figure")
+    expect(good).to_have_attribute("title", "A & B")
+    expect(good).to_have_attribute("width", "3")
+    expect(good).to_have_attribute("height", "2")
+    assert good.evaluate("async img => { await img.decode(); return img.naturalWidth; }") == 1
+    assert bad.evaluate("img => img.decode().then(() => false, () => true)")
+    # A malformed embedded image retains its native alternative text, not a document-wide error.
+    expect(bad).to_have_attribute("alt", "Unavailable figure")
+    expect(pane.locator(".message")).to_have_count(0)
+
+    code.click()
+    expect(pane.locator("pre.code")).to_contain_text("# Continue reading")
+    entry("theme-pixel.png").click()
+    expect(preview).to_have_attribute("aria-pressed", "true")
+    expect(pane.locator(".image-preview img")).to_be_visible()
+    entry("malformed-preview.png").click()
+    expect(pane.locator(".message")).to_have_text(
+        "画像を表示できません。ファイルの内容または画像形式を確認してください。"
+    )
+    entry("handoff.md").click()
+    expect(code).to_have_attribute("aria-pressed", "true")
+    expect(pane.locator("pre.code")).to_contain_text("# Continue reading")
+    expect(pane.locator("iframe")).to_have_count(0)
+    preview.click()
+    expect(frame.get_by_role("heading", name="Continue reading", exact=True)).to_be_visible()
+
+
 def check_preview_scroll_after_deletion(browser, build, home, env):
     with TemporaryDirectory(prefix="preview-deletion-", dir=home) as temporary:
         root = Path(temporary)
@@ -357,6 +395,14 @@ def check_preview_resources(browser, build, home, env):
             encoding="utf-8",
         )
         (root / "theme-pixel.png").write_bytes(pixel((0, 122, 245)))
+        (root / "handoff.md").write_text(
+            '<DeTaIlS OpEn><SuMmArY>Report &amp; notes</SuMmArY>Press <kbd>Alt</kbd>.'
+            '<img src="theme-pixel.png" alt="Readable" title="A &amp; B" width="3" height="2">'
+            '<img src="malformed-preview.png" alt="Unavailable figure"></DeTaIlS>\n'
+            '\n# Continue reading\n',
+            encoding="utf-8",
+        )
+        (root / "malformed-preview.png").write_bytes(b"truncated picture")
         (root / "retry.md").write_text("# Recovered\n", encoding="utf-8")
         (root / "utf16.md").write_bytes("# not UTF-8".encode("utf-16"))
         (root / "exact.txt").write_bytes(b"x" * MAX_FILE_BYTES)
@@ -426,6 +472,7 @@ def check_preview_resources(browser, build, home, env):
                 check_optional_fence_highlighting(page, entry)
                 check_preview_status(page, url, entry)
                 check_diagram_theme_during_image_read(page, url, entry)
+                check_preview_for_resolved_modes(page, entry)
                 check_source_copy_after_highlight_timeout(page, url, entry, copy_source)
                 assert not remote, remote
             finally:
