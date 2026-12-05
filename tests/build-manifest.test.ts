@@ -21,7 +21,7 @@ const builtHtml =
   '<script type="module" src="/assets/chunks/reader.js"></script><link rel="stylesheet" href="/assets/z-reader.css">';
 
 interface Mutation {
-  extraAsset?: string;
+  extraAssets?: string[];
   missing?: string;
   directory?: string;
   empty?: string;
@@ -30,7 +30,7 @@ interface Mutation {
 }
 
 function generate({
-  extraAsset,
+  extraAssets = [],
   missing,
   directory,
   empty,
@@ -39,7 +39,7 @@ function generate({
 }: Mutation = {}) {
   const root = mkdtempSync(path.join(os.tmpdir(), "miru-build-manifest-"));
   try {
-    for (const output of extraAsset === undefined ? outputs : [...outputs, extraAsset]) {
+    for (const output of [...outputs, ...extraAssets]) {
       if (output === missing) continue;
       const target = path.join(root, output);
       mkdirSync(path.dirname(target), { recursive: true });
@@ -216,12 +216,39 @@ for (const file of files) {
 it.each(["web/assets/画面 icon-CNTElF79.svg", "web/assets/font family/regular.woff2"])(
   "rejects a bundled filename the viewer cannot serve: %s",
   (extraAsset) => {
-    const result = generate({ extraAsset, previous: "previous manifest" });
+    const result = generate({ extraAssets: [extraAsset], previous: "previous manifest" });
     expect(result.status).not.toBe(0);
     expect(result.error).toContain(extraAsset);
     expect(result.manifest).toBe("previous manifest");
   },
 );
+
+it("does not certify asset names that would collide when installed on Windows", (test) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "miru-asset-casing-"));
+  try {
+    writeFileSync(path.join(root, "Reader"), "");
+    test.skip(existsSync(path.join(root, "reader")), "requires a case-sensitive fixture directory");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+  const previous = "previous manifest";
+  for (const extraAssets of [
+    ["web/assets/Reader.js", "web/assets/reader.js"],
+    ["web/assets/Reader/first.js", "web/assets/reader/second.js"],
+    ["web/assets/Reader/first.js", "web/assets/reader"],
+  ]) {
+    const result = generate({ extraAssets, previous });
+    expect(result.status).not.toBe(0);
+    expect(result.error).toContain("would collide on case-insensitive filesystems");
+    expect(result.error).toContain("web/assets/Reader");
+    expect(result.error).toContain("web/assets/reader");
+    expect(result.manifest).toBe(previous);
+  }
+  const distinct = generate({
+    extraAssets: ["web/assets/Reader/first.js", "web/assets/Reader/second.js"],
+  });
+  expect(distinct.status, distinct.error).toBe(0);
+});
 
 it("keeps the previous bundled notices when either source notice is blank", () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "miru-license-notices-"));
