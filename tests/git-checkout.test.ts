@@ -42,7 +42,18 @@ it.each([
       await writeFile(path.join(source, name), baseText);
       git(source, "add", ".");
       git(source, "commit", "-qm", "Base text");
-      git(base, "clone", "-q", "--config", "core.autocrlf=" + autocrlf, source, checkout);
+      // Pin the otherwise platform-native ending; autocrlf=true still selects CRLF.
+      git(
+        base,
+        "clone",
+        "-q",
+        "--config",
+        "core.eol=lf",
+        "--config",
+        "core.autocrlf=" + autocrlf,
+        source,
+        checkout,
+      );
       const file = path.join(checkout, name);
       expect(await readFile(file)).toEqual(Buffer.from(worktreeSpelling(baseText)));
       expect(git(checkout, "show", "HEAD:" + name)).toEqual(Buffer.from(baseText));
