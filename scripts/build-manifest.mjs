@@ -27,12 +27,26 @@ function checkHtmlSize(size) {
     );
 }
 
-const webAssets = (await readdir(path.join(root, assets), { recursive: true, withFileTypes: true }))
-  .filter((entry) => entry.isFile())
-  .map((entry) =>
-    path.relative(root, path.join(entry.parentPath, entry.name)).split(path.sep).join("/"),
-  )
-  .sort();
+// Publish only the ordinary files and directories a staged update will accept.
+// npm omits symlinks from a tarball; silently filtering them would certify a different tree.
+for (const dir of ["web", "web/assets"]) {
+  if (!(await lstat(path.join(root, dir))).isDirectory())
+    throw new Error("Bundled asset directory must be an ordinary directory: " + dir);
+}
+const webAssets = [];
+for (const entry of await readdir(path.join(root, assets), {
+  recursive: true,
+  withFileTypes: true,
+})) {
+  if (entry.isDirectory()) continue;
+  const file = path
+    .relative(root, path.join(entry.parentPath, entry.name))
+    .split(path.sep)
+    .join("/");
+  if (!entry.isFile()) throw new Error("Bundled asset is not a regular file: " + file);
+  webAssets.push(file);
+}
+webAssets.sort();
 const assetPaths = new Map();
 for (const file of webAssets) {
   const relative = file.slice(assets.length);

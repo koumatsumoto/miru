@@ -5,7 +5,9 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
@@ -95,6 +97,7 @@ interface Mutation {
   empty?: string;
   html?: string;
   previous?: string;
+  assetLink?: "file" | "dir" | "assets";
 }
 
 function generate({
@@ -104,6 +107,7 @@ function generate({
   empty,
   html = builtHtml,
   previous,
+  assetLink,
 }: Mutation = {}) {
   const root = mkdtempSync(path.join(os.tmpdir(), "miru-build-manifest-"));
   try {
@@ -117,6 +121,19 @@ function generate({
           target,
           output === empty ? "" : output === "web/index.html" ? html : "fixture\n",
         );
+    }
+    if (assetLink) {
+      const assets = path.join(root, "web/assets");
+      if (assetLink === "assets") {
+        renameSync(assets, path.join(root, "web/built-assets"));
+        symlinkSync("built-assets", assets, "dir");
+      } else {
+        symlinkSync(
+          assetLink === "file" ? "chunks/reader.js" : "chunks",
+          path.join(assets, "alias"),
+          assetLink,
+        );
+      }
     }
     const manifestPath = path.join(root, "build-manifest.json");
     if (previous !== undefined) writeFileSync(manifestPath, previous);
@@ -133,6 +150,20 @@ function generate({
     rmSync(root, { recursive: true, force: true });
   }
 }
+
+it.skipIf(process.platform === "win32").each(["file", "dir", "assets"] as const)(
+  "keeps the previous manifest rather than certifying a linked %s in the build output",
+  (assetLink) => {
+    const result = generate({ assetLink, previous: "previous manifest" });
+    expect(result.status).not.toBe(0);
+    expect(result.error).toContain(
+      assetLink === "assets"
+        ? "ordinary directory: web/assets"
+        : "not a regular file: web/assets/alias",
+    );
+    expect(result.manifest).toBe("previous manifest");
+  },
+);
 
 it("records the local build entries and sorted assets only after they exist", () => {
   const result = generate();
