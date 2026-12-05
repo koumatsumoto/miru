@@ -12,7 +12,6 @@ import socket
 import subprocess
 import tempfile
 import threading
-import time
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright, expect
 
@@ -2590,7 +2589,8 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
                 expect(diff_page.locator("#changed-only")).not_to_be_checked()
                 diff_page.close()
             expect(page.locator(".launcher")).to_have_count(0)
-            time.sleep(0.25)
+            # Let Playwright deliver late events before checking the listeners.
+            page.wait_for_timeout(250)
             assert not requests, f"Preview leaked external traffic: {requests}"
             assert not unexpected_requests, f"Preview attempted cross-origin HTTP requests: {unexpected_requests}"
             assert not sockets, f"Preview opened WebSockets: {sockets}"
