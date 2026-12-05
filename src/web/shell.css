@@ -4,7 +4,6 @@ body {
   --explorer-min: 200px;
   --explorer-default: 300px;
   --explorer-padding: 12px;
-  --explorer-heading-inset: 4px;
   --explorer-column: var(--explorer-width, var(--explorer-default));
   display: flex;
   flex-direction: column;
@@ -49,7 +48,7 @@ header {
   color: var(--fg);
 }
 #search-form {
-  --search-inset: calc(var(--explorer-padding) + var(--explorer-heading-inset));
+  --search-inset: 16px;
   position: relative;
   min-width: 0;
   width: 100%;

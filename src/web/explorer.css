@@ -2,6 +2,9 @@ aside {
   --tree-chevron-size: 12px;
   --tree-pad: 9px;
   --tree-outset: 7px;
+  --tree-control-center: calc(var(--tree-pad) + var(--tree-chevron-size) / 2);
+  --tree-trailing-size: 24px;
+  --tree-trailing-inset: calc(var(--tree-control-center) - var(--tree-trailing-size) / 2);
   container-type: inline-size;
   background: var(--canvas);
   border-right: 1px solid var(--border);
@@ -14,7 +17,9 @@ aside {
   grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 10px;
   align-items: center;
-  padding-inline: var(--explorer-heading-inset);
+  margin-inline: calc(
+    var(--tree-control-center) - var(--tree-outset) - var(--toolbar-control-size) / 2
+  );
   min-height: var(--pane-heading-min-height);
   min-width: 0;
 }
@@ -109,7 +114,6 @@ aside {
 }
 #tree {
   --tree-indent: 8px;
-  --tree-trailing-size: 24px;
   --tree-hover: color-mix(in srgb, var(--fg) 7%, var(--canvas));
   --tree-inactive-selection: color-mix(in srgb, var(--fg) 13%, var(--canvas));
   --tree-active-selection: color-mix(in srgb, var(--accent) 25%, var(--canvas));
@@ -142,12 +146,12 @@ aside {
 }
 .tree-entry.changed,
 .tree-folder-row > .tree-entry:not(.deleted) {
-  padding-inline-end: var(--tree-trailing-size);
+  padding-inline-end: calc(var(--tree-trailing-inset) + var(--tree-trailing-size));
 }
 .tree-top-button {
   position: absolute;
   inset-block-start: 0;
-  inset-inline-end: 0;
+  inset-inline-end: var(--tree-trailing-inset);
   width: var(--tree-trailing-size);
   height: var(--tree-trailing-size);
   opacity: 0;
@@ -248,7 +252,7 @@ aside {
 .change-dot {
   position: absolute;
   inset-block-start: calc((var(--tree-trailing-size) - 6px) / 2);
-  inset-inline-end: calc((var(--tree-trailing-size) - 6px) / 2);
+  inset-inline-end: calc(var(--tree-control-center) - 6px / 2);
   width: 6px;
   height: 6px;
   border-radius: 50%;

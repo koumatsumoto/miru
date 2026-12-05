@@ -1700,6 +1700,29 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             page.set_viewport_size({"width": 360, "height": 780})
             assert page.locator("header").evaluate("header => header.scrollWidth <= header.clientWidth")
             expect(page.locator("header #query")).to_be_visible()
+            def check_explorer_control_alignment():
+                sidebar_bounds = page.locator("#explorer").bounding_box()
+                sidebar_width = page.locator("#explorer").evaluate("(sidebar) => sidebar.clientWidth")
+                heading_bounds = page.locator(".folder-heading").bounding_box()
+                folder_bounds = page.locator("#folder-name").bounding_box()
+                parent_bounds = page.locator("#parent").bounding_box()
+                filter_bounds = page.locator("#tree-filter-toggle").bounding_box()
+                workspace_row = page.get_by_role("button", name="workspace", exact=True)
+                chevron_bounds = workspace_row.locator(".tree-chevron").bounding_box()
+                top_bounds = folder_top_button(workspace_row).bounding_box()
+
+                def center_x(bounds):
+                    return bounds["x"] + bounds["width"] / 2
+
+                assert center_x(parent_bounds) == center_x(chevron_bounds) == sidebar_bounds["x"] + 20
+                assert center_x(filter_bounds) == center_x(top_bounds) == sidebar_bounds["x"] + sidebar_width - 20
+                assert heading_bounds["height"] == 48
+                for bounds in (parent_bounds, filter_bounds):
+                    assert bounds["width"] == bounds["height"] == 28
+                assert top_bounds["width"] == top_bounds["height"] == 24
+                centers = [bounds["y"] + bounds["height"] / 2 for bounds in (parent_bounds, folder_bounds, filter_bounds)]
+                assert max(centers) - min(centers) < 1
+
             for width in [360, 1440]:
                 page.set_viewport_size({"width": width, "height": 800})
                 search_bounds = page.locator("#query").bounding_box()
@@ -1712,15 +1735,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
                 expect(page.locator("#location")).to_be_hidden()
                 expect(folder_heading).to_have_css("text-overflow", "ellipsis")
                 expect(folder_heading).to_have_css("white-space", "nowrap")
-                heading_bounds = page.locator(".folder-heading").bounding_box()
-                folder_bounds = folder_heading.bounding_box()
-                parent_bounds = page.locator("#parent").bounding_box()
-                filter_bounds = page.locator("#tree-filter-toggle").bounding_box()
-                left_margin = parent_bounds["x"] - heading_bounds["x"]
-                right_margin = heading_bounds["x"] + heading_bounds["width"] - filter_bounds["x"] - filter_bounds["width"]
-                assert left_margin == right_margin > 0
-                centers = [bounds["y"] + bounds["height"] / 2 for bounds in (parent_bounds, folder_bounds, filter_bounds)]
-                assert max(centers) - min(centers) < 1
+                check_explorer_control_alignment()
                 if width == 1440:
                     assert search_bounds["width"] == 460
                     expect(page.locator("#query")).to_have_css("background-color", "rgb(246, 248, 250)")
@@ -1799,6 +1814,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             splitter.press("Home")
             splitter.press("ArrowLeft")
             expect(sidebar).to_have_css("width", "200px")
+            check_explorer_control_alignment()
             check_footer_alignment()
             page.reload()
             expect(page.locator("body")).to_have_attribute("aria-busy", "false")
