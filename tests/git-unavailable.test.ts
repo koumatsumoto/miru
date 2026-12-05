@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { repositoryState, searchWorktreePaths } from "../src/server/git";
+import { checkoutEnvironment } from "../src/server/git-environment";
 import { parseTreeQuery, searchTree } from "../src/server/tree-search";
 import { Workspace } from "../src/server/workspace";
 import { startServer } from "../src/server/server";
@@ -96,7 +97,12 @@ it("explains a missing Git executable without blocking files or treating the wor
     }
     // The subprocess double applies only to Miru's asynchronous Git calls.
     execFileSync("git", ["-C", checkout, "init", "-q"], {
-      env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: os.devNull },
+      env: {
+        ...checkoutEnvironment(),
+        GIT_CONFIG_COUNT: "0",
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL: os.devNull,
+      },
     });
     await writeFile(path.join(checkout, ".gitignore"), "*.tmp\n");
     await writeFile(path.join(checkout, "ignored.tmp"), "meeting note");

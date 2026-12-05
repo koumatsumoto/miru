@@ -22,6 +22,7 @@ import {
   readDiff,
   repositoryState,
 } from "../src/server/git";
+import { checkoutEnvironment } from "../src/server/git-environment";
 import { searchContents } from "../src/server/content-search";
 import { changedChildren, listDirectory, readContent } from "../src/server/files";
 import { listTree } from "../src/server/tree-operations";
@@ -38,7 +39,7 @@ afterAll(() => vi.unstubAllEnvs());
 function git(root: string, ...args: string[]) {
   return execFileSync("git", ["-C", root, ...args], {
     encoding: "utf8",
-    env: { ...process.env, GIT_CONFIG_COUNT: "0" },
+    env: { ...checkoutEnvironment(), GIT_CONFIG_COUNT: "0" },
   });
 }
 async function repo() {
@@ -735,7 +736,7 @@ it.each(["false", "true"])(
     ).join("");
     execFileSync("git", ["-C", root, "update-index", "-z", "--index-info"], {
       input: rows,
-      env: { ...process.env, GIT_CONFIG_COUNT: "0" },
+      env: { ...checkoutEnvironment(), GIT_CONFIG_COUNT: "0" },
     });
     git(root, "config", "status.renames", renames);
     const index = path.join(root, ".git", "index");

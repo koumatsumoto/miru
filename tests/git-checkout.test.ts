@@ -3,11 +3,12 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promi
 import os from "node:os";
 import path from "node:path";
 import { expect, it, vi } from "vite-plus/test";
+import { checkoutEnvironment } from "../src/server/git-environment";
 import { createViewerOperation } from "../src/server/viewer-operations";
 
 function git(cwd: string, ...args: string[]) {
   return execFileSync("git", ["-C", cwd, ...args], {
-    env: { ...process.env, GIT_CONFIG_COUNT: "0" },
+    env: { ...checkoutEnvironment(), GIT_CONFIG_COUNT: "0" },
   });
 }
 

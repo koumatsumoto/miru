@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promi
 import os from "node:os";
 import path from "node:path";
 import { expect, it, vi } from "vite-plus/test";
+import { checkoutEnvironment } from "../src/server/git-environment";
 import { preferredEntry, updateLocalBuild } from "../src/server/local-update";
 import { fixturePackage, linkedLauncher, writeUpdateSources } from "./fixtures/update-source";
 import { withUpstreamUpdate } from "../src/server/upstream-update";
@@ -17,7 +18,10 @@ it.skipIf(process.platform === "win32")(
       await mkdir(nested, { recursive: true });
       vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
       vi.stubEnv("GIT_CONFIG_GLOBAL", os.devNull);
-      const git = (...args: string[]) => execFileSync("git", ["-C", root, ...args]);
+      const git = (...args: string[]) =>
+        execFileSync("git", ["-C", root, ...args], {
+          env: { ...checkoutEnvironment(), GIT_CONFIG_COUNT: "0" },
+        });
       git("init", "-q", "-b", "main");
       git(
         "-c",
@@ -67,7 +71,11 @@ it.skipIf(process.platform === "win32")(
             cwd,
             ...args,
           ],
-          { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+          {
+            env: { ...checkoutEnvironment(), GIT_CONFIG_COUNT: "0" },
+            encoding: "utf8",
+            stdio: ["ignore", "pipe", "pipe"],
+          },
         ).trim();
       const commit = (cwd: string, message: string) => {
         git(cwd, "add", ".");
