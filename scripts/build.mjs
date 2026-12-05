@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { access } from "node:fs/promises";
+import { access, rm } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -18,6 +18,11 @@ try {
     "Vite+ is not installed in this checkout. Run npm ci --include=dev --include=optional --ignore-scripts first.",
   );
 }
+
+// Once an in-place build starts to write, the previous manifest can no longer
+// certify these files, even when their names stay the same.
+const output = path.resolve(root, env.MIRU_BUILD_DIR ?? "dist");
+await rm(path.join(output, "build-manifest.json"), { force: true });
 
 let interrupted = false;
 

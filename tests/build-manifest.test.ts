@@ -313,7 +313,7 @@ it("does not overwrite the previous manifest when the next build is incomplete",
   expect(result.manifest).toBe(previous);
 });
 
-it("builds dist for a tarball even when a local update has a different staging directory", () => {
+it("builds the tarball separately from staged updates and certifies only completed output", () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "miru-package-build-"));
   const staged = path.join(root, "staged 日本語");
   const dist = path.join(root, "dist");
@@ -335,6 +335,13 @@ it("builds dist for a tarball even when a local update has a different staging d
     for (const notice of ["SOURCES.md", "UNICODE-LICENSE.txt"]) {
       write("packages/markdown/src/data/" + notice, "fixture notice\n");
     }
+    const activeMarker = ".cache/miru-builds/active.json";
+    const publishedManifest = ".cache/miru-builds/build-active/build-manifest.json";
+    const published = [
+      [activeMarker, '{"build":"build-active"}\n'],
+      [publishedManifest, "previously published manifest\n"],
+    ] as const;
+    for (const [file, contents] of published) write(file, contents);
     write("node_modules/vite-plus/package.json", '{"type":"module"}');
     const webFiles = outputs.filter((name) => name.startsWith("web/"));
     write(
@@ -343,10 +350,12 @@ it("builds dist for a tarball even when a local update has a different staging d
 import path from "node:path";
 const output = process.env.MIRU_BUILD_DIR ?? "dist";
 const files = process.argv[2] === "pack" ? ["cli.mjs"] : ${JSON.stringify(webFiles)};
+const generation = process.env.MIRU_TEST_BUILD_GENERATION;
+if (process.argv[2] === "pack" && generation === "incomplete") process.exit(1);
 for (const file of files) {
   const target = path.join(output, file);
   mkdirSync(path.dirname(target), { recursive: true });
-  writeFileSync(target, file === "web/index.html" ? ${JSON.stringify(builtHtml)} : process.env.MIRU_TEST_BUILD_GENERATION);
+  writeFileSync(target, file === "web/index.html" ? ${JSON.stringify(builtHtml)} : generation);
 }`,
     );
     function build(args: string[], generation: string) {
@@ -365,8 +374,40 @@ for (const file of files) {
     const release = build(["--package"], "release");
     expect(release.status, release.stderr).toBe(0);
     expect(readFileSync(path.join(dist, "cli.mjs"), "utf8")).toBe("release");
-    expect(existsSync(path.join(dist, "build-manifest.json"))).toBe(true);
+    const packed = path.join(dist, "build-manifest.json");
+    const stagedManifest = path.join(staged, "build-manifest.json");
+    const manifest = readFileSync(packed, "utf8");
     expect(readFileSync(path.join(staged, "cli.mjs"), "utf8")).toBe("staged");
+
+    const failedUpdate = build([], "incomplete");
+    expect(failedUpdate.status).toBe(1);
+    expect(failedUpdate.stderr).toContain("Miru build step failed: vp pack");
+    expect(readFileSync(path.join(staged, "web/assets/chunks/reader.js"), "utf8")).toBe(
+      "incomplete",
+    );
+    expect(readFileSync(path.join(staged, "cli.mjs"), "utf8")).toBe("staged");
+    expect(existsSync(stagedManifest)).toBe(false);
+    expect(readFileSync(packed, "utf8")).toBe(manifest);
+
+    const recoveredUpdate = build([], "updated");
+    expect(recoveredUpdate.status, recoveredUpdate.stderr).toBe(0);
+    expect(readFileSync(stagedManifest, "utf8")).toBe(manifest);
+
+    const failedPackage = build(["--package"], "incomplete");
+    expect(failedPackage.status).toBe(1);
+    expect(failedPackage.stderr).toContain("Miru build step failed: vp pack");
+    expect(readFileSync(path.join(dist, "web/assets/chunks/reader.js"), "utf8")).toBe("incomplete");
+    expect(readFileSync(path.join(dist, "cli.mjs"), "utf8")).toBe("release");
+    expect(existsSync(packed)).toBe(false);
+    expect(readFileSync(stagedManifest, "utf8")).toBe(manifest);
+    expect(readFileSync(path.join(staged, "cli.mjs"), "utf8")).toBe("updated");
+
+    const recoveredPackage = build(["--package"], "repacked");
+    expect(recoveredPackage.status, recoveredPackage.stderr).toBe(0);
+    expect(readFileSync(packed, "utf8")).toBe(manifest);
+    expect(readFileSync(path.join(dist, "cli.mjs"), "utf8")).toBe("repacked");
+    for (const [file, contents] of published)
+      expect(readFileSync(path.join(root, file), "utf8")).toBe(contents);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
