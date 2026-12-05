@@ -448,6 +448,39 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
+it("finds the final UTF-8 line at the per-file byte limit without opening a larger file", async () => {
+  const { root, home } = await fixture();
+  const limit = 512 * 1024;
+  const ending = Buffer.from("\r\n資料🐈");
+  for (const [name, length] of [
+    ["below.txt", limit - 1],
+    ["exact.txt", limit],
+    ["above.txt", limit + 1],
+  ] as const) {
+    await put(root, name, Buffer.concat([Buffer.alloc(length - ending.length, 0x61), ending]));
+  }
+  vi.mocked(open).mockClear();
+  const operation = createViewerOperation({ home }, Buffer.alloc(32));
+  const context = { root, selected: null, diffMode: false };
+  const { results, truncated } = (await operation({
+    op: "content-search",
+    query: "資料🐈",
+    context,
+  })) as ContentSearch;
+
+  expect(truncated).toBe(false);
+  expect(results.map(({ displayPath }) => displayPath).sort()).toEqual(["below.txt", "exact.txt"]);
+  expect(vi.mocked(open).mock.calls.map(([target]) => String(target))).not.toContain(
+    path.join(root, "above.txt"),
+  );
+  for (const hit of results) {
+    expect([hit.line, hit.snippet]).toEqual([2, "資料🐈"]);
+    await expect(
+      operation({ op: "openSearch", context, id: hit.id, location: { from: 2, to: 2 } }),
+    ).resolves.toMatchObject({ selected: { name: hit.displayPath }, location: { from: 2, to: 2 } });
+  }
+});
+
 it("reuses root-bound search IDs and the existing one-time opening hint", async () => {
   const { home, root } = await fixture();
   await put(root, "docs/README.md", "intro\nLineMarker\n");
