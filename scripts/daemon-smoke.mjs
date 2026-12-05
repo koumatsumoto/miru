@@ -7,6 +7,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   realpath,
   rename,
   rm,
@@ -120,7 +121,7 @@ async function run() {
     await writeFile(
       path.join(checkout, "scripts", "build.mjs"),
       `import assert from "node:assert/strict";
-import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 const out = process.env.MIRU_BUILD_DIR;
 assert(out && path.isAbsolute(out) && out !== path.resolve("dist"), "not an isolated build");
@@ -141,6 +142,10 @@ if (process.env.MIRU_SMOKE_BUILD === "bad") {
   await writeFile(path.join(out, "cli.mjs"), "process.exit(42);");
 } else if (process.env.MIRU_SMOKE_BUILD === "bad-bind") {
   await writeFile(path.join(out, "cli.mjs"), ${JSON.stringify(failedBindFixture())});
+} else if (process.env.MIRU_SMOKE_BUILD === "missing-worker") {
+  const layout = JSON.parse(await readFile(path.join(out, "build-manifest.json"), "utf8"));
+  // The builder finishes normally but its manifest names a file that was not written.
+  await rm(path.join(out, layout.entries.worker));
 } else {
   const index = path.join(out, "web/index.html");
   const html = await readFile(index, "utf8");
@@ -294,6 +299,28 @@ if (process.env.MIRU_SMOKE_BUILD === "bad") {
       "other scope text\n",
     );
 
+    // A clean compiler exit does not certify the full candidate. Keep the
+    // already active generation, including through the cold restart below.
+    const acceptedMarker = await readFile(marker, "utf8");
+    const acceptedBuilds = (await readdir(builds)).sort();
+    const accepted = path.join(builds, JSON.parse(acceptedMarker).build);
+    const acceptedWorker = path.join(accepted, layout.entries.worker);
+    const workerBytes = await readFile(acceptedWorker);
+    await assert.rejects(
+      command(["update", "--local"], { MIRU_SMOKE_BUILD: "missing-worker" }),
+      (error) =>
+        error.code === 1 &&
+        error.stdout === "" &&
+        error.stderr.includes("The local Miru build failed or is incomplete"),
+    );
+    assert.equal(await readFile(env.MIRU_SMOKE_INVOKED, "utf8"), "missing-worker");
+    assert.equal(await readFile(marker, "utf8"), acceptedMarker);
+    assert.deepEqual((await readdir(builds)).sort(), acceptedBuilds);
+    assert.deepEqual(await readFile(acceptedWorker), workerBytes);
+    assert.deepEqual(await resident("status"), updated);
+    assert.equal((await api(a, { op: "state" })).selected.id, a.state.selected.id);
+    assert.equal((await api(b, { op: "state" })).selected.id, b.state.selected.id);
+
     for (const stopSignal of ["SIGTERM", "SIGINT"]) {
       await verifyForegroundTermination(cli, first, env, stopSignal);
     }
@@ -315,6 +342,10 @@ if (process.env.MIRU_SMOKE_BUILD === "bad") {
       "a cold start keeps the active build",
     );
     assert(reopened.every(({ url }) => url.origin === a.url.origin));
+    const workerUrl = new URL(layout.entries.worker.slice("web".length), reopened[0].url);
+    const worker = await get(workerUrl);
+    assert.equal(worker.status, 200);
+    assert.deepEqual(Buffer.from(await worker.arrayBuffer()), workerBytes);
     assert.notEqual(reopened[0].token, a.token, "explicit stop revoked the old browser credential");
     await request(a.url, a.token, { op: "state" }, 403);
     assert.deepEqual(
