@@ -1,8 +1,9 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
-import { chmod, mkdir, mkdtemp, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createViewerOperation } from "../src/server/viewer-operations";
+import { isNavigationState } from "../src/shared/viewer-api";
 
 const homes: string[] = [];
 afterEach(async () => {
@@ -83,6 +84,46 @@ it("keeps the launch default, entry validation and opener dispatch request-local
   expect(opener).toHaveBeenCalledExactlyOnceWith(file);
   expect(await operation({ op: "refresh", context })).toEqual(initial);
 });
+
+it.skipIf(process.platform === "win32")(
+  "refreshes the original source after the local folder shortcut used at launch is moved",
+  async () => {
+    const { home, folder } = await fixture();
+    const name = "作業メモ.txt";
+    const other = path.join(home, "shared");
+    await mkdir(other);
+    await writeFile(path.join(folder, name), "下書きの本文。");
+    await writeFile(path.join(other, name), "共有メモの本文。");
+    const alias = path.join(home, "current-notes");
+    await symlink(path.basename(folder), alias, "dir");
+    const location = { from: 1, to: 1 };
+    const operation = createViewerOperation(
+      { home, target: path.join(alias, name), location },
+      Buffer.alloc(32, 12),
+    );
+    const neighbor = await operation({ op: "state", target: path.join(other, name) });
+    const opened = await operation({ op: "state" });
+    expect(opened).toMatchObject({ location });
+    expect(neighbor).not.toHaveProperty("location");
+    await rename(alias, path.join(home, "old-shortcut"));
+    for (const [state, root, text] of [
+      [opened, folder, "下書きの本文。"],
+      [neighbor, other, "共有メモの本文。"],
+    ] as const) {
+      if (!isNavigationState(state) || !state.selected) throw new Error("Expected a selected file");
+      expect(state.root?.displayPath).toBe(root);
+      expect(state.selected.path).toBe(path.join(root, name));
+      const context = { root, selected: state.selected.id, diffMode: false };
+      const refreshed = await operation({ op: "refresh", context });
+      expect(refreshed).toMatchObject({ root: state.root, selected: state.selected });
+      expect(refreshed).not.toHaveProperty("location");
+      expect(await operation({ op: "read", id: state.selected.id, context })).toMatchObject({
+        text,
+        relativePath: name,
+      });
+    }
+  },
+);
 
 it("reports missing explicit launch paths without changing an existing file view", async () => {
   const { folder, file, operation } = await fixture();

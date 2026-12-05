@@ -274,6 +274,46 @@ it("starts with an ordinary HOME directory tree and issues IDs bound to the sele
   expect((await api("read", { id: selected.selected.id })).status).toBe(400);
 });
 
+it("reads an explicitly opened ignored file without changing another tab’s filtered results", async () => {
+  const { root, api, newTab } = await fixture();
+  const folder = path.join(root, "files");
+  const generated = path.join(folder, "generated");
+  await mkdir(generated);
+  const name = "test.md";
+  const target = path.join(generated, name);
+  await writeFile(target, "# Generated copy");
+  await writeFile(path.join(folder, ".gitignore"), "/generated/\n");
+  fixtureGit(folder, "init", "-q", "--template=");
+  await api("state");
+  const search = async () => {
+    const response = await api("tree-search", {
+      query: name,
+      excludeGit: true,
+      excludeIgnored: true,
+      changedOnly: false,
+    });
+    expect(response.status).toBe(200);
+    return (await response.json()) as ViewerOutput<"tree-search">;
+  };
+  const before = await search();
+  expect(before.git).toBe("ready");
+  expect(before.entries.map(({ displayPath }) => displayPath)).toEqual([name]);
+  const peer = newTab();
+  const opened: unknown = await (await peer("state", { target })).json();
+  if (!isNavigationState(opened) || !opened.selected) throw new Error("Expected a selected file");
+  expect(opened.root?.displayPath).toBe(generated);
+  expect(await (await peer("read", { id: opened.selected.id })).json()).toMatchObject({
+    text: "# Generated copy",
+    relativePath: name,
+  });
+  expect(await (await peer("refresh")).json()).toEqual(opened);
+  expect(await search()).toEqual(before);
+  expect(await (await api("read", { id: before.entries[0]!.id })).json()).toMatchObject({
+    text: "# Local",
+    relativePath: name,
+  });
+});
+
 it("excludes only Git-ignored entries on request, retaining changed or deleted rows and scoped IDs", async () => {
   const { root, api } = await fixture();
   const directory = path.join(root, "files");
