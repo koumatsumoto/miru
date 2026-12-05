@@ -123,6 +123,22 @@ it.each([
   expect(result.stderr).toContain(filename + ": " + reason);
 });
 
+it.each([
+  ["directory", "./src/empty.ts", "packages/text/src/empty.ts/README.txt", "not code"],
+  ["declaration", "./src/types.d.ts", "packages/text/src/types.d.ts", "export type Text = string;"],
+])("rejects a %s used as a workspace's runtime entry", (_kind, entry, file, contents) => {
+  const result = run({
+    "packages/text/package.json": JSON.stringify({
+      name: "@example/text",
+      version: "0.0.0",
+      exports: { ".": entry },
+    }),
+    [file]: contents,
+  });
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("@example/text must export a literal source entry: .");
+});
+
 it("keeps a declared browser adapter out of a pure workspace consumer", () => {
   const result = run({
     "packages/consumer/package.json": JSON.stringify({

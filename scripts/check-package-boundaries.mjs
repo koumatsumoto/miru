@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,6 +15,7 @@ const appDependencies = {
 const manifestAt = (base) => JSON.parse(readFileSync(path.join(base, "package.json"), "utf8"));
 const relative = (file) => path.relative(root, file).split(path.sep).join("/");
 const codeFile = /\.(?:[cm]?[jt]s|[jt]sx)$/u;
+const declarationFile = /\.d\.[cm]?ts$/u;
 function within(parent, file) {
   const child = path.relative(parent, file);
   return child !== ".." && !child.startsWith(".." + path.sep) && !path.isAbsolute(child);
@@ -52,7 +53,8 @@ for (const entry of readdirSync(packages, { withFileTypes: true })) {
       typeof value !== "string" ||
       !value.startsWith("./") ||
       !codeFile.test(target) ||
-      !existsSync(target) ||
+      declarationFile.test(target) ||
+      !statSync(target, { throwIfNoEntry: false })?.isFile() ||
       !within(source, realpathSync(target))
     )
       throw new Error(name + " must export a literal source entry: " + key);
