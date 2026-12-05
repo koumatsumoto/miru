@@ -136,3 +136,133 @@ def check_viewer_header_controls(browser, build, home, env):
                 copy_with_keyboard(row(second), second)
             finally:
                 page.close()
+    _check_mode_while_changing_top(browser, build, home, env)
+
+
+def _check_mode_while_changing_top(browser, build, home, env):
+    """A pending preview survives failed navigation but never outlives a successful change of top."""
+    with TemporaryDirectory(prefix="preview-during-top-", dir=home) as directory:
+        root = Path(directory).resolve()
+        nested = root / "nested"
+        nested.mkdir()
+        old = root / "guide.md"
+        old.write_text("# Original guide\n\n![Preview fixture](pixel.png)\n", encoding="utf-8")
+        (nested / old.name).write_text("# Nested guide\n", encoding="utf-8")
+        (root / "pixel.png").write_bytes(bytes.fromhex(
+            "89504e470d0a1a0a0000000d4948445200000001000000010804000000b51c0c02"
+            "0000000b4944415478da63fcff1f0003030200efa699b90000000049454e44ae426082"
+        ))
+        with foreground(build, env, root, old.name) as url:
+            page = browser.new_page(viewport={"width": 1280, "height": 720})
+            endpoint = url + "/api"
+            held = []
+
+            def is_top(request):
+                return request.url == endpoint and request.post_data_json.get("op") == "top"
+
+            def hold_top(route):
+                if is_top(route.request):
+                    held.append(route)
+                else:
+                    route.continue_()
+
+            try:
+                page.goto(url)
+                top = page.locator("#folder-name")
+                status = page.locator("#status")
+                body = page.locator("body")
+                tree = page.locator("#tree")
+                pane = page.locator("#content")
+                preview = page.get_by_role("button", name="プレビュー", exact=True)
+                code = page.get_by_role("button", name="コード", exact=True)
+                folder = tree.get_by_role("button", name=nested.name, exact=True)
+                chooser = folder_top_button(folder)
+                guide = tree.get_by_role("button", name=old.name, exact=True)
+
+                page.evaluate("""() => {
+                  const fetchOriginal = window.fetch;
+                  window.fetch = async (url, init) => {
+                    const result = await fetchOriginal(url, init);
+                    if (url !== "/api" || JSON.parse(init.body).op !== "resource") return result;
+                    if (!result.ok || !(await result.clone().json()).data)
+                      throw new Error("Missing the real preview fixture");
+                    document.body.dataset.previewFetch = "held";
+                    init.signal.addEventListener("abort", () => document.body.dataset.previewFetch = "aborted",
+                                                 {once: true});
+                    return new Promise(resolve => window.releasePreview = () => resolve(result));
+                  };
+                }""")
+                page.route(endpoint, hold_top)
+
+                for going_to_fail in (True, False):
+                    code.press("Enter")
+                    expect(pane.locator("pre.code")).to_contain_text("# Original guide")
+                    expect(guide).to_have_attribute("aria-current", "true")
+                    expect(top).to_have_attribute("title", str(root))
+                    page.evaluate("delete document.body.dataset.previewFetch")
+                    preview.press("Enter")
+                    expect(body).to_have_attribute("data-preview-fetch", "held")
+
+                    folder.focus()
+                    page.keyboard.press("Tab")
+                    expect(chooser).to_be_focused()
+                    with page.expect_request(is_top):
+                        page.keyboard.press("Enter")
+                    expect(body).to_have_attribute("aria-busy", "true")
+                    expect(top).to_have_attribute("title", str(root))
+                    expect(preview).to_be_disabled()
+                    expect(code).to_be_disabled()
+                    assert len(held) == 1
+                    route = held.pop()
+                    unavailable = root / "nested-moved"
+                    if going_to_fail:
+                        nested.rename(unavailable)
+                    try:
+                        with page.expect_response(lambda response: is_top(response.request)) as received:
+                            route.continue_()
+                        assert received.value.status == (400 if going_to_fail else 200)
+                        expect(body).to_have_attribute("aria-busy", "false")
+                    finally:
+                        if going_to_fail:
+                            unavailable.rename(nested)
+
+                    if going_to_fail:
+                        expect(status).to_have_text(
+                            "この項目は見つかりません。ページを再読み込みしてください。"
+                        )
+                        expect(chooser).to_be_focused()
+                        expect(body).to_have_attribute("data-preview-fetch", "held")
+                        page.evaluate("window.releasePreview()")
+                        frame = pane.frame_locator("iframe")
+                        expect(frame.get_by_role("heading")).to_have_text("Original guide")
+                        image = frame.get_by_role("img", name="Preview fixture", exact=True)
+                        expect(image).to_have_js_property("naturalWidth", 1)
+                        expect(guide).to_have_attribute("aria-current", "true")
+                        expect(preview).to_have_attribute("aria-pressed", "true")
+                        expect(chooser).to_be_focused()
+                        page.keyboard.press("Shift+Tab")
+                        expect(folder).to_be_focused()
+                    else:
+                        expect(top).to_have_attribute("title", str(nested))
+                        expect(top).to_be_focused()
+                        expect(body).to_have_attribute("data-preview-fetch", "aborted")
+                        expect(page.locator("#file-bar")).to_be_hidden()
+                        page.keyboard.press("Tab")
+                        expect(page.get_by_role("button", name="絞り込み", exact=True)).to_be_focused()
+                        page.keyboard.press("Tab")
+                        expect(guide).to_be_focused()
+                        page.keyboard.press("Enter")
+                        preview_heading = pane.frame_locator("iframe").get_by_role("heading")
+                        expect(preview_heading).to_have_text("Nested guide")
+                        page.evaluate("""async () => {
+                            window.releasePreview();
+                            await new Promise(requestAnimationFrame);
+                            await new Promise(requestAnimationFrame);
+                        }""")
+                        expect(guide).to_be_focused()
+                        expect(guide).to_have_attribute("aria-current", "true")
+                        expect(preview_heading).to_have_text("Nested guide")
+                        expect(pane.locator("iframe")).to_have_count(1)
+                        expect(status).to_be_empty()
+            finally:
+                page.close()
