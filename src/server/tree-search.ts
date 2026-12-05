@@ -177,8 +177,9 @@ export async function searchTree(
         changedParents.add(parentKey);
       }
     }
-    if (!matches(change.path)) continue;
-    if (!options.changedOnly && (!isGitDeletion(change) || insideDependency(change.path))) continue;
+    // The ordinary walk matches live names on disk; only missing Git entries supplement it.
+    if (!options.changedOnly && !isGitDeletion(change)) continue;
+    if (!matches(change.path) || (!options.changedOnly && insideDependency(change.path))) continue;
     const kind = await checkChange(root, change, signal);
     if (kind === "unavailable") truncated = true;
     else if (kind === "deleted" || (options.changedOnly && kind === "file"))
