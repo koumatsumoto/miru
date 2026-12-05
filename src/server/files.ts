@@ -95,15 +95,16 @@ export async function readRegular(
         const actual = await realpath(
           process.platform === "linux" ? `/proc/self/fd/${handle.fd}` : target,
         );
-        if (!inside(root, actual) || (exactPath && path.relative(target, actual) !== ""))
-          throw new UserError("ファイルが表示範囲外です。");
-        // An editor may have kept the opened inode alive under a backup name.
-        // Compare with the selected pathname, not the descriptor's new name.
+        // A save or folder move can keep the opened inode alive at another path.
+        // Recheck the selected pathname after resolving the descriptor: a mismatch is a change,
+        // even when the moved descriptor also no longer lies within the reading top.
         const current = await lstat(target);
         if (current.ino !== info.ino || current.dev !== info.dev) throw changed();
+        if (!inside(root, actual) || (exactPath && path.relative(target, actual) !== ""))
+          throw new UserError("ファイルが表示範囲外です。");
       } catch (error) {
         // The name can be replaced after open. This is not a missing file at open.
-        if (missingPath(error)) throw changed();
+        if (missingPath(error) || nodeErrorCode(error) === "ENOTDIR") throw changed();
         throw error;
       }
     }

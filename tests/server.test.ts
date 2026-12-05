@@ -743,6 +743,90 @@ it("reports a stale selected file consistently if its former parent is now a fil
 });
 
 it.skipIf(process.platform !== "linux").each([
+  { kind: "reading top", moveTop: true },
+  { kind: "selected file’s parent folder", moveTop: false },
+])(
+  "reports a file moved when the $kind is renamed during an ordinary read",
+  async ({ moveTop }) => {
+    const { root, newTab } = await fixture(false);
+    const top = path.join(root, "files");
+    const parent = moveTop ? top : path.join(top, "notes");
+    const destination = path.join(moveTop ? root : top, "archive");
+    const neighbor = path.join(root, "other");
+    const name = "作業メモ.md";
+    if (!moveTop) await mkdir(parent);
+    const target = path.join(parent, name);
+    const original = "# 下書き";
+    await writeFile(target, original);
+    await writeFile(path.join(neighbor, name), "# 共有メモ");
+
+    const active = newTab();
+    const peer = newTab();
+    const opened: unknown = await (await active("state", { target: top })).json();
+    if (!isNavigationState(opened) || !opened.root) throw new Error("Expected the viewing top");
+    const parentId =
+      parent === top
+        ? opened.root.id
+        : (await mutationEntries(active, opened.root.id)).get("notes");
+    if (!parentId) throw new Error("Expected the selected file’s folder");
+    const entryId = (await mutationEntries(active, parentId)).get(name);
+    if (!entryId) throw new Error("Expected the selected file");
+    const state: unknown = await (
+      await active("state", { context: { root: top, selected: entryId, diffMode: false } })
+    ).json();
+    const other: unknown = await (
+      await peer("state", { target: path.join(neighbor, name) })
+    ).json();
+    if (!isNavigationState(state) || !state.selected) throw new Error("Expected a selected file");
+    if (!isNavigationState(other) || !other.selected) throw new Error("Expected a peer file");
+    expect(state.root?.displayPath).toBe(top);
+    expect(await (await active("read", { id: state.selected.id })).json()).toMatchObject({
+      text: original,
+    });
+
+    try {
+      fileOpen.afterOpen = async (openedPath) => {
+        if (openedPath !== target) return;
+        fileOpen.afterOpen = undefined;
+        await rename(parent, destination);
+        if (!moveTop) await writeFile(parent, "Notes moved into archive");
+      };
+      const moved = await active("read", { id: state.selected.id });
+      expect(moved.status).toBe(400);
+      expect(await moved.json()).toEqual({
+        error: "ファイルが変わりました。更新して再度選んでください。",
+      });
+    } finally {
+      fileOpen.afterOpen = undefined;
+    }
+    expect(await (await peer("refresh")).json()).toEqual(other);
+    expect(await (await peer("read", { id: other.selected.id })).json()).toMatchObject({
+      text: "# 共有メモ",
+    });
+
+    if (moveTop) {
+      const refresh = await active("refresh");
+      expect(refresh.status).toBe(400);
+      expect(await refresh.json()).toEqual({
+        error: "表示中のフォルダが変わりました。ターミナルから miru <path> で開き直してください。",
+      });
+    } else {
+      expect(await (await active("refresh")).json()).toMatchObject({
+        selected: null,
+        pendingSelection: state.selected.id,
+      });
+      await rm(parent);
+    }
+    await rename(destination, parent);
+    expect(await (await active("refresh")).json()).toEqual(state);
+    expect(await (await active("read", { id: state.selected.id })).json()).toMatchObject({
+      text: original,
+      relativePath: moveTop ? name : `notes/${name}`,
+    });
+  },
+);
+
+it.skipIf(process.platform !== "linux").each([
   { style: "atomic replacement", keepBackup: false },
   { style: "rename to backup", keepBackup: true },
 ])(
