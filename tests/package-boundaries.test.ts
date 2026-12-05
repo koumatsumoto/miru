@@ -162,6 +162,21 @@ it.each([
   expect(result.stderr).toContain("@example/text must export a literal source entry: .");
 });
 
+it.each(["./src/./index.ts", "./src/../src/index.ts"])(
+  "rejects a public entry Node cannot import even though it resolves to a real file: %s",
+  (entry) => {
+    const result = run({
+      "packages/text/package.json": JSON.stringify({
+        name: "@example/text",
+        version: "0.0.0",
+        exports: { ".": entry },
+      }),
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("@example/text must export a literal source entry: .");
+  },
+);
+
 it("keeps a declared browser adapter out of a pure workspace consumer", () => {
   const result = run({
     "packages/consumer/package.json": JSON.stringify({

@@ -52,6 +52,11 @@ for (const entry of readdirSync(packages, { withFileTypes: true })) {
       key.includes("*") ||
       typeof value !== "string" ||
       !value.startsWith("./") ||
+      // Node rejects these export segments before resolving the path.
+      value
+        .slice(2)
+        .split("/")
+        .some((part) => part === "." || part === ".." || part === "node_modules") ||
       !codeFile.test(target) ||
       declarationFile.test(target) ||
       !statSync(target, { throwIfNoEntry: false })?.isFile() ||
