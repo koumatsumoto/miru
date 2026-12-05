@@ -275,6 +275,7 @@ def check_content_search(browser, build, home, env):
                 context.close()
             check_search_after_changing_top(browser, origin, scope)
             check_repeated_matches(browser, origin, scope)
+            check_keyboard_retry(browser, origin, name)
 
 
 def check_search_after_changing_top(browser, origin, scope):
@@ -405,3 +406,50 @@ def check_repeated_matches(browser, origin, scope):
                 assert page.locator("#content .code").text_content() == sources[file]
             finally:
                 page.close()
+
+
+def check_keyboard_retry(browser, origin, name):
+    error = "ファイル名を検索できませんでした。少し待って再試行してください。"
+    endpoint = origin + "/api"
+    with browser.new_context() as context:
+        page = context.new_page()
+        page.goto(origin)
+        query = page.locator("#query")
+        expect(query).to_be_enabled()
+        searches = []
+        blocked = []
+
+        def handle(route):
+            data = route.request.post_data_json
+            if data["op"] in ("search", "content-search"):
+                searches.append(data["op"])
+            if searches == ["search"] and data["op"] == "search":
+                blocked.append(route)
+            else:
+                route.continue_()
+
+        page.route(endpoint, handle)
+        try:
+            with page.expect_request(
+                lambda r: r.url == endpoint and r.post_data_json.get("op") == "search"
+            ):
+                query.fill("日本")
+            expect(page.locator("#search-form")).to_have_attribute("aria-busy", "true")
+            query.press("ArrowDown")
+            expect(query).to_be_focused()
+            assert len(blocked) == 1
+            blocked.pop().fulfill(status=422, json={"error": error})
+
+            expect(page.locator("#status")).to_have_text(error)
+            filename = page.get_by_role("button", name="ファイル名", exact=True)
+            expect(filename).to_be_focused()
+            expect(filename).to_have_attribute("aria-pressed", "true")
+            page.keyboard.press("Enter")
+            expect(page.locator("#status")).to_have_text("1件")
+            expect(page.locator("#results .result")).to_have_text(f"· {name}")
+            expect(filename).to_be_focused()
+            assert searches == ["search", "search"]
+        finally:
+            for route in blocked:
+                route.continue_()
+            page.unroute(endpoint, handle)

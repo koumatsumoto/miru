@@ -121,7 +121,9 @@ export function bindHeaderSearch({
   }
 
   function focusFirstResult() {
-    (results.querySelector("button") ?? contents).focus();
+    // A failed filename search offers a retry, not an implicit mode switch.
+    const fallback = searchFailed && modeOnScreen === "path" ? paths : contents;
+    (results.querySelector("button") ?? fallback).focus();
   }
 
   async function showSearch(next: Search) {
