@@ -131,14 +131,18 @@ def _check_menu_anchor_when_scrolling(browser, build, home, env):
 
 
 def _check_focus_when_git_removes_folder_shortcut(browser, build, home, env):
-    for owner in ("shortcut", "menu", "unrelated control", "child menu", "pending child"):
+    for owner in ("shortcut", "menu", "unrelated control", "child menu", "pending child", "unlisted selection"):
         with TemporaryDirectory(prefix="git-folder-focus-", dir=home) as directory:
             root = Path(directory)
             folder = root / "tracked-folder"
             folder.mkdir()
-            file = folder / "entry.txt"
+            file = folder / ("entry.html" if owner in ("child menu", "unlisted selection") else "entry.txt")
             file.write_text("preserved in Git\n", encoding="utf-8")
 
+            unaffected = root / (folder.name + "-other") / "outside.html"
+            if owner == "unrelated control":
+                unaffected.parent.mkdir()
+                unaffected.write_text("another file stays selected", encoding="utf-8")
             temporary = folder / "untracked.txt"
             temporary.touch()
 
@@ -169,14 +173,15 @@ def _check_focus_when_git_removes_folder_shortcut(browser, build, home, env):
                 page.on("pageerror", lambda error: errors.append(str(error)))
                 child_reply = []
                 hold_child = False
-                hold_root = True
+                hold_root = owner != "unlisted selection"
+                root_id = None
 
                 def is_git(request):
                     return request.url == endpoint and (request.post_data_json or {}).get("op") == "tree-git"
 
                 def hold_first_git(route):
                     nonlocal hold_root
-                    if hold_root and is_git(route.request):
+                    if hold_root and is_git(route.request) and (root_id is None or root_id in route.request.post_data_json["ids"]):
                         hold_root = False
                         held.append(route)
                     elif hold_child and route.request.post_data_json.get("op") == "list":
@@ -187,8 +192,9 @@ def _check_focus_when_git_removes_folder_shortcut(browser, build, home, env):
 
                 try:
                     page.route(endpoint, hold_first_git)
-                    with page.expect_request(is_git):
+                    with page.expect_request(is_git) as first:
                         page.goto(url)
+                    root_id = first.value.post_data_json["ids"][0]
                     expect(page.locator("body")).to_have_attribute("aria-busy", "false")
                     row = page.locator("#tree").locator(".tree-entry").filter(
                         has=page.get_by_text(folder.name, exact=True)
@@ -203,11 +209,31 @@ def _check_focus_when_git_removes_folder_shortcut(browser, build, home, env):
                         page.keyboard.press("Shift+F10")
                         expect(menu.get_by_role("menuitem", name="パスをコピー")).to_be_focused()
                     elif owner == "unrelated control":
+                        page.get_by_role("button", name=unaffected.parent.name, exact=True).press("Enter")
+                        page.get_by_role("button", name=unaffected.name, exact=True).press("Enter")
+                        expect(page.locator("#content")).to_contain_text("another file stays selected")
+                        expect(page.locator("#external")).to_be_visible()
                         settings.focus()
                     elif owner == "child menu":
                         row.press("Enter")
+                        page.get_by_role("button", name=file.name, exact=True).press("Enter")
+                        expect(page.locator("#content")).to_contain_text("preserved in Git")
+                        expect(page.locator("#external")).to_be_visible()
                         page.get_by_role("button", name=temporary.name, exact=True).press("Shift+F10")
                         expect(page.get_by_role("menuitem", name="パスをコピー")).to_be_focused()
+                    elif owner == "unlisted selection":
+                        row.press("Enter")
+                        page.get_by_role("button", name=file.name, exact=True).press("Enter")
+                        expect(page.locator("#content")).to_contain_text("preserved in Git")
+                        row.press("Enter")
+                        hold_root = True
+                        with page.expect_request(is_git):
+                            page.reload()
+                        expect(row).to_have_attribute("aria-expanded", "false")
+                        expect(page.locator("#tree").get_by_text(file.name, exact=True)).to_have_count(0)
+                        expect(page.locator("#content")).to_contain_text("preserved in Git")
+                        expect(page.locator("#external")).to_be_visible()
+                        settings.focus()
                     elif owner == "pending child":
                         hold_child = True
                         with page.expect_request(lambda q: q.url == endpoint and q.post_data_json.get("op") == "list"):
@@ -225,8 +251,14 @@ def _check_focus_when_git_removes_folder_shortcut(browser, build, home, env):
                     expect(row).to_have_attribute("aria-label", folder.name + " · 削除済み · Gitの変更あり")
                     expect(shortcut).to_be_hidden()
                     expect(menu).to_be_hidden()
-                    expect(settings if owner == "unrelated control" else row).to_be_focused()
+                    expect(settings if owner in ("unrelated control", "unlisted selection") else row).to_be_focused()
                     expect(page.locator("#folder-name")).to_have_text(root.name)
+                    if owner in ("child menu", "unlisted selection"):
+                        expect(page.locator("#external")).to_be_hidden()
+                        expect(page.locator("#content")).to_contain_text("preserved in Git")
+                    elif owner == "unrelated control":
+                        expect(page.locator("#external")).to_be_visible()
+                        expect(page.locator("#content")).to_contain_text("another file stays selected")
                     if owner in ("child menu", "pending child"):
                         # The old disk listing (even if delivered late) cannot be
                         # reused as the contents of the now Git-only directory.
@@ -243,10 +275,10 @@ def _check_focus_when_git_removes_folder_shortcut(browser, build, home, env):
                             expect(page.locator("#tree > .tree-group .tree-label")).to_have_text(
                                 [removed_sibling.name, folder.name]
                             )
-                    if owner != "unrelated control":
+                    if owner not in ("unrelated control", "unlisted selection"):
                         page.keyboard.press("Enter")
                         expect(row).to_have_attribute("aria-expanded", "true")
-                        retained = page.get_by_text(file.name, exact=True)
+                        retained = page.locator("#tree").get_by_text(file.name, exact=True)
                         expect(retained).to_be_visible()
                         expect(page.get_by_text(temporary.name, exact=True)).to_have_count(0)
                         if owner in ("child menu", "pending child"):

@@ -93,10 +93,10 @@ const tree = createTree(
     if (restored) void show();
     return id;
   },
-  (id) => {
+  (wasDeleted) => {
     const file = selected;
     const view = tab.current();
-    if (!file || file.id !== id || file.deleted || !view) return;
+    if (!file || file.deleted || !view || !wasDeleted(file)) return;
     selected = { ...file, deleted: true, externalKind: null };
     filePane.observeDeletion(selected, view);
     updateFileControls();

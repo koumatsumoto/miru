@@ -10,6 +10,7 @@ import {
   type TreeBatch,
   type Entry,
   type FileAction,
+  type SelectedFile,
   type State,
   type TreeFilters,
   type TreeListing,
@@ -111,7 +112,7 @@ export function createTree(
   retry: () => (() => Promise<void>) | undefined,
   expansionChanged: (id: string, expanded: boolean) => void,
   presentStatus: (result: TreeStatus) => string | null | undefined,
-  presentSelectedDeletion: (id: string) => void,
+  presentSelectedDeletion: (wasDeleted: (file: SelectedFile) => boolean) => void,
 ) {
   const tree = element("tree");
   const explorer = element("explorer");
@@ -816,7 +817,17 @@ export function createTree(
           listings.delete(id);
         }
       }
-      if (selectedId && deleted.has(selectedId)) presentSelectedDeletion(selectedId);
+      if (deleted.size)
+        presentSelectedDeletion(
+          ({ id, path }) =>
+            deleted.has(id) ||
+            (path !== undefined &&
+              delta.deleted.some(
+                (entry) =>
+                  entry.directory &&
+                  path.startsWith(childPath(childPath(listing.parent.path, entry.name), "")),
+              )),
+        );
       const additional: Entry[] = delta.deleted
         .filter(({ id }) => !listing.rows.has(id))
         .map((entry) => ({
