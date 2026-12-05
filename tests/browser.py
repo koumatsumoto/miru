@@ -986,7 +986,7 @@ def check_directory_display_order(browser, url, home, git_env):
                 route.fulfill(response=response, json=result)
             page.route(url + "/api", serve_listing)
             page.goto(url)
-            page.get_by_role("button", name=folder.name, exact=True).dblclick(delay=15)
+            folder_top_button(page.get_by_role("button", name=folder.name, exact=True)).press("Enter")
             labels = page.locator("#tree .tree-label")
             expect(labels).to_have_text(browser_order)
             assert supplied_orders and all(order == server_order for order in supplied_orders), supplied_orders
@@ -1065,7 +1065,7 @@ def check_filesystem_first_tree(browser, url, folder):
     probe.route(endpoint, gate)
     try:
         probe.goto(url)
-        probe.get_by_role("button", name="workspace", exact=True).dblclick(delay=15)
+        folder_top_button(probe.get_by_role("button", name="workspace", exact=True)).press("Enter")
         expect(probe.locator("#folder-name")).to_have_text("workspace")
         expect(probe.locator("body")).to_have_attribute("aria-busy", "false")
         # Use startup with the real restorable workspace, not a mocked state or list.
@@ -1564,11 +1564,14 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             unexpected_requests = []
             sockets = []
             requested_paths = []
+            top_requests = []
             allowed_origin = urlsplit(url)
             page.on("pageerror", lambda error: errors.append(str(error)))
             def observe_request(request):
                 target = urlsplit(request.url)
                 requested_paths.append(target.path)
+                if request.url == url + "/api" and (request.post_data_json or {}).get("op") == "top":
+                    top_requests.append(request)
                 if target.scheme in ("http", "https") and (target.scheme, target.netloc) != (allowed_origin.scheme, allowed_origin.netloc):
                     unexpected_requests.append((request.method, request.url))
             page.context.on("request", observe_request)
@@ -1817,25 +1820,13 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             page.keyboard.press("Enter")
             expect(page.locator("#content")).to_be_focused()
             workspace_row = page.get_by_role("button", name="workspace", exact=True)
-            interval = page.get_by_label("フォルダのダブルクリック間隔")
-            settings.click()
-            expect(interval).to_have_value("250")
-            interval.select_option("150")
-            settings.click()
-            # Playwright applies the delay during each click and between the two clicks.
-            workspace_row.dblclick(delay=110)
+            top_requests.clear()
+            workspace_row.dblclick(delay=15)
             expect(page.locator("body")).to_have_attribute("aria-busy", "false")
             expect(page.locator("#folder-name")).to_have_text(home.name)
-            settings.click()
-            interval.select_option("400")
-            settings.click()
-            page.reload()
-            expect(page.locator("body")).to_have_attribute("aria-busy", "false")
-            settings.click()
-            expect(interval).to_have_value("400")
-            settings.click()
-            workspace_row.dblclick(delay=110)
+            folder_top_button(workspace_row).click()
             expect(page.locator("#folder-name")).to_have_text("workspace")
+            assert len(top_requests) == 1
             expect(page.locator("#folder-name")).to_be_focused()
             expect(page.locator("#file-bar")).to_be_hidden()
             expect(page.locator("#content")).to_be_empty()
@@ -2651,19 +2642,42 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             expect(page.locator("#folder-name")).to_have_text("workspace")
             shortcut = folder_top_button(folder_button)
             expect(shortcut).to_have_attribute("title", "このフォルダをトップにして表示する")
+            folder_dot = folder_button.locator(".change-dot")
+            changed_file = page.get_by_role("button", name="modified-leaf.txt · Gitの変更あり", exact=True)
+            file_dot = changed_file.locator(".change-dot")
             expect(shortcut).to_have_css("opacity", "0")
+            expect(folder_dot).to_be_visible()
+            expect(file_dot).to_be_visible()
+            label = folder_button.locator(".tree-label")
+            label_bounds = label.bounding_box()
+            label_color = label.evaluate("(element) => getComputedStyle(element).color")
+            dot_bounds = folder_dot.bounding_box()
+            file_dot_bounds = file_dot.bounding_box()
+            assert dot_bounds["x"] == file_dot_bounds["x"]
             folder_button.hover()
             expect(shortcut).to_have_css("opacity", "1")
+            expect(folder_dot).to_be_hidden()
+            expect(file_dot).to_be_visible()
+            top_bounds = shortcut.bounding_box()
+            assert top_bounds["width"] == 24
+            for axis, dimension in (("x", "width"), ("y", "height")):
+                assert top_bounds[axis] + top_bounds[dimension] / 2 == dot_bounds[axis] + dot_bounds[dimension] / 2
+            assert label.bounding_box() == label_bounds
+            expect(label).to_have_css("color", label_color)
+            expect(folder_button).to_have_accessible_name("nested · Gitの変更あり")
             expect(folder_top_button(deep_file)).to_have_count(0)
             deep_folder = page.get_by_role("button", name=re.compile("^deep(?: ·|$)"))
             deep_folder.hover()
             expect(folder_top_button(deep_folder)).to_have_css("opacity", "1")
             expect(shortcut).to_have_css("opacity", "0")
+            expect(folder_dot).to_be_visible()
             page.mouse.move(0, 0)
             folder_button.focus()
             page.keyboard.press("Tab")
             expect(shortcut).to_be_focused()
             expect(shortcut).to_have_css("opacity", "1")
+            expect(folder_dot).to_be_hidden()
+            assert label.bounding_box() == label_bounds
             page.keyboard.press("Enter")
             expect(page.locator("#folder-name")).to_have_text("nested")
             expect(page.locator("#folder-name")).to_be_focused()

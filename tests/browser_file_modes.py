@@ -2,6 +2,8 @@
 
 from playwright.sync_api import expect
 
+from browser_fixtures import folder_top_button
+
 
 def check_file_modes(browser, url):
     context = browser.new_context()
@@ -19,7 +21,7 @@ def check_file_modes(browser, url):
     try:
         for page in (first, second):
             page.goto(url)
-            page.locator("#tree").get_by_text("workspace", exact=True).dblclick(delay=15)
+            folder_top_button(page.get_by_role("button", name="workspace", exact=True)).press("Enter")
             expect(page.locator("#folder-name")).to_have_text("workspace")
             select(page, "readme.md", "preview")
             expect(button(page, "diff")).to_be_disabled()

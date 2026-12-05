@@ -99,7 +99,10 @@ def check_diff_navigation(browser, url, home, git_env):
             page.keyboard.press("Escape")
             expect(deleted_folder).to_be_focused()
             requests.clear()
-            deleted_folder.dblclick(delay=15)
+            deleted_folder.hover()
+            deleted_folder_dot = deleted_folder.locator(".change-dot")
+            expect(deleted_folder_dot).to_be_visible()
+            deleted_folder.press("Enter")
             expect(deleted_folder).to_have_attribute("aria-expanded", "true")
             row(archived.name).press("Enter")
             expect(page.locator(".diff-side .removed")).to_contain_text("readable from Git")
@@ -109,7 +112,9 @@ def check_diff_navigation(browser, url, home, git_env):
             expect(deleted_folder).to_have_attribute("aria-expanded", "false")
 
             deleted_file = row(removed.name)
-            expect(deleted_file.locator(".change-dot")).to_be_visible()
+            deleted_file_dot = deleted_file.locator(".change-dot")
+            expect(deleted_file_dot).to_be_visible()
+            assert deleted_folder_dot.bounding_box()["x"] == deleted_file_dot.bounding_box()["x"]
             requests.clear()
             deleted_file.press("Enter")
             expect(deleted_file).to_have_attribute("aria-current", "true")

@@ -109,6 +109,7 @@ aside {
 }
 #tree {
   --tree-indent: 8px;
+  --tree-trailing-size: 24px;
   --tree-hover: color-mix(in srgb, var(--fg) 7%, var(--canvas));
   --tree-inactive-selection: color-mix(in srgb, var(--fg) 13%, var(--canvas));
   --tree-active-selection: color-mix(in srgb, var(--accent) 25%, var(--canvas));
@@ -116,6 +117,7 @@ aside {
   margin-inline: calc(-1 * var(--tree-outset));
 }
 .tree-entry {
+  position: relative;
   display: flex;
   width: 100%;
   min-width: 0;
@@ -136,25 +138,27 @@ aside {
   background: var(--tree-hover);
 }
 .tree-folder-row {
-  --tree-top-control-size: 24px;
   position: relative;
 }
+.tree-entry.changed,
 .tree-folder-row > .tree-entry:not(.deleted) {
-  padding-inline-end: var(--tree-top-control-size);
+  padding-inline-end: var(--tree-trailing-size);
 }
 .tree-top-button {
   position: absolute;
   inset-block-start: 0;
   inset-inline-end: 0;
-  width: var(--tree-top-control-size);
-  height: var(--tree-top-control-size);
+  width: var(--tree-trailing-size);
+  height: var(--tree-trailing-size);
   opacity: 0;
   pointer-events: none;
 }
-.tree-folder-row:hover > .tree-top-button,
-.tree-folder-row:has(> :focus-visible) > .tree-top-button {
+.tree-folder-row:is(:hover, :has(> :focus-visible)) > .tree-top-button {
   opacity: 1;
   pointer-events: auto;
+}
+.tree-folder-row:is(:hover, :has(> :focus-visible)) > .tree-entry:not(.deleted) .change-dot {
+  visibility: hidden;
 }
 .tree-top-button:hover {
   background: var(--state-hover);
@@ -242,10 +246,11 @@ aside {
   color: var(--changed);
 }
 .change-dot {
+  position: absolute;
+  inset-block-start: calc((var(--tree-trailing-size) - 6px) / 2);
+  inset-inline-end: calc((var(--tree-trailing-size) - 6px) / 2);
   width: 6px;
   height: 6px;
-  flex: none;
-  margin-inline-start: 4px;
   border-radius: 50%;
   background: var(--changed);
 }

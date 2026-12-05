@@ -192,8 +192,9 @@ do not navigate there expecting Miru.
   beside the folder heading filters the current tree by filename, relative path,
   Git ignore rules, or Git changes. Matching paths appear in the tree itself.
   Move the pointer over the file tree to show indentation guides for expanded folders.
-  Double-click a folder or activate the button at the right of its row to make it the
-  top. The button appears on hover or keyboard focus. Use the ↑ button to show one parent level.
+  Activate the button at the right of a folder row to make that folder the top.
+  On hover or keyboard focus, the button takes the place of the Git change dot if present.
+  Use the ↑ button to show one parent level.
   To open a context menu, right-click a row or the top name, or focus it and press
   Shift+F10 (or the Menu key). Enter activates the focused item. Escape closes the menu and
   returns focus. Tab reaches files and the scrollable preview/diff panes; the skip

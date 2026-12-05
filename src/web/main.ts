@@ -30,22 +30,6 @@ let busy = true;
 let currentState: State | null = null;
 let startupFailed = false;
 bindExplorerResize(element("explorer-resize"));
-const folderClickInterval = element<HTMLSelectElement>("folder-double-click-interval");
-const folderClickPreference = "miru.folderDoubleClickInterval";
-try {
-  const saved = localStorage.getItem(folderClickPreference);
-  if (saved && Array.from(folderClickInterval.options).some((option) => option.value === saved))
-    folderClickInterval.value = saved;
-} catch {
-  // The control remains usable for this tab when storage is unavailable.
-}
-folderClickInterval.onchange = () => {
-  try {
-    localStorage.setItem(folderClickPreference, folderClickInterval.value);
-  } catch {
-    // The selected value still applies in this tab.
-  }
-};
 const stage = element<HTMLSelectElement>("stage");
 stage.value = tab.current()?.stage ?? "unstaged";
 const workspaceControls = [
@@ -87,7 +71,6 @@ const tree = createTree(
   mutateEntry,
   () => (startupFailed ? initialize : undefined),
   tab.rememberFolder,
-  () => Number(folderClickInterval.value),
   (result) => {
     filters.update(tab.current()?.filters, result.filters);
     if (result.gitMessage || (gitWarning && element("status").textContent === gitWarning))
