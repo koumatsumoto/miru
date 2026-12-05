@@ -282,6 +282,35 @@ it("distinguishes an explained diff fallback from no changes and respects newer 
   expect(status.textContent).toBe("パスをコピーしました。");
 });
 
+it.each([
+  ["code", false, false],
+  ["preview", false, false],
+  ["code", true, false],
+  ["code", false, true],
+  ["diff", false, false],
+] as const)(
+  "reports why %s fell back to Git (line request: %s, later notice: %s)",
+  async (mode, atLine, laterNotice) => {
+    const { pane, next, content, status } = fixture(["staged"]);
+    const reason = "原文を取得できませんでした。";
+    const shown = pane.show(
+      entry("report.md"),
+      view(mode),
+      false,
+      atLine ? { from: 2, to: 2 } : undefined,
+    );
+    (await next("read")).fail(new Error(reason));
+    const diff = await next("diff");
+    if (laterNotice) notify("パスをコピーしました。");
+    diff.respond({ before: "", after: "staged contents", binary: false });
+    await shown;
+    expect(content.textContent).toBe("staged contents");
+    expect(status.textContent).toBe(
+      laterNotice ? "パスをコピーしました。" : mode === "diff" ? "" : reason,
+    );
+  },
+);
+
 it("keeps the reconnection instructions when the diff-stage request loses its session", async () => {
   const { pane, next, content, status } = fixture("manual");
   const shown = pane.show(entry("readable.txt"), view("diff"));

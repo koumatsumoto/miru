@@ -1,5 +1,6 @@
 """Source line selection remains bounded and independent of native text selection."""
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect
@@ -432,8 +433,14 @@ def _check_read_position_on_same_file_retry(browser, url, home):
             expect(top).to_have_text(root.name)
             expect(body).to_have_attribute("aria-busy", "false")
 
-            for select_another_file in (False, True):
+            for select_another_file, staged in ((False, False), (True, False), (False, True)):
+                if staged:
+                    subprocess.run(["git", "init", "-q", str(root)], check=True, capture_output=True)
+                    subprocess.run(["git", "-C", str(root), "add", "--", target.name], check=True, capture_output=True)
                 open_source(target)
+                if staged:
+                    # Store the real Code choice rather than the default Preview fallback.
+                    page.locator("[data-mode=code]").press("Enter")
                 gutter.press("End")
                 gutter.press("Shift+ArrowUp")
                 expect(selection).to_have_text("111〜112行を選択")
@@ -450,16 +457,23 @@ def _check_read_position_on_same_file_retry(browser, url, home):
                 page.route(endpoint, hold_read)
                 moved = target.with_name("temporarily-moved.txt")
                 try:
-                    create_sibling(f"created-{select_another_file}.txt")
+                    create_sibling(f"created-{select_another_file}-{staged}.txt")
                     expect(body).to_have_attribute("aria-busy", "false")
                     expect(pane.locator(".code-range-view")).to_have_js_property("inert", True)
                     assert scroll() == position
-                    target.rename(moved)
                     assert len(held) == 1
-                    with page.expect_response(lambda response: is_read(response.request)) as failed:
-                        held.pop().continue_()
-                    assert failed.value.status == 400
-                    expect(pane.locator(".message")).to_have_text(failed.value.json()["error"])
+                    if staged:
+                        # A failed working-copy read and a valid, independently available
+                        # Git comparison must not discard the position of the actual source.
+                        held.pop().fulfill(status=503, json={"error": "原文を取得できませんでした。"})
+                        expect(pane.get_by_role("region", name="変更後")).to_contain_text("line 111")
+                        expect(page.locator("#status")).to_contain_text(f"created-{select_another_file}-{staged}.txt")
+                    else:
+                        target.rename(moved)
+                        with page.expect_response(lambda response: is_read(response.request)) as failed:
+                            held.pop().continue_()
+                        assert failed.value.status == 400
+                        expect(pane.locator(".message")).to_have_text(failed.value.json()["error"])
                 finally:
                     if moved.exists():
                         moved.rename(target)
@@ -473,7 +487,7 @@ def _check_read_position_on_same_file_retry(browser, url, home):
                     expect(selection).to_be_empty()
                     assert scroll() == [0, 0]
                 else:
-                    create_sibling("retry.txt")
+                    create_sibling(f"retry-{staged}.txt")
                     expect(body).to_have_attribute("aria-busy", "false")
                     expect(pane).not_to_have_attribute("aria-busy", "true")
                     assert code.text_content() == source

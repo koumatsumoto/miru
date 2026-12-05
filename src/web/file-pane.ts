@@ -228,8 +228,9 @@ export function createFilePane(api: ViewerClient) {
         if (signal.aborted) return;
         resolved = resolve();
       }
-      // Capture scroll before replacing the retained source with an error.
-      if (!resolved && current.sourceError)
+      // A working-copy failure can show a Git comparison instead of an error panel.
+      // Neither replacement owns the retained source's scroll or line range.
+      if (current.sourceError)
         unreadPosition = retainedSource
           ? { left: content.scrollLeft, top: content.scrollTop, selection }
           : recoveredPosition;
@@ -312,7 +313,9 @@ export function createFilePane(api: ViewerClient) {
         rangeGutter.reveal();
       } else {
         content.replaceChildren(renderedView);
-        if (location)
+        if (view.mode !== "diff" && resolved.mode === "diff" && current.sourceError)
+          clearPaneNotice = notifyReadResult(current.sourceError);
+        else if (location)
           clearPaneNotice = notifyReadResult("行番号はUTF-8のコード表示でのみ指定できます。");
       }
       // A readable fallback does not make a failed comparison a successful empty diff.
