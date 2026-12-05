@@ -23,14 +23,17 @@ function runNpm(args, options) {
     : execFileSync("npm", args, options);
 }
 
+const releaseEntries = {
+  cli: "cli.mjs",
+  index: "web/index.html",
+  licenses: "THIRD_PARTY_LICENSES.txt",
+};
 const requiredFiles = [
   "LICENSE",
   "README.md",
   "package.json",
-  "dist/cli.mjs",
   "dist/build-manifest.json",
-  "dist/THIRD_PARTY_LICENSES.txt",
-  "dist/web/index.html",
+  ...Object.values(releaseEntries).map((file) => "dist/" + file),
 ];
 
 function archivePaths(archive) {
@@ -198,11 +201,14 @@ try {
   }
   if (
     layout.format !== 3 ||
+    !layout.entries ||
     Object.hasOwn(layout.entries, "mermaid") ||
-    !isReadingWorkerAsset(layout.entries.worker) ||
-    !layout.webAssets.includes(layout.entries.worker)
+    Object.entries(releaseEntries).some(([key, file]) => layout.entries[key] !== file)
   )
     throw new Error("Invalid packed layout.");
+  const workers = layout.webAssets.filter(isReadingWorkerAsset);
+  if (workers.length !== 1 || workers[0] !== layout.entries.worker)
+    throw new Error("Expected exactly one reading worker matching the release manifest.");
   verifyContents(packedFiles);
   // Reading the served bytes alone cannot detect a truncated viewer bundle.
   for (const asset of layout.webAssets) {
