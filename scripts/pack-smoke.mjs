@@ -6,6 +6,7 @@ import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 import { checkDependencyFields } from "./dependency-fields.mjs";
 import { builtHtmlAssetReferences } from "../src/server/web-asset-path.ts";
+const checkout = fileURLToPath(new URL("../", import.meta.url));
 const windows = process.platform === "win32";
 const npmCli = windows ? process.env.npm_execpath : undefined;
 if (windows && (!npmCli || !path.isAbsolute(npmCli))) {
@@ -31,7 +32,7 @@ try {
     npmCache,
   ];
   const info = JSON.parse(
-    runNpm([...pack, "--pack-destination", directory], { encoding: "utf8" }),
+    runNpm([...pack, "--pack-destination", directory], { cwd: checkout, encoding: "utf8" }),
   )[0];
   const tarball = path.join(directory, info.filename);
   try {
@@ -51,7 +52,7 @@ try {
         "--no-fund",
         tarball,
       ],
-      { stdio: "pipe" },
+      { cwd: directory, stdio: "pipe" },
     );
     const root = path.join(install, "node_modules", "@koumatsumoto", "miru");
     const manifest = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
@@ -112,7 +113,11 @@ try {
     execFileSync(
       process.execPath,
       [fileURLToPath(new URL("./licenses.mjs", import.meta.url)), "--check"],
-      { env: { ...process.env, MIRU_BUILD_DIR: path.join(root, "dist") }, stdio: "inherit" },
+      {
+        cwd: checkout,
+        env: { ...process.env, MIRU_BUILD_DIR: path.join(root, "dist") },
+        stdio: "inherit",
+      },
     );
     const removed = new Set([
       "@mermaid-js/tiny",
@@ -170,12 +175,15 @@ try {
     await writeFile(path.join(root, "dist", "retired-cli-map.txt"), "old build output\n");
     verifyContents(JSON.parse(runNpm([...pack, "--dry-run"], { cwd: root, encoding: "utf8" }))[0]);
     const viewRoot = path.join(directory, "view");
+    const home = path.join(directory, "home");
     await mkdir(viewRoot);
+    await mkdir(home, { mode: 0o700 });
     const fixture = path.join(viewRoot, "sample 日本語.txt");
     const expectedText = "日本語のテキスト\r\nMIRU の配布テスト\r\n";
     await writeFile(fixture, expectedText, "utf8");
     child = spawn(launcher, [...launcherArgs, "--foreground", fixture + ":1-2"], {
-      env: { ...process.env, EV_NO_OPEN: "1" },
+      cwd: viewRoot,
+      env: { ...process.env, HOME: home, USERPROFILE: home, MIRU_NO_OPEN: "1" },
       stdio: ["ignore", "pipe", "ignore"],
     });
     const url = await foregroundOrigin(child);
