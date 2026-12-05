@@ -66,6 +66,25 @@ describe("HTML source", () => {
     );
   });
 
+  it.each(["<!-->", "<!--->", "<!-- 🐈 --!>", "<!-- ordinary -->"])(
+    "resumes coloring tags and attributes after the HTML comment %s",
+    (comment) => {
+      expectHighlighted(html, comment + '<p title="&amp;">次</p>', {
+        comment: [comment],
+        tag: ["p", "p"],
+        attribute: ["title"],
+        literal: ["&amp;"],
+      });
+    },
+  );
+
+  it("does not shorten an unfinished comment at a lookalike delimiter in its body", () => {
+    const comment = "<!-- 🐈 > -> -!> --!!> <note> &amp;\r\n-->";
+    expectHighlighted(html, comment + "<p/>", { comment: [comment], tag: ["p"], literal: [] });
+    const unfinished = "<!-- 🐈 -> <p/>";
+    expectHighlighted(html, unfinished, { comment: [unfinished], tag: [] });
+  });
+
   it("marks ASCII-shaped references in attributes and text", () => {
     expectHighlighted(html, "<p title='&amp; &見本;'> &part.label; &#X41; &lt; </p>", {
       literal: ["&amp;", "&#X41;", "&lt;"],
@@ -112,6 +131,17 @@ describe("XML source", () => {
         literal: ["&#x41;", "&明·細;"],
       },
     );
+  });
+
+  it("keeps XML comments opaque until their XML closing delimiter, even in edited text", () => {
+    for (const short of ["<!-->", "<!--->", "<!-- 🐈 --!>"]) {
+      const comment = short + "<note/> &amp; -->";
+      expectHighlighted(xml, comment + "<next/>", {
+        comment: [comment],
+        tag: ["next"],
+        literal: [],
+      });
+    }
   });
 
   it("keeps bare angle brackets inside an XML processing instruction", () => {
