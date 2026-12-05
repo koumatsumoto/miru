@@ -1072,3 +1072,50 @@ it.each(["\n", "\r\n", "\r"])(
     }
   },
 );
+
+it.each(["\n", "\r\n", "\r"])(
+  "keeps authored breaks in a nested reference label without selecting the quote prefixes (%j)",
+  (eol) => {
+    const source = [
+      "\uFEFF> > [*春🐈  ",
+      "> >   夏\\",
+      "> >  秋",
+      "> > 冬*][季節]",
+      "",
+      "[季節]: ./guide.md",
+    ].join(eol);
+    const label = ["*春🐈  ", "夏\\", "秋", "冬*"].join(eol);
+    const original = ({ from, to }: { from: number; to: number }) => source.slice(from, to);
+    for (const dialect of ["commonmark", "gfm"] as const) {
+      const doc = parseMarkdown(source, { dialect });
+      const [outer] = doc.children;
+      const inner = outer.kind === "blockQuote" && outer.children[0];
+      const paragraph = inner && inner.kind === "blockQuote" && inner.children[0];
+      const link = paragraph && paragraph.kind === "paragraph" && paragraph.children[0];
+      const emphasis = link && link.kind === "link" && link.children[0];
+      if (!link || link.kind !== "link" || !emphasis || emphasis.kind !== "emphasis")
+        throw new Error("missing emphasized reference label");
+
+      expect(renderSpecHtml(doc)).toContain(
+        '<a href="./guide.md"><em>春🐈<br />\n夏<br />\n秋\n冬</em></a>',
+      );
+      expect(
+        emphasis.children
+          .filter((node) => node.kind === "hardBreak" || node.kind === "softBreak")
+          .map((node) => [node.kind, original(node.range)]),
+      ).toEqual([
+        ["hardBreak", "  " + eol],
+        ["hardBreak", "\\" + eol],
+        ["softBreak", eol],
+      ]);
+      expect(emphasis.sourceRanges?.map(original).join("")).toBe(label);
+      expect(link.sourceRanges?.map(original).join("")).toBe("[" + label + "][季節]");
+      expect(
+        link.marks
+          .filter((mark) => mark.role === "linkLabel")
+          .map((mark) => original(mark.range))
+          .join(""),
+      ).toBe(label);
+    }
+  },
+);
