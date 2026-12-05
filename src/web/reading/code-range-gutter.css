@@ -9,7 +9,10 @@
   min-inline-size: 100%;
   min-block-size: max(
     100%,
-    calc(var(--code-range-lines) * var(--code-range-step) + 2 * var(--space-panel-inline))
+    calc(
+      var(--code-range-lines) * var(--code-range-step) + var(--code-padding-start) +
+        var(--space-panel-inline)
+    )
   );
   font: var(--text-ui) / var(--code-range-step) var(--font-code);
   background: var(--bg);

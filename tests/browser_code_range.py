@@ -7,6 +7,15 @@ from playwright.sync_api import expect
 from browser_fixtures import folder_top_button
 
 
+def check_first_code_line(page, code):
+    header = page.locator("#file-bar").bounding_box()
+    first_top = code.bounding_box()["y"] + 8
+    header_bottom = header["y"] + header["height"]
+    assert abs(first_top - header_bottom - 8) < 1
+    expect(code).to_have_css("padding-top", "8px")
+    return first_top
+
+
 def check_edge_drag(page, pane, gutter, pitch):
     box = pane.bounding_box()
     gb = gutter.bounding_box()
@@ -48,6 +57,7 @@ def check_code_ranges(browser, url, home):
         )
         (root / "wide.txt").write_bytes(source.encode())
         (root / "blank.txt").touch()
+        (root / "without-gutter.txt").write_text("No line numbers\n", encoding="utf-8")
         highlighted = 'const n = 1;\r\n\tconst 名 = "青🪐";  \r\n// e\u0301'
         (root / "highlighted.ts").write_bytes(highlighted.encode())
         context = browser.new_context(viewport={"width": 1050, "height": 720})
@@ -70,6 +80,17 @@ def check_code_ranges(browser, url, home):
             primer_mono = 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'
             expect(code).to_have_css("font-family", primer_mono)
             expect(numbers).to_have_css("font-family", primer_mono)
+            first_top = check_first_code_line(page, code)
+            expect(code).to_have_css("line-height", "24px")
+            assert abs(numbers.bounding_box()["y"] - first_top) < 1
+
+            # Click just inside each line so the hit area must move with the inset.
+            gutter_box = gutter.bounding_box()
+            x = gutter_box["x"] + gutter_box["width"] / 2
+            page.mouse.click(x, first_top + 1)
+            expect(selection).to_have_text("1行を選択")
+            page.mouse.click(x, first_top + 25)
+            expect(selection).to_have_text("2行を選択")
 
             reads = []
             def record_read(request):
@@ -96,6 +117,8 @@ def check_code_ranges(browser, url, home):
             assert scroll["top"] > 1_000_000
             pitch = code.evaluate("pre => parseFloat(getComputedStyle(pre).lineHeight)")
             assert len(numbers.text_content().splitlines()) <= scroll["height"] / pitch + 5
+            assert scroll["top"] + scroll["height"] == 8 + (lines + 1) * pitch
+            assert pane.evaluate("el => el.scrollHeight") == 8 + (lines + 1) * pitch + 24
 
             left = gutter.bounding_box()["x"]
             pane.evaluate("el => {el.scrollLeft=600}")
@@ -343,5 +366,21 @@ def check_code_ranges(browser, url, home):
                 r"""text => navigator.clipboard.readText().then(value => value.replace(/\r\n/g, "\n") === text)""",
                 arg=highlighted.replace("\r\n", "\n"),
             )
+
+            def read_without_relative_path(route):
+                if (route.request.post_data_json or {}).get("op") != "read":
+                    route.continue_()
+                    return
+                response = route.fetch()
+                payload = response.json()
+                payload.pop("relativePath")
+                route.fulfill(response=response, json=payload)
+
+            # Source responses without a relative path render without line numbers.
+            page.route(endpoint, read_without_relative_path)
+            tree.get_by_text("without-gutter.txt", exact=True).click()
+            expect(code).to_have_text("No line numbers")
+            expect(gutter).to_have_count(0)
+            check_first_code_line(page, code)
         finally:
             context.close()
