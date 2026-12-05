@@ -8,6 +8,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { builtHtmlAssetReferences, isWebAssetPath } from "./web-asset-path.js";
 import { missingPath } from "./node-errors.js";
@@ -77,6 +78,9 @@ export async function startServer(options: ServerOptions = {}) {
   const index = template.replace("__EV_SESSION__", options.authToken === undefined ? token : "");
   let origin = "";
   let pending = 0;
+  let draining = false;
+  const foregroundWrites =
+    options.authToken === undefined ? new Set<Promise<unknown>>() : undefined;
   const server = createServer((request, response) => {
     const headers = {
       "Cache-Control": "no-store",
@@ -118,6 +122,7 @@ export async function startServer(options: ServerOptions = {}) {
       void (async () => {
         try {
           const body = await readBody(request);
+          if (draining) return;
           const { op } = body;
           if (op === "connect") {
             const launch = options.authToken && options.redeemGrant?.(supplied);
@@ -135,12 +140,16 @@ export async function startServer(options: ServerOptions = {}) {
           const cancel = () => control.abort();
           if (response.destroyed) cancel();
           else response.once("close", cancel);
+          const running = operation(body, control.signal);
+          if (op === "set-theme" || op === "create-entry" || op === "delete-entry")
+            foregroundWrites?.add(running);
           try {
             // The transport owns the lifetime. Only handlers that use the
             // signal can stop work; an accepted write is not interrupted.
-            const result = await operation(body, control.signal);
+            const result = await running;
             if (!response.destroyed) json(response, 200, result);
           } finally {
+            foregroundWrites?.delete(running);
             response.off("close", cancel);
           }
         } catch (error) {
@@ -195,11 +204,30 @@ export async function startServer(options: ServerOptions = {}) {
   origin = `http://${options.authToken === undefined ? "localhost" : "127.0.0.1"}:${address.port}`;
   return {
     url: origin,
-    close: () =>
-      new Promise<void>((resolve, reject) => {
+    close: async (shutdown?: { writeGraceMs: number }) => {
+      if (shutdown) draining = true;
+      const disconnected = new Promise<void>((resolve, reject) => {
         server.close((error) => (error ? reject(error) : resolve()));
         server.closeAllConnections();
-      }),
+      });
+      if (!shutdown || !foregroundWrites?.size) return disconnected;
+      // The foreground CLI explicitly exits after closing its sockets. Give
+      // already accepted filesystem changes time to settle, but not tab reads.
+      const timer = new AbortController();
+      try {
+        const drained = Promise.allSettled(foregroundWrites).then((writes) =>
+          writes.every((write) => write.status === "fulfilled"),
+        );
+        const deadline = delay(shutdown.writeGraceMs, false, { signal: timer.signal });
+        const [complete] = await Promise.all([Promise.race([drained, deadline]), disconnected]);
+        if (!complete)
+          throw new Error(
+            "終了前にファイルまたは設定の変更完了を確認できませんでした。再起動して結果を確認してください。",
+          );
+      } finally {
+        timer.abort();
+      }
+    },
   };
 }
 async function readBody(request: IncomingMessage): Promise<Record<string, unknown>> {

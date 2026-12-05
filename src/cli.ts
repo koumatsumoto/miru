@@ -195,7 +195,15 @@ Resident server and self-update: WSL/Linux/macOS. Native Windows uses foreground
     // Terminal Ctrl+C and a linked launcher's forwarded stop can both arrive.
     if (stopping) return;
     stopping = true;
-    void server.close().finally(() => process.exit(0));
+    void server.close({ writeGraceMs: 1500 }).then(
+      () => process.exit(0),
+      (error: unknown) => {
+        console.error(
+          `Miru: ${error instanceof Error ? error.message : "正常に終了できませんでした。"}`,
+        );
+        process.exit(1);
+      },
+    );
   };
   for (const signal of foregroundStopSignals) process.on(signal, shutdown);
   await show(server.url);
