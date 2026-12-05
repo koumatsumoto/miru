@@ -135,11 +135,11 @@ def check_optional_fence_highlighting(page, entry):
 
 
 def check_source_copy_after_highlight_timeout(page, origin, entry, source):
-    # Leave one request unanswered so the production deadline ends the busy state.
+    # Leave one decoration unanswered; the source and its gutter are independent of that deadline.
     page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=origin)
     page.evaluate("""() => {
         const {postMessage, terminate} = Worker.prototype;
-        const probe = window.highlightDeadline = {worker: null, busy: false, terminated: false};
+        const probe = window.highlightDeadline = {worker: null, busy: false, readableAtDeadline: false};
         Worker.prototype.postMessage = function(message, ...args) {
             if (!probe.worker && message.op === 'highlight' &&
                 message.blocks[0]?.hint.filename === 'read-me.ts') {
@@ -150,7 +150,11 @@ def check_source_copy_after_highlight_timeout(page, origin, entry, source):
             return postMessage.call(this, message, ...args);
         };
         Worker.prototype.terminate = function() {
-            if (this === probe.worker) probe.terminated = true;
+            if (this === probe.worker) {
+                const pane = document.querySelector("#content");
+                probe.readableAtDeadline = !!pane.querySelector(".code-range-gutter") && !pane.hasAttribute("aria-busy");
+                pane.dataset.highlightDeadline = "elapsed";
+            }
             return terminate.call(this);
         };
         probe.restore = () => Object.assign(Worker.prototype, {postMessage, terminate});
@@ -162,7 +166,7 @@ def check_source_copy_after_highlight_timeout(page, origin, entry, source):
         expect(code).to_have_text(source, timeout=8_000)
         assert code.text_content() == source
         expect(code.locator("span")).to_have_count(0)
-        assert page.evaluate("window.highlightDeadline.busy && window.highlightDeadline.terminated")
+        assert page.evaluate("window.highlightDeadline.busy")
         expect(pane).not_to_have_attribute("aria-busy", "true")
 
         gutter = page.get_by_role("group", name="コードの行番号")
@@ -176,6 +180,9 @@ def check_source_copy_after_highlight_timeout(page, origin, entry, source):
         # Clipboard newline normalization depends on the platform.
         value = page.evaluate("navigator.clipboard.readText()").replace("\r\n", "\n")
         assert value == source.split("\r\n", 1)[1].replace("\r\n", "\n")
+        expect(pane).to_have_attribute("data-highlight-deadline", "elapsed", timeout=8_000)
+        assert page.evaluate("window.highlightDeadline.readableAtDeadline")
+        assert code.text_content() == source
 
         entry("retry.md").click()
         frame = page.frame_locator("iframe.document-preview")
@@ -185,6 +192,52 @@ def check_source_copy_after_highlight_timeout(page, origin, entry, source):
         assert code.text_content() == source
     finally:
         page.evaluate("window.highlightDeadline.restore(); delete window.highlightDeadline")
+
+
+def check_selected_text_while_highlight_arrives(page, entry, source):
+    entry("retry.md").click()
+    expect(page.frame_locator("iframe.document-preview").get_by_role("heading", name="Recovered")).to_be_visible()
+    # Hold a real worker's ordinary request, then allow exactly that worker to color this file.
+    page.evaluate("""() => {
+        const post = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function(message, ...args) {
+            if (message.op !== 'highlight' || message.blocks[0]?.hint.filename !== 'read-me.ts') {
+                return post.call(this, message, ...args);
+            }
+            Worker.prototype.postMessage = post;
+            this.addEventListener('message', () => { document.body.dataset.colorReply = 'received'; }, {once: true});
+            window.resumeColor = () => post.call(this, message, ...args);
+        };
+    }""")
+    entry("read-me.ts").click()
+    code = page.locator("#content pre.code")
+    expect(code).to_have_text(source)
+    # Start the drag inside a line (not at offset zero), then let the worker reply
+    # while the mouse is down, before the browser has extended the selection.
+    x1, x2, y = code.evaluate("""element => {
+        const range = document.createRange();
+        range.setStart(element.firstChild, 6);
+        range.setEnd(element.firstChild, 10);
+        const box = range.getBoundingClientRect();
+        return [box.x + 0.1, box.right - 0.1, box.y + box.height / 2];
+    }""")
+    page.mouse.move(x2, y)
+    page.mouse.down()
+    try:
+        page.evaluate("window.resumeColor()")
+        expect(page.locator("body")).to_have_attribute("data-color-reply", "received")
+        page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+        page.mouse.move(x1, y, steps=6)
+    finally:
+        page.mouse.up()
+    selected = source[6:10]
+    assert page.evaluate("window.getSelection().toString()") == selected
+    page.keyboard.press("Control+c")
+    assert page.evaluate("navigator.clipboard.readText()") == selected
+    expect(code.locator(".token-keyword")).to_have_count(0)
+    page.evaluate("window.getSelection().removeAllRanges()")
+    expect(code.locator(".token-keyword").first).to_have_text("const")
+    assert code.text_content() == source
 
 
 def check_diagram_theme_during_image_read(page, origin, entry):
@@ -495,6 +548,7 @@ def check_preview_resources(browser, build, home, env):
                 check_diagram_theme_during_image_read(page, url, entry)
                 check_preview_for_resolved_modes(page, entry)
                 check_source_copy_after_highlight_timeout(page, url, entry, copy_source)
+                check_selected_text_while_highlight_arrives(page, entry, copy_source)
                 assert not remote, remote
             finally:
                 page.close()

@@ -399,7 +399,8 @@ def check_pending_highlight(page, choose):
     try:
         choose("table.tsv")
         expect(page.locator("html")).to_have_attribute("data-held-highlight", "pending")
-        expect(page.locator("#content")).to_have_attribute("aria-busy", "true")
+        expect(page.locator("#content pre.code")).to_have_text(TSV_SOURCE)
+        expect(page.locator("#content")).not_to_have_attribute("aria-busy", "true")
         choose("table.csv")
         new_code = page.locator("#content pre.syntax-highlighted")
         expect(new_code.locator(".token-delimiter").first).to_be_visible()
