@@ -872,6 +872,34 @@ def _check_source_position_across_diff(browser, url, home, git_env):
                 expect(diff).to_be_enabled()
                 diff.press("Enter")
 
+            def hold_source():
+                # Delay JSON after the response arrived so the old reply can run
+                # even after abort cancels its UI action.
+                page.evaluate("""() => {
+                  delete window.releaseOldSource;
+                  const original = window.fetch;
+                  window.fetch = async function(url, options) {
+                    if (url !== '/api' || JSON.parse(options.body).op !== 'read')
+                      return original.call(this, url, options);
+                    window.fetch = original;
+                    const response = await original.call(this, url, options);
+                    const body = await response.json();
+                    response.json = () => new Promise(resolve => {
+                      window.releaseOldSource = () => resolve(body);
+                    });
+                    return response;
+                  };
+                }""")
+                code.press("Enter")
+                page.wait_for_function("() => typeof window.releaseOldSource === 'function'")
+
+            def release_source():
+                page.evaluate("""async () => {
+                  window.releaseOldSource();
+                  await new Promise(requestAnimationFrame);
+                  await new Promise(requestAnimationFrame);
+                }""")
+
             # Review a working-tree match, compare both Git stages, then continue reading.
             find("FirstMarker", 67)
             gutter.press("Shift+ArrowDown")
@@ -891,9 +919,13 @@ def _check_source_position_across_diff(browser, url, home, git_env):
             page.once("dialog", lambda dialog: dialog.accept("temp.txt"))
             page.get_by_role("menuitem", name="ファイルを追加", exact=True).press("Enter")
             expect(tree.get_by_text("temp.txt", exact=True)).to_be_visible()
+            expect(content).not_to_have_attribute("aria-busy", "true")
+            expect(new_side).to_contain_text("staged edit")
+            saved_line = lines[44]
+            hold_source()
+            compare()
             expect(new_side).to_contain_text("staged edit")
             # Another editor can save the file while we are still reading its comparison.
-            saved_line = lines[44]
             lines[44] = "Saved in another editor"
             write_primary()
             operations.clear()
@@ -901,6 +933,8 @@ def _check_source_position_across_diff(browser, url, home, git_env):
             expect(selection).to_have_text("67〜69行を選択")
             expect(content.locator("pre.code")).to_contain_text("Saved in another editor")
             assert operations == ["read"], operations
+            release_source()
+            expect(content.locator("pre.code")).to_contain_text("Saved in another editor")
             assert position() == before_diff
             assert content.locator("pre.code").text_content() == primary.read_text(encoding="utf-8")
             gutter.press("Shift+F10")
@@ -909,11 +943,16 @@ def _check_source_position_across_diff(browser, url, home, git_env):
 
             # Do not carry the old selection and offset through a different file.
             compare()
+            expect(new_side).to_contain_text("staged edit")
+            hold_source()
+            compare()
             expect(previous_file).to_be_enabled()
             previous_file.press("Enter")
             expect(new_side).to_contain_text("other edited")
             code.press("Enter")
             expect(selection).to_be_empty()
+            release_source()
+            expect(content.locator("pre.code")).to_have_text("other edited")
             assert position() == [0, 0]
             compare()
             expect(next_file).to_be_enabled()

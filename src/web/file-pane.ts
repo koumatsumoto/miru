@@ -35,6 +35,7 @@ type FileData = {
   stages: Stage[];
   gitError?: string;
   sourceReady?: Promise<void>;
+  sourceRead?: symbol;
   stagesReady?: Promise<void>;
   parkedSource?: SourcePosition;
 };
@@ -97,13 +98,17 @@ export function createFilePane(api: ViewerClient) {
     renderControls();
   }
   async function readSource(current: FileData, context: ViewContext, signal: AbortSignal) {
+    // A fresh read supersedes an earlier reply even if its underlying body has already arrived.
+    const version = Symbol();
+    current.sourceRead = version;
+    const ownsResult = () => current.sourceRead === version && !signal.aborted;
     try {
       const file = await api("read", { id: current.entry.id }, context, signal);
-      if (signal.aborted) return;
+      if (!ownsResult()) return;
       current.file = file;
       delete current.sourceError;
     } catch (error) {
-      if (signal.aborted) return;
+      if (!ownsResult()) return;
       delete current.file;
       current.sourceError = errorMessage(error);
     }
