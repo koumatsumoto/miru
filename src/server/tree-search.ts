@@ -127,10 +127,19 @@ export async function searchTree(
     gitDeadline && signal ? AbortSignal.any([gitDeadline, signal]) : (gitDeadline ?? signal);
   let visited = 0;
   let truncated = false;
-  const overBudget = () => {
+  function stopAtLimit(entryLimitReached = false) {
     signal?.throwIfAborted();
-    return gitDeadline?.aborted || performance.now() >= deadline || entries.length >= resultLimit;
-  };
+    if (
+      entryLimitReached ||
+      gitDeadline?.aborted ||
+      performance.now() >= deadline ||
+      entries.length >= resultLimit
+    ) {
+      truncated = true;
+      return true;
+    }
+    return false;
+  }
   function add(target: string, deleted: boolean) {
     if (seen.has(target)) return;
     if (entries.length >= resultLimit) {
@@ -157,10 +166,7 @@ export async function searchTree(
     // Nonmatching status entries require no filesystem I/O. Let other requests
     // and HTTP disconnects run during a large in-memory inventory as well.
     if (index > 0 && index % changesPerTurn === 0) await yieldToIo();
-    if (index >= entryLimit || overBudget()) {
-      truncated = true;
-      break;
-    }
+    if (stopAtLimit(index >= entryLimit)) break;
     if (!inside(root, change.path) || samePath(root, change.path)) continue;
     if (options.excludeGit && format(change.path).split("/").includes(".git")) continue;
     const key = pathKey(change.path);
@@ -192,24 +198,21 @@ export async function searchTree(
   // Group checks across nearby folders to avoid a Git process per folder or
   // per file. Prune an ignored directory before traversing its children.
   for (let cursor = 0; !options.changedOnly && cursor < queue.length;) {
-    if (overBudget() || visited >= entryLimit) {
-      truncated = true;
-      break;
-    }
+    if (stopAtLimit(visited >= entryLimit)) break;
     const folders = queue.slice(cursor, cursor + 48);
     const groups = new Map<
       string,
       { repo: string; candidates: Map<string, () => void>; directories: Set<string> }
     >();
     for (const folder of folders) {
-      if (overBudget() || visited >= entryLimit) break;
+      if (stopAtLimit(visited >= entryLimit)) break;
       cursor++;
       let { repo: owner } = folder;
       try {
         // Do not follow a symlink, even if the directory changed after it was
         // queued or if a link points elsewhere within this same scope.
         if (!samePath(folder.target, await realpath(folder.target))) continue;
-        signal?.throwIfAborted();
+        if (stopAtLimit()) break;
         if (
           owner &&
           !samePath(owner, folder.target) &&
@@ -217,16 +220,14 @@ export async function searchTree(
         ) {
           const metadata = await lstat(path.join(folder.target, ".git")).catch(() => null);
           if (metadata?.isDirectory() || metadata?.isFile()) {
+            if (stopAtLimit()) break;
             const detected = await detectRepository(folder.target, gitSignal);
             if (detected && samePath(folder.target, detected)) owner = path.resolve(detected);
           }
+          if (stopAtLimit()) break;
         }
-        signal?.throwIfAborted();
         for await (const dirent of await openDirectory(folder.target)) {
-          if (++visited > entryLimit || overBudget()) {
-            truncated = true;
-            break;
-          }
+          if (stopAtLimit(++visited > entryLimit)) break;
           const directory = dirent.isDirectory();
           if (!directory && !dirent.isFile()) continue;
           const name = directoryName(dirent.name);
@@ -267,10 +268,7 @@ export async function searchTree(
       }
     }
     for (const [base, { repo: owner, candidates, directories }] of groups) {
-      if (overBudget()) {
-        truncated = true;
-        break;
-      }
+      if (stopAtLimit()) break;
       try {
         const ignored = await ignoredNames(
           owner,
@@ -281,10 +279,7 @@ export async function searchTree(
         );
         for (const [name, include] of candidates) {
           if (ignored.has(name)) continue;
-          if (overBudget()) {
-            truncated = true;
-            break;
-          }
+          if (stopAtLimit()) break;
           include();
         }
       } catch (error) {

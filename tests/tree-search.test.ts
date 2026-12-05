@@ -32,7 +32,7 @@ import type {
 
 vi.mock("node:fs/promises", async (load) => {
   const fs = await load<typeof import("node:fs/promises")>();
-  return { ...fs, opendir: vi.fn(fs.opendir) };
+  return { ...fs, opendir: vi.fn(fs.opendir), realpath: vi.fn(fs.realpath) };
 });
 
 // The fixture setup and Miru's Git subprocesses must see the same plain configuration.
@@ -204,6 +204,34 @@ it("matches file names and relative paths recursively without reading content or
     truncated: false,
   });
   await expect(searchTree(workspace, "x".repeat(257), defaultOptions)).rejects.toThrow("長すぎ");
+});
+
+it("does not start a new folder read when resolving its path used the remaining filter time", async () => {
+  const { root, workspace } = await setup();
+  const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  let elapsed = 0;
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => elapsed);
+  vi.mocked(opendir).mockClear();
+  vi.mocked(realpath).mockImplementationOnce(async (target) => {
+    const canonical = await fs.realpath(target);
+    elapsed = 1800;
+    return canonical;
+  });
+  try {
+    expect(await searchTree(workspace, "note", defaultOptions)).toEqual({
+      entries: [],
+      truncated: true,
+    });
+    expect(opendir).not.toHaveBeenCalled();
+  } finally {
+    clock.mockRestore();
+    vi.mocked(realpath).mockReset();
+  }
+  await put(root, "daily-note.txt");
+  expect(await searchTree(workspace, "note", defaultOptions)).toMatchObject({
+    entries: [{ name: "daily-note.txt" }],
+    truncated: false,
+  });
 });
 
 it("does not report an empty completed filter if the displayed top moves before enumeration", async () => {
