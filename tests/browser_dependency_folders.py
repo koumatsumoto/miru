@@ -38,7 +38,7 @@ def check_dependency_folders(browser, url, home):
             return button.get_attribute("aria-controls").removeprefix("children-")
 
         def children(button):
-            return page.locator("#" + button.get_attribute("aria-controls"))
+            return page.locator(f'[id="{button.get_attribute("aria-controls")}"]')
 
         def scoped(payload):
             return (payload.get("context") or {}).get("root") == str(root)

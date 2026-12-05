@@ -669,7 +669,9 @@ export function createTree(
           const recursive = () => (folder.recursive ? () => expandAll([folder]) : undefined);
           button.oncontextmenu = (event) => menu(event, entry, false, recursive);
           button.onkeydown = (event) => keyboardMenu(event, entry, false, recursive);
-          topButton?.addEventListener("contextmenu", (event) => menu(event, entry, false, recursive));
+          topButton?.addEventListener("contextmenu", (event) =>
+            menu(event, entry, false, recursive),
+          );
         }
         function selectFile(keepDiff?: boolean) {
           if (!active()) return;
