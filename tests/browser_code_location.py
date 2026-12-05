@@ -175,5 +175,51 @@ def check_code_location(browser, build, home, env):
                 expect(page.locator("[data-mode=code]")).to_have_attribute("aria-pressed", "true")
                 expect(selection).to_have_text("")
                 assert code.text_content() == source
+
+            # The explicit launch range belongs to the pending Code render.
+            # Choosing that already-active mode must not restart it at line one.
+            with foreground(build, env, root, f"src/{filename}:420-423") as origin:
+                context.grant_permissions(["clipboard-read", "clipboard-write"], origin=origin)
+                workers = "**/assets/reading-worker-*.js"
+                requests = []
+                held_workers = []
+
+                def hold_first_worker(route):
+                    requests.append(route.request)
+                    if len(requests) == 1:
+                        held_workers.append(route)
+                    else:
+                        route.continue_()
+
+                context.route(workers, hold_first_worker)
+                try:
+                    with page.expect_request(workers):
+                        page.goto(origin, wait_until="domcontentloaded")
+                    code_mode = page.get_by_role("button", name="コード", exact=True)
+                    expect(code_mode).to_have_attribute("aria-pressed", "true")
+                    expect(pane).to_have_attribute("aria-busy", "true")
+                    code_mode.press("Enter")
+                    assert len(held_workers) == 1
+                    held_workers.pop().continue_()
+                    expect(selection).to_have_text("420〜423行を選択")
+                    expect(pane).not_to_have_attribute("aria-busy", "true")
+                    page.wait_for_function(line_visible, arg=420)
+                    assert len(requests) == 1
+                    assert code.text_content() == source
+
+                    gutter = page.get_by_role("group", name="コードの行番号")
+                    gutter.press("Shift+ArrowDown")
+                    expect(selection).to_have_text("421〜423行を選択")
+                    gutter.press("Shift+F10")
+                    copy = page.get_by_role("menuitem", name="行の内容をコピー", exact=True)
+                    page.keyboard.press("End")
+                    expect(copy).to_be_focused()
+                    page.keyboard.press("Enter")
+                    expect(page.locator("#status")).to_have_text("行の内容をコピーしました。")
+                    raw = "\n".join(source.splitlines()[420:423])
+                    assert page.evaluate("navigator.clipboard.readText()").replace("\r\n", "\n") == raw
+                    expect(gutter).to_be_focused()
+                finally:
+                    context.unroute(workers, hold_first_worker)
         finally:
             context.close()

@@ -291,7 +291,8 @@ export function createFilePane(api: ViewerClient) {
       data?.controller.abort();
       data = loadData(entry, view.context);
     },
-    isDisplayed: (mode: Mode) => committedMode === mode,
+    isShowing: (mode: Mode) =>
+      committedMode === mode || (pendingRead !== undefined && effectiveMode === mode),
     supports: (mode: Mode) => supportsMode(available(), mode),
     needsThemeRefresh: () => themedPreview,
   };

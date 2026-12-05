@@ -360,9 +360,9 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("[data-mode]")
     const mode = readMode(button.dataset["mode"]);
     if (!mode || !filePane.supports(mode)) return;
     modePreference.write(mode);
-    const keepContent = filePane.isDisplayed(mode);
     tab.update({ mode });
-    if (keepContent) return;
+    // Don't abandon a pending source location by restarting the same render.
+    if (filePane.isShowing(mode)) return;
     updateFileControls();
     void show();
   };

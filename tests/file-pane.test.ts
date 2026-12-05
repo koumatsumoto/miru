@@ -301,7 +301,7 @@ it("switches a pending source read to the available diff when deletion is discov
   read.fail(new Error("Cannot read the removed file"));
   originalGit.respond({ stages: [] });
   await reading;
-  await vi.waitFor(() => expect(pane.isDisplayed("diff")).toBe(true));
+  await vi.waitFor(() => expect(pane.isShowing("diff")).toBe(true));
   expect(content.getAttribute("aria-busy")).toBeUndefined();
   expect(status.textContent).toBe("");
 });
