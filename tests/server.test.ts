@@ -24,6 +24,10 @@ const fileOpen = vi.hoisted(() => ({
   afterOpen: undefined as ((target: string) => Promise<void>) | undefined,
 }));
 
+const directoryOpen = vi.hoisted(() => ({
+  afterOpen: undefined as ((target: string) => Promise<void>) | undefined,
+}));
+
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
   return {
@@ -31,6 +35,18 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     open: async (...args: Parameters<typeof actual.open>) => {
       const handle = await actual.open(...args);
       const afterOpen = fileOpen.afterOpen;
+      if (!afterOpen || typeof args[0] !== "string") return handle;
+      try {
+        await afterOpen(args[0]);
+        return handle;
+      } catch (error) {
+        await handle.close();
+        throw error;
+      }
+    },
+    opendir: async (...args: Parameters<typeof actual.opendir>) => {
+      const handle = await actual.opendir(...args);
+      const afterOpen = directoryOpen.afterOpen;
       if (!afterOpen || typeof args[0] !== "string") return handle;
       try {
         await afterOpen(args[0]);
@@ -1426,6 +1442,72 @@ it("keeps a tab's selection while its root is temporarily absent and reads curre
     relativePath: "test.md",
   });
 });
+
+it.skipIf(process.platform !== "linux")(
+  "does not publish the old listing at the path of a folder that replaced it while it was open",
+  async () => {
+    const { root, api, newTab } = await fixture();
+    const top = path.join(root, "files");
+    const current = path.join(top, "Release");
+    const archive = path.join(top, "backup");
+    const incoming = path.join(top, "incoming");
+    const other = path.join(top, "release");
+    const sharedName = "plan.txt";
+    await Promise.all([mkdir(current), mkdir(incoming), mkdir(other)]);
+    await Promise.all([
+      writeFile(path.join(current, "old-only.txt"), "Old only"),
+      writeFile(path.join(current, sharedName), "Old at the same name"),
+      writeFile(path.join(incoming, "new-only.txt"), "New only"),
+      writeFile(path.join(incoming, sharedName), "New at the same name"),
+      writeFile(path.join(other, sharedName), "Independent case-sensitive sibling"),
+    ]);
+    const state: unknown = await (await api("state")).json();
+    if (!isNavigationState(state) || !state.root) throw new Error("Missing root");
+    const entries = await mutationEntries(api, state.root.id);
+    const currentId = entries.get("Release");
+    const otherId = entries.get("release");
+    if (!currentId || !otherId) throw new Error("Missing case-sensitive fixture folders");
+    const peer = newTab();
+    const neighbor: unknown = await (
+      await peer("state", { target: path.join(other, sharedName) })
+    ).json();
+    if (!isNavigationState(neighbor) || !neighbor.selected) throw new Error("Missing peer file");
+    try {
+      directoryOpen.afterOpen = async (target) => {
+        if (target !== current) return;
+        directoryOpen.afterOpen = undefined;
+        await rename(current, archive);
+        await rename(incoming, current);
+      };
+      const listing = () => api("list-batch", { ids: [currentId, otherId], phase: "plain" });
+      const response = await listing();
+      expect(response.status).toBe(200);
+      const batch: unknown = await response.json();
+      expect(batch).toMatchObject({
+        git: "pending",
+        folders: {
+          [currentId]: { error: "フォルダが変わりました。ページを再読み込みしてください。" },
+          [otherId]: { entries: [{ name: sharedName, path: path.join(other, sharedName) }] },
+        },
+      });
+      expect(batch).not.toHaveProperty(["folders", currentId, "entries"]);
+      expect(await (await peer("refresh")).json()).toEqual(neighbor);
+      expect(await (await peer("read", { id: neighbor.selected.id })).json()).toMatchObject({
+        text: "Independent case-sensitive sibling",
+      });
+
+      const retry = await mutationEntries(api, currentId);
+      expect([...retry.keys()]).toEqual(["new-only.txt", sharedName]);
+      expect(await (await api("read", { id: retry.get(sharedName) })).json()).toMatchObject({
+        text: "New at the same name",
+        relativePath: "Release/plan.txt",
+      });
+      expect(await readFile(path.join(archive, "old-only.txt"), "utf8")).toBe("Old only");
+    } finally {
+      directoryOpen.afterOpen = undefined;
+    }
+  },
+);
 
 it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   "returns a folder-specific error without losing empty and readable folders, then retries when the directory becomes readable",

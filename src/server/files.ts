@@ -200,8 +200,12 @@ export async function listDirectory(
       );
   }
   let missingDirectory = false;
+  const changed = () => new UserError("フォルダが変わりました。ページを再読み込みしてください。");
+  let openedDirectory: Awaited<ReturnType<typeof lstat>> | undefined;
   try {
     signal?.throwIfAborted();
+    openedDirectory = await lstat(target);
+    if (!openedDirectory.isDirectory()) throw changed();
     for await (const entry of await opendir(target)) {
       signal?.throwIfAborted();
       const item = {
@@ -226,7 +230,19 @@ export async function listDirectory(
         }
       }
     }
+    signal?.throwIfAborted();
+    // The open iterator can still enumerate a folder after it was moved.
+    // Do not issue child IDs under a pathname that now denotes another folder.
+    const current = await lstat(target);
+    if (
+      !current.isDirectory() ||
+      current.dev !== openedDirectory.dev ||
+      current.ino !== openedDirectory.ino
+    )
+      throw changed();
   } catch (error) {
+    if (openedDirectory && (missingPath(error) || nodeErrorCode(error) === "ENOTDIR"))
+      throw changed();
     if (!allowMissing || !missingPath(error)) throw error;
     missingDirectory = true;
   }
