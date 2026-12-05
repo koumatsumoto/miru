@@ -17,6 +17,7 @@ function pathAndLocation(target: string | undefined, literal: boolean, windows: 
   const directoryEnd = Math.max(target.lastIndexOf("/"), windows ? target.lastIndexOf("\\") : -1);
   let location: LineLocation | undefined;
   if (!literal && colon > directoryEnd && colon !== driveEnd - 1) {
+    const literalHint = windows ? "" : " ファイル名の一部なら miru -- <path> で開けます。";
     const tail = target.slice(colon + 1);
     const suffix = /^([0-9]+)(?:-([0-9]+))?$/u.exec(tail);
     if (suffix?.[0] === tail) {
@@ -25,10 +26,13 @@ function pathAndLocation(target: string | undefined, literal: boolean, windows: 
       target = target.slice(0, colon);
       if (!location || !target)
         throw new Error(
-          "行指定にはファイルと1以上の整数を昇順で指定してください。例: src/example.ts:42-48",
+          "行指定にはファイルと1以上の整数を昇順で指定してください。例: src/example.ts:42-48" +
+            literalHint,
         );
     } else if (/[0-9]/u.test(tail) && /^[0-9.+\-\s]+$/u.test(tail)) {
-      throw new Error("行指定はファイル:42 または ファイル:42-48 の形式で指定してください。");
+      throw new Error(
+        "行指定はファイル:42 または ファイル:42-48 の形式で指定してください。" + literalHint,
+      );
     }
   }
   // A non-drive colon would be a stream name on Windows, even after --.
