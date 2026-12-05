@@ -70,6 +70,25 @@ it("distinguishes declarations, a decorator, constants, comments and in-expressi
   expect(texts(source, "comment")).toEqual(["# 🐾 結果"]);
 });
 
+it("colors declaration names in their original spelling, even when they normalize to keywords", () => {
+  const names = ["ｉｆ", "cafe\u0301", "l·l", "𐐀\u0301", "def·suffix"];
+  const source = names.map((name) => `def ${name}(): pass`).join("\n");
+  expect(texts(source, "function")).toEqual(names);
+  expect(texts(source, "keyword")).toEqual(names.flatMap(() => ["def", "pass"]));
+});
+
+it.each(["\n", "\r\n", "\r"])(
+  "ends a Python comment only at the physical line ending %j, not at Unicode text separators",
+  (eol) => {
+    const comment = "# note\u0085 return\u2028 class\u2029 False";
+    const source = [comment, 'value = "# literal"', "if True: pass"].join(eol);
+    expect(texts(source, "comment")).toEqual([comment]);
+    expect(texts(source, "string")).toEqual(['"# literal"']);
+    expect(texts(source, "keyword")).toEqual(["if", "pass"]);
+    expect(texts(source, "literal")).toEqual(["True"]);
+  },
+);
+
 it("keeps signed operators separate and accepts base, decimal, exponent and imaginary forms", () => {
   const source =
     "a = -0x_F1 + 0o_17 + 0b_110 + 1_024 + .5E+2 + 9. + 1.2_3e-7J + 5j\n" +
