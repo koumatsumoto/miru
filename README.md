@@ -1,7 +1,8 @@
 # Miru
 
-Miru is a **local file and Git viewer** for desktop browsers. Run `miru` to read
-an AI agent's output, inspect a file, or review a change without opening an editor.
+Miru is a desktop browser viewer for **quickly and safely reading local files**.
+Run `miru` to open a file or folder without an editor or a Git repository. Use the
+diff view when you want to see what changed.
 
 Miru has **zero external requests while viewing** and **zero runtime npm
 dependencies**. Markdown, highlighting, diffs, and diagrams run locally. The
