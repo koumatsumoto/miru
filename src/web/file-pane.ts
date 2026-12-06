@@ -1,5 +1,8 @@
+import { foldSearchText } from "../shared/search-case";
 import type { LineLocation, SelectedFile, Stage, State, ViewContext } from "../shared/viewer-api";
 import { ApiError, reconnect, type ViewerClient } from "./api";
+import { renderDiff } from "./diff";
+import { element, errorMessage, notifyIfUnchanged } from "./dom";
 import {
   classifySource,
   externalKind,
@@ -7,15 +10,14 @@ import {
   supportsMode,
   type FileSource,
 } from "./file-modes";
-import { renderDiff } from "./diff";
-import { element, errorMessage, notifyIfUnchanged } from "./dom";
 import { createLoadingSkeleton, skeletonDelay } from "./loading-skeleton";
-import { disposePreview, renderPreview, renderSource, type SourceView } from "./preview/document";
-import { readMode, type Mode, type TabView } from "./tab-view";
-import { currentTheme } from "./theme";
+import { renderPreview } from "./preview/document";
 import { createCodeRangeGutter, type SourceSelection } from "./reading/code-range-gutter";
 import { sourceLineContent } from "./reading/source-locations";
-import { foldSearchText } from "../shared/search-case";
+import { renderSource, type SourceView } from "./reading/source-view";
+import { cancelReading } from "./reading/worker-client";
+import { readMode, type Mode, type TabView } from "./tab-view";
+import { currentTheme } from "./theme";
 
 /** A search hint lives only until this read or its same-file retry completes. */
 export type ReadingLocation = LineLocation & { searchTerm?: string };
@@ -52,9 +54,10 @@ export function createFilePane(api: ViewerClient) {
   let data: FileData | undefined;
   let effectiveMode: Mode | undefined;
   let committedMode: Mode | undefined;
+  // The committed rendering may still be awaiting colors or an image decode.
+  let presentation: AbortController | undefined;
   let pendingRead:
     | {
-        controller: AbortController;
         requestedMode: Mode;
         selection: SourceSelection | undefined;
         retainedSource: HTMLElement | undefined;
@@ -231,7 +234,9 @@ export function createFilePane(api: ViewerClient) {
     const retainedSource = keepPosition
       ? (rangeGutter?.element ?? pendingRead?.retainedSource)
       : undefined;
-    pendingRead?.controller.abort();
+    presentation?.abort();
+    cancelReading();
+    presentation = undefined;
     pendingRead = undefined;
     clearPaneNotice?.();
     clearPaneNotice = undefined;
@@ -254,7 +259,6 @@ export function createFilePane(api: ViewerClient) {
     // Keep focus on the diff navigation controls while the next file is loading.
     const continuingDiff = previousMode === "diff" && view.mode === "diff";
     if (!entry || (!keepContent && !continuingDiff)) presentMode(undefined);
-    disposePreview();
     const name = entry?.name ?? "";
     fileName.textContent = name;
     fileName.title = entry?.path ?? name;
@@ -263,10 +267,9 @@ export function createFilePane(api: ViewerClient) {
       content.removeAttribute("aria-busy");
       return;
     }
-    const controller = new AbortController();
-    const { signal } = controller;
+    presentation = new AbortController();
+    const { signal } = presentation;
     pendingRead = {
-      controller,
       requestedMode: view.mode,
       selection,
       location,
@@ -367,14 +370,17 @@ export function createFilePane(api: ViewerClient) {
         }
       } else if (display.mode === "code") {
         const relativePath = current.source?.relativePath;
-        const rendered = await renderSource(display.source, entry.name);
+        const rendered = renderSource(display.source, entry.name, signal);
         renderedView = rendered.element;
         if (rendered.source !== undefined && relativePath)
           lineSource = { ...rendered, relativePath };
       } else {
         themedPreview = display.source.kind === "markdown";
-        const rendered = await renderPreview(display.source, currentTheme(), (reference) =>
-          api("resource", { id: entry.id, reference }, context, signal),
+        const rendered = await renderPreview(
+          display.source,
+          currentTheme(),
+          (reference) => api("resource", { id: entry.id, reference }, context, signal),
+          signal,
         );
         if (!rendered) return;
         renderedView = rendered;

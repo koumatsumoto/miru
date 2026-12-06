@@ -1,7 +1,8 @@
 import { MarkdownLimitError, parseMarkdown } from "@koumatsumoto/miru-markdown";
 import { expect, it, vi } from "vite-plus/test";
-import { disposePreview, renderPreview, renderSource } from "../src/web/preview/document";
+import { renderPreview } from "../src/web/preview/document";
 import { resolveImages } from "../src/web/preview/images";
+import { renderSource } from "../src/web/reading/source-view";
 import * as reading from "../src/web/reading/worker-client";
 import { markdownDom } from "../src/web/preview/markdown-dom";
 
@@ -140,12 +141,13 @@ it("explains an empty Markdown preview without changing its empty source", async
     createElement: (localName: string) => ({ localName, textContent: "", className: "" }),
   });
   try {
-    const view = await renderPreview({ kind: "markdown", text: "" }, "light", vi.fn());
+    const { signal } = new AbortController();
+    const view = await renderPreview({ kind: "markdown", text: "" }, "light", vi.fn(), signal);
     expect(view).toMatchObject({
       localName: "p",
       textContent: "このMarkdownファイルは空です。",
     });
-    expect(await renderSource({ kind: "text", text: "" }, "notes.md")).toMatchObject({
+    expect(renderSource({ kind: "text", text: "" }, "notes.md", signal)).toMatchObject({
       source: "",
       element: { localName: "pre", textContent: "" },
     });
@@ -164,8 +166,8 @@ it("keeps a usable raster in place and explains a decode error only in the curre
       tag === "img" ? pending.shift() : { append: vi.fn(), textContent: "" },
   });
   const resource = vi.fn();
-  const preview = (data: string) =>
-    renderPreview({ kind: "raster", mime: "image/png", data }, "light", resource);
+  const preview = (data: string, signal = new AbortController().signal) =>
+    renderPreview({ kind: "raster", mime: "image/png", data }, "light", resource, signal);
   try {
     const pixel =
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
@@ -174,8 +176,9 @@ it("keeps a usable raster in place and explains a decode error only in the curre
     expect(images[0]!.src).toBe("data:image/png;base64," + pixel);
     expect(images[0]!.replaceWith).not.toHaveBeenCalled();
     const corrupt = btoa("not PNG bytes");
-    await preview(corrupt);
-    disposePreview();
+    const retired = new AbortController();
+    await preview(corrupt, retired.signal);
+    retired.abort();
     await preview(corrupt);
     images[1]!.dispatchEvent(new Event("error"));
     expect(images[1]!.replaceWith).not.toHaveBeenCalled();
@@ -188,7 +191,6 @@ it("keeps a usable raster in place and explains a decode error only in the curre
     );
     expect(resource).not.toHaveBeenCalled();
   } finally {
-    disposePreview();
     vi.unstubAllGlobals();
   }
 });
@@ -201,23 +203,26 @@ it.each(pendingSources)("discards a superseded Markdown parse (%j)", async (sour
     textContent: "",
     append: vi.fn(),
   }));
-  const terminateWorker = vi.fn();
+  const parse = vi.spyOn(reading, "parseDocument").mockResolvedValue({
+    id: 1,
+    op: "parse",
+    document: parseMarkdown(source, { dialect: "gfm" }),
+    fences: [],
+  });
   vi.stubGlobal("document", { createElement });
-  vi.stubGlobal(
-    "Worker",
-    class {
-      postMessage = vi.fn();
-      terminate = terminateWorker;
-    },
-  );
   try {
-    const preview = renderPreview({ kind: "markdown", text: source }, "light", vi.fn());
-    disposePreview();
+    const retired = new AbortController();
+    const preview = renderPreview(
+      { kind: "markdown", text: source },
+      "light",
+      vi.fn(),
+      retired.signal,
+    );
+    retired.abort();
     expect(await preview).toBeUndefined();
-    expect(terminateWorker).toHaveBeenCalledOnce();
     expect(createElement).not.toHaveBeenCalled();
   } finally {
-    disposePreview();
+    parse.mockRestore();
     vi.unstubAllGlobals();
   }
 });
@@ -368,7 +373,12 @@ it.each(["block", "inline", "image description leaf", "image description contain
       createElement: (localName: string) => (localName === "div" ? panel : { localName }),
     });
     try {
-      const view = await renderPreview({ kind: "markdown", text: source }, "light", vi.fn());
+      const view = await renderPreview(
+        { kind: "markdown", text: source },
+        "light",
+        vi.fn(),
+        new AbortController().signal,
+      );
       expect(view).toBe(panel);
       expect(panel.append).toHaveBeenCalledWith(
         expect.objectContaining({
