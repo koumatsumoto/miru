@@ -63,9 +63,10 @@ export function bindDiffNavigation(
     enable(nextHunk, current + 1 < hunks.length);
   }
   function updateHunks() {
-    const activeGrid = content.hasAttribute("aria-busy")
-      ? null
-      : content.querySelector<HTMLElement>(".diff-grid");
+    const activeGrid =
+      options.hidden || content.hasAttribute("aria-busy")
+        ? null
+        : content.querySelector<HTMLElement>(".diff-grid");
     if (activeGrid !== grid) {
       grid = activeGrid;
       current = -1;
@@ -79,7 +80,7 @@ export function bindDiffNavigation(
       }
       hunks = [...byNumber.values()];
     }
-    presentHunks();
+    if (!options.hidden) presentHunks();
   }
   function moveHunk(step: -1 | 1) {
     if (!grid?.isConnected || content.hasAttribute("aria-busy")) return;
@@ -108,7 +109,9 @@ export function bindDiffNavigation(
 
   // The file pane already cancels stale results. Its committed DOM and the
   // Explorer's current rows are the inputs; navigation starts no new scans.
-  new MutationObserver(updateHunks).observe(content, {
+  const hunksObserver = new MutationObserver(updateHunks);
+  hunksObserver.observe(options, { attributes: true, attributeFilter: ["hidden"] });
+  hunksObserver.observe(content, {
     childList: true,
     attributes: true,
     attributeFilter: ["aria-busy"],

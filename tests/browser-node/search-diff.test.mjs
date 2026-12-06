@@ -101,13 +101,19 @@ test("a working-copy search opens the original, compares each Git stage, and ret
       await expectSides(/INDEX version/, /WORKING version/);
       await page.getByRole("combobox", { name: "比較対象" }).selectOption("staged");
       await expectSides(/HEAD version/, /INDEX version/);
+      const position = page.getByRole("group", { name: "ファイル内の変更" }).getByRole("status");
+      const nextChange = page.getByRole("button", { name: "次の変更", exact: true });
+      await nextChange.press("Enter");
+      await expect(position).toHaveText("1 / 1");
+      await expect(nextChange).toBeFocused();
       await writeFile(path.join(root, "release.txt"), "common\nSAVED while comparing\n");
       await page.getByRole("button", { name: "コード", exact: true }).click();
       await content.locator("pre.code").filter({ hasText: "SAVED while comparing" }).waitFor();
       assert.match(await content.locator(".code-range-status").textContent(), /2行を選択/);
       await page.getByRole("button", { name: "差分", exact: true }).click();
       await expectSides(/HEAD version/, /INDEX version/);
-      await page.getByRole("button", { name: "次の変更", exact: true }).press("Enter");
+      await expect(position).toHaveText("– / 1");
+      await nextChange.press("Enter");
       await content
         .locator(".added[data-current-hunk]")
         .filter({ hasText: "INDEX version" })
