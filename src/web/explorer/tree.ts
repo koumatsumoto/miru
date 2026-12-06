@@ -1,7 +1,7 @@
-import { bindExplorerMenu } from "./explorer/context-menu";
-import { createExplorerRowView } from "./explorer/row-view";
-import { compareTreeEntries } from "../shared/tree-order.js";
-import { dependencyFolderKind } from "../shared/dependency-folders.js";
+import { bindExplorerMenu } from "./context-menu";
+import { createExplorerRowView } from "./row-view";
+import { compareTreeEntries } from "../../shared/tree-order.js";
+import { dependencyFolderKind } from "../../shared/dependency-folders.js";
 import {
   treeFilterKeys,
   treeBatchLimit,
@@ -19,9 +19,9 @@ import {
   type TreeGitFolder,
   type ViewContext,
   type ViewerOutput,
-} from "../shared/viewer-api";
-import type { ViewerClient } from "./api";
-import { element, errorMessage, notify, notifyIfUnchanged } from "./dom";
+} from "../../shared/viewer-api";
+import type { ViewerClient } from "../api";
+import { element, errorMessage, notify, notifyIfUnchanged } from "../dom";
 
 export type NavigateArgs = ["parent"] | ["top", string];
 type TreeRow = {
@@ -56,23 +56,38 @@ interface Folder {
   open(wanted: () => boolean, budget?: { rows: number }, batch?: TreeBatch): Promise<Folder[]>;
 }
 
-export function createTree(
-  api: ViewerClient,
-  beginSelect: () => boolean,
-  select: (entry: Entry, keepDiff?: boolean) => boolean,
-  navigate: (...args: NavigateArgs) => Promise<void>,
-  fileAction: (op: FileAction, id: string) => Promise<void>,
-  mutateEntry: (entry: Entry, change: { name: string; directory: boolean } | null) => Promise<void>,
-  retry: () => (() => Promise<void>) | undefined,
-  refreshTree: (restoreExpanded: boolean) => Promise<void>,
-  expansionChanged: (id: string, expanded: boolean) => void,
-  presentStatus: (
+interface TreeBindings {
+  api: ViewerClient;
+  beginSelect(): boolean;
+  select(entry: Entry, keepDiff?: boolean): boolean;
+  navigate(...args: NavigateArgs): Promise<void>;
+  fileAction(op: FileAction, id: string): Promise<void>;
+  mutateEntry(entry: Entry, change: { name: string; directory: boolean } | null): Promise<void>;
+  retry(): (() => Promise<void>) | undefined;
+  refreshTree(restoreExpanded: boolean): Promise<void>;
+  expansionChanged(id: string, expanded: boolean): void;
+  presentStatus(
     result: TreeStatus,
     publishNotice: ReturnType<typeof notifyIfUnchanged>,
-  ) => string | null | undefined,
-  presentSelectedDeletion: (wasDeleted: (file: SelectedFile) => boolean) => void,
-  report: (error: unknown) => void,
-) {
+  ): string | null | undefined;
+  presentSelectedDeletion(wasDeleted: (file: SelectedFile) => boolean): void;
+  report(error: unknown): void;
+}
+
+export function createTree({
+  api,
+  beginSelect,
+  select,
+  navigate,
+  fileAction,
+  mutateEntry,
+  retry,
+  refreshTree,
+  expansionChanged,
+  presentStatus,
+  presentSelectedDeletion,
+  report,
+}: TreeBindings) {
   const tree = element("tree");
   const explorer = element("explorer");
   const heading = element("folder-name");
@@ -161,17 +176,27 @@ export function createTree(
   function cancelExpansion() {
     expansion++;
   }
-  async function render(
-    root: State["root"],
-    view: ViewContext,
-    expandedFolders: ReadonlySet<string>,
-    filters: TreeFilters,
-    query = "",
-    currentQuery = () => true,
-    pendingId: string | null = null,
+  async function render({
+    root,
+    view,
+    expandedFolders,
+    filters,
+    query,
+    currentQuery,
+    pendingId,
     restoreExpanded = true,
-    revealFolder?: string,
-  ) {
+    revealFolder,
+  }: {
+    root: State["root"];
+    view: ViewContext;
+    expandedFolders: ReadonlySet<string>;
+    filters: TreeFilters;
+    query: string;
+    currentQuery(): boolean;
+    pendingId: string | null;
+    restoreExpanded?: boolean;
+    revealFolder?: string;
+  }) {
     const current = ++generation;
     folderRestoration = Promise.resolve();
     cancelSearch();
