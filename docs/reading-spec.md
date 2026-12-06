@@ -27,8 +27,7 @@ Explorer の一括展開を打ち切った際の結果と再試行は、[ワー�
 CommonMark/GFM の公開仕様例と拡張による違いは[適合テスト](../packages/markdown/test/conformance.test.ts)で確認できます。
 文字データの原典チェックサムと GFM 仕様例の抽出は[生成テスト](../tests/generate-markdown-data.test.ts)で確認できます。
 
-設計意図と責務は [アーキテクチャ](architecture.md)、操作は [README](../README.md)、
-外部実装との比較と採否は [#60](https://github.com/koumatsumoto/miru/pull/60) を参照します。
+設計意図と責務は [アーキテクチャ](architecture.md)、操作は [README](../README.md) を参照します。
 
 振る舞いを変えるときは、利用者に見える結果をテストの名前と期待値に置きます。
 実装手順を公開結果の代わりに固定せず、同じ約束を文書の別表に複製しません。
