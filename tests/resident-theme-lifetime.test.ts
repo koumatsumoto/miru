@@ -14,8 +14,10 @@ let home: string;
 let viewer: Awaited<ReturnType<typeof startServer>> | undefined;
 const grant = "1".repeat(64);
 const options = {
-  authToken: "0".repeat(64),
-  redeemGrant: (supplied: string) => (supplied === grant ? { diff: false } : undefined),
+  resident: {
+    secret: "0".repeat(64),
+    redeemGrant: (supplied: string) => (supplied === grant ? { diff: false } : undefined),
+  },
   loadedAssets: { index: "__EV_SESSION__", assets: new Map() },
 };
 

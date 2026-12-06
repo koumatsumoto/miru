@@ -167,7 +167,7 @@ export async function serveDaemon(
   // A new candidate loads all assets and checks the persistent credential
   // before it advertises readiness, even while the old version has the port.
   const loadedAssets = await loadWebAssets();
-  const authToken = await browserKey(directory);
+  const secret = await browserKey(directory);
   const port = residentPort();
   const generation = entryGeneration(entry);
   const grants = new Map<
@@ -200,7 +200,7 @@ export async function serveDaemon(
     if (stopping) throw new ControlError("Miru は停止中です。");
     if (listening) return;
     try {
-      listening = await startServer({ port, loadedAssets, authToken, redeemGrant });
+      listening = await startServer({ port, loadedAssets, resident: { secret, redeemGrant } });
     } catch (error) {
       const code = exceptionErrno(error);
       if (code === "EADDRINUSE")

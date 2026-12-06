@@ -1703,13 +1703,15 @@ it("serves a public resident shell, exchanges a one-use launch grant and restore
     [locationGrant, { target, diff: false, location: { from: 1, to: 2 } }],
   ]);
   const options = {
-    authToken: secret,
     home: root,
     webRoot: path.join(root, "web"),
-    redeemGrant(value: string) {
-      const result = grants.get(value);
-      grants.delete(value);
-      return result;
+    resident: {
+      secret,
+      redeemGrant(value: string) {
+        const result = grants.get(value);
+        grants.delete(value);
+        return result;
+      },
     },
   };
   let service = await startServer(options);
