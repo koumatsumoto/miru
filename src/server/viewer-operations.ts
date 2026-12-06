@@ -110,8 +110,9 @@ async function editablePath(workspace: Workspace, id: unknown): Promise<string> 
 }
 async function regularFile(workspace: Workspace, id: unknown) {
   const target = await workspace.resolve(id);
-  if (!(await lstat(target)).isFile()) throw new UserError("通常のファイルを選んでください。");
-  return target;
+  const info = await lstat(target);
+  if (!info.isFile()) throw new UserError("通常のファイルを選んでください。");
+  return { target, info };
 }
 
 interface OperationRequest<K extends ViewerOperation> {
@@ -280,7 +281,7 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
       return { ok: true };
     },
     reveal: async ({ workspace, body }) => {
-      const target = await regularFile(workspace, body.id);
+      const { target } = await regularFile(workspace, body.id);
       try {
         await reveal(target);
       } catch {
@@ -291,21 +292,13 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
       return { ok: true };
     },
     external: async ({ workspace, body }) => {
-      const target = await regularFile(workspace, body.id);
+      const { target, info: original } = await regularFile(workspace, body.id);
       const kind = externalKind(target);
       const expected = body.expectedKind === undefined ? "html" : body.expectedKind;
       if (!kind || kind !== expected)
         throw new UserError("既定のアプリで開けるのは選択した HTML・PDF ファイルです。");
-      const original = await lstat(target);
-      const fresh = await regularFile(workspace, body.id);
-      const info = await lstat(fresh);
-      if (
-        !original.isFile() ||
-        !info.isFile() ||
-        fresh !== target ||
-        info.dev !== original.dev ||
-        info.ino !== original.ino
-      )
+      const { target: fresh, info } = await regularFile(workspace, body.id);
+      if (fresh !== target || info.dev !== original.dev || info.ino !== original.ino)
         throw new UserError("ファイルが変わりました。更新して再度選んでください。");
       try {
         await opener(fresh);
