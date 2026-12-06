@@ -1,4 +1,4 @@
-import { lstat, mkdtemp, realpath, rm } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readdir, realpath, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vite-plus/test";
@@ -47,6 +47,29 @@ it.skipIf(process.getuid === undefined)(
         "MIRU_RUNTIME_DIR is too long for a Unix socket; choose a shorter path.",
       );
       await expect(lstat(directory)).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      await rm(parent, { recursive: true, force: true });
+    }
+  },
+);
+
+it.skipIf(process.getuid === undefined)(
+  "reports stopped without creating runtime state on a first status check or after a restart",
+  async () => {
+    const parent = await realpath(await mkdtemp(path.join(os.tmpdir(), "ms-")));
+    try {
+      const directory = path.join(parent, "run");
+      vi.stubEnv("MIRU_RUNTIME_DIR", directory);
+      await expect(residentStatus()).resolves.toBeUndefined();
+      expect(await readdir(parent)).toEqual([]);
+
+      vi.stubEnv("MIRU_RUNTIME_DIR", path.join(directory, "viewer"));
+      await expect(residentStatus()).resolves.toBeUndefined();
+      expect(await readdir(parent)).toEqual([]);
+
+      await mkdir(directory, { mode: 0o700 });
+      await chmod(directory, 0o755);
+      await expect(residentStatus()).rejects.toThrow("0700");
     } finally {
       await rm(parent, { recursive: true, force: true });
     }

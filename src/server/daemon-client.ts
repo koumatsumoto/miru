@@ -42,7 +42,7 @@ function nonce(): string {
   return randomBytes(8).toString("hex");
 }
 
-async function runtimeDirectory(): Promise<string> {
+async function runtimeDirectory(mode: "create" | "inspect" = "create"): Promise<string> {
   const uid = process.getuid?.();
   if (uid === undefined) throw new Error("Miru's resident server requires WSL, Linux, or macOS.");
   const override = process.env["MIRU_RUNTIME_DIR"];
@@ -63,10 +63,12 @@ async function runtimeDirectory(): Promise<string> {
   if (!override && xdg && directory === path.join(xdg, "miru")) {
     await assertPrivateDaemonDirectory(xdg);
   }
-  try {
-    await mkdir(directory, { mode: 0o700 });
-  } catch (error) {
-    if (exceptionErrno(error) !== "EEXIST") throw error;
+  if (mode === "create") {
+    try {
+      await mkdir(directory, { mode: 0o700 });
+    } catch (error) {
+      if (exceptionErrno(error) !== "EEXIST") throw error;
+    }
   }
   await assertPrivateDaemonDirectory(directory);
   return directory;
@@ -369,7 +371,11 @@ export async function openResident(entryPath: string, options: OpenOptions): Pro
 }
 
 export async function residentStatus(): Promise<DaemonStatus | undefined> {
-  const directory = await runtimeDirectory();
+  const directory = await runtimeDirectory("inspect").catch((error: unknown) => {
+    if (exceptionErrno(error) !== "ENOENT") throw error;
+    return undefined;
+  });
+  if (!directory) return undefined;
   const socketPath = await readPublishedDaemon(directory);
   if (!socketPath) return undefined;
   const status = await existing(socketPath);
