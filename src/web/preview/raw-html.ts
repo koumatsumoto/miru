@@ -11,22 +11,18 @@ interface Callbacks {
   element(parent: HTMLElement, name: Allowed): HTMLElement;
   image(parent: HTMLElement, attrs: Map<string, string>): void;
 }
-interface Level {
-  name: Allowed;
-  node: HTMLElement;
-}
 export class RawHtml {
-  private levels: Level[] = [];
-  private root: HTMLElement;
-  private render: Callbacks;
-  private inline: boolean;
+  readonly #open: HTMLElement[] = [];
+  private readonly root: HTMLElement;
+  private readonly render: Callbacks;
+  private readonly inline: boolean;
   constructor(root: HTMLElement, render: Callbacks, inline = false) {
     this.root = root;
     this.render = render;
     this.inline = inline;
   }
   get parent() {
-    return this.levels.at(-1)?.node ?? this.root;
+    return this.#open.at(-1) ?? this.root;
   }
   append(input: string) {
     const literal = (value: string) => this.render.text(this.parent, value);
@@ -93,7 +89,7 @@ export class RawHtml {
         continue;
       }
       if (closing) {
-        if (this.levels.at(-1)?.name === name) this.levels.pop();
+        if (this.#open.at(-1)?.localName === name) this.#open.pop();
         else literal(input.slice(start, i));
         continue;
       }
@@ -111,7 +107,7 @@ export class RawHtml {
       }
       const node = this.render.element(this.parent, name);
       if (name === "details" && attrs.has("open")) node.setAttribute("open", "");
-      this.levels.push({ name, node });
+      this.#open.push(node);
     }
   }
 }
