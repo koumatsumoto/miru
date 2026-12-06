@@ -19,7 +19,6 @@ const navigation = {
   home: true,
   parent: true,
   top: true,
-  openEntry: true,
   openSearch: true,
 } satisfies Record<OperationsReturning<State>, true>;
 const completedActions = {

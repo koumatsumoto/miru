@@ -96,12 +96,16 @@ it("starts with an ordinary HOME directory tree and issues IDs bound to the sele
   expect(initial.selected).toBeNull();
   const list = await (await api("list", { id: initial.root.id })).json();
   const folder = list.entries.find((entry: { name: string }) => entry.name === "files");
-  const opened = await (await api("openEntry", { id: folder.id })).json();
+  const opened = await (await api("top", { id: folder.id })).json();
   expect(opened.root.displayPath).toBe(path.join(root, "files"));
   expect((await api("list", { id: initial.root.id })).status).toBe(400);
   const items = await (await api("list", { id: opened.root.id })).json();
   const file = items.entries[0];
-  const selected = await (await api("openEntry", { id: file.id })).json();
+  const selected = await (
+    await api("refresh", {
+      context: { root: opened.root.displayPath, selected: file.id, diffMode: opened.diffMode },
+    })
+  ).json();
   expect(selected.selected.name).toBe("test.md");
   expect(file.id).toBe(selected.selected.id); // same root, no process-local ID rotation
   expect((await api("read", { id: file.id })).status).toBe(200);
@@ -156,7 +160,7 @@ it.skipIf(process.platform === "win32")(
     if (!entry?.symlink) throw new Error("Expected a visible symlink");
     for (const response of [
       await api("state", { target: link }),
-      await api("openEntry", { id: entry.id }),
+      await api("read", { id: entry.id }),
     ]) {
       expect(response.status).toBe(400);
       expect(await response.json()).toEqual({
@@ -166,9 +170,7 @@ it.skipIf(process.platform === "win32")(
     expect(await (await api("refresh")).json()).toEqual(opened);
     await rm(link);
     await symlink("test.md", link);
-    expect(await (await api("openEntry", { id: entry.id })).json()).toMatchObject({
-      selected: { id: opened.selected.id },
-    });
+    expect(await (await api("read", { id: entry.id })).json()).toMatchObject({ text: "# Local" });
   },
 );
 it.skipIf(process.platform === "win32")(
@@ -453,14 +455,15 @@ it("opens the intended same-named file through either search without changing a 
   expect(sidebar.status).toBe(200);
   const tree = (await sidebar.json()) as ViewerOutput<"tree-search">;
   expect(tree.entries).toMatchObject([{ displayPath: `draft/${filename}` }]);
-  const target = await a("openEntry", { id: tree.entries[0]!.id });
-  expect(target.status).toBe(200);
-  const draftState: unknown = await target.json();
-  if (!isNavigationState(draftState) || !draftState.selected)
-    throw new Error("Expected the draft to open");
+  const draftId = tree.entries[0]!.id;
+  const selection = await a("refresh", {
+    context: { root: top, selected: draftId, diffMode: true },
+  });
+  expect(selection.status).toBe(200);
+  const draftState: unknown = await selection.json();
   expect(draftState).toMatchObject({
-    root: { displayPath: draft },
-    selected: { name: filename },
+    root: { displayPath: top },
+    selected: { id: draftId, name: filename },
     diffMode: true,
   });
 
@@ -483,15 +486,15 @@ it("opens the intended same-named file through either search without changing a 
     diffMode: false,
     location: { from: 2, to: 2 },
   });
-  expect(sharedState.selected.id).not.toBe(draftState.selected.id);
+  expect(sharedState.selected.id).not.toBe(draftId);
   expect(await (await b("read", { id: sharedState.selected.id })).json()).toMatchObject({
     text: reviewed,
     relativePath: filename,
   });
   expect(await (await a("refresh")).json()).toEqual(draftState);
-  expect(await (await a("read", { id: draftState.selected.id })).json()).toMatchObject({
+  expect(await (await a("read", { id: draftId })).json()).toMatchObject({
     text: "まだレビューしていない。",
-    relativePath: filename,
+    relativePath: `draft/${filename}`,
   });
 
   expect(await (await b("parent")).json()).toMatchObject({
@@ -525,7 +528,12 @@ it("searches under the current top, revalidates results and refuses symlink esca
   const state = await (await api("state")).json();
   const list = await (await api("list", { id: state.root.id })).json();
   const escape = list.entries.find((entry: { name: string }) => entry.name === "escape");
-  expect((await api("openEntry", { id: escape.id })).status).toBe(400);
+  const rejected = await api("top", { id: escape.id });
+  expect(rejected.status).toBe(400);
+  expect(await rejected.json()).toEqual({
+    error: "このシンボリックリンクは表示範囲外です。対象をCLIから直接指定してください。",
+  });
+  expect(await (await api("refresh")).json()).toEqual(state);
 });
 it.skipIf(process.platform === "win32")(
   "finds literal backslashes in POSIX names without losing portable separator queries",
@@ -585,10 +593,7 @@ it("serves scoped Markdown raster bytes and opens HTML only on explicit request"
   expect(await image.json()).toEqual({ mime: "image/png", data: raster.toString("base64") });
   expect((await api("resource", { id: markdown.id, reference: "escape/secret" })).status).toBe(400);
   expect((await api("external", { id: markdown.id })).status).toBe(400);
-  expect((await (await api("openEntry", { id: html.id })).json()).selected).toMatchObject({
-    id: html.id,
-    externalKind: "html",
-  });
+  expect(html.externalKind).toBe("html");
   const htmlRead = await api("read", { id: html.id });
   expect(htmlRead.status).toBe(200);
   expect(await htmlRead.json()).toEqual({
@@ -994,9 +999,8 @@ it.each(["small", "over the text limit"] as const)(
       if (target === file) openedByReader.push(target);
     };
     try {
-      expect((await (await api("openEntry", { id: row.id })).json()).selected.externalKind).toBe(
-        "pdf",
-      );
+      const selected = await (await api("state", { target: file })).json();
+      expect(selected.selected).toMatchObject({ id: row.id, externalKind: "pdf" });
       const result = await api("read", { id: row.id });
       expect(result.status).toBe(200);
       expect(await result.json()).toEqual({

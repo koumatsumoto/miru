@@ -203,7 +203,6 @@ type ViewerOperations = {
   home: Operation<Empty, State>;
   parent: Operation<Empty, State>;
   top: Operation<Target, State>;
-  openEntry: Operation<Target, State>;
   search: Operation<{ query: string }, HeaderSearch>;
   "content-search": Operation<{ query: string }, ContentSearch>;
   openSearch: Operation<Target & { location?: LineLocation }, State>;
