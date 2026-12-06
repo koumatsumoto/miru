@@ -1,11 +1,7 @@
+import type { LineLocation } from "../../shared/viewer-api";
 import { notifyOnCompletion } from "../dom";
 import { createMenuPosition, moveMenuFocus } from "../navigation-menu";
-import {
-  countSourceLines,
-  locationReference,
-  sourceLineContent,
-  type LineLocation,
-} from "./source-locations";
+import { countSourceLines, locationReference, sourceLineContent } from "./source-locations";
 import "./code-range-gutter.css";
 
 export interface SourceSelection {

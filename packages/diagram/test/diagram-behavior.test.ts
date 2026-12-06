@@ -42,7 +42,7 @@ function sequence(source: string) {
 }
 
 // Exercise the public browser entry without requiring a real Canvas in Node.
-// The real PNG decoding, source fallback, and document limit live in tests/browser.py.
+// Real PNG decoding and source fallback are covered in tests/browser-node/preview.test.mjs.
 function canvasSurface(output = mockPng) {
   let dash: number[] = [];
   let points: Array<[number, number]> = [];

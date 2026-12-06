@@ -8,7 +8,6 @@ import { stateBody, type State } from "./state.ts";
 import { row, unsupportedConfiguration } from "./syntax.ts";
 import { parseTimeline, type Timeline } from "./timeline.ts";
 
-export { diagramLimits } from "./limits.ts";
 export type Diagram = Flow | Sequence | Er | Pie | State | Timeline | ClassDiagram;
 
 export function parseDiagram(source: string): Diagram {
