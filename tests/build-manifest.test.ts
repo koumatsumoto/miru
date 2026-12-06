@@ -55,16 +55,14 @@ it.each([
     mkdirSync(temp);
     const untouched = path.join(temp, "existing-file.txt");
     writeFileSync(untouched, "not part of the package test\n");
-    const npm = path.join(root, "npm");
+    const npm = path.join(root, "npm.cjs");
     writeFileSync(
       npm,
-      `#!/usr/bin/env node
-const { join } = require("node:path");
+      `const { join } = require("node:path");
 const { writeFileSync } = require("node:fs");
 const destination = process.argv[process.argv.indexOf("--pack-destination") + 1];
 writeFileSync(join(destination, "miru-test.tgz"), "uninstalled fixture");
 console.log(${JSON.stringify(JSON.stringify(report))});`,
-      { mode: 0o700 },
     );
     const result = spawnSync(process.execPath, [packSmoke], {
       cwd: root,
@@ -75,9 +73,6 @@ console.log(${JSON.stringify(JSON.stringify(report))});`,
         TMPDIR: temp,
         TMP: temp,
         TEMP: temp,
-        PATH: [root, path.dirname(process.execPath), process.env["PATH"] ?? ""].join(
-          path.delimiter,
-        ),
         npm_execpath: npm,
       },
     });
