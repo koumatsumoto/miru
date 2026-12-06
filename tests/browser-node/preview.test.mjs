@@ -173,10 +173,6 @@ test("Markdown switches between a rendered diagram and the original source witho
         }),
       );
       assert.equal(loads, 1);
-      await frame.getByText("Mermaidソース", { exact: true }).click();
-      const diagramSource = frame.locator(".mermaid-figure details pre code");
-      await expect(diagramSource).toBeVisible();
-      assert.equal(await diagramSource.textContent(), "flowchart LR\n  A[準備] --> B[完了]\n");
       await frame.getByRole("heading", { name: "続き", exact: true }).waitFor();
 
       await mode(page, "code").click();
@@ -212,6 +208,39 @@ test("Markdown switches between a rendered diagram and the original source witho
       await select(page, "empty.md", "preview");
       await pane(page).getByText("このMarkdownファイルは空です。", { exact: true }).waitFor();
       assert.equal(await page.locator("iframe.document-preview").count(), 0);
+    },
+  );
+});
+
+test("Markdown shows at most eight diagrams in order and leaves later diagram source readable", async ({
+  browser,
+}) => {
+  const diagrams = Array.from(
+    { length: 9 },
+    (_, index) => `flowchart LR\n  A[準備] --> B[手順${index + 1}]\n`,
+  );
+  const source =
+    "# 日次手順\n\n" +
+    diagrams.map((diagram) => "```mermaid\n" + diagram + "```").join("\n\n") +
+    "\n\n## 作業の続き\n";
+  await withViewer(
+    {
+      browser,
+      prepare: ({ root }) => writeFile(join(root, "runbook.md"), source),
+    },
+    async ({ page }) => {
+      await select(page, "runbook.md", "preview");
+      const frame = preview(page);
+      await expect(frame.getByRole("heading", { name: "作業の続き" })).toBeVisible();
+      const figures = frame.getByRole("img", { name: /^フローチャート/ });
+      await expect(figures).toHaveCount(8);
+      await expect(frame.getByText("Mermaidは1文書につき8個まで表示できます。")).toBeVisible();
+      const visibleSource = frame.locator("pre code:visible");
+      await expect(visibleSource).toHaveJSProperty("textContent", diagrams[8]);
+
+      await frame.getByText("Mermaidソース", { exact: true }).last().click();
+      await expect(visibleSource.first()).toHaveJSProperty("textContent", diagrams[7]);
+      await expect(visibleSource.last()).toHaveJSProperty("textContent", diagrams[8]);
     },
   );
 });
