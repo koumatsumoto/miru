@@ -1,7 +1,7 @@
 import { diagramLimits } from "./limits.ts";
 
 const identifier = /[A-Za-z0-9_][A-Za-z0-9_.]*(?:-[A-Za-z0-9_][A-Za-z0-9_.]*)*/y;
-function rejectAt(number: number, reason: string): never {
+export function rejectAt(number: number, reason = "対応していないMermaid構文です"): never {
   throw new Error(reason + "（" + number + "行目）。");
 }
 
@@ -19,7 +19,7 @@ export function diagramComment(text: string, at: number, number: number) {
 
 export function row(text: string, number: number) {
   let at = 0;
-  const invalid = (reason = "対応していないMermaid構文です") => rejectAt(number, reason);
+  const invalid = (reason?: string) => rejectAt(number, reason);
   function peek() {
     while (text[at] === " " || text[at] === "\t") at++;
     return text[at];
@@ -72,6 +72,22 @@ export function row(text: string, number: number) {
       }
     }
     return invalid();
+  }
+  // Class and ER fields close at the next delimiter; unlike flowchart
+  // labels and sequence messages, a backslash does not escape it.
+  function literal(delimiter = '"') {
+    if (!take(delimiter)) return invalid();
+    const close = text.indexOf(delimiter, at);
+    if (close === -1) return invalid();
+    const value = text.slice(at, close);
+    at = close + 1;
+    return value;
+  }
+  function rest() {
+    peek();
+    const value = text.slice(at).trimEnd();
+    at = text.length;
+    return value;
   }
   function plainUntil(delimiter: () => boolean) {
     peek();
@@ -161,6 +177,8 @@ export function row(text: string, number: number) {
     take,
     name,
     optionalName,
+    literal,
+    rest,
     spaceAhead,
     checkpoint,
     end,
