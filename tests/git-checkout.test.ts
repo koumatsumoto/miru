@@ -1,5 +1,14 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { expect, it, vi } from "vite-plus/test";
@@ -228,3 +237,68 @@ it("uses the selected checkout's index and ignore rules when both checkouts have
     await rm(base, { recursive: true, force: true });
   }
 });
+
+it.skipIf(process.platform !== "win32")(
+  "reads both Git stages after an external case-only rename without altering the index",
+  async () => {
+    const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-checkout-case-")));
+    try {
+      git(root, "init", "-q");
+      git(root, "config", "core.ignoreCase", "true");
+      git(root, "config", "core.autocrlf", "false");
+      const old = path.join(root, "notes.txt");
+      const live = path.join(root, "Notes.txt");
+      await writeFile(old, "committed\n");
+      git(root, "add", "--", "notes.txt");
+      git(
+        root,
+        "-c",
+        "user.name=Miru test",
+        "-c",
+        "user.email=miru@example.test",
+        "commit",
+        "-qm",
+        "Base",
+      );
+      await writeFile(old, "staged\n");
+      git(root, "add", "--", "notes.txt");
+      // Rename outside Git. The directory lists Notes.txt; the index still records notes.txt.
+      const temporary = path.join(root, "temporary.txt");
+      await rename(old, temporary);
+      await rename(temporary, live);
+      await writeFile(live, "working\n");
+      expect(git(root, "ls-files", "-z").toString()).toBe("notes.txt\0");
+      const index = path.join(root, ".git", "index");
+      const snapshot = await readFile(index);
+
+      const api = createViewerOperation({ target: root }, Buffer.alloc(32, 71));
+      const state = await api({ op: "state" });
+      if (!("root" in state) || !state.root) throw new Error("Expected the browse root");
+      const context = { root: state.root.displayPath, selected: null, diffMode: false };
+      const listing = await api({ op: "list", id: state.root.id, phase: "plain", context });
+      if (!("entries" in listing)) throw new Error("Expected Explorer entries");
+      const row = listing.entries.find(({ name }) => name === "Notes.txt");
+      if (!row) throw new Error("Expected the on-disk name in Explorer");
+      const id = row.id;
+      await expect(api({ op: "tree-git", ids: [state.root.id], context })).resolves.toMatchObject({
+        git: "ready",
+        folders: { [state.root.id]: { changedIds: [id] } },
+      });
+      await expect(api({ op: "read", id, context })).resolves.toMatchObject({ text: "working\n" });
+      await expect(api({ op: "diff-stages", id, context })).resolves.toMatchObject({
+        stages: ["unstaged", "staged"],
+      });
+      await expect(api({ op: "diff", stage: "unstaged", id, context })).resolves.toMatchObject({
+        before: "staged\n",
+        after: "working\n",
+      });
+      await expect(api({ op: "diff", stage: "staged", id, context })).resolves.toMatchObject({
+        before: "committed\n",
+        after: "staged\n",
+      });
+      expect(await readFile(index)).toEqual(snapshot);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
