@@ -1,4 +1,5 @@
 import {
+  chmod,
   mkdir,
   mkdtemp,
   open,
@@ -454,6 +455,40 @@ it("reports a storage read failure without returning partial text or affecting a
     }
   });
 });
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "keeps a selected file when read permission is lost and retries it when permission returns",
+  async () => {
+    await withViewer(async (home, send) => {
+      const target = path.join(home, name);
+      const opened: unknown = await (await send({ op: "state" })).json();
+      if (!isNavigationState(opened) || !opened.root || !opened.selected)
+        throw new Error("The fixture did not open its selected file");
+      expect(opened.selected.name).toBe(name);
+      const id = opened.selected.id;
+      const context = { root: opened.root.displayPath, selected: id, diffMode: false };
+      const read = () => send({ op: "read", id, context });
+      expect(await (await read()).json()).toMatchObject({ text: original });
+
+      await chmod(target, 0);
+      try {
+        const denied = await read();
+        expect(denied.status).toBe(422);
+        expect(denied.headers.get("Content-Type")).toBe("application/json; charset=utf-8");
+        expect(await denied.json()).toEqual({
+          error: "この項目を読み込めません。アクセス権を確認し、ページを再読み込みしてください。",
+        });
+        expect(await (await send({ op: "refresh", context })).json()).toEqual(opened);
+      } finally {
+        await chmod(target, 0o600);
+      }
+
+      const recovered = await read();
+      expect(recovered.status).toBe(200);
+      expect(await recovered.json()).toMatchObject({ relativePath: name, text: original });
+    });
+  },
+);
 
 it("releases an in-progress Markdown image read after its HTTP request closes without canceling another tab", async () => {
   await withViewer(async (home, send, nextResponseClosed) => {
