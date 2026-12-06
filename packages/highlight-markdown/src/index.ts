@@ -79,10 +79,11 @@ function scan(context: ScanContext) {
           blocks(item.children);
         }
       } else if (node.kind === "table") {
-        for (const cell of [...node.header, ...node.rows.flat()]) {
-          markers(cell.marks);
-          inlines(cell.children, 1);
-        }
+        for (const row of [node.header, ...node.rows])
+          for (const cell of row) {
+            markers(cell.marks);
+            inlines(cell.children, 1);
+          }
       } else if (node.kind === "codeBlock") {
         for (const part of node.sourceMap) add(part, "code", 400);
         const code = originalCodeWithMap(node, source);

@@ -8,7 +8,7 @@ import {
   readContent,
   inspectSelection,
   externalKind,
-  mediaType,
+  isBinaryMediaPath,
   readRegular,
 } from "./file/read.js";
 import { openSearchResult, searchInRoot } from "./search/paths.js";
@@ -78,9 +78,7 @@ async function editablePath(workspace: Workspace, id: unknown): Promise<string> 
   const original = await lstat(target);
   if (!original.isFile()) throw new UserError("通常のファイルを選んでください。");
   const textOnly = () => new UserError("編集できるのはUTF-8のテキストファイルだけです。");
-  const mime = mediaType(target);
-  if (mime === "application/pdf" || (mime.startsWith("image/") && mime !== "image/svg+xml"))
-    throw textOnly();
+  if (isBinaryMediaPath(target)) throw textOnly();
   const bytes = await readRegular(target, workspace.root!).catch((error: unknown) => {
     if (error instanceof UserError) throw error;
     throw new UserError(

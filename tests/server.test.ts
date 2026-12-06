@@ -1741,27 +1741,31 @@ it("serves a public resident shell, exchanges a one-use launch grant and restore
   expect((await post({ op: "connect" })).status).toBe(403);
 });
 
-it("hands the selected regular text to the editor only on edit, without modifying it or changing selection", async () => {
-  const { root, api, opened, revealed, edited } = await fixture();
-  const name = "someone's 日本語 % # ;.cmd";
-  const file = path.join(root, "files", name);
-  const original = "echo テスト\r\n";
-  await writeFile(file, original);
-  const before = await (await api("state")).json();
-  const { entries } = await (await api("list", { id: before.root.id })).json();
-  const id = entries.find((entry: { name: string }) => entry.name === name).id;
-  expect(edited).toEqual([]);
-  expect(
-    await (
-      await api("edit", { id, target: path.join(root, "other", "secret"), editor: "cmd.exe" })
-    ).json(),
-  ).toEqual({ ok: true });
-  expect(edited).toEqual([file]);
-  expect(opened).toEqual([]);
-  expect(revealed).toEqual([]);
-  expect(await readFile(file, "utf8")).toBe(original);
-  expect(await (await api("state")).json()).toEqual(before);
-});
+it.each([
+  ["someone's 日本語 % # ;.cmd", "echo テスト\r\n"],
+  ["図面.svg", '<svg xmlns="http://www.w3.org/2000/svg"><title>図面</title></svg>\r\n'],
+])(
+  "hands %s to the editor only on edit, without modifying it or changing selection",
+  async (name, original) => {
+    const { root, api, opened, revealed, edited } = await fixture();
+    const file = path.join(root, "files", name);
+    await writeFile(file, original);
+    const before = await (await api("state")).json();
+    const { entries } = await (await api("list", { id: before.root.id })).json();
+    const id = entries.find((entry: { name: string }) => entry.name === name).id;
+    expect(edited).toEqual([]);
+    expect(
+      await (
+        await api("edit", { id, target: path.join(root, "other", "secret"), editor: "cmd.exe" })
+      ).json(),
+    ).toEqual({ ok: true });
+    expect(edited).toEqual([file]);
+    expect(opened).toEqual([]);
+    expect(revealed).toEqual([]);
+    expect(await readFile(file, "utf8")).toBe(original);
+    expect(await (await api("state")).json()).toEqual(before);
+  },
+);
 
 it("rejects editor calls for directory, missing, escaping, binary and oversized targets", async () => {
   const { root, api, edited } = await fixture();
@@ -1771,6 +1775,7 @@ it("rejects editor calls for directory, missing, escaping, binary and oversized 
   await writeFile(path.join(top, "malformed.txt"), Buffer.from([0xff, 0xfe]));
   await writeFile(path.join(top, "control.txt"), Buffer.from([65, 27, 74]));
   await writeFile(path.join(top, "fake.pdf"), "%PDF-1.4 printable text");
+  await writeFile(path.join(top, "cover.PNG"), "image export in progress");
   await writeFile(path.join(top, "big.txt"), "x".repeat(2 * 1024 * 1024 + 1));
   await writeFile(path.join(top, "moved"), "will be deleted");
   await symlink(path.join(root, "other", "secret"), path.join(top, "escape"));
@@ -1783,6 +1788,7 @@ it("rejects editor calls for directory, missing, escaping, binary and oversized 
     "malformed.txt",
     "control.txt",
     "fake.pdf",
+    "cover.PNG",
     "big.txt",
     "moved",
     "escape",
