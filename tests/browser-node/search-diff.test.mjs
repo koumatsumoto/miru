@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
 import { withViewer } from "./fixtures.mjs";
@@ -122,7 +122,7 @@ test("a working-copy search opens the original, compares each Git stage, and ret
   );
 });
 
-test("the file tree opens real working text before Git status finishes, then marks the selected row", async ({
+test("the tree reads before Git status, then restores a saved selection after external deletion", async ({
   browser,
 }) => {
   await withViewer(
@@ -132,12 +132,13 @@ test("the file tree opens real working text before Git status finishes, then mar
         await git("init", "-q");
         const file = path.join(root, "overview.txt");
         await writeFile(file, "original text");
-        await git("add", "--", "overview.txt");
+        await writeFile(path.join(root, "next.txt"), "next file");
+        await git("add", "--", "overview.txt", "next.txt");
         await git("commit", "-qm", "base");
         await writeFile(file, "changed text");
       },
     },
-    async ({ page }) => {
+    async ({ page, root }) => {
       const gitStatus = Promise.withResolvers();
       let pending = false;
       await page.route("**/api", async (route) => {
@@ -159,6 +160,18 @@ test("the file tree opens real working text before Git status finishes, then mar
       }
       await row.locator(".change-dot").waitFor();
       assert.equal(await row.getAttribute("aria-current"), "true");
+
+      await unlink(path.join(root, "overview.txt"));
+      await page.reload();
+      await expect(row).toHaveAccessibleName(/削除済み/);
+      await expect(row).toHaveAttribute("aria-current", "true");
+      await expect(page.locator("#content .diff-side").first()).toContainText("original text");
+
+      await page.locator("#tree").getByRole("button", { name: "next.txt", exact: true }).click();
+      await expect(page.locator("#content pre.code")).toHaveText("next file");
+      await page.reload();
+      await expect(page.locator("#file-name")).toHaveText("next.txt");
+      await expect(page.locator("#content pre.code")).toHaveText("next file");
     },
   );
 });

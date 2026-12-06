@@ -370,7 +370,7 @@ export function createTree(
     expansion++;
   }
   async function render(
-    state: State,
+    root: State["root"],
     view: ViewContext,
     expandedFolders: ReadonlySet<string>,
     filters: TreeFilters,
@@ -1001,18 +1001,16 @@ export function createTree(
         pumping = false;
       }
     }
-    const heading = element("folder-name");
-    heading.textContent = state.root?.name ?? "ファイルをすぐに確認。";
-    heading.title = state.root?.displayPath ?? "";
+    heading.textContent = root?.name ?? "ファイルをすぐに確認。";
+    heading.title = root?.displayPath ?? "";
     const location = element("location");
-    location.hidden = Boolean(state.root);
-    location.textContent =
-      state.root?.displayPath ?? "ターミナルから miru <path> でフォルダを開けます。";
-    element<HTMLButtonElement>("parent").disabled = !state.root?.canParent;
-    const rootEntry = state.root
+    location.hidden = Boolean(root);
+    location.textContent = root?.displayPath ?? "ターミナルから miru <path> でフォルダを開けます。";
+    element<HTMLButtonElement>("parent").disabled = !root?.canParent;
+    const rootEntry = root
       ? {
-          ...state.root,
-          path: state.root.displayPath,
+          ...root,
+          path: root.displayPath,
           directory: true,
           deleted: false,
           symlink: false,
