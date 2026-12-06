@@ -528,7 +528,12 @@ it("searches under the current top, revalidates results and refuses symlink esca
   const state = await (await api("state")).json();
   const list = await (await api("list", { id: state.root.id })).json();
   const escape = list.entries.find((entry: { name: string }) => entry.name === "escape");
-  expect((await api("read", { id: escape.id })).status).toBe(400);
+  const rejected = await api("top", { id: escape.id });
+  expect(rejected.status).toBe(400);
+  expect(await rejected.json()).toEqual({
+    error: "このシンボリックリンクは表示範囲外です。対象をCLIから直接指定してください。",
+  });
+  expect(await (await api("refresh")).json()).toEqual(state);
 });
 it.skipIf(process.platform === "win32")(
   "finds literal backslashes in POSIX names without losing portable separator queries",
