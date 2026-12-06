@@ -113,7 +113,7 @@ async function run() {
         version: "0.1.0",
         private: true,
         type: "module",
-        bin: { miru: "dist/cli.mjs", ev: "dist/cli.mjs" },
+        bin: { miru: "dist/cli.mjs" },
       }),
     );
     await writeFile(path.join(checkout, "src", "cli.ts"), "// Disposable updater fixture.\n");

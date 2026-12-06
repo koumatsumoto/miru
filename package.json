@@ -9,7 +9,6 @@
     "url": "git+https://github.com/koumatsumoto/miru.git"
   },
   "bin": {
-    "ev": "dist/cli.mjs",
     "miru": "dist/cli.mjs"
   },
   "workspaces": [
