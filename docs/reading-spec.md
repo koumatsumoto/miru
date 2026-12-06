@@ -4,10 +4,10 @@
 
 ## ファイルを探して読む
 
-- **ツリーを開く・移動する：** [段階読み込み](../tests/tree-progressive.test.ts)、[一括展開の打ち切りと再試行](../tests/workspace.test.ts)、[ツリーの絞り込み](../tests/tree-search.test.ts)、[ペイン・テーマとキーボード操作](../tests/browser-node/navigation.test.mjs)。
+- **ツリーを開く・移動する：** [段階読み込み](../tests/tree-progressive.test.ts)、[一括読み込みの打ち切りと再試行](../tests/workspace.test.ts)、[ツリーの絞り込み](../tests/tree-search.test.ts)、[ペイン・テーマとキーボード操作](../tests/browser-node/navigation.test.mjs)。
 - **ファイル名・本文から開く：** [ヘッダーの検索](../tests/header-search.test.ts)、[全文検索の範囲](../tests/content-search.test.ts)、[切り替え・依存フォルダと無視対象・該当行への移動](../tests/browser-node/search.test.mjs)。
 - **原文と表示を切り替える：** [再試行と切り替え](../tests/file-pane.test.ts)、[原文と DOM](../tests/token-dom.test.ts)、[表示モード・プレビュー資源・読めない場合の表示](../tests/browser-node/preview.test.mjs)、[行指定・範囲コピーと再表示](../tests/browser-node/ranges.test.mjs)。
-- **作成・削除する：** [実画面](../tests/browser-node/explorer-mutations.test.mjs)、[アプリの操作](../tests/viewer-operations.test.ts)、[HTTP と実ファイル](../tests/server-entry-mutations.test.ts)。
+- **作成・削除する：** [実画面](../tests/browser-node/explorer-mutations.test.mjs)、[HTTP と実ファイル](../tests/server-entry-mutations.test.ts)。
 
 ## 内容の表示を調べる
 
@@ -21,7 +21,7 @@
 ## 起動・隔離・配布を確かめる
 
 - **起動・復元・終了：** [CLI の行指定とモード](../tests/cli-arguments.test.ts)、[ブラウザーの復元と終了](../tests/browser-node/runtime.test.mjs)、[終了時の書き込み](../tests/foreground-file-change-shutdown.test.ts)、[常駐とタブの継続](../tests/acceptance/daemon-smoke.mjs)。
-- **読み取りの境界：** [HTTP・認証・タブ間分離・原文の扱い](../tests/server.test.ts)、[読み取り中の保存と上限](../tests/bounded-read.test.ts)、[プレビューの資源と隔離](../tests/browser-node/preview.test.mjs)。
+- **読み取りの境界：** [HTTP・認証・タブ間分離・原文の扱い](../tests/server.test.ts)、[読み取り中の保存と上限](../tests/bounded-read.test.ts)、[Markdown 資源の範囲と読み取り上限](../tests/preview-resource.test.ts)。
 - **配布・更新：** [配布物のオフライン導入と削除](../tests/acceptance/pack-smoke.mjs)、[起動に必要な配信ファイル](../tests/viewer-bundle.test.ts)、[世代の切り替えと復旧](../tests/local-update.test.ts)、[上流からの更新](../tests/upstream-update.test.ts)。
 
 テストの実行方法と実機での確認項目は[開発ガイド](../AGENTS.md#検証する)にまとめています。
