@@ -1,8 +1,6 @@
 import { expect, it } from "vite-plus/test";
-import { csv, tsv } from "../src/languages/delimited.ts";
-import { createRegistry } from "../src/registry.ts";
-import { tokenize, validTokens } from "../src/tokens.ts";
-import type { Language } from "../src/types.ts";
+import { createRegistry, tokenize, validTokens, type Language } from "@koumatsumoto/miru-highlight";
+import { csv, tsv } from "@koumatsumoto/miru-highlight/languages";
 
 const registry = createRegistry([csv, tsv]);
 const options = { maxTokens: 1024, maxEmbeddedDepth: 0 };
@@ -27,9 +25,23 @@ function assertDelimiters(language: Language, segments: readonly (string | true)
   expect(actual).toEqual(expected);
 }
 
+it("selects delimiters by recognized filenames or fences, without guessing from the text", () => {
+  for (const [language, file, fence, sample] of [
+    [csv, "nested/table.CSV", "CSV", "a,b"],
+    [tsv, "nested/table.TSV", "tsv", "a\tb"],
+  ] as const) {
+    expect(registry.forFilename(file)).toBe(language);
+    expect(registry.forFence(fence)).toBe(language);
+    expect(tokenize(registry, registry.forFilename("sample.unknown"), sample, options)).toEqual({
+      status: "plain",
+      reason: "unknown-language",
+    });
+  }
+});
+
 it("CSV colors only commas between fields, including consecutive and empty fields", () => {
   assertDelimiters(csv, [true, true, "見出し😀", true, "値", true, "\r\n", true, "次", true]);
-  assertDelimiters(csv, ["plain\tfield"]);
+  assertDelimiters(csv, ["plain;row\tfield"]);
   assertDelimiters(csv, []);
 });
 
@@ -66,6 +78,7 @@ it("TSV tabs are literal, regardless of quotes; text and line breaks are untouch
     true,
   ]);
   assertDelimiters(tsv, ['"unclosed,\r\nnext,😀', true, "last"]);
+  assertDelimiters(tsv, ["one,two;three"]);
   assertDelimiters(tsv, []);
 });
 

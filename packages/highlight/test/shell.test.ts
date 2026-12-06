@@ -13,6 +13,23 @@ function ranges(source: string) {
   return result.tokens.map(({ from, to, kind }) => [kind, source.slice(from, to)]);
 }
 
+it("uses Bash names and fences, not the shebang of an unknown file", () => {
+  for (const path of ["script.SH", "nested/launcher.BASH"])
+    expect(registry.forFilename(path)).toBe(shell);
+  for (const fence of ["sh", "bash", "shell"]) expect(registry.forFence(fence)).toBe(shell);
+  expect(
+    tokenize(
+      registry,
+      registry.forFilename("sample.unknown"),
+      "#!/usr/bin/env bash\nif ready; then :; fi",
+      {
+        maxTokens: 2_000,
+        maxEmbeddedDepth: 1,
+      },
+    ),
+  ).toEqual({ status: "plain", reason: "unknown-language" });
+});
+
 it("marks only the reserved in between a for/case subject and its list or patterns", () => {
   for (const annotated of [
     "for in «in in; do printf %s in; done",
@@ -98,6 +115,15 @@ it("keeps nested and escaped quotes inside substitution text without expanding i
   expect(marks.filter(([kind]) => kind === "comment")).toEqual([["comment", "# not a keyword"]]);
   expect(marks).toContainEqual(["string", "$'not \\' closed yet'"]);
   expect(marks).toContainEqual(["string", '"trailing\\"']);
+  expect(ranges('echo `echo "$quiet"` "$name"')).toEqual([
+    ["string", '`echo "$quiet"`'],
+    ["string", '"'],
+    ["property", "$name"],
+    ["string", '"'],
+  ]);
+  expect(ranges("printf 'unfinished $name\r\n# stays quoted 🐈")).toEqual([
+    ["string", "'unfinished $name\r\n# stays quoted 🐈"],
+  ]);
 });
 
 it("queues quoted heredocs, uses tabs only for <<-, and resumes outside their opaque bodies", () => {
@@ -342,6 +368,13 @@ it("keeps assignments before the command after a Bash named file descriptor", ()
   expect(ranges(source).filter(([kind]) => kind === "property")).toEqual([
     ["property", "FIRST"],
     ["property", "NEXT"],
+  ]);
+});
+
+it("keeps the original spelling when a continued line joins two operator characters", () => {
+  expect(ranges(": &\\\r\n& : |\\\n& :")).toEqual([
+    ["operator", "&\\\r\n&"],
+    ["operator", "|\\\n&"],
   ]);
 });
 
