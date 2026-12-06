@@ -2,6 +2,7 @@ import type { renderDiagramPng } from "@koumatsumoto/miru-diagram/browser";
 import type { Theme } from "../../shared/theme";
 import { palette, themeVariables } from "../colors";
 import documentCss from "../document.css?inline";
+import { contentNotice } from "../dom";
 import type { PreviewSource } from "../file-modes";
 import syntaxCss from "../reading/syntax.css?inline";
 import { highlightBlocks, parseDocument } from "../reading/worker-client";
@@ -61,10 +62,10 @@ function frame(root: HTMLElement, theme: Theme) {
 }
 function previewFallback(source: string) {
   const panel = document.createElement("div");
-  const notice = document.createElement("p");
-  notice.className = "message";
-  notice.textContent = "Markdown のプレビューを表示できません。原文を表示します。";
-  panel.append(notice, plainCode(codeDisplayText(source)));
+  panel.append(
+    contentNotice("Markdown のプレビューを表示できません。原文を表示します。"),
+    plainCode(codeDisplayText(source)),
+  );
   return panel;
 }
 const maxDiagramsPerDocument = 8;
@@ -169,13 +170,6 @@ async function markdown(source: string, theme: Theme, resource: ReadResource, si
     return active() ? previewFallback(source) : undefined;
   }
 }
-function contentNotice(text: string) {
-  const element = document.createElement("p");
-  element.className = "message";
-  element.textContent = text;
-  return element;
-}
-
 export async function renderPreview(
   source: PreviewSource,
   theme: Theme,

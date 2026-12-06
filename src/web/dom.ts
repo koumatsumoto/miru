@@ -1,6 +1,13 @@
 export const element = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
 
+export function contentNotice(text: string) {
+  const element = document.createElement("p");
+  element.className = "message";
+  element.textContent = text;
+  return element;
+}
+
 let noticeRevision = 0;
 export function notify(message: string): () => void {
   const status = element("status");

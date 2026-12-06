@@ -2,7 +2,7 @@ import { foldSearchText } from "../shared/search-case";
 import type { LineLocation, SelectedFile, Stage, State, ViewContext } from "../shared/viewer-api";
 import { ApiError, reconnect, type ViewerClient } from "./api";
 import { renderDiff } from "./diff";
-import { element, errorMessage, notifyIfUnchanged } from "./dom";
+import { contentNotice, element, errorMessage, notifyIfUnchanged } from "./dom";
 import {
   classifySource,
   externalKind,
@@ -72,10 +72,7 @@ export function createFilePane(api: ViewerClient) {
   let rangeGutter: ReturnType<typeof createCodeRangeGutter> | undefined;
   let clearPaneNotice: (() => void) | undefined;
   function message(text: string) {
-    const p = document.createElement("p");
-    p.className = "message";
-    p.textContent = text;
-    content.replaceChildren(p);
+    content.replaceChildren(contentNotice(text));
   }
   function available() {
     const current = selected && data?.entry.id === selected.id ? data : undefined;
@@ -365,13 +362,8 @@ export function createFilePane(api: ViewerClient) {
           // A file operation may own the shared status while this fallback is visible.
           const fallback =
             sourceFallback && `原文の代わりにGitの差分を表示しています。${sourceFallback}`;
-          for (const text of [fallback, result.notice]) {
-            if (!text) continue;
-            const notice = document.createElement("p");
-            notice.className = "message";
-            notice.textContent = text;
-            wrapper.append(notice);
-          }
+          for (const text of [fallback, result.notice])
+            if (text) wrapper.append(contentNotice(text));
           wrapper.append(renderedView);
           renderedView = wrapper;
         }
