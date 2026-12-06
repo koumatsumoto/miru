@@ -13,6 +13,7 @@ import {
   daemonControlLimit,
   daemonControlPath,
   entryGeneration,
+  maxDaemonSocketPathBytes,
   readPublishedDaemon,
   residentHost,
   residentPort,
@@ -57,7 +58,9 @@ async function runtimeDirectory(mode: "create" | "inspect" = "create"): Promise<
     await assertPrivateDaemonDirectory(parent);
     directory = path.join(parent, path.basename(directory));
   }
-  if (Buffer.byteLength(path.join(directory, "d-0000000000000000.sock")) >= 104) {
+  if (
+    Buffer.byteLength(path.join(directory, "d-0000000000000000.sock")) > maxDaemonSocketPathBytes
+  ) {
     throw new Error("MIRU_RUNTIME_DIR is too long for a Unix socket; choose a shorter path.");
   }
   if (!override && xdg && directory === path.join(xdg, "miru")) {
