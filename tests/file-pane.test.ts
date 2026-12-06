@@ -52,7 +52,9 @@ function stubElement() {
     replaceChildren(...children: { textContent: string }[]) {
       this.textContent = children.map((child) => child.textContent).join("");
     },
-    append() {},
+    append(...children: { textContent: string }[]) {
+      this.textContent += children.map((child) => child.textContent).join("");
+    },
     setAttribute: (name: string, value: string) => attributes.set(name, value),
     getAttribute: (name: string) => attributes.get(name),
     removeAttribute: (name: string) => attributes.delete(name),
@@ -302,9 +304,14 @@ it.each([
     (await next("read")).fail(new Error(reason));
     const diff = await next("diff");
     if (laterNotice) notify("パスをコピーしました。");
-    diff.respond({ before: "", after: "staged contents", binary: false });
+    const gitNotice = laterNotice ? "Gitでファイル名が変わりました。" : "";
+    diff.respond({ before: "", after: "staged contents", binary: false, notice: gitNotice });
     await shown;
-    expect(content.textContent).toBe("staged contents");
+    expect(content.textContent).toBe(
+      (mode === "diff" ? "" : `原文の代わりにGitの差分を表示しています。${reason}`) +
+        gitNotice +
+        "staged contents",
+    );
     expect(status.textContent).toBe(
       laterNotice ? "パスをコピーしました。" : mode === "diff" ? "" : reason,
     );

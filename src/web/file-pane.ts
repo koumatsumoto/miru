@@ -290,6 +290,8 @@ export function createFilePane(api: ViewerClient) {
       }
       let renderedView: HTMLElement;
       let lineSource: (SourceView & { relativePath: string }) | undefined;
+      const sourceFallback =
+        view.mode !== "diff" && resolved.mode === "diff" ? current.sourceError : undefined;
       if (resolved.mode === "diff") {
         stageControl.value = resolved.stage;
         const result = await api("diff", { id: entry.id, stage: resolved.stage }, context, signal);
@@ -299,13 +301,20 @@ export function createFilePane(api: ViewerClient) {
           return;
         }
         renderedView = await renderDiff(result.before, result.after);
-        if (result.notice) {
+        if (result.notice || sourceFallback) {
           const wrapper = document.createElement("div");
           wrapper.className = "diff-notice";
-          const notice = document.createElement("p");
-          notice.className = "message";
-          notice.textContent = result.notice;
-          wrapper.append(notice, renderedView);
+          // A file operation may own the shared status while this fallback is visible.
+          const fallback =
+            sourceFallback && `原文の代わりにGitの差分を表示しています。${sourceFallback}`;
+          for (const text of [fallback, result.notice]) {
+            if (!text) continue;
+            const notice = document.createElement("p");
+            notice.className = "message";
+            notice.textContent = text;
+            wrapper.append(notice);
+          }
+          wrapper.append(renderedView);
           renderedView = wrapper;
         }
       } else {
@@ -354,8 +363,7 @@ export function createFilePane(api: ViewerClient) {
         rangeGutter.reveal();
       } else {
         content.replaceChildren(renderedView);
-        if (view.mode !== "diff" && resolved.mode === "diff" && current.sourceError)
-          clearPaneNotice = notifyReadResult(current.sourceError);
+        if (sourceFallback) clearPaneNotice = notifyReadResult(sourceFallback);
         else if (location)
           clearPaneNotice = notifyReadResult("行番号はUTF-8のコード表示でのみ指定できます。");
       }

@@ -1050,10 +1050,33 @@ def _check_source_position_across_diff(browser, url, home, git_env):
             expect(content.locator("pre.code")).to_contain_text("Saved in another editor")
             assert position() == [left, top]
 
+            # A sibling action can publish its own success while the reader falls
+            # back. Both the successful action and the source error must remain clear.
+            page.route(endpoint, fail_read)
+            try:
+                page.locator("#folder-name").press("Shift+F10")
+                page.once("dialog", lambda dialog: dialog.accept("created-during-failure.txt"))
+                page.get_by_role("menuitem", name="ファイルを追加", exact=True).press("Enter")
+                expect(page.locator("#status")).to_have_text("「created-during-failure.txt」を追加しました。")
+                expect(new_side).to_contain_text("staged edit")
+                expect(content.locator(".diff-notice > .message")).to_contain_text(
+                    "原文を一時的に取得できません。"
+                )
+            finally:
+                page.unroute(endpoint, fail_read)
+            page.locator("#folder-name").press("Shift+F10")
+            page.once("dialog", lambda dialog: dialog.accept("created-after-recovery.txt"))
+            page.get_by_role("menuitem", name="ファイルを追加", exact=True).press("Enter")
+            expect(selection).to_have_text("40行を選択")
+            expect(content.locator(".diff-notice")).to_have_count(0)
+            assert position() == [left, top]
+
             lines[44] = saved_line
             write_primary()
             (root / "retry.txt").unlink()
             (root / "temp.txt").unlink()
+            (root / "created-during-failure.txt").unlink()
+            (root / "created-after-recovery.txt").unlink()
             assert _fixture_snapshot(git, (primary, other)) == before
         finally:
             context.close()
