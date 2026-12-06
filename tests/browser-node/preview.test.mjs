@@ -144,6 +144,47 @@ test("a height-only Markdown image keeps its proportions when the reading pane n
   );
 });
 
+test("tabs keep the same width and original text in Markdown fences, code, and Git diffs", async ({
+  browser,
+}) => {
+  const source = 'function note() {\n\treturn "週報";\n}\n';
+  const filename = "note.ts";
+  await withViewer(
+    {
+      browser,
+      async prepare({ root, git }) {
+        await writeFile(join(root, "notes.md"), "```ts\n" + source + "```\n");
+        await writeFile(join(root, filename), source.replace("週報", "原稿"));
+        await git("init", "-q");
+        await git("add", "--", filename);
+        await git("commit", "-qm", "Draft");
+        await writeFile(join(root, filename), source);
+      },
+    },
+    async ({ page }) => {
+      await select(page, "notes.md", "preview");
+      const fence = preview(page).locator("pre");
+      await expect(fence.getByText("return", { exact: true })).toBeVisible();
+      await expect(fence).toHaveCSS("tab-size", "4");
+      expect(await fence.textContent()).toContain("\treturn");
+      await select(page, filename, "code");
+      const code = pane(page).locator("pre.code");
+      await expect(code).toHaveCSS("tab-size", "4");
+      await expect(code).toHaveJSProperty("textContent", source);
+      await mode(page, "diff").click();
+      for (const [name, text] of [
+        ["変更前", "原稿"],
+        ["変更後", "週報"],
+      ]) {
+        const side = pane(page).getByRole("region", { name, exact: true });
+        const changed = side.locator(".diff-line").filter({ hasText: text });
+        await expect(changed).toHaveCSS("tab-size", "4");
+        expect(await changed.textContent()).toContain("\treturn");
+      }
+    },
+  );
+});
+
 test("Markdown switches between a rendered diagram and the original source without losing the reading position", async ({
   browser,
 }) => {
