@@ -1,17 +1,4 @@
-import type { DiffPart } from "./index.ts";
-import { diffPartRows } from "./rows.ts";
-
-interface ChangeRange {
-  from: number;
-  to: number;
-}
-
-export interface InlineChange {
-  /** Zero-based line within the part. */
-  line: number;
-  /** UTF-16 half-open intervals within the line content, excluding its ending. */
-  ranges: ChangeRange[];
-}
+import { diffPartRows, type ChangeRange, type DiffPart, type InlineChange } from "./part.ts";
 
 interface Line {
   source: string;

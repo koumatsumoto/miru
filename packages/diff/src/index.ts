@@ -1,15 +1,8 @@
-import { annotateInlineChanges, type InlineChange } from "./intraline.ts";
+import { annotateInlineChanges } from "./intraline.ts";
+import type { DiffPart } from "./part.ts";
 
-export type { InlineChange } from "./intraline.ts";
-export { diffPartRows } from "./rows.ts";
-
-export interface DiffPart {
-  value: string;
-  added?: true;
-  removed?: true;
-  /** Corresponding entries in the neighboring replacement part are in the same order. */
-  inline?: InlineChange[];
-}
+export { diffPartRows } from "./part.ts";
+export type { DiffPart, InlineChange } from "./part.ts";
 
 /** Compare lines, then annotate corresponding replacements within the remaining budget. */
 export function diffLinesWithInlineChanges(
