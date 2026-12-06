@@ -173,6 +173,10 @@ test("Markdown switches between a rendered diagram and the original source witho
         }),
       );
       assert.equal(loads, 1);
+      await frame.getByText("Mermaidソース", { exact: true }).click();
+      const diagramSource = frame.locator(".mermaid-figure details pre code");
+      await expect(diagramSource).toBeVisible();
+      assert.equal(await diagramSource.textContent(), "flowchart LR\n  A[準備] --> B[完了]\n");
       await frame.getByRole("heading", { name: "続き", exact: true }).waitFor();
 
       await mode(page, "code").click();

@@ -133,9 +133,9 @@ async function diagrams(nodes: HTMLPreElement[], theme: Theme, signal: AbortSign
       const details = doc.createElement("details");
       const summary = doc.createElement("summary");
       summary.textContent = "Mermaidソース";
-      details.append(summary, pre.cloneNode(true));
       figure.append(image, details);
       pre.replaceWith(figure);
+      details.append(summary, pre);
     } catch (error) {
       if (signal.aborted) return;
       const message = doc.createElement("p");
