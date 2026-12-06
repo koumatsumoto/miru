@@ -82,7 +82,7 @@ export async function readRegular(
   root?: string,
   exactPath = false,
   signal?: AbortSignal,
-  budget?: { allowOverflowByte: boolean; onRead: (bytes: number) => void },
+  budget?: { allowance: number; onRead: (bytes: number) => void },
 ): Promise<Buffer> {
   signal?.throwIfAborted();
   const handle = await open(
@@ -116,7 +116,7 @@ export async function readRegular(
       throw new FileReadLimitExceeded(
         `大きすぎるため表示できません（上限 ${Math.round(limit / 1024 / 1024)} MiB）。`,
       );
-    const capacity = budget?.allowOverflowByte === false ? limit : limit + 1;
+    const capacity = budget ? Math.min(limit + 1, budget.allowance) : limit + 1;
     const bytes = await readFilePrefix(handle, capacity, info.size, {
       signal,
       position: "current",
@@ -127,19 +127,30 @@ export async function readRegular(
     const oversized =
       bytes.length > limit ||
       (capacity === limit && bytes.length === limit && (await handle.stat()).size > limit);
-    // The editor may also replace the selected path during the body read. Keep
-    // appends on the same file, but never label the previous file as its replacement.
-    if (root) {
-      const current = await verifyName();
-      // A truncate or same-length save may have mixed two versions across short reads.
+    // An atomic replacement is never the version associated with the open handle.
+    const current = root ? await verifyName() : undefined;
+    const exceeds = () =>
+      new FileReadLimitExceeded("読み込み中にファイルが上限サイズを超えました。");
+    if (oversized || (current && current.size > limit)) throw exceeds();
+    if (current && (current.size !== info.size || current.mtimeMs !== info.mtimeMs)) {
+      // A larger save is not necessarily an append. Take one fresh bounded snapshot
+      // so even a short-read prefix is from the new version. Never exceed a batch reservation.
+      if (current.size <= info.size || (budget && bytes.length + current.size > budget.allowance))
+        throw changed();
+      const fresh = await readFilePrefix(handle, current.size, current.size, {
+        signal,
+        onRead: budget?.onRead,
+      });
+      const after = await verifyName();
+      if (after.size > limit) throw exceeds();
       if (
-        current.size < info.size ||
-        (current.size === info.size && current.mtimeMs !== info.mtimeMs)
+        fresh.length !== current.size ||
+        after.size !== current.size ||
+        after.mtimeMs !== current.mtimeMs
       )
         throw changed();
+      return fresh;
     }
-    if (oversized)
-      throw new FileReadLimitExceeded("読み込み中にファイルが上限サイズを超えました。");
     return bytes;
   } finally {
     await handle.close();

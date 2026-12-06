@@ -16,7 +16,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { expect, it, vi } from "vite-plus/test";
-import { readRegular } from "../src/server/files";
+import { FileReadLimitExceeded, readRegular } from "../src/server/files";
 import { readFilePrefix } from "../src/server/bounded-read";
 import { readPublishedDaemon } from "../src/server/daemon-protocol";
 import { checkoutEnvironment } from "../src/server/git-environment";
@@ -150,13 +150,34 @@ it("does not publish the previous file under an editor's atomically replaced pat
   }
 });
 
+async function withDraft(
+  name: string,
+  text: string,
+  check: (root: string, file: string) => Promise<void>,
+) {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-saved-file-")));
+  try {
+    const file = path.join(root, name);
+    await writeFile(file, text);
+    await check(root, file);
+  } finally {
+    readObserver.afterRead = undefined;
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+function afterFirstRead(file: string, save: () => Promise<void>) {
+  readObserver.afterRead = async (target, count) => {
+    if (target !== file || !count) return;
+    readObserver.afterRead = undefined;
+    await save();
+  };
+}
+
 it.each(["new notes", "new"])(
   "does not join old and new text after an in-place editor save to %j",
   async (saved) => {
-    const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-in-place-save-")));
-    try {
-      const target = path.join(root, "draft.md");
-      await writeFile(target, "old draft");
+    await withDraft("draft.md", "old draft", async (root, target) => {
       // Equal-length versions must also be distinguishable on coarse timestamp filesystems.
       await utimes(target, 1, 1);
       const key = Buffer.alloc(32);
@@ -166,19 +187,84 @@ it.each(["new notes", "new"])(
       const operation = createViewerOperation({ home: root }, key);
       const read = () =>
         operation({ op: "read", id, context: { root, selected: id, diffMode: false } });
-      readObserver.afterRead = async (file, count) => {
-        if (file !== target || !count) return;
-        readObserver.afterRead = undefined;
-        await writeFile(target, saved);
-      };
+      afterFirstRead(target, () => writeFile(target, saved));
       await expect(read()).rejects.toThrow("ファイルが変わりました");
       await expect(read()).resolves.toMatchObject({ text: saved, relativePath: "draft.md" });
-    } finally {
-      readObserver.afterRead = undefined;
-      await rm(root, { recursive: true, force: true });
-    }
+    });
   },
 );
+
+it("reads the newly saved text, not the previous prefix, after a longer in-place rewrite", async () => {
+  await withDraft("並行メモ.md", "old draft", async (root, file) => {
+    const saved = "new version with 日本語\r\n";
+    afterFirstRead(file, () => writeFile(file, saved));
+    expect((await readRegular(file, undefined, root)).toString()).toBe(saved);
+  });
+});
+
+it.each(["short", "x".repeat(33)])(
+  "never keeps retrying when the longer draft changes again during its second read (%s)",
+  async (latest) => {
+    await withDraft("note.md", "old draft", async (root, file) => {
+      let phase: "original" | "saved" | "verification" | "done" = "original";
+      readObserver.afterRead = async (target, count) => {
+        if (target !== file) return;
+        if (phase === "original" && count) {
+          phase = "saved";
+          await writeFile(file, "new version");
+        } else if (phase === "saved" && !count) {
+          phase = "verification";
+        } else if (phase === "verification" && count) {
+          phase = "done";
+          await writeFile(file, latest);
+        }
+      };
+      const reading = readRegular(file, 32, root);
+      if (latest.length > 32) await expect(reading).rejects.toBeInstanceOf(FileReadLimitExceeded);
+      else await expect(reading).rejects.toThrow("ファイルが変わりました");
+      expect(phase).toBe("done");
+    });
+  },
+);
+
+it.each([
+  { allowance: 13, fits: false },
+  { allowance: 14, fits: true },
+])(
+  "charges an append snapshot to its reserved $allowance bytes before re-reading",
+  async ({ allowance, fits }) => {
+    await withDraft("note.log", "log", async (root, file) => {
+      const reads: number[] = [];
+      afterFirstRead(file, () => appendFile(file, " row"));
+      const result = readRegular(file, 9, root, true, undefined, {
+        allowance,
+        onRead: (size) => {
+          reads.push(size);
+        },
+      });
+      if (fits) await expect(result).resolves.toEqual(Buffer.from("log row"));
+      else await expect(result).rejects.toThrow("ファイルが変わりました");
+      expect(reads.reduce((a, b) => a + b, 0)).toBe(fits ? 14 : 7);
+    });
+  },
+);
+
+it("does not report a match composed from two different saves under a shared search budget", async () => {
+  await withDraft("notes.txt", "LOCxxx", async (root, file) => {
+    await writeFile(path.join(root, "steady.txt"), "find LOCATE here");
+    afterFirstRead(file, () => writeFile(file, "NEWATE, a longer note"));
+    const operation = createViewerOperation({ home: root }, Buffer.alloc(32));
+    const search = () =>
+      operation({
+        op: "content-search",
+        context: { root, selected: null, diffMode: false },
+        query: "LOCATE",
+      });
+    const results = [{ displayPath: "steady.txt", line: 1, snippet: "find LOCATE here" }];
+    await expect(search()).resolves.toMatchObject({ results, truncated: false });
+    await expect(search()).resolves.toMatchObject({ results, truncated: false });
+  });
+});
 
 it("retains a small buffer when a file grows slightly during a preview read", async () => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-growing-preview-")));
@@ -210,7 +296,7 @@ it("detects growth without reading a sentinel beyond the last available bytes", 
     };
     const account = vi.fn();
     await expect(
-      readRegular(target, 8, root, true, undefined, { allowOverflowByte: false, onRead: account }),
+      readRegular(target, 8, root, true, undefined, { allowance: 8, onRead: account }),
     ).rejects.toThrow("上限サイズ");
     expect(read).toBe(8);
     expect(account.mock.calls.map(([bytes]) => bytes)).toEqual([3, 3, 2]);
