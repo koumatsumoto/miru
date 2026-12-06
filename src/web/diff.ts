@@ -80,11 +80,11 @@ export async function renderDiff(
     // The numbered gutter gives blank source lines their height without changing copied text.
     const text = lines.join("\n");
     const numbers = lines.map(() => String(kind === "removed" ? oldLine++ : newLine++)).join("\n");
-    const code = block(pane, text, numbers, kind, hunk);
-    if (!inline.some(({ ranges }) => ranges.length)) return;
+    const highlighted = inline.some(({ ranges }) => ranges.length);
+    const code = block(pane, highlighted ? "" : text, numbers, kind, hunk);
+    if (!highlighted) return;
     // Contiguous text shares a text node, including newlines. Create elements only
     // for changed ranges so large blocks keep their compact DOM and native selection.
-    code.textContent = "";
     let start = 0;
     let cursor = 0;
     for (const [index, { ranges }] of inline.entries()) {

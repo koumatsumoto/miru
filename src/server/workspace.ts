@@ -28,13 +28,17 @@ export const inside = (root: string, target: string): boolean => {
   const relative = path.relative(root, target);
   return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 };
+export function isNormalizedAbsolutePath(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    !value.includes("\0") &&
+    path.isAbsolute(value) &&
+    path.resolve(value) === value
+  );
+}
+
 export function absolutePath(value: unknown): string {
-  if (
-    typeof value !== "string" ||
-    value.includes("\0") ||
-    !path.isAbsolute(value) ||
-    path.resolve(value) !== value
-  )
+  if (!isNormalizedAbsolutePath(value))
     throw new UserError("正規化された絶対パスを指定してください。");
   return value;
 }

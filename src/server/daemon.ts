@@ -22,6 +22,7 @@ import {
   type DaemonResponse,
 } from "./daemon-protocol.js";
 import { loadWebAssets, startServer } from "./server.js";
+import { isNormalizedAbsolutePath } from "./workspace.js";
 
 const maxGrants = 128;
 const prepareLeaseMs = 120_000;
@@ -71,11 +72,7 @@ async function readRequest(request: IncomingMessage): Promise<DaemonRequest> {
   const target = "target" in value ? value.target : undefined;
   const diff = "diff" in value ? value.diff : undefined;
   if (
-    (target !== undefined &&
-      (typeof target !== "string" ||
-        !path.isAbsolute(target) ||
-        target !== path.resolve(target) ||
-        target.includes("\0"))) ||
+    (target !== undefined && !isNormalizedAbsolutePath(target)) ||
     (diff !== undefined && typeof diff !== "boolean")
   )
     throw new ControlError("正規化された絶対パスを指定してください。");

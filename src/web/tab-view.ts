@@ -80,7 +80,8 @@ export function createTabView(initial: TabView | undefined, persist: (view: TabV
       if (open) {
         if (expanded.has(id) || expanded.size >= 384) return;
         expanded.add(id);
-      } else if (!expanded.delete(id)) return;
+        if (expanded.size > rememberedFolders) return;
+      } else if (!expanded.delete(id) || !current.expanded.includes(id)) return;
       save(current);
     },
   };

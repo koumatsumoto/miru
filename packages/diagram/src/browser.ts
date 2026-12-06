@@ -316,7 +316,10 @@ export function renderDiagramPng(
     ctx.setLineDash(dashed ? [5, 5] : []);
     ctx.beginPath();
     ctx.moveTo(points[0].x, points[0].y);
-    for (const { x, y } of points.slice(1)) ctx.lineTo(x, y);
+    for (let i = 1; i < points.length; i++) {
+      const { x, y } = points[i];
+      ctx.lineTo(x, y);
+    }
     ctx.stroke();
     if (cardinality) {
       drawCardinality(ctx, points[0], points[1], cardinality[0], colors.bg);

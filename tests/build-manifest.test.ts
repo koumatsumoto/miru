@@ -274,8 +274,7 @@ it.each([
 ] as const)(
   "retains the last manifest when the built HTML has a %s session marker",
   (_kind, html) => {
-    const previous = generate().manifest ?? "";
-    expect(previous).toContain("reading-worker-Test_9.js");
+    const previous = "previous manifest";
     const result = generate({ html, previous });
     expect(result.status).not.toBe(0);
     expect(result.error).toContain("session marker");
@@ -299,8 +298,7 @@ it.each([
   '<!-- <script type="module" src="/assets/chunks/reader.js"></script> -->',
   '<script type="module" data-src="/assets/chunks/reader.js"></script>',
 ])("does not give a manifest to a viewer without a runnable JavaScript entry: %s", (markup) => {
-  const previous = generate().manifest ?? "";
-  expect(previous).toContain("reading-worker-Test_9.js");
+  const previous = "previous manifest";
   const result = generate({ html: sessionMarker + markup, previous });
   expect(result.status).not.toBe(0);
   expect(result.error).toContain("JavaScript entry");

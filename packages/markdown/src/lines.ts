@@ -47,6 +47,7 @@ export function sourceOffset(line: Line, units: number) {
 }
 
 export function sliceLine(line: Line, units: number): Line {
+  if (units === 0) return line;
   let column = line.column;
   for (const character of line.text.slice(0, units))
     column += character === "\t" ? 4 - (column % 4) : 1;

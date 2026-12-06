@@ -67,10 +67,13 @@ const systemEnvironment = (): BrowserEnvironment => ({
 });
 const isWsl = (env: BrowserEnvironment) =>
   env.platform === "linux" && (/microsoft/iu.test(env.release) || Boolean(env.distro));
+const isWindowsAbsolutePath = (target: string) =>
+  path.win32.isAbsolute(target) && !target.includes("\0");
+
 async function windowsPathForWsl(target: string, env: BrowserEnvironment): Promise<string> {
   // Remove the command's final line ending, not whitespace belonging to a name.
   const result = (await env.run("wslpath", ["-w", target])).replace(/\r?\n$/u, "");
-  if (!path.win32.isAbsolute(result) || result.includes("\0"))
+  if (!isWindowsAbsolutePath(result))
     throw new Error("WSLのファイルパスをWindows形式に変換できませんでした。");
   return result;
 }
@@ -163,10 +166,10 @@ async function fileManager(
   directory: boolean,
   env: BrowserEnvironment,
 ): Promise<void> {
-  if (env.platform === "win32" || isWsl(env)) {
-    const filename = isWsl(env) ? await windowsPathForWsl(target, env) : target;
-    if (!path.win32.isAbsolute(filename) || filename.includes("\0"))
-      throw new Error("無効なファイルパスです。");
+  const wsl = isWsl(env);
+  if (env.platform === "win32" || wsl) {
+    const filename = wsl ? await windowsPathForWsl(target, env) : target;
+    if (!wsl && !isWindowsAbsolutePath(filename)) throw new Error("無効なファイルパスです。");
     const program = directory ? windowsFolder : windowsSelection;
     await runPowerShell(env, program, filename, true);
   } else if (env.platform === "darwin") {
