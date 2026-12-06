@@ -52,13 +52,19 @@ export function bindExplorerResize(handle: HTMLElement) {
     drag.requested = drag.startWidth + event.clientX - drag.startX;
     display(drag.requested);
   });
-  // Pointer capture also ends on pointerup or pointercancel outside the window.
-  handle.addEventListener("lostpointercapture", (event) => {
+  handle.addEventListener("pointerup", (event) => {
     if (drag?.id !== event.pointerId) return;
-    const { requested, startWidth } = drag;
+    const { startWidth, startX } = drag;
     drag = undefined;
     delete layout.dataset["resizing"];
-    commit(requested, startWidth);
+    commit(startWidth + event.clientX - startX, startWidth);
+  });
+  // Losing capture before release cancels the preview, not the saved preference.
+  handle.addEventListener("lostpointercapture", (event) => {
+    if (drag?.id !== event.pointerId) return;
+    drag = undefined;
+    delete layout.dataset["resizing"];
+    display(preferred);
   });
   handle.addEventListener("keydown", (event) => {
     if (drag) return;

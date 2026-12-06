@@ -11,6 +11,7 @@ from browser_fixtures import folder_top_button
 
 
 def check_tree_navigation(browser, url, home, env):
+    check_splitter_gesture_completion(browser, url)
     endpoint = url + "/api"
     with tempfile.TemporaryDirectory(prefix="tree-navigation-", dir=home) as fixture:
         old_top = Path(fixture)
@@ -162,6 +163,36 @@ def check_tree_navigation(browser, url, home, env):
             check_manual_expansion_takes_over_restoration(browser, url, old_top, change_git, manual)
         check_saved_selection_during_folder_restoration(browser, url, old_top)
         check_filter_scope_recovery(browser, url, old_top)
+
+
+def check_splitter_gesture_completion(browser, url):
+    """Only the release commits a new width, including the release's actual position."""
+    with browser.new_context(viewport={"width": 1200, "height": 750}, has_touch=True) as context:
+        page = context.new_page()
+        page.goto(url)
+        expect(page.locator("body")).to_have_attribute("aria-busy", "false")
+        splitter = page.get_by_role("separator", name="サイドナビの幅")
+        splitter.press("ArrowRight")
+        before = int(splitter.get_attribute("aria-valuenow"))
+        bounds = splitter.bounding_box()
+        x, y = bounds["x"] + bounds["width"] / 2, bounds["y"] + 40
+        cdp = context.new_cdp_session(page)
+        for phase, points in (("touchStart", [{"x": x, "y": y}]),
+                              ("touchMove", [{"x": x + 82, "y": y}])):
+            cdp.send("Input.dispatchTouchEvent", {"type": phase, "touchPoints": points})
+        expect(splitter).to_have_attribute("aria-valuenow", str(before + 82))
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchCancel", "touchPoints": []})
+        expect(splitter).to_have_attribute("aria-valuenow", str(before))
+        page.reload()
+        expect(splitter).to_have_attribute("aria-valuenow", str(before))
+        # A fast mouse release can land past the last delivered pointermove.
+        cdp.send("Input.dispatchMouseEvent", {"type": "mousePressed", "x": x, "y": y,
+                                             "button": "left", "buttons": 1, "clickCount": 1})
+        cdp.send("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": x + 38, "y": y,
+                                             "button": "left", "buttons": 0, "clickCount": 1})
+        expect(splitter).to_have_attribute("aria-valuenow", str(before + 38))
+        page.reload()
+        expect(splitter).to_have_attribute("aria-valuenow", str(before + 38))
 
 
 def check_late_git_filter_focus(browser, url, root):
