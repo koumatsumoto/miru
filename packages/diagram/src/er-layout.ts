@@ -1,16 +1,13 @@
 import type { Er } from "./er.ts";
 import {
   cardAxes,
-  cardHeaderHeight,
   cardInset,
-  cardOrder,
+  cardsInReadingOrder,
   cardTrack,
-  cardRowHeight,
-  endpoints,
+  labeledCard,
   orientCardLayout,
   point,
   wrapLabel,
-  type Box,
   type Layout,
   type Measure,
   type Path,
@@ -20,30 +17,15 @@ import {
 const cardGap = 64;
 const portGap = 16;
 const labelGap = 10;
-const cardLabelWidth = 260;
 
 export function layoutEr(diagram: Er, measure: Measure): Layout {
-  const links = endpoints(
-    diagram.entities.map(({ id }) => id),
-    diagram.relationships,
-  );
-  const order = cardOrder(diagram.entities.length, links);
-  const indexes = new Map(order.map((entity, i) => [entity, i]));
-  const boxes: Box[] = order.map((index) => {
-    const entity = diagram.entities[index];
-    const label = wrapLabel(entity.label, measure, cardLabelWidth);
-    const rows = entity.attributes.map(({ keys, type, name, comment }) => {
+  const { nodes, links } = cardsInReadingOrder(diagram.entities, diagram.relationships);
+  const boxes = nodes.map(({ label, attributes }) => {
+    const rows = attributes.map(({ keys, type, name, comment }) => {
       const field = [keys.join(", "), type, name].filter(Boolean).join(" ");
-      return wrapLabel(comment ? field + " · " + comment : field, measure, cardLabelWidth);
+      return comment ? field + " · " + comment : field;
     });
-    return {
-      ...point(0, 0),
-      label,
-      rows,
-      shape: "box",
-      width: Math.max(116, Math.max(label.width, ...rows.map((row) => row.width)) + 2 * cardInset),
-      height: cardHeaderHeight(label) + rows.reduce((sum, row) => sum + cardRowHeight(row), 0),
-    };
+    return labeledCard(label, rows.length ? [rows] : [], measure);
   });
   const axis = cardAxes(diagram.direction);
   const { horizontal, along, across } = axis;
@@ -53,10 +35,9 @@ export function layoutEr(diagram: Er, measure: Measure): Layout {
 
   // A straight adjacent relation stays in its own gap. Non-adjacent,
   // repeated, and self-relations take a separated rail outside the cards.
-  const edges = links.map(({ start, end, label, fromCardinality, toCardinality, identifying }) => {
-    const from = indexes.get(start)!;
-    const to = indexes.get(end)!;
-    const caption = wrapLabel(label, measure, 160);
+  const edges = links.map((link) => {
+    const { start: from, end: to } = link;
+    const caption = wrapLabel(link.label, measure, 160);
     const gap = Math.floor((from + to) / 2);
     const direct = Math.abs(from - to) === 1 && !directPairs.has(gap);
     if (direct) directPairs.add(gap);
@@ -69,18 +50,7 @@ export function layoutEr(diagram: Er, measure: Measure): Layout {
       entry = ports[to];
       ports[to] += portGap;
     }
-    return {
-      from,
-      to,
-      direct,
-      gap,
-      exit,
-      entry,
-      caption,
-      fromCardinality,
-      toCardinality,
-      identifying,
-    };
+    return { from, to, direct, gap, exit, entry, caption, link };
   });
 
   for (const [i, box] of boxes.entries()) {
@@ -95,56 +65,43 @@ export function layoutEr(diagram: Er, measure: Measure): Layout {
   let farEdge = cardHalf;
   let nearEdge = -cardHalf;
   let nextRail = -cardHalf - cardGap / 2;
-  const paths: Path[] = edges.map(
-    ({
-      from,
-      to,
-      direct,
-      gap,
-      exit,
-      entry,
-      caption,
-      fromCardinality,
-      toCardinality,
-      identifying,
-    }) => {
-      let points: Point[];
-      let label: Point;
-      if (direct) {
-        const forward = from < to;
-        points = [
-          point(starts[from] + (forward ? along(boxes[from]) : 0), 0),
-          point(starts[to] + (forward ? 0 : along(boxes[to])), 0),
-        ];
-        label = point(gapCenter(gap), across(caption) / 2 + labelGap);
-        farEdge = Math.max(farEdge, label.y + across(caption) / 2);
-      } else {
-        const port = (i: number, offset: number) =>
-          starts[i] + (along(boxes[i]) - ports[i] + portGap) / 2 + offset;
-        const start = port(from, exit);
-        const end = port(to, entry);
-        const rail = nextRail;
-        points = [
-          point(start, -across(boxes[from]) / 2),
-          point(start, rail),
-          point(end, rail),
-          point(end, -across(boxes[to]) / 2),
-        ];
-        label = point(
-          from === to ? (start + end) / 2 : gapCenter(gap),
-          rail - across(caption) / 2 - labelGap,
-        );
-        nearEdge = Math.min(nearEdge, label.y - across(caption) / 2);
-        nextRail = nearEdge - cardGap / 2;
-      }
-      return {
-        points,
-        cardinality: [fromCardinality, toCardinality],
-        dashed: !identifying,
-        caption: { ...label, label: caption },
-      };
-    },
-  );
+  const paths: Path[] = edges.map(({ from, to, direct, gap, exit, entry, caption, link }) => {
+    let points: Point[];
+    let label: Point;
+    if (direct) {
+      const forward = from < to;
+      points = [
+        point(starts[from] + (forward ? along(boxes[from]) : 0), 0),
+        point(starts[to] + (forward ? 0 : along(boxes[to])), 0),
+      ];
+      label = point(gapCenter(gap), across(caption) / 2 + labelGap);
+      farEdge = Math.max(farEdge, label.y + across(caption) / 2);
+    } else {
+      const port = (i: number, offset: number) =>
+        starts[i] + (along(boxes[i]) - ports[i] + portGap) / 2 + offset;
+      const start = port(from, exit);
+      const end = port(to, entry);
+      const rail = nextRail;
+      points = [
+        point(start, -across(boxes[from]) / 2),
+        point(start, rail),
+        point(end, rail),
+        point(end, -across(boxes[to]) / 2),
+      ];
+      label = point(
+        from === to ? (start + end) / 2 : gapCenter(gap),
+        rail - across(caption) / 2 - labelGap,
+      );
+      nearEdge = Math.min(nearEdge, label.y - across(caption) / 2);
+      nextRail = nearEdge - cardGap / 2;
+    }
+    return {
+      points,
+      cardinality: [link.fromCardinality, link.toCardinality],
+      dashed: !link.identifying,
+      caption: { ...label, label: caption },
+    };
+  });
 
   return orientCardLayout(boxes, paths, starts, {
     ...axis,

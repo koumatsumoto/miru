@@ -15,10 +15,10 @@ import {
   writeFile,
 } from "node:fs/promises";
 import path from "node:path";
-import { createInterface } from "node:readline";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { foregroundOrigin } from "./foreground-smoke.mjs";
 import { verifyUpstream } from "./upstream-smoke.mjs";
 
 const MODULE = fileURLToPath(new URL("../dist/cli.mjs", import.meta.url));
@@ -528,16 +528,14 @@ async function verifyForegroundTermination(cli, cwd, env, stopSignal) {
   });
   const signal = AbortSignal.timeout(deadline);
   const exited = once(child, "exit", { signal });
-  const output = createInterface({ input: child.stdout });
   let stopped = false;
   try {
-    const [line] = await Promise.race([
-      once(output, "line", { signal }),
-      exited.then(() => assert.fail("Linked foreground CLI exited before startup.")),
-    ]);
-    const origin = /^Miru: (http:\/\/localhost:\d+)$/u.exec(line)?.[1];
-    assert(origin, "Linked foreground CLI did not print its loopback origin.");
-    const url = new URL(origin);
+    const url = new URL(
+      await Promise.race([
+        foregroundOrigin(child, deadline),
+        exited.then(() => assert.fail("Linked foreground CLI exited before startup.")),
+      ]),
+    );
     const page = await get(url);
     assert.equal(page.status, 200);
     assert((await page.text()).includes(updatedMarker), "foreground serves the active build");
@@ -548,7 +546,6 @@ async function verifyForegroundTermination(cli, cwd, env, stopSignal) {
     assert.deepEqual(exit, [0, null]);
     stopped = true;
   } finally {
-    output.close();
     if (!stopped && child.pid !== undefined) {
       try {
         process.kill(-child.pid, "SIGKILL");

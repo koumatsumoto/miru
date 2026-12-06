@@ -1,16 +1,13 @@
-import type { ClassDiagram, ClassNode } from "./class.ts";
+import type { ClassDiagram } from "./class.ts";
 import {
   cardAxes,
-  cardHeaderHeight,
   cardInset,
-  cardOrder,
+  cardsInReadingOrder,
   cardTrack,
-  cardSectionHeight,
-  endpoints,
+  labeledCard,
   orientCardLayout,
   point,
   wrapLabel,
-  type Box,
   type Caption,
   type Label,
   type Layout,
@@ -24,33 +21,15 @@ const portGap = 16;
 const labelGap = 10;
 const markerDepth = 16;
 
-function card(node: ClassNode, measure: Measure): Box {
-  const label = wrapLabel(node.label, measure, 260);
-  const sections = [node.attributes, node.operations].map((section) =>
-    section.map((member) => wrapLabel(member.text, measure, 260)),
-  );
-  return {
-    ...point(0, 0),
-    shape: "box",
-    label,
-    sections,
-    width: Math.max(
-      116,
-      Math.max(label.width, ...sections.flat().map((row) => row.width)) + 2 * cardInset,
-    ),
-    height:
-      cardHeaderHeight(label) + sections.reduce((sum, rows) => sum + cardSectionHeight(rows), 0),
-  };
-}
-
 export function layoutClass(diagram: ClassDiagram, measure: Measure): Layout {
-  const links = endpoints(
-    diagram.classes.map(({ id }) => id),
-    diagram.relationships,
+  const { nodes, links } = cardsInReadingOrder(diagram.classes, diagram.relationships);
+  const boxes = nodes.map(({ label, attributes, operations }) =>
+    labeledCard(
+      label,
+      [attributes, operations].map((members) => members.map(({ text }) => text)),
+      measure,
+    ),
   );
-  const order = cardOrder(diagram.classes.length, links);
-  const indexes = new Map(order.map((node, i) => [node, i]));
-  const boxes = order.map((index) => card(diagram.classes[index], measure));
 
   const axis = cardAxes(diagram.direction);
   const { horizontal, along, across } = axis;
@@ -70,8 +49,7 @@ export function layoutClass(diagram: ClassDiagram, measure: Measure): Layout {
   }
 
   const edges = links.map((link) => {
-    const from = indexes.get(link.start)!;
-    const to = indexes.get(link.end)!;
+    const { start: from, end: to } = link;
     const role = measureRole(link.label);
     const startLabel = measureRole(link.fromMultiplicity);
     const endLabel = measureRole(link.toMultiplicity);

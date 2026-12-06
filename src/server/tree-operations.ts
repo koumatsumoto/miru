@@ -13,6 +13,7 @@ import {
   type TreeGitFolder,
   type TreeListing,
   type TreeSearch,
+  type TreeStatus,
 } from "../shared/viewer-api.js";
 import { directoryName, openDirectory } from "./directory-names.js";
 import { lstat, realpath } from "node:fs/promises";
@@ -24,7 +25,7 @@ import {
   listDirectory,
   type DirectoryEntry,
 } from "./files.js";
-import { type GitChange, ignoredNames, repositoryState } from "./git.js";
+import { type GitChange, ignoredNames, incompleteGitStatus, repositoryState } from "./git.js";
 import { parseTreeQuery, searchTree } from "./tree-search.js";
 import { UserError, type Workspace } from "./workspace.js";
 
@@ -69,15 +70,17 @@ function effectiveFilters(
 }
 
 type Snapshot = Awaited<ReturnType<typeof repositoryState>>;
-type CompleteTree = { filters: TreeFilterState; git: TreeGit["git"]; gitMessage?: string };
+type TreeMetadata = { filters: TreeFilterState; git: TreeGit["git"]; gitMessage?: string };
+
+function provisionalTree(requested: TreeFilters, git: "pending" | "error"): TreeStatus {
+  return { filters: { applied: requested, unavailable: {} }, git };
+}
 
 function gitMetadata(
   requested: TreeFilters,
   { repo, gitMessage, incomplete }: Snapshot,
-): CompleteTree {
-  const message =
-    gitMessage ??
-    (incomplete ? "Gitの変更を一部確認できませんでした。アクセス権を確認してください。" : null);
+): TreeMetadata {
+  const message = gitMessage ?? (incomplete ? incompleteGitStatus : null);
   return {
     filters: effectiveFilters(requested, repo, gitMessage),
     git: gitMessage ? "error" : repo ? "ready" : "unavailable",
@@ -198,35 +201,25 @@ export async function listTree(
   const requested = requestedFilters(body);
   const plain = plainPhase(body.phase, requested);
   signal?.throwIfAborted();
-  const target = await resolveFolder(workspace, body.id, !plain);
-  if (plain)
-    return {
-      entries: viewerEntries(
-        workspace,
-        target,
-        await filteredEntries(workspace, target, null, [], requested, false, signal),
-      ),
-      filters: { applied: requested, unavailable: {} },
-      git: "pending",
-    };
-
-  const snapshot = await treeSnapshot(workspace.root!, signal);
-  const meta = gitMetadata(requested, snapshot);
-  const current = await resolveFolder(workspace, body.id);
+  const checked = await resolveFolder(workspace, body.id, !plain);
+  const snapshot = plain ? null : await treeSnapshot(workspace.root!, signal);
+  const meta = snapshot ? gitMetadata(requested, snapshot) : provisionalTree(requested, "pending");
+  // Git can run long enough for the checked folder to change on disk.
+  const current = snapshot ? await resolveFolder(workspace, body.id) : checked;
   const entries = await filteredEntries(
     workspace,
     current,
-    snapshot.repo,
-    snapshot.changes,
+    snapshot?.repo ?? null,
+    snapshot?.changes ?? [],
     meta.filters.applied,
-    true,
+    !plain,
     signal,
   );
   signal?.throwIfAborted();
   return {
     entries: viewerEntries(workspace, current, entries),
     ...meta,
-    ...(await settleSelection(workspace, selected, snapshot)),
+    ...(snapshot && (await settleSelection(workspace, selected, snapshot))),
   };
 }
 
@@ -259,10 +252,7 @@ export async function listBatch(
   const snapshot = !plain && walkIds.length ? await treeSnapshot(workspace.root!, signal) : null;
   const meta = snapshot
     ? gitMetadata(requested, snapshot)
-    : {
-        filters: { applied: requested, unavailable: {} },
-        git: plain ? ("pending" as const) : ("error" as const),
-      };
+    : provisionalTree(requested, plain ? "pending" : "error");
   let remaining = expansionRowLimit;
   const deadline = performance.now() + 5000;
   for (const id of walkIds) {

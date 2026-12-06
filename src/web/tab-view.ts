@@ -1,4 +1,11 @@
-import type { Stage, State, TreeFilters, ViewContext } from "../shared/viewer-api";
+import {
+  diffStages,
+  isStage,
+  type Stage,
+  type State,
+  type TreeFilters,
+  type ViewContext,
+} from "../shared/viewer-api";
 
 export type Mode = "preview" | "code" | "diff";
 export function readMode(value: unknown): Mode | undefined {
@@ -14,7 +21,7 @@ export interface TabView {
 }
 
 export const rememberedFolders = 32;
-export const diffStage = (value: unknown): Stage => (value === "staged" ? "staged" : "unstaged");
+export const diffStage = (value: unknown): Stage => (isStage(value) ? value : diffStages[0]);
 
 export function createTabView(initial: TabView | undefined, persist: (view: TabView) => void) {
   let current = initial;
@@ -55,7 +62,7 @@ export function createTabView(initial: TabView | undefined, persist: (view: TabV
         context,
         mode:
           previousMode ?? (state.diffMode ? "diff" : context.selected ? preferred() : "preview"),
-        stage: previous?.stage ?? "unstaged",
+        stage: previous?.stage ?? diffStages[0],
         expanded: [],
         filters: leavingDiff ? { ...filters, changedOnly: false } : filters,
       });

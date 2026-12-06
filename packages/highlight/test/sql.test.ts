@@ -1,6 +1,6 @@
 import { expect, it } from "vite-plus/test";
 import { createRegistry, tokenize, validTokens } from "@koumatsumoto/miru-highlight";
-import { sql } from "../src/languages/sql.ts";
+import { sql } from "@koumatsumoto/miru-highlight/languages";
 
 const registry = createRegistry([sql]);
 const scan = (source: string, maxTokens = 3_000) =>
@@ -13,14 +13,20 @@ function ranges(source: string) {
   return result.tokens.map(({ from, to, kind }) => [kind, source.slice(from, to)]);
 }
 
-it("uses the same SQL language for compound file names and fences", () => {
+it("uses SQL filenames and fences rather than guessing from a query", () => {
   expect(registry.forFilename("migration/001.create.SQL")).toBe(sql);
   expect(registry.forFence("SQL linenums")).toBe(sql);
+  expect(
+    tokenize(registry, registry.forFilename("query.unknown"), "SELECT 7;", {
+      maxTokens: 3000,
+      maxEmbeddedDepth: 1,
+    }),
+  ).toEqual({ status: "plain", reason: "unknown-language" });
 });
 
 it("marks whole SQLite-oriented words, numeric literals and binds without coloring adjacent identifiers", () => {
   const source =
-    "SeLeCt select_1, table$select, ſelect, 選択🐈, -12.5e+2, .25, 0x2A, 1_000, 1SELECT, " +
+    "SeLeCt select_1, table$select, ſelect, 選択🐈, -12.5e+2, .25, 0xAB_CD, 1_000, 1SELECT, 10bad, 1_, " +
     "?10, ?, :binding, @naïve, $name, $1, value::text, NuLl, FalSE FROM t WHERE id<>?1;";
   const marks = ranges(source);
   expect(marks.filter(([kind]) => kind === "keyword")).toEqual([
@@ -31,7 +37,7 @@ it("marks whole SQLite-oriented words, numeric literals and binds without colori
   expect(marks.filter(([kind]) => kind === "number")).toEqual([
     ["number", "12.5e+2"],
     ["number", ".25"],
-    ["number", "0x2A"],
+    ["number", "0xAB_CD"],
     ["number", "1_000"],
   ]);
   expect(marks.filter(([kind]) => kind === "property")).toEqual([
@@ -49,6 +55,13 @@ it("marks whole SQLite-oriented words, numeric literals and binds without colori
   ]);
   expect(marks).toContainEqual(["operator", "::"]);
   expect(marks).toContainEqual(["operator", "<>"]);
+  expect(
+    ranges("SELECT payload->>'$.x' || label::text;").filter(([kind]) => kind === "operator"),
+  ).toEqual([
+    ["operator", "->>"],
+    ["operator", "||"],
+    ["operator", "::"],
+  ]);
 });
 
 it("handles the SQLite quoting rules without reading keywords, attributes or comments inside", () => {
@@ -201,6 +214,7 @@ it("treats a byte-order marker at a token boundary as space, but preserves one i
     ["keyword", "SELECT"],
   ]);
   expect(marks).toContainEqual(["string", "'\ufeff'"]);
+  expect(ranges("S\ufeffelect")).toEqual([]);
 });
 
 it("keeps hash-prefixed SQLite binds opaque and leaves numeric registers unbound", () => {

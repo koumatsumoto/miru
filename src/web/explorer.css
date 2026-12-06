@@ -26,21 +26,19 @@ aside {
 .folder-heading > div {
   min-width: 0;
 }
-.folder-heading strong {
-  font-size: var(--text-folder-title);
-  line-height: 20px;
+.folder-heading :is(strong, small) {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.folder-heading strong {
+  font-size: var(--text-folder-title);
+  line-height: 20px;
+}
 .folder-heading small {
   font-size: var(--text-caption);
   color: var(--muted);
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   margin-top: 4px;
 }
 .folder-actions {
@@ -88,10 +86,6 @@ aside {
   align-items: center;
   gap: var(--space-control);
   cursor: pointer;
-}
-#tree-filters input[type="checkbox"] {
-  margin: 0;
-  accent-color: var(--accent);
 }
 #tree-filters label:has(input:disabled) {
   color: var(--muted);

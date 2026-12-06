@@ -11,7 +11,7 @@
 | Python / YAML 固有の字句                       | [Python](../packages/highlight/test/python.test.ts)・[YAML](../packages/highlight/test/yaml.test.ts)                                                                                                                                                        |
 | C#のリテラル・補間・指令                       | [C#の字句](../packages/highlight/test/csharp.test.ts)                                                                                                                                                                                                       |
 | 設定ファイル・Git規則・dotenv                  | [設定形式](../packages/highlight/test/configuration.test.ts)                                                                                                                                                                                                |
-| Shell・SQLite・CSV/TSV の原文                  | [シェルとデータ形式](../packages/highlight/test/shell-data.test.ts)                                                                                                                                                                                         |
+| Shell・SQLite・CSV/TSV の原文                  | [Shell](../packages/highlight/test/shell.test.ts)・[SQLite](../packages/highlight/test/sql.test.ts)・[CSV/TSV](../packages/highlight/test/delimited.test.ts)                                                                                                |
 | HTML / XML / CSS の原文の色付け                | [マークアップ](../packages/highlight/test/markup-source-highlighting.test.ts)                                                                                                                                                                               |
 | Markdownの構造、フェンスと元の区間             | [文書構造](../packages/markdown/test/document-reading-behavior.test.ts)・[原文位置](../packages/markdown/test/ranges.test.ts)・[フェンス](../packages/highlight-markdown/test/markdown.test.ts)                                                             |
 | Mermaidの構文・配置・画像化                    | [図の共通契約](../packages/diagram/test/diagram-behavior.test.ts)・[図種ごとの構文と配置](../packages/diagram/test/)                                                                                                                                        |
@@ -27,8 +27,7 @@ Explorer の一括展開を打ち切った際の結果と再試行は、[ワー�
 CommonMark/GFM の公開仕様例と拡張による違いは[適合テスト](../packages/markdown/test/conformance.test.ts)で確認できます。
 文字データの原典チェックサムと GFM 仕様例の抽出は[生成テスト](../tests/generate-markdown-data.test.ts)で確認できます。
 
-設計意図と責務は [アーキテクチャ](architecture.md)、操作は [README](../README.md)、
-外部実装との比較と採否は [#60](https://github.com/koumatsumoto/miru/pull/60) を参照します。
+設計意図と責務は [アーキテクチャ](architecture.md)、操作は [README](../README.md) を参照します。
 
 振る舞いを変えるときは、利用者に見える結果をテストの名前と期待値に置きます。
 実装手順を公開結果の代わりに固定せず、同じ約束を文書の別表に複製しません。

@@ -82,7 +82,8 @@ export function tokenize(
         }
       },
     });
-    if (displayIntervals(input, tokens) > budget) throw new Limit();
+    // Emitting already counts tokens and gaps; only the trailing plain span is left.
+    if (count + Number((tokens.at(-1)?.to ?? 0) < input.length) > budget) throw new Limit();
     return tokens;
   }
   try {

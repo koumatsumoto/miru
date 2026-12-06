@@ -1,23 +1,12 @@
 # Miru
 
-When AI agents write code, people still need to read it, understand what changed,
-and decide whether it is right. You do not need an editor just to do that.
+Miru is a **local file and Git viewer** for desktop browsers. Run `miru` to read
+an AI agent's output, inspect a file, or review a change without opening an editor.
 
-Miru is a **local file and Git viewer** for desktop browsers.
-Run `miru` to open a folder, read the source, or review a diff. It is built to
-make that review quick and keep the viewing process on your machine.
-
-- **Zero external requests while viewing.** Miru's pages contact only its local
-  loopback server. No CDN, telemetry, external images, or online service.
-  Viewed files stay on your machine.
-- **Zero runtime npm dependencies.** Markdown, syntax highlighting, line
-  diffs, and basic diagrams use Miru's own code and standard Node/browser APIs.
-  Fewer third-party code paths reduce supply-chain exposure and avoid loading
-  unnecessary bundles.
-- **You choose when to go online.** The explicit `miru update` command fetches
-  GitHub and installs locked build dependencies. An external app that you
-  choose to open is outside Miru's network policy. Node and Git are still
-  needed for the corresponding local operations.
+Miru has **zero external requests while viewing** and **zero runtime npm
+dependencies**. Markdown, highlighting, diffs, and diagrams run locally. The
+explicit `miru update` command and apps you choose to open are outside the
+viewer's offline policy.
 
 ## License
 
@@ -53,8 +42,8 @@ From a built checkout on native Windows, open a file or directory in PowerShell:
 node .\dist\cli.mjs --foreground 'C:\Projects\My notes\README.md'
 ```
 
-The foreground viewer runs until Ctrl+C.
-The resident commands below are for WSL, Linux, and macOS.
+The foreground viewer runs until Ctrl+C. The resident commands below are for
+WSL, Linux, and macOS. Use `miru --help` to list commands.
 
 On WSL, Linux, and macOS, run `npm link` from the built Miru checkout to register
 the `miru` command. It links that checkout without installing a system
@@ -72,45 +61,45 @@ miru stop            # stop the resident server
 miru update          # fetch official main, build and switch to it
 ```
 
-On Linux, WSL, and macOS, the first `miru <path>` starts the resident server if needed. Browser tabs use
-the same address (`http://127.0.0.1:41783/` by default) but retain their own folder
-and selection. If the port is occupied, Miru reports an error rather than silently
-changing addresses. With `MIRU_PORT` unset, another terminal reuses the running port.
-To choose a different fixed port (1024–65535), run `miru stop` first. The resident process keeps running
-after the terminal closes but does not start at login or survive a WSL shutdown.
-To open a literal file or folder named like a command, put `--` before the name,
-for example `miru -- update` or `miru --foreground -- diff`.
+The first `miru <path>` starts the resident server if needed. Each tab keeps
+its own view at the same address (default `http://127.0.0.1:41783/`). An
+occupied port is an error. To change `MIRU_PORT` (1024–65535), stop Miru first;
+leave it unset in other terminals to reuse the running port. The server survives
+terminal closure, not login or WSL shutdown. Use `--` before a name that
+matches a command: `miru -- update`.
 
-**Updating on WSL/Linux/macOS:** run **`miru update`** from any directory. It
-fetches only the official `koumatsumoto/miru` main branch, installs that commit's
-locked build dependencies (`npm ci` with dev and optional platform dependencies,
-without lifecycle scripts) in a temporary worktree, and builds there. Once the new server starts
-successfully, Miru fast-forwards the **linked checkout** and switches servers.
-A fetch, install, build, or startup failure leaves the old server and its tabs
-running; your existing `dist` and `node_modules` are not replaced. After a
-successful switch, reload the same tabs to use the new build. When migrating
-from an older build that used a different port for each view, run `miru <path>`
-once to open the new fixed address. If that exact build is already running,
-another update keeps its tabs and skips the rebuild.
-If saving the switch fails _after_ the fast-forward, local main stays advanced
-and the old server stays live. Fix the reported permissions and rerun the same
-command; there is no need to reset Git.
+Use `miru --foreground <path>` to keep one viewer in the terminal until Ctrl+C.
+If no browser opens, use `MIRU_NO_OPEN=1` to print a fresh link. Open it
+promptly; a resident launch link is single-use and should not be shared.
+`EV_NO_OPEN=1` is also supported. Use the printed address: the resident server
+expects `127.0.0.1` and the foreground server expects `localhost`.
+In WSL, use Linux paths. Miru opens the browser on Windows and converts paths
+to Windows form only when handing files to Windows apps.
 
-The launcher updates its source checkout, not your current directory. The
-checkout directory must be owned by you and not writable by group or others.
-For `miru update`, it must also be on clean `main` with an official HTTPS or SSH
-`origin`. Git must be on PATH, and building a new revision also needs npm on PATH.
-Miru does not switch branches, reset, stash, or overwrite conflicting
-ignored files. If you develop on a feature branch or want to test uncommitted
-edits, run **`miru update --local`** instead: it rebuilds the linked working
-tree with its installed dependencies, without fetching or installing anything.
-Run `npm ci --include=dev --include=optional --ignore-scripts` yourself when changing that local checkout's build dependencies.
-The prebuilt npm tarball has no source checkout and cannot self-update.
+### Update a linked checkout
 
-If an interrupted update reports `update.lock`, first confirm that no update or
-its build is still running for that linked checkout. Then remove only
-`.cache/miru-builds/update.lock` from the checkout and retry. Leave `active.json`
-and the build directories in place.
+On WSL, Linux and macOS, run **`miru update`** from any directory. It updates
+the linked checkout, not your current directory: that checkout must be yours,
+not group- or world-writable, and on clean `main` with the official GitHub
+HTTPS or SSH `origin`. Git and npm must be on PATH.
+
+Miru builds the official revision in a temporary worktree using locked
+dependencies, without install scripts. It starts the new server before
+switching; failed fetches, builds, or starts leave the old server usable.
+Reload your existing tabs after a successful switch. If you used a different
+port for each view in an older build, run `miru <path>` once to open the fixed address.
+Miru never switches branches, resets, stashes, or overwrites conflicting ignored files.
+
+- **Local changes:** use `miru update --local` to rebuild the linked working
+  tree without fetching or installing. Update the link's installed build
+  dependencies yourself when the lockfile changes.
+- **Interrupted updates:** if writing the switch fails after the fast-forward,
+  fix the reported permissions and rerun; do not reset Git. If a stale lock is
+  reported, first check no update or build is running for that checkout, then
+  remove only `.cache/miru-builds/update.lock`. Leave the build directories and
+  `active.json` in place.
+- **Native Windows:** `miru update` is unavailable. Update and rebuild the
+  checkout before restarting, or [replace the tarball](#distribution) on any platform.
 
 **One-time migration from a launcher that shipped PDF.js or Mermaid Tiny:**
 in the clean linked official checkout on `main`, rebuild the launcher and
@@ -125,32 +114,6 @@ npm ci --include=dev --include=optional --ignore-scripts
 npm run build
 node ./dist/cli.mjs update --local
 ```
-
-For local development, stay on your current branch: run `npm run build`, then
-`node ./dist/cli.mjs update --local`. No official-main pull is needed.
-
-Use `miru --foreground <path>` to run a single view until Ctrl+C. Native Windows
-runs in the foreground and does not support `miru update`. Update and rebuild
-your checkout before restarting, or install a newer tarball. Use WSL for
-the background workflow.
-If automatic opening fails and Miru prints a link, open it promptly in a new
-tab. On Linux, if the browser does not appear after Miru reports a launch
-request, run the same command with `MIRU_NO_OPEN=1` to print a fresh link.
-A resident launch link grants the browser access once, expires, and should not
-be shared. `EV_NO_OPEN=1` is also supported.
-`miru --help` lists the commands.
-
-In WSL, the CLI/server/Git and HOME are all Linux-side. The launcher uses Windows
-PowerShell to open the loopback address in the Windows default browser. Opening an
-HTML or PDF file in its default app converts the path with `wslpath -w`.
-In WSL, CLI file arguments use Linux paths such as `/home/...` or `/mnt/c/...`;
-native Windows drive paths are not automatically guessed or converted by the CLI.
-The Windows launcher receives the converted drive or UNC path as data. The
-command-construction tests cover Unicode, spaces, and punctuation.
-The viewer binds **127.0.0.1 only**. Use the printed address: the resident viewer
-expects `127.0.0.1`; the standalone foreground viewer expects `localhost`. Both
-reject other Host headers. If Miru reports that another program owns the port,
-do not navigate there expecting Miru.
 
 ## Viewing
 
@@ -248,70 +211,43 @@ the page for external file changes; `miru update --local` rebuilds Miru itself.
 
 ## Security boundary
 
-Each browser tab keeps its current top, selection and display mode. The server
-validates filesystem requests against the supplied top for that operation. Scope
-changes remain explicit; a symlink escaping the top is not followed as a resource.
-A trusted UI can explicitly choose to browse a different accessible directory.
+Miru protects the viewer against websites and unauthenticated local requests,
+not against other software running with your OS access. Do not expose or
+reverse-proxy it. Each tab has a viewing top, enforced by the server for file and
+Git reads. Markdown is rendered in an isolated frame; HTML stays source.
 
-The API requires the exact Host/port, same Origin, and a random session header.
-There is no CORS access, and the main UI rejects framing. Markdown previews
-use a script-free opaque-origin sandbox and a restrictive CSP. HTML is displayed
-as source. Local preview
-assets are validated and embedded as data, without the API session value. Git is
-spawned without a shell; external diff/textconv are never invoked, fsmonitor is
-disabled, and optional locks are disabled. Lazy fetching and all Git remote protocols
-are disabled for viewer operations. Missing partial-clone objects show an error
-instead of being fetched or misrepresented as an empty side of the diff.
-Git status is disabled with an explanation when any clean/process filter is
-configured (including Git LFS), because even status can execute such helpers.
-Submodule working-tree inspection is disabled. Open a submodule explicitly to
-view its files. These limits do not prevent ordinary file viewing. The server logs no file paths, tokens,
-or file contents. Treat the terminal and the browser as trusted local clients.
-The management socket and stable runtime credential are in the user's private
-Unix runtime directory. The CLI passes a short-lived, single-use launch grant in
-the browser's fragment, never in an HTTP URL sent to the server. The UI removes
-the fragment and keeps its API credential and browsing state in tab session
-storage so a reload after update works at the same address. The unauthenticated
-resident HTML has no credential. This protects against websites and unauthenticated
-local requests; it is not a boundary against software with the user's OS access.
-Do not expose or reverse-proxy the service.
+Viewing does not fetch remote Git objects or run external diff tools. If a
+clean/process filter such as Git LFS is configured, Miru explains why Git status
+is unavailable rather than running the filter.
+Open a submodule explicitly to inspect its files. Ordinary file viewing remains
+available. See the [architecture guide](https://github.com/koumatsumoto/miru/blob/main/docs/architecture.md#5-閲覧時の通信安全性性能)
+for the HTTP, preview, and Git boundaries.
 
 ## Development and verification
 
-Start with the [architecture guide](https://github.com/koumatsumoto/miru/blob/main/docs/architecture.md) for component responsibilities, state ownership and testing boundaries. The [reading test guide](https://github.com/koumatsumoto/miru/blob/main/docs/reading-spec.md) points to the executable tests that define supported behavior and fallback. The [design system](https://github.com/koumatsumoto/miru/blob/main/docs/design-system.md) covers the web viewer’s styles and interaction patterns. See [AGENTS.md](https://github.com/koumatsumoto/miru/blob/main/AGENTS.md) for repository working conventions.
-
-The npm-local Vite+ CLI runs Vite, Vitest, Oxlint, Oxfmt, and tsdown (`vp pack`).
-The `vite` npm alias is required by Vite+'s Vitest integration. TypeScript is
-strict and pinned. No React, Express, Biome, or alternative package manager is used.
+See [architecture](https://github.com/koumatsumoto/miru/blob/main/docs/architecture.md)
+for ownership and boundaries, the [reading tests](https://github.com/koumatsumoto/miru/blob/main/docs/reading-spec.md)
+for executable behavior, [design](https://github.com/koumatsumoto/miru/blob/main/docs/design-system.md)
+for UI decisions, and [AGENTS.md](https://github.com/koumatsumoto/miru/blob/main/AGENTS.md)
+for working conventions.
 
 ```sh
-npm run typecheck
-npm run lint
-npm run format:check
-npm test
-npm run build
-npm run check                 # all the above
+npm run check                 # types, lint, format, unit tests and build
 npm audit --include=dev --audit-level=low
 npm run test:pack             # verify offline install, startup and uninstall
-npm pack                     # distributable tarball, builds via prepack
+npm pack                      # distributable tarball, builds via prepack
 ```
 
-To rebuild on source or build-config changes, run `npm run dev`. It rebuilds the CLI and viewer without starting the server.
+Use `npm run dev` to rebuild the CLI and viewer on changes without starting
+Miru. Vite+ runs the build and static checks; its Vitest integration requires
+the `vite` npm alias.
 
-Browser acceptance uses Playwright Test (`@playwright/test`) with Chromium
-to run the built CLI in disposable workspaces. GitHub Actions installs the matching Chromium; locally you can
-use the same browser or point `CHROMIUM_PATH` at an existing executable.
-Neither the browser nor Playwright is required by the installed Miru CLI.
-On pull requests and pushes to `main`, CI installs the locked tools without running
-dependency lifecycle scripts. It then runs static checks, unit tests, builds,
-the npm audit, offline package installation, resident-service and local-upstream
-checks, and Chromium acceptance on Linux with Node 24 and 26.
-On the Linux Node 24 job, CI builds with the current 24.x release, then switches
-to Node 24.11.0 only to test the already-built package. A separate Node 24
-job starts the packaged foreground viewer on native Windows, checks a line range
-through its local API, and tests Explorer selection bindings without opening windows.
-Branch pushes do not duplicate pull request checks. Local browser tests do not
-download Chromium automatically.
+Playwright Test (`@playwright/test`) runs the built CLI in disposable
+workspaces. The installed Miru package does not require Playwright or its
+test browser. CI runs Chromium on Linux (Node 24 and 26), checks the built
+package with Node 24.11.0, and runs native Windows local API and Explorer
+binding checks without opening windows. It also verifies offline installation,
+resident restart and update against a local upstream.
 
 Keep Chromium checks focused on user journeys that cross the browser and local
 filesystem (such as creating and deleting a file in Explorer) or behavior only a real
@@ -321,28 +257,21 @@ matrices in Chromium. Reuse the local fixture and wait for observable state,
 not fixed delays, when extending a journey.
 
 ```sh
-npx playwright install chromium   # once, unless using CHROMIUM_PATH
+npx playwright install chromium   # once, or set CHROMIUM_PATH to an existing Chromium
 npm run build && npm run test:browser
 ```
 
 ### Manual WSL/Windows acceptance still required
 
-On Ubuntu WSL, first open a small WSL file with a Japanese name and content
-using the CLI. Confirm that the file opens in the Windows browser without
-pasting a URL. Test resident reuse separately: note the port, close the test
-terminal, and reload the same tab. If reload fails, check `wsl --list --running`
-in PowerShell before opening another WSL shell. Then verify two tabs share the
-same port but keep separate state, and both still reload after an update.
+On Ubuntu WSL, open a file with Japanese text and filename, and confirm it
+appears in the Windows browser without pasting a URL. Close the test terminal
+and reload; if that fails, check `wsl --list --running` in PowerShell. Confirm
+two views share the port but keep their state, including after an update.
 
-Check the home directory tree, live search, `/tmp`, file/folder entry, `miru diff`,
-light/dark, Explorer context menus, and Ctrl+C. Select staged/unstaged,
-untracked/deleted/rename, Japanese/space names, a partial repository subtree, and
-Git-free folders. Verify Markdown local raster images, blocked remote resources,
-and explicit HTML and PDF opens with the OS file associations on each platform.
-
-On native Windows, run the PowerShell command above with a local `.txt` path
-containing spaces and a `:2-3` suffix inside the quotes. Confirm that both lines
-are selected at the printed `localhost` address and Ctrl+C stops that viewer.
+On native Windows, use the PowerShell command above with a local `.txt` path
+containing spaces and a `:2-3` suffix inside the quotes. Check the line range
+at the printed `localhost` address, then stop the viewer with Ctrl+C. On both
+platforms, check Explorer and explicit HTML/PDF opens with the OS file associations.
 
 ## Offline diagrams
 

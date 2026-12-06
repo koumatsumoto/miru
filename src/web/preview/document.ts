@@ -1,6 +1,6 @@
 import { renderDiagramPng } from "@koumatsumoto/miru-diagram/browser";
 import type { Theme } from "../../shared/theme";
-import { isRasterMime, type Content, type Resource } from "../../shared/viewer-api";
+import { isRasterMime, type Content } from "../../shared/viewer-api";
 import { palette, themeVariables } from "../colors";
 import documentCss from "../document.css?inline";
 import syntaxCss from "../reading/syntax.css?inline";
@@ -8,7 +8,7 @@ import { cancelReading, highlightBlocks, parseDocument } from "../reading/worker
 import { isHighlightable } from "../reading/limits";
 import { applyTokens, codeDisplayText, plainCode } from "../reading/token-dom";
 import { checkDocumentLimits, markdownDom } from "./markdown-dom";
-import { resolveImages } from "./images";
+import { resolveImages, type ReadResource } from "./images";
 
 let lifetime = new AbortController();
 export function disposePreview() {
@@ -122,11 +122,7 @@ async function diagrams(nodes: HTMLPreElement[], theme: Theme, active: () => boo
     }
   }
 }
-async function markdown(
-  source: string,
-  theme: Theme,
-  resource: (reference: string) => Promise<Resource>,
-) {
+async function markdown(source: string, theme: Theme, resource: ReadResource) {
   const { signal } = lifetime;
   const active = () => !signal.aborted;
   const parsed = await parseDocument(source);
@@ -227,7 +223,7 @@ export async function renderPreview(
   content: Content,
   theme: Theme,
   filename: string,
-  resource: (reference: string) => Promise<Resource>,
+  resource: ReadResource,
 ): Promise<FileView | undefined> {
   if (content.binary) return contentNotice(unsupportedContent);
   if (isRasterMime(content.mime) && !content.data) return contentNotice("画像ファイルが空です。");

@@ -19,11 +19,11 @@ export interface HighlightBlock {
   source: string;
   hint: { filename: string } | { languageId: string };
 }
-export type Request = { id: number } & (
+export type RequestPayload =
   | { op: "parse"; source: string }
   | { op: "highlight"; blocks: HighlightBlock[] }
-  | { op: "diff"; before: string; after: string }
-);
+  | { op: "diff"; before: string; after: string };
+export type Request = RequestPayload & { id: number };
 export type Reply = { id: number } & (
   | { op: "parse"; document: DocumentNode; fences: Fence[] }
   | { op: "parse"; error: "limit" | "failed" }

@@ -12,6 +12,10 @@ input,
 select {
   font: inherit;
 }
+input:is([type="checkbox"], [type="radio"]) {
+  margin: 0;
+  accent-color: var(--accent);
+}
 button {
   cursor: pointer;
   border: 1px solid var(--border);

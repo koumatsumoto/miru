@@ -31,7 +31,6 @@ let startupFailed = false;
 let retryListing: (() => Promise<void>) | undefined;
 bindExplorerResize(element("explorer-resize"), element("folder-name"));
 const stage = element<HTMLSelectElement>("stage");
-stage.value = tab.current()?.stage ?? "unstaged";
 // Preferences are independent of the current top and remain keyboard-accessible
 // while local file navigation temporarily disables workspace commands.
 const workspaceControls = ["explorer", "explorer-resize", "diff-options", "content"];
@@ -103,6 +102,7 @@ const tree = createTree(
     filePane.observeDeletion(selected, view);
     updateFileControls();
   },
+  (error) => notify(errorMessage(error)),
 );
 const filters = bindTreeFilterControls(() => busy, renderTree, changeFilter, tree.cancelSearch);
 bindDiffNavigation(element("diff-options"), element("content"), element("tree"), tree.changedFiles);
@@ -495,9 +495,6 @@ const headerSearch = bindHeaderSearch({
   open: (destination) => navigate("openSearch", destination),
   notify,
 });
-element("tree").addEventListener("tree-error", (event) =>
-  notify(errorMessage(event instanceof CustomEvent ? event.detail : undefined)),
-);
 async function initialize() {
   setBusy(true, true);
   startupFailed = false;

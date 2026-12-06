@@ -6,8 +6,10 @@ import path from "node:path";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 import { checkDependencyFields } from "./dependency-fields.mjs";
+import { foregroundOrigin } from "./foreground-smoke.mjs";
 import {
   builtHtmlAssetReferences,
+  builtViewerEntries,
   hasBuiltJavaScriptEntry,
   isReadingWorkerAsset,
 } from "../src/server/web-asset-path.ts";
@@ -22,17 +24,12 @@ function runNpm(args, options) {
   return execFileSync("npm", args, options); // Standalone POSIX invocation.
 }
 
-const releaseEntries = {
-  cli: "cli.mjs",
-  index: "web/index.html",
-  licenses: "THIRD_PARTY_LICENSES.txt",
-};
 const requiredFiles = [
   "LICENSE",
   "README.md",
   "package.json",
   "dist/build-manifest.json",
-  ...Object.values(releaseEntries).map((file) => "dist/" + file),
+  ...Object.values(builtViewerEntries).map((file) => "dist/" + file),
 ];
 
 function archivePaths(archive) {
@@ -101,7 +98,7 @@ try {
   if (
     !manifest.bin ||
     Object.keys(manifest.bin).length !== 1 ||
-    manifest.bin.miru !== "dist/" + releaseEntries.cli
+    manifest.bin.miru !== "dist/" + builtViewerEntries.cli
   )
     throw new Error("The installed package must declare only miru for its CLI.");
   const projectLicense = await readFile(new URL("../LICENSE", import.meta.url), "utf8");
@@ -128,7 +125,7 @@ try {
     throw new Error("Installed miru command did not show the Miru help banner.");
   // Keep direct ownership of the long-running foreground Node process on Windows.
   const launcher = windows ? process.execPath : path.join(bin, "miru");
-  const launcherArgs = windows ? [path.join(root, "dist", "cli.mjs")] : [];
+  const launcherArgs = windows ? [path.join(root, "dist", builtViewerEntries.cli)] : [];
   if (windows) {
     const resident = spawnSync(launcher, [...launcherArgs, "server"], {
       encoding: "utf8",
@@ -144,7 +141,7 @@ try {
   const missingHome = path.join(directory, "missing-home");
   const failedLaunch = spawnSync(
     process.execPath,
-    [path.join(root, "dist", "cli.mjs"), "--foreground"],
+    [path.join(root, "dist", builtViewerEntries.cli), "--foreground"],
     {
       env: { ...process.env, HOME: missingHome, USERPROFILE: missingHome, MIRU_NO_OPEN: "1" },
       encoding: "utf8",
@@ -217,7 +214,7 @@ try {
     layout.format !== 3 ||
     !layout.entries ||
     Object.hasOwn(layout.entries, "mermaid") ||
-    Object.entries(releaseEntries).some(([key, file]) => layout.entries[key] !== file)
+    Object.entries(builtViewerEntries).some(([key, file]) => layout.entries[key] !== file)
   )
     throw new Error("Invalid packed layout.");
   const workers = layout.webAssets.filter(isReadingWorkerAsset);
@@ -412,41 +409,4 @@ async function stopViewer(viewer) {
     clearTimeout(escalation);
     viewer.stdout.destroy();
   }
-}
-
-// The actual startup contract is one complete foreground announcement. Never
-// retain subsequent logs or print an unexpected line (it may include a grant).
-function foregroundOrigin(viewer) {
-  return new Promise((resolve, reject) => {
-    const limit = 512;
-    const prefix = Buffer.alloc(limit);
-    let size = 0;
-    const timeout = setTimeout(() => finish(new Error("Packaged CLI startup timed out.")), 10000);
-    const invalid = () => finish(new Error("Packaged CLI did not announce a valid local origin."));
-    const failed = () => finish(new Error("Packaged CLI failed to start."));
-    const exited = () => finish(new Error("Packaged CLI exited before startup."));
-    function finish(error, url) {
-      clearTimeout(timeout);
-      viewer.off("error", failed).off("exit", exited);
-      viewer.stdout.off("data", data).off("end", exited);
-      viewer.stdout.resume();
-      if (error) reject(error);
-      else resolve(url);
-    }
-    function data(chunk) {
-      const newline = chunk.indexOf(10);
-      const count = newline >= 0 ? newline : chunk.length;
-      if (size + count > limit) return invalid();
-      chunk.copy(prefix, size, 0, count);
-      size += count;
-      if (newline < 0) return;
-      const match = /^Miru: (http:\/\/localhost:([0-9]{1,5}))\/?\r?$/u.exec(
-        prefix.toString("utf8", 0, size),
-      );
-      if (!match || Number(match[2]) < 1 || Number(match[2]) > 65535) return invalid();
-      finish(undefined, match[1]);
-    }
-    viewer.once("error", failed).once("exit", exited);
-    viewer.stdout.on("data", data).once("end", exited);
-  });
 }

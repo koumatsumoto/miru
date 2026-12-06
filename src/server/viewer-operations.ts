@@ -14,13 +14,14 @@ import {
   mediaType,
   readRegular,
 } from "./files.js";
-import { readDiffStages, readSelectedDiff } from "./git.js";
+import { readDiffStages, readSelectedDiff, unavailableDiff } from "./git.js";
 import { contentSearchTimeoutMs, searchContents } from "./content-search.js";
 import { localResource } from "./preview-resources.js";
 import { createEntry, deleteEntry } from "./entry-mutations.js";
 import { listBatch, listTree, filterTree, treeGit } from "./tree-operations.js";
 import {
   isRasterMime,
+  isStage,
   readLineLocation,
   readViewContext,
   type LineLocation,
@@ -127,6 +128,12 @@ type Handlers = {
     request: OperationRequest<K>,
   ) => Promise<ViewerOutput<K>>;
 };
+
+async function comparableFile(workspace: Workspace, id: unknown) {
+  const target = await workspace.resolveGitFile(id);
+  // Source display may follow a link. Git compares the selected path, not its target.
+  return path.relative(workspace.entryPath(id), target) === "" ? target : null;
+}
 
 function hasOperation<T extends object>(handlers: T, op: unknown): op is keyof T {
   return typeof op === "string" && Object.hasOwn(handlers, op);
@@ -266,24 +273,17 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
     resource: ({ workspace, body, signal }) =>
       localResource(workspace, body.id, body.reference, signal),
     "diff-stages": async ({ workspace, body, signal }) => {
-      const target = await workspace.resolveGitFile(body.id);
-      if (path.relative(workspace.entryPath(body.id), target) !== "") return { stages: [] };
-      return readDiffStages(workspace.root!, target, signal);
+      const target = await comparableFile(workspace, body.id);
+      return target === null ? { stages: [] } : readDiffStages(workspace.root!, target, signal);
     },
     diff: async ({ workspace, body, signal }) => {
-      if (body.stage !== "staged" && body.stage !== "unstaged")
-        throw new UserError("比較対象を選んでください。");
-      const target = await workspace.resolveGitFile(body.id);
-      // Source display may follow a link. Git compares the selected path, not its target.
-      if (path.relative(workspace.entryPath(body.id), target) !== "")
-        return {
-          before: "",
-          after: "",
-          binary: false,
-          message:
+      if (!isStage(body.stage)) throw new UserError("比較対象を選んでください。");
+      const target = await comparableFile(workspace, body.id);
+      return target === null
+        ? unavailableDiff(
             "シンボリックリンク自体の差分は表示できません。リンク先は通常のファイル表示で確認できます。",
-        };
-      return readSelectedDiff(workspace.root!, target, body.stage, signal);
+          )
+        : readSelectedDiff(workspace.root!, target, body.stage, signal);
     },
     edit: async ({ workspace, body }) => {
       const target = await editablePath(workspace, body.id);

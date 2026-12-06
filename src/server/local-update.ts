@@ -1,5 +1,6 @@
 import {
   builtHtmlAssetReferences,
+  builtViewerEntries,
   builtViewerHtmlByteLimit,
   hasBuiltJavaScriptEntry,
   isReadingWorkerAsset,
@@ -30,7 +31,7 @@ import { UpstreamToolError, type UpstreamUpdate, withUpstreamUpdate } from "./up
 
 const BUILD_ID = /^build-[A-Za-z0-9]{6,32}$/u;
 const PACKAGE_NAME = "@koumatsumoto/miru";
-const CLI_NAME = "cli.mjs";
+
 const POINTER = "active.json";
 const CACHE = ".cache";
 const BUILDS = "miru-builds";
@@ -82,7 +83,7 @@ async function requiredDirectory(directory: string) {
 async function sourceRoot(originalEntry: string): Promise<string | undefined> {
   try {
     const entry = await realpath(originalEntry);
-    if (path.basename(entry) !== CLI_NAME) return;
+    if (path.basename(entry) !== builtViewerEntries.cli) return;
     const output = path.dirname(entry);
     const parent = path.dirname(output);
     const cache = path.dirname(parent);
@@ -102,7 +103,8 @@ async function sourceRoot(originalEntry: string): Promise<string | undefined> {
     );
     if (!isRecord(manifest)) return;
     const { name, bin } = manifest;
-    if (name !== PACKAGE_NAME || !isRecord(bin) || bin["miru"] !== "dist/cli.mjs") return;
+    if (name !== PACKAGE_NAME || !isRecord(bin) || bin["miru"] !== "dist/" + builtViewerEntries.cli)
+      return;
     await Promise.all([
       ordinaryFile(path.join(root, "vite.config.ts")),
       ordinaryFile(path.join(root, "src", "cli.ts")),
@@ -140,12 +142,11 @@ type Build = { entry: string; format: 1 | 2 | 3 };
 
 async function validateBuild(directory: string): Promise<Build> {
   await requiredDirectory(directory);
-  const cli = path.join(directory, CLI_NAME);
+  const cli = path.join(directory, builtViewerEntries.cli);
   const web = path.join(directory, "web");
   const assets = path.join(web, "assets");
   const pdf = path.join(assets, "pdfjs");
-  const index = "web/index.html";
-  const licenses = "THIRD_PARTY_LICENSES.txt";
+  const { index, licenses } = builtViewerEntries;
   const mermaid = "web/assets/mermaid.tiny.js";
   await Promise.all([requiredDirectory(web), requiredDirectory(assets)]);
   await Promise.all([ordinaryFile(cli), ordinaryFile(path.join(directory, licenses))]);
@@ -173,9 +174,7 @@ async function validateBuild(directory: string): Promise<Build> {
     if (
       (format !== 2 && format !== 3) ||
       !isRecord(entries) ||
-      entries["cli"] !== CLI_NAME ||
-      entries["index"] !== index ||
-      entries["licenses"] !== licenses ||
+      Object.entries(builtViewerEntries).some(([role, file]) => entries[role] !== file) ||
       (format === 2 ? entries["mermaid"] !== mermaid : Object.hasOwn(entries, "mermaid")) ||
       typeof entries["worker"] !== "string" ||
       !isReadingWorkerAsset(entries["worker"]) ||
@@ -275,7 +274,7 @@ export async function preferredEntry(originalEntry: string, localUpdate = false)
     if (
       localUpdate &&
       active &&
-      (await realpath(originalEntry)) === path.join(stableDirectory, CLI_NAME)
+      (await realpath(originalEntry)) === path.join(stableDirectory, builtViewerEntries.cli)
     ) {
       const stable = await validateBuild(stableDirectory).catch(() => undefined);
       if (stable && stable.format > active.format) return originalEntry;

@@ -8,7 +8,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { chromium } from "@playwright/test";
+import { foregroundOrigin } from "../../scripts/foreground-smoke.mjs";
 
 const exec = promisify(execFile);
 const cli = fileURLToPath(new URL("../../dist/cli.mjs", import.meta.url));
@@ -56,12 +56,11 @@ async function freePort() {
   return String(port);
 }
 
-// A launch is ready only after a complete origin line. Drain both streams without retaining raw
-// diagnostics, which can contain paths or capabilities. Never leave a child running after failure.
-export async function startForeground(entry, args, options, { timeout = 10000 } = {}) {
-  const child = spawn(process.execPath, [entry, "--foreground", ...args], {
-    cwd: options.cwd,
-    env: options.env,
+// Own the test CLI until its streams close, including when the readiness check fails.
+async function startForeground(args, { cwd, env }) {
+  const child = spawn(process.execPath, [cli, "--foreground", ...args], {
+    cwd,
+    env,
     windowsHide: true,
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -78,36 +77,8 @@ export async function startForeground(entry, args, options, { timeout = 10000 } 
     }
   };
   child.stderr.resume();
-  let buffer = "";
   try {
-    const url = await new Promise((resolve, reject) => {
-      const ended = () => fail("exited before readiness");
-      const timer = setTimeout(() => fail("startup timed out"), timeout);
-      function finish() {
-        clearTimeout(timer);
-        child.off("error", ended).off("close", ended);
-        child.stdout.off("data", line);
-      }
-      function fail(reason) {
-        finish();
-        reject(new Error("Miru foreground: " + reason));
-      }
-      function line(chunk) {
-        const eol = chunk.indexOf(10);
-        const length = eol < 0 ? chunk.length : eol;
-        if (buffer.length + length > 512) return fail("invalid startup announcement");
-        buffer += chunk.subarray(0, length).toString("latin1");
-        if (eol < 0) return;
-        const m = /^Miru: (http:\/\/localhost:([0-9]{1,5}))\/?\r?$/u.exec(buffer);
-        if (!m || Number(m[2]) < 1 || Number(m[2]) > 65535)
-          return fail("invalid startup announcement");
-        finish();
-        resolve(m[1]);
-      }
-      child.once("error", ended).once("close", ended);
-      child.stdout.on("data", line);
-    });
-    child.stdout.resume();
+    const url = await foregroundOrigin(child);
     return { url, stop };
   } catch (error) {
     await stop();
@@ -117,13 +88,7 @@ export async function startForeground(entry, args, options, { timeout = 10000 } 
 
 // prepare runs before either browser or CLI; startCli lets a test open a copied reference unchanged.
 export async function withViewer(
-  {
-    browser: runnerBrowser,
-    prepare,
-    target,
-    mode = "foreground",
-    viewport = { width: 1440, height: 1000 },
-  },
+  { browser, prepare, target, mode = "foreground", viewport = { width: 1440, height: 1000 } },
   run,
 ) {
   const directory = await realpath(
@@ -135,7 +100,6 @@ export async function withViewer(
   const opts = { cwd: root, env, timeout: 10000, maxBuffer: 2 * 1024 * 1024, windowsHide: true };
   const git = (...args) => exec("git", args, opts).then((r) => r.stdout);
   const children = [];
-  let ownedBrowser;
   let context;
   let resident = false;
   try {
@@ -145,7 +109,7 @@ export async function withViewer(
     else assert.equal(mode, "foreground");
     const startCli = async (...args) => {
       if (mode === "foreground") {
-        const child = await startForeground(cli, args, opts);
+        const child = await startForeground(args, opts);
         children.push(child);
         return child.url;
       }
@@ -156,12 +120,6 @@ export async function withViewer(
       return match[1];
     };
     const url = await startCli(target ?? root);
-    const browser =
-      runnerBrowser ??
-      (ownedBrowser = await chromium.launch({
-        executablePath:
-          process.env.GITHUB_ACTIONS === "true" ? undefined : process.env.CHROMIUM_PATH,
-      }));
     context = await browser.newContext({ viewport, colorScheme: "light" });
     context.setDefaultTimeout(6000);
     await context.grantPermissions(["clipboard-read", "clipboard-write"], {
@@ -221,11 +179,7 @@ export async function withViewer(
     }
   } finally {
     try {
-      try {
-        await context?.close();
-      } finally {
-        await ownedBrowser?.close();
-      }
+      await context?.close();
     } finally {
       try {
         await Promise.all(children.map((child) => child.stop()));
