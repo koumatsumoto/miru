@@ -289,9 +289,10 @@ test("changing the top folder limits the next full-text search to that subtree",
   );
 });
 
-for (const [name, editsRemain] of [
-  ["when all changes are staged, reopening Diff selects the staged comparison", false],
-  ["when only part is staged, reopening Diff offers both comparisons", true],
+for (const [name, change] of [
+  ["when all changes are staged, reopening Diff selects the staged comparison", "all"],
+  ["when only part is staged, reopening Diff offers both comparisons", "partial"],
+  ["when the last edit is discarded, reopening Diff shows the restored source", "discard"],
 ]) {
   test(name, async ({ browser }) => {
     await withViewer(
@@ -332,6 +333,19 @@ for (const [name, editsRemain] of [
           "textContent",
           "working copy\n",
         );
+        if (change === "discard") {
+          await writeFile(path.join(root, "notes.txt"), "before\n");
+          await diff.click();
+          await expect(code).toHaveAttribute("aria-pressed", "true");
+          await expect(page.locator("#content pre.code")).toHaveJSProperty(
+            "textContent",
+            "before\n",
+          );
+          assert.deepEqual(reads, ["unstaged", "diff-stages"]);
+          assert.equal(await git("status", "--porcelain"), "");
+          return;
+        }
+        const editsRemain = change === "partial";
         await writeFile(path.join(root, "notes.txt"), "now staged\n");
         await git("add", "--", "notes.txt");
         if (editsRemain) await writeFile(path.join(root, "notes.txt"), "later edit\n");

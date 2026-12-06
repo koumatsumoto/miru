@@ -238,15 +238,19 @@ export function createFilePane(api: ViewerClient) {
       if (view.mode === "diff") {
         // The selection already started one stage check. Reuse it on first entry;
         // after leaving Diff, Git may have added a stage without removing the old one.
-        if (current.stagesReady) {
-          await current.stagesReady;
-          if (signal.aborted) return;
-          delete current.stagesReady;
-        } else if (!continuingDiff) await readStages(current, context, signal);
+        if (current.stagesReady) await current.stagesReady;
+        else if (!continuingDiff) await readStages(current, context, signal);
+        if (signal.aborted) return;
+        delete current.stagesReady;
       }
       if (view.mode !== "diff" || !current.stages.length) {
-        // An editor may have saved the working file while its Git comparison was open.
-        if (reuseData && !location && previousMode === "diff" && view.mode !== "diff")
+        // Leaving a comparison or finding it gone must show the current working copy, not its snapshot.
+        if (
+          reuseData &&
+          !location &&
+          current.sourceReady &&
+          (previousMode === "diff" || view.mode === "diff")
+        )
           await readSource(current, context, signal);
         else if (current.sourceReady) await current.sourceReady;
       }
