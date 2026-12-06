@@ -161,7 +161,8 @@ export async function withUpstreamUpdate<T>(
           await git(root, "worktree", "add", "--detach", source, revision);
           try {
             // Never remove/replace the linked checkout's node_modules, even on
-            // install failure. No dependency lifecycle scripts, audit or funding calls.
+            // install failure. Fetch only locked dependencies, not npm's self-update
+            // check; dependency scripts, audit and funding notices are also disabled.
             const npm = spawn(
               "npm",
               [
@@ -175,6 +176,7 @@ export async function withUpstreamUpdate<T>(
                 "--ignore-scripts",
                 "--no-audit",
                 "--no-fund",
+                "--no-update-notifier",
               ],
               {
                 cwd: source,

@@ -1,4 +1,6 @@
 import { execFileSync } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import {
   mkdir,
   mkdtemp,
@@ -58,6 +60,11 @@ it.skipIf(process.platform === "win32")(
   "pins official main, installs new locked dependencies off-tree, and refuses a changed checkout",
   async () => {
     const base = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-upstream-test-")));
+    const registryRequests: string[] = [];
+    const registry = createServer((request, response) => {
+      registryRequests.push(request.url ?? "");
+      response.writeHead(404).end();
+    });
     try {
       vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
       vi.stubEnv("GIT_CONFIG_GLOBAL", os.devNull);
@@ -153,6 +160,18 @@ it.skipIf(process.platform === "win32")(
       commit(author, "new release");
       git(author, "push", remote, "main");
       const target = git(author, "rev-parse", "HEAD");
+      // All locked dependencies in the new release are local. A clean npm
+      // profile with notices enabled must not reach even this local registry.
+      registry.listen(0, "127.0.0.1");
+      await once(registry, "listening");
+      const address = registry.address();
+      if (!address || typeof address === "string") throw new Error("No fixture registry port.");
+      vi.stubEnv("CI", "false");
+      vi.stubEnv("NPM_CONFIG_CACHE", path.join(base, "update-cache"));
+      vi.stubEnv("NPM_CONFIG_OFFLINE", "false");
+      vi.stubEnv("NPM_CONFIG_REGISTRY", `http://127.0.0.1:${address.port}`);
+      vi.stubEnv("NPM_CONFIG_NOPROXY", "127.0.0.1");
+      vi.stubEnv("NPM_CONFIG_UPDATE_NOTIFIER", "true");
       // The linked command may inherit a user-wide npm default; build tools stay project-local.
       vi.stubEnv("NPM_CONFIG_GLOBAL", "true");
       vi.stubEnv("NPM_CONFIG_LOCATION", "global");
@@ -262,7 +281,9 @@ it.skipIf(process.platform === "win32")(
       expect(git(root, "status", "--porcelain")).toBe("");
       expect(git(root, "for-each-ref", "refs/miru")).toBe("");
       expect(git(root, "worktree", "list", "--porcelain").split("worktree ")).toHaveLength(2);
+      expect(registryRequests).toEqual([]);
     } finally {
+      if (registry.listening) await new Promise<void>((resolve) => registry.close(() => resolve()));
       vi.unstubAllEnvs();
       await rm(base, { recursive: true, force: true });
     }
