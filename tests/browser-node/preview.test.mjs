@@ -256,6 +256,31 @@ test("a missing local diagram renderer leaves the original fence and surrounding
   );
 });
 
+test("HTML and SVG files display their original source rather than rendered elements", async ({
+  browser,
+}) => {
+  const files = [
+    ["notes.html", "<h1>議事録</h1>\r\n"],
+    ["circle.svg", '<svg xmlns="http://www.w3.org/2000/svg"><circle r="1"/></svg>\r\n'],
+  ];
+  await withViewer(
+    {
+      browser,
+      async prepare({ root }) {
+        for (const [name, text] of files) await writeFile(join(root, name), text);
+      },
+    },
+    async ({ page }) => {
+      for (const [name, text] of files) {
+        await select(page, name, "code");
+        await expect(page.locator("#content pre.code")).toHaveJSProperty("textContent", text);
+        await expect(mode(page, "preview")).toBeHidden();
+        await expect(page.locator("#content h1, #content svg, #content iframe")).toHaveCount(0);
+      }
+    },
+  );
+});
+
 test("file-mode fallback does not replace an explicit preference or another tab's current view", async ({
   browser,
 }) => {

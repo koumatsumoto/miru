@@ -38,12 +38,21 @@ test("a dragged source range copies its path or contents and the same CLI refere
       }));
       const x = bounds.x + bounds.width / 2;
       const lineY = (n) => y + step * (n - 0.5);
+      const status = gutter.locator(".code-range-status");
+      await page.mouse.click(x, lineY(2));
+      await expect(status).toHaveText("2行を選択");
+      await page.keyboard.down("Shift");
+      try {
+        await page.mouse.click(x, lineY(5));
+      } finally {
+        await page.keyboard.up("Shift");
+      }
+      await expect(status).toHaveText("2〜5行を選択");
       await page.mouse.move(x, lineY(6));
       await page.mouse.down();
       await page.mouse.move(x, lineY(3), { steps: 3 });
       await page.mouse.up();
-      const status = gutter.locator(".code-range-status");
-      assert.equal(await status.textContent(), "3〜6行を選択");
+      await expect(status).toHaveText("3〜6行を選択");
       await page.mouse.click(x, lineY(4), { button: "right" });
       await page.getByRole("menuitem", { name: "行のパスをコピー", exact: true }).click();
       const expected = `src/${filename}:3-6`;
