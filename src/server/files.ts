@@ -118,7 +118,6 @@ export async function readRegular(
     const capacity = budget ? Math.min(limit + 1, budget.allowance) : limit + 1;
     const bytes = await readFilePrefix(handle, capacity, info.size, {
       signal,
-      position: "current",
       onRead: budget?.onRead,
     });
     // A batch that has exactly enough bytes left cannot spend an extra byte probing EOF.
