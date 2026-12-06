@@ -13,6 +13,7 @@ import {
   type State,
   type TreeFilters,
   type TreeListing,
+  type TreeStatus,
   type TreeFilterState,
   type TreeGitFolder,
   type ViewContext,
@@ -40,7 +41,6 @@ const iconPaths = {
   top: "M3 3h10 M8 13V6m-3 3 3-3 3 3",
 } as const;
 type Icon = keyof typeof iconPaths;
-type TreeStatus = Pick<TreeListing, "filters" | "git" | "gitMessage" | "selected">;
 type TreeRow = {
   entry: Entry;
   group: HTMLElement;
