@@ -1,6 +1,7 @@
 import {
   builtHtmlAssetReferences,
   builtViewerHtmlByteLimit,
+  assertPortableBuildAssets,
   hasBuiltJavaScriptEntry,
   isReadingWorkerAsset,
   isWebAssetPath,
@@ -183,6 +184,7 @@ async function validateBuild(directory: string): Promise<Build> {
     ) {
       throw new Error("The staged viewer has an invalid build manifest.");
     }
+    if (format === 3) assertPortableBuildAssets(webAssets);
     const listed = new Set<string>(webAssets);
     if (format === 3 && listed.has(mermaid))
       throw new Error("The staged viewer contains the obsolete Mermaid Tiny bundle.");

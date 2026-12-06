@@ -380,6 +380,30 @@ it("keeps the previous build when a candidate contains two reading workers, but 
   }
 });
 
+it("rejects inconsistent folder spelling in a current build without replacing the last usable generation", async () => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-casing-update-")));
+  try {
+    const entry = await linkedLauncher(root, 3);
+    const activate: Parameters<typeof updateLocalBuild>[2] = async (_, publish) => {
+      await publish(async () => {});
+      return {};
+    };
+    const stage = async (second: string) => {
+      await writeUpdateSources(root, 3, "Charts/day.js", second);
+      return updateLocalBuild(entry, "local", activate);
+    };
+    await stage("Charts/week.js");
+    const previous = await preferredEntry(entry);
+    expect(previous).not.toBe(entry);
+    await expect(stage("charts/week.js")).rejects.toMatchObject({
+      cause: { message: expect.stringContaining("collide on case-insensitive filesystems") },
+    });
+    expect(await preferredEntry(entry)).toBe(previous);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 it("requires a strictly ordered, duplicate-free asset list before activating the staged viewer", async () => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-assets-order-")));
   try {

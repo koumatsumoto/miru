@@ -1,3 +1,5 @@
+import { isWindowsFileName } from "./windows-file-name.ts";
+
 // Producers and staged updates agree on the maximum generated viewer page size.
 export const builtViewerHtmlByteLimit = 512 * 1024;
 
@@ -6,6 +8,34 @@ export function isWebAssetPath(relative: string): boolean {
   return relative
     .split("/")
     .every((part) => part !== "." && part !== ".." && /^[\w.-]+$/u.test(part));
+}
+
+// Platform-independent format 3 archive names: check each directory prefix, not only whole paths.
+export function assertPortableBuildAssets(webAssets: readonly string[]): void {
+  const assets = "web/assets/";
+  const assetPaths = new Map<string, string>();
+  for (const file of webAssets) {
+    const relative = file.slice(assets.length);
+    if (!file.startsWith(assets) || !isWebAssetPath(relative))
+      throw new Error(
+        "Bundled asset cannot be served; use ASCII letters, digits, dot, dash or underscore: " +
+          file,
+      );
+    // Two differently cased directory names can collide even if their files differ.
+    let prefix = assets.slice(0, -1);
+    for (const part of relative.split("/")) {
+      if (!isWindowsFileName(part))
+        throw new Error("Bundled asset name is not portable to Windows: " + file);
+      prefix += "/" + part;
+      const key = prefix.toLowerCase();
+      const previous = assetPaths.get(key);
+      if (previous !== undefined && previous !== prefix)
+        throw new Error(
+          `Bundled assets would collide on case-insensitive filesystems: ${previous}, ${prefix}`,
+        );
+      assetPaths.set(key, prefix);
+    }
+  }
 }
 
 // The release manifest names this worker independently of other lazy assets.
