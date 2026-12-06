@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, writeFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { openDirectory, revealFile } from "../src/server/browser.ts";
+import { openDirectory, revealFile } from "../../src/server/browser.ts";
 
 assert.equal(process.platform, "win32", "Run this smoke test on Windows.");
 const directory = await mkdtemp(path.join(os.tmpdir(), "miru-shell-"));

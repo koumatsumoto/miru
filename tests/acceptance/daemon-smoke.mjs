@@ -18,11 +18,11 @@ import path from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { fixtureGitEnvironment } from "../tests/fixtures/git-environment.mjs";
+import { fixtureGitEnvironment } from "../fixtures/git-environment.mjs";
 import { foregroundOrigin } from "./foreground-smoke.mjs";
 import { verifyUpstream } from "./upstream-smoke.mjs";
 
-const MODULE = fileURLToPath(new URL("../dist/cli.mjs", import.meta.url));
+const MODULE = fileURLToPath(new URL("../../dist/cli.mjs", import.meta.url));
 const exec = promisify(execFile);
 const deadline = 30_000;
 const updatedMarker = '<meta name="miru-test-generation" content="updated">';

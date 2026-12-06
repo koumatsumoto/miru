@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { foregroundOrigin } from "../../scripts/foreground-smoke.mjs";
+import { foregroundOrigin } from "../acceptance/foreground-smoke.mjs";
 import { fixtureGitEnvironment } from "../fixtures/git-environment.mjs";
 
 const exec = promisify(execFile);

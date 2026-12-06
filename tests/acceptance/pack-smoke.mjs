@@ -5,15 +5,14 @@ import os from "node:os";
 import path from "node:path";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
-import { checkDependencyFields } from "./dependency-fields.mjs";
+import { checkDependencyFields } from "../../scripts/dependency-fields.mjs";
 import { foregroundOrigin } from "./foreground-smoke.mjs";
 import {
-  builtHtmlAssetReferences,
   builtViewerEntries,
-  hasBuiltJavaScriptEntry,
+  inspectBuiltViewerHtml,
   isReadingWorkerAsset,
-} from "../src/server/web-asset-path.ts";
-const checkout = fileURLToPath(new URL("../", import.meta.url));
+} from "../../src/server/web-asset-path.ts";
+const checkout = fileURLToPath(new URL("../../", import.meta.url));
 const windows = process.platform === "win32";
 // npm run supplies its own JS entry on both platforms, including a switched Node version in CI.
 const npmCli = process.env.npm_execpath ?? "";
@@ -112,7 +111,7 @@ try {
     manifest.bin.miru !== "dist/" + builtViewerEntries.cli
   )
     throw new Error("The installed package must declare only miru for its CLI.");
-  const projectLicense = await readFile(new URL("../LICENSE", import.meta.url), "utf8");
+  const projectLicense = await readFile(new URL("../../LICENSE", import.meta.url), "utf8");
   if (
     manifest.license !== "0BSD" ||
     !projectLicense.trim() ||
@@ -166,7 +165,7 @@ try {
   );
   execFileSync(
     process.execPath,
-    [fileURLToPath(new URL("./licenses.mjs", import.meta.url)), "--check"],
+    [fileURLToPath(new URL("../../scripts/licenses.mjs", import.meta.url)), "--check"],
     {
       cwd: checkout,
       env: { ...process.env, MIRU_BUILD_DIR: path.join(root, "dist") },
@@ -306,15 +305,15 @@ try {
   const response = await get(url);
   if (!response.ok) throw new Error("Packaged HTML unavailable.");
   const html = await response.text();
-  if (!hasBuiltJavaScriptEntry(html))
-    throw new Error("Packaged HTML does not reference a JavaScript entry.");
+  const { assetReferences, hasJavaScriptEntry } = inspectBuiltViewerHtml(html);
+  if (!hasJavaScriptEntry) throw new Error("Packaged HTML does not reference a JavaScript entry.");
   const assets = new Set(layout.webAssets);
-  const references = new Set(builtHtmlAssetReferences(html));
+  const references = new Set(assetReferences);
   for (const reference of references) {
     if (!assets.has("web" + reference))
       throw new Error("Packaged HTML refers to an unlisted asset: " + reference);
   }
-  const iconSource = await readFile(new URL("../src/web/miru.svg", import.meta.url));
+  const iconSource = await readFile(new URL("../../src/web/miru.svg", import.meta.url));
   let servesMiruIcon = false;
   for (const asset of assets) {
     const resource = asset.slice("web".length);

@@ -1,8 +1,8 @@
 import {
-  builtHtmlAssetReferences,
   builtViewerEntries,
   builtViewerHtmlByteLimit,
-  hasBuiltJavaScriptEntry,
+  hasBuiltViewerSessionMarker,
+  inspectBuiltViewerHtml,
   isReadingWorkerAsset,
   isWebAssetPath,
 } from "./web-asset-path.js";
@@ -151,12 +151,12 @@ async function validateBuild(directory: string): Promise<Build> {
   await Promise.all([requiredDirectory(web), requiredDirectory(assets)]);
   await Promise.all([ordinaryFile(cli), ordinaryFile(path.join(directory, licenses))]);
   const html = await readSmallFile(path.join(directory, index), builtViewerHtmlByteLimit);
-  if (html.split("__EV_SESSION__").length !== 2)
+  if (!hasBuiltViewerSessionMarker(html))
     throw new Error("The staged viewer is missing its session marker.");
-  if (!hasBuiltJavaScriptEntry(html))
-    throw new Error("The staged viewer has no JavaScript entry script.");
+  const { assetReferences, hasJavaScriptEntry } = inspectBuiltViewerHtml(html);
+  if (!hasJavaScriptEntry) throw new Error("The staged viewer has no JavaScript entry script.");
   const referenced = [];
-  for (const reference of builtHtmlAssetReferences(html)) {
+  for (const reference of assetReferences) {
     const file = "web" + reference;
     if (!validAsset(file)) throw new Error("The staged viewer has an invalid asset path.");
     referenced.push(file);
