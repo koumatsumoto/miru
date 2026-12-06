@@ -8,7 +8,7 @@ import { hasTwoSearchCharacters, isRasterMime, type ContentSearch } from "../sha
 import { excludedContentDirectory, excludedContentName } from "./content-search-scope.js";
 import { FileReadLimitExceeded, isTextContent, mediaType, readRegular } from "./files.js";
 import { GitDiscoveryUnavailable, searchWorktreePaths } from "./git.js";
-import { nodeErrorCode } from "./node-errors.js";
+import { missingPathComponent } from "./node-errors.js";
 import { foldSearchText } from "../shared/search-case.js";
 import { inside, UserError, type Workspace } from "./workspace.js";
 
@@ -21,11 +21,6 @@ const workers = 4;
 const snippetLimit = 160;
 const linesPerTurn = 4096;
 const gitEntriesPerTurn = 1024;
-
-function missingEntry(error: unknown) {
-  const code = nodeErrorCode(error);
-  return code === "ENOENT" || code === "ENOTDIR";
-}
 
 async function* regularCandidates(
   root: string,
@@ -47,7 +42,7 @@ async function* regularCandidates(
         const metadata =
           i === 0 ||
           (await lstat(path.join(dir, ".git")).catch((error: unknown) => {
-            if (!missingEntry(error)) throw error;
+            if (!missingPathComponent(error)) throw error;
             return null;
           }));
         if (metadata) repository = await searchWorktreePaths(dir, signal);
@@ -98,7 +93,7 @@ async function* regularCandidates(
         } else yield target;
       }
     } catch (error) {
-      if (i === 0 || !missingEntry(error)) incomplete();
+      if (i === 0 || !missingPathComponent(error)) incomplete();
     }
   }
 }
@@ -225,7 +220,7 @@ export async function searchContents(
       // Exceeding a smaller remaining search allowance still makes it partial.
       if (error instanceof FileReadLimitExceeded && remaining === fileLimit) return null;
       // Git's inventory can contain a path whose file or parent no longer exists.
-      if (!missingEntry(error)) truncated = true;
+      if (!missingPathComponent(error)) truncated = true;
       return null;
     }
   }
