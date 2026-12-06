@@ -1,6 +1,7 @@
 import { isUtf8 } from "node:buffer";
 import { lstat } from "node:fs/promises";
 import path from "node:path";
+import { dependencyFolderNames } from "../../shared/dependency-folders.js";
 import {
   contentSearchGitExcludes,
   excludedContentDirectory,
@@ -13,6 +14,12 @@ import {
   readGitOutput,
 } from "../git/read-command.js";
 import { missingPath, nodeErrorCode } from "../node-errors.js";
+
+// Prune untracked install directories before Git walks them. The search still checks
+// returned paths, including tracked ones. Trailing slashes leave ordinary files alone.
+const untrackedDependencyExcludes = dependencyFolderNames.map(
+  ([, leaf, parent]) => `--exclude=${parent ? `**/${parent}/` : ""}${leaf}/`,
+);
 
 /** Scope Git's read-only file inventory to the canonical browse directory. */
 export async function searchWorktreePaths(
@@ -30,10 +37,7 @@ export async function searchWorktreePaths(
         "--cached",
         "--others",
         "--exclude-standard",
-        // Prune ordinary untracked dependencies before Git lists their contents.
-        "--exclude=node_modules/",
-        "--exclude=.venv/",
-        "--exclude=**/.nuget/packages/",
+        ...untrackedDependencyExcludes,
         ...contentSearchGitExcludes,
         "--",
         ".",

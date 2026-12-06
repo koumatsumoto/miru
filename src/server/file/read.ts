@@ -32,6 +32,13 @@ export const mediaType = (target: string): string =>
     ".markdown": "text/markdown",
     ".mdown": "text/markdown",
   })[path.extname(target).toLowerCase()] ?? "text/plain";
+
+/** PDF and raster files have no source text, regardless of the bytes they contain. */
+export function isBinaryMediaPath(target: string): boolean {
+  const mime = mediaType(target);
+  return mime === "application/pdf" || isRasterMime(mime);
+}
+
 export function externalKind(target: string): ExternalKind | null {
   const mime = mediaType(target);
   return mime === "application/pdf" ? "pdf" : mime === "text/html" ? "html" : null;

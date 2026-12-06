@@ -4,9 +4,14 @@ import path from "node:path";
 import { setImmediate as yieldToIo } from "node:timers/promises";
 import { dependencyFolderKind } from "../shared/dependency-folders.js";
 import { sourceLineBreaks } from "../shared/source-line-breaks.js";
-import { hasTwoSearchCharacters, isRasterMime, type ContentSearch } from "../shared/viewer-api.js";
+import { hasTwoSearchCharacters, type ContentSearch } from "../shared/viewer-api.js";
 import { excludedContentDirectory, excludedContentName } from "./content-search-scope.js";
-import { FileReadLimitExceeded, isTextContent, mediaType, readRegular } from "./file/read.js";
+import {
+  FileReadLimitExceeded,
+  isBinaryMediaPath,
+  isTextContent,
+  readRegular,
+} from "./file/read.js";
 import { GitDiscoveryUnavailable } from "./git/read-command.js";
 import { missingPathComponent } from "./node-errors.js";
 import { searchWorktreePaths } from "./search/git-inventory.js";
@@ -202,8 +207,7 @@ export async function searchContents(
     bytes += length;
   };
   async function read(target: string, allowance: number): Promise<Buffer | "budget" | null> {
-    const mime = mediaType(target);
-    if (mime === "application/pdf" || isRasterMime(mime)) return null;
+    if (isBinaryMediaPath(target)) return null;
     const remaining = Math.min(fileLimit, allowance);
     try {
       // Check mode before opening, so a regular search never opens a named pipe
