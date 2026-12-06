@@ -11,7 +11,7 @@ import {
 } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { readContent } from "../src/server/files";
+import { readContent } from "../src/server/file/read";
 import { localResource } from "../src/server/preview-resources";
 import { UserError, Workspace } from "../src/server/workspace";
 

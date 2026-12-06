@@ -18,7 +18,9 @@ import os from "node:os";
 import path from "node:path";
 import { Workspace } from "../src/server/workspace";
 import { listBatch, listTree } from "../src/server/tree-operations";
-import { listDirectory, openSearchResult, readRegular, searchInRoot } from "../src/server/files";
+import { listDirectory } from "../src/server/tree/directory";
+import { openSearchResult, searchInRoot } from "../src/server/search/paths";
+import { readRegular } from "../src/server/file/read";
 import { localResource } from "../src/server/preview-resources";
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();

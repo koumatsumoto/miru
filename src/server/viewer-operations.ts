@@ -8,12 +8,11 @@ import { absolutePath, explicitTargetError, Workspace, UserError } from "./works
 import {
   readContent,
   inspectSelection,
-  openSearchResult,
-  searchInRoot,
   externalKind,
   mediaType,
   readRegular,
-} from "./files.js";
+} from "./file/read.js";
+import { openSearchResult, searchInRoot } from "./search/paths.js";
 import { readDiffStages, readSelectedDiff, unavailableDiff } from "./git.js";
 import { contentSearchTimeoutMs, searchContents } from "./content-search.js";
 import { localResource } from "./preview-resources.js";

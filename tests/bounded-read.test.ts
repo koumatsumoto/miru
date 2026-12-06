@@ -16,7 +16,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { expect, it, vi } from "vite-plus/test";
-import { FileReadLimitExceeded, readRegular } from "../src/server/files";
+import { FileReadLimitExceeded, readRegular } from "../src/server/file/read";
 import { readFilePrefix } from "../src/server/bounded-read";
 import { readPublishedDaemon } from "../src/server/daemon-protocol";
 import { checkoutEnvironment } from "../src/server/git-environment";

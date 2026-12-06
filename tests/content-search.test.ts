@@ -16,7 +16,8 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { searchContents } from "../src/server/content-search";
-import { readContent, searchInRoot } from "../src/server/files";
+import { readContent } from "../src/server/file/read";
+import { searchInRoot } from "../src/server/search/paths";
 import * as directories from "../src/server/directory-names";
 import * as gitInventory from "../src/server/git";
 import { checkoutEnvironment } from "../src/server/git-environment";

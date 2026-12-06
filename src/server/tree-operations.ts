@@ -18,14 +18,15 @@ import {
 import { directoryName, openDirectory } from "./directory-names.js";
 import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
+import { inspectSelection } from "./file/read.js";
+import { changedChildren, listDirectory, type DirectoryEntry } from "./tree/directory.js";
 import {
-  changedChildren,
-  inspectSelection,
+  type GitChange,
+  ignoredNames,
+  incompleteGitStatus,
   isGitDeletion,
-  listDirectory,
-  type DirectoryEntry,
-} from "./files.js";
-import { type GitChange, ignoredNames, incompleteGitStatus, repositoryState } from "./git.js";
+  repositoryState,
+} from "./git.js";
 import { parseTreeQuery, searchTree } from "./tree-search.js";
 import { UserError, type Workspace } from "./workspace.js";
 

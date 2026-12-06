@@ -6,7 +6,8 @@ import { expect, it } from "vite-plus/test";
 import { dependencyFolderKind } from "../src/shared/dependency-folders";
 import { searchContents } from "../src/server/content-search";
 import { checkoutEnvironment } from "../src/server/git-environment";
-import { listDirectory, searchInRoot } from "../src/server/files";
+import { listDirectory } from "../src/server/tree/directory";
+import { searchInRoot } from "../src/server/search/paths";
 import { parseTreeQuery, searchTree } from "../src/server/tree-search";
 import { Workspace } from "../src/server/workspace";
 
