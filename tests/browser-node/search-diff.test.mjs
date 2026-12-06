@@ -252,11 +252,10 @@ test("changing the top folder limits the next full-text search to that subtree",
       await expect(rows.filter({ hasText: "仕様/手順.md:2" })).toBeVisible();
       await expect(rows.filter({ hasText: "運用/手順.md:2" })).toBeVisible();
       await query.press("Escape");
-      const folder = page.locator("#tree").getByRole("button", { name: "運用", exact: true });
-      await folder.hover();
-      await folder
-        .locator("..")
-        .getByRole("button", { name: "このフォルダをトップにして表示する" })
+      const tree = page.getByRole("navigation", { name: "ファイルツリー" });
+      await tree.getByRole("button", { name: "運用", exact: true }).hover();
+      await tree
+        .getByRole("button", { name: "「運用」をトップにして表示する", exact: true })
         .click();
       await expect(page.locator("#folder-name")).toHaveAttribute("title", path.join(root, "運用"));
       await query.fill("確認項目");

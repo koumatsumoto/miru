@@ -1,48 +1,5 @@
 import { createRegistry } from "@koumatsumoto/miru-highlight";
-import {
-  javascript,
-  typescript,
-  jsx,
-  tsx,
-  json,
-  jsonc,
-  python,
-  yaml,
-  gitignore,
-  gitattributes,
-  dotenv,
-  toml,
-  shell,
-  sql,
-  html,
-  xml,
-  css,
-  csharp,
-  csv,
-  tsv,
-} from "@koumatsumoto/miru-highlight/languages";
+import * as sourceLanguages from "@koumatsumoto/miru-highlight/languages";
 import { markdownLanguage } from "@koumatsumoto/miru-highlight-markdown";
 
-export const languages = createRegistry([
-  javascript,
-  typescript,
-  jsx,
-  tsx,
-  json,
-  jsonc,
-  python,
-  yaml,
-  gitignore,
-  gitattributes,
-  dotenv,
-  toml,
-  shell,
-  sql,
-  html,
-  xml,
-  css,
-  csharp,
-  csv,
-  tsv,
-  markdownLanguage,
-]);
+export const languages = createRegistry([...Object.values(sourceLanguages), markdownLanguage]);

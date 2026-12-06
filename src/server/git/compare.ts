@@ -1,13 +1,7 @@
 import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
-import {
-  diffStages,
-  isRasterMime,
-  type DiffStages,
-  type GitDiff,
-  type Stage,
-} from "../../shared/viewer-api.js";
-import { isTextContent, mediaType, readRegular } from "../file/read.js";
+import { diffStages, type DiffStages, type GitDiff, type Stage } from "../../shared/viewer-api.js";
+import { isBinaryMediaPath, isTextContent, readRegular } from "../file/read.js";
 import { missingPathComponent, nodeErrorCode } from "../node-errors.js";
 import { inside, UserError } from "../workspace.js";
 import { gitOutputByteLimit, readGit, type GitBounds } from "./read-command.js";
@@ -109,11 +103,6 @@ function diffChange(file: string, stage: Stage, changes: GitChange[]) {
   return { change, status, changed: hasChange(status) };
 }
 
-function binaryDiffPath(target: string) {
-  const mime = mediaType(target);
-  return mime === "application/pdf" || isRasterMime(mime);
-}
-
 export function unavailableDiff(message: string, binary = false): GitDiff {
   return { before: "", after: "", binary, message };
 }
@@ -124,7 +113,7 @@ export async function readDiffStages(
   signal?: AbortSignal,
 ): Promise<DiffStages> {
   signal?.throwIfAborted();
-  if (binaryDiffPath(file)) return { stages: [] };
+  if (isBinaryMediaPath(file)) return { stages: [] };
   const { repo, changes, gitMessage, incomplete } = await repositoryState(root, signal, file);
   if (gitMessage) return { stages: [], message: gitMessage };
   if (!repo) return { stages: [] };
@@ -191,11 +180,11 @@ export async function readDiff(
   const original = change?.originalPath;
   const source = status === "R" || status === "C" ? (original ?? file) : file;
   if (
-    binaryDiffPath(file) ||
+    isBinaryMediaPath(file) ||
     (original &&
       (source === original || !changed) &&
       inside(boundary, original) &&
-      binaryDiffPath(original))
+      isBinaryMediaPath(original))
   ) {
     return changed
       ? unavailableDiff("バイナリの差分はテキスト表示できません。", true)

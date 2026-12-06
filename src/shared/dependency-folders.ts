@@ -1,4 +1,11 @@
-export type DependencyFolderKind = "node" | "python" | "nuget";
+// Manager, directory name, and parent where that name is not sufficient.
+export const dependencyFolderNames = [
+  ["node", "node_modules"],
+  ["python", ".venv"],
+  ["nuget", "packages", ".nuget"],
+] as const;
+
+export type DependencyFolderKind = (typeof dependencyFolderNames)[number][0];
 
 /** Recognize the conventional directory itself, not its arbitrary descendants. */
 export function dependencyFolderKind(target: string): DependencyFolderKind | undefined {
@@ -9,8 +16,7 @@ export function dependencyFolderKind(target: string): DependencyFolderKind | und
     .split(windows ? /[\\/]/u : "/")
     .filter(Boolean);
   const name = parts.at(-1);
-  if (name === "node_modules") return "node";
-  if (name === ".venv") return "python";
-  if (name === "packages" && parts.at(-2) === ".nuget") return "nuget";
-  return undefined;
+  return dependencyFolderNames.find(
+    ([, leaf, parent]) => name === leaf && (parent === undefined || parts.at(-2) === parent),
+  )?.[0];
 }

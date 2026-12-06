@@ -5,8 +5,10 @@ import path from "node:path";
 import { expect, it } from "vite-plus/test";
 import { dependencyFolderKind } from "../src/shared/dependency-folders";
 import { searchContents } from "../src/server/content-search";
+import { readContent } from "../src/server/file/read";
 import { checkoutEnvironment } from "../src/server/git-environment";
 import { listDirectory } from "../src/server/tree/directory";
+import { searchWorktreePaths } from "../src/server/search/git-inventory";
 import { searchInRoot } from "../src/server/search/paths";
 import { parseTreeQuery, searchTree } from "../src/server/tree-search";
 import { Workspace } from "../src/server/workspace";
@@ -139,6 +141,9 @@ it.each(["plain", "git"])(
         await mkdir(path.dirname(target), { recursive: true });
         await writeFile(target, "SearchMarker");
       }
+      const workspace = new Workspace(root);
+      await workspace.open(root);
+      const top = workspace.root!;
       if (mode === "git") {
         const options = {
           cwd: root,
@@ -150,14 +155,21 @@ it.each(["plain", "git"])(
           },
         };
         execFileSync("git", ["init", "-q"], options);
+        const inventory = await searchWorktreePaths(top, new AbortController().signal);
+        expect(inventory?.incomplete).toBe(false);
+        expect([...inventory!.paths].sort()).toEqual(files.toSorted());
         // A tracked dependency still cannot contribute content to search.
         execFileSync("git", ["add", "-f", "--", ...installed, files[0]!], options);
       }
-      const workspace = new Workspace(root);
-      await workspace.open(root);
       const search = await searchContents(workspace, "SearchMarker");
       expect(search.truncated).toBe(false);
       expect(search.results.map(({ displayPath }) => displayPath).sort()).toEqual(files.toSorted());
+      // Search exclusion is not an exclusion from ordinary, explicit local-file viewing.
+      const selected = path.join(top, "project", "node_modules", "module", "index.js");
+      await workspace.open(selected, top);
+      expect(workspace.selected).toBe(selected);
+      const target = await workspace.resolve(workspace.id(selected));
+      expect((await readContent(target, workspace.root!)).text).toBe("SearchMarker");
     } finally {
       await rm(root, { recursive: true, force: true });
     }

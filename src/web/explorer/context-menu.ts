@@ -132,7 +132,7 @@ export function bindExplorerMenu({
         }
       }
     } else if (entry && !entry.deleted) {
-      addItem("ファイルマネージャーで開く", () => fileAction("reveal", entry.id));
+      addItem("ファイルの場所を表示", () => fileAction("reveal", entry.id));
       addItem("ファイルを編集", () => fileAction("edit", entry.id));
     }
     if (entry && !root && !entry.deleted && !entry.symlink) {

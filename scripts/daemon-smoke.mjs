@@ -18,6 +18,7 @@ import path from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { fixtureGitEnvironment } from "../tests/fixtures/git-environment.mjs";
 import { foregroundOrigin } from "./foreground-smoke.mjs";
 import { verifyUpstream } from "./upstream-smoke.mjs";
 
@@ -54,7 +55,7 @@ async function run() {
   const port = blocker.address().port;
   const blockerUrl = new URL(`http://127.0.0.1:${port}/`);
   const env = {
-    ...process.env,
+    ...fixtureGitEnvironment(),
     HOME: home,
     XDG_STATE_HOME: path.join(root, "state"),
     XDG_CONFIG_HOME: path.join(root, "config"),
@@ -62,8 +63,6 @@ async function run() {
     MIRU_PORT: String(port),
     MIRU_NO_OPEN: "1",
     EV_NO_OPEN: "1",
-    GIT_CONFIG_NOSYSTEM: "1",
-    GIT_CONFIG_GLOBAL: "/dev/null",
     NPM_CONFIG_CACHE: npmCache,
     NPM_CONFIG_OFFLINE: "true",
     NPM_CONFIG_AUDIT: "false",

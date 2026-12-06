@@ -9,6 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { foregroundOrigin } from "../../scripts/foreground-smoke.mjs";
+import { fixtureGitEnvironment } from "../fixtures/git-environment.mjs";
 
 const exec = promisify(execFile);
 const cli = fileURLToPath(new URL("../../dist/cli.mjs", import.meta.url));
@@ -26,17 +27,11 @@ export async function assertEventually(assertion, { timeout = 5000 } = {}) {
 }
 
 function fixtureEnvironment(home, runtime) {
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")),
-  );
   return {
-    ...env,
+    ...fixtureGitEnvironment(),
     HOME: home,
     USERPROFILE: home,
     XDG_CONFIG_HOME: path.join(home, ".config"),
-    GIT_CONFIG_NOSYSTEM: "1",
-    GIT_CONFIG_GLOBAL: os.devNull,
-    GIT_TERMINAL_PROMPT: "0",
     GIT_AUTHOR_NAME: "Miru Test",
     GIT_AUTHOR_EMAIL: "miru@example.invalid",
     GIT_COMMITTER_NAME: "Miru Test",

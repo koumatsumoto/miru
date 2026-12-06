@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { assertEventually, withViewer } from "./fixtures.mjs";
 
 test("browse a folder, copy a file path, search within the top, and return to the parent", async ({
@@ -12,6 +12,7 @@ test("browse a folder, copy a file path, search within the top, and return to th
       browser,
       async prepare({ root }) {
         await mkdir(path.join(root, "資料"));
+        await mkdir(path.join(root, "営業"));
         await writeFile(path.join(root, "資料", "notes.txt"), "読めた\n");
         await writeFile(path.join(root, "outside.txt"), "別のフォルダ\n");
       },
@@ -37,17 +38,32 @@ test("browse a folder, copy a file path, search within the top, and return to th
       await folder.press("Enter");
       await inside.waitFor({ state: "hidden" });
 
-      await folder.focus();
-      await page.keyboard.press("Tab");
-      const top = tree.getByRole("button", { name: "このフォルダをトップにして表示する" });
-      assert.ok(await top.evaluate((el) => el.matches(":focus")));
+      await folder.press("Shift+F10");
+      const folderMenu = page.getByRole("menu", { name: "フォルダの操作", exact: true });
+      await expect(
+        folderMenu.getByRole("menuitem", { name: "ファイルマネージャーで開く", exact: true }),
+      ).toBeVisible();
+      await page.keyboard.press("Escape");
+
+      for (const name of ["営業", "資料"]) {
+        await tree.getByRole("button", { name, exact: true }).focus();
+        await page.keyboard.press("Tab");
+        await expect(
+          tree.getByRole("button", { name: `「${name}」をトップにして表示する`, exact: true }),
+        ).toBeFocused();
+      }
       await page.keyboard.press("Enter");
       await assertEventually(async () =>
         assert.equal(await page.locator("#folder-name").textContent(), "資料"),
       );
       await inside.press("Shift+F10");
       const menu = page.getByRole("menu", { name: "ファイルの操作" });
-      await menu.waitFor();
+      await expect(
+        menu.getByRole("menuitem", { name: "ファイルの場所を表示", exact: true }),
+      ).toBeVisible();
+      await expect(
+        menu.getByRole("menuitem", { name: "ファイルマネージャーで開く", exact: true }),
+      ).toHaveCount(0);
       await page.keyboard.press("Escape");
       assert.ok(await inside.evaluate((el) => el.matches(":focus")));
       await inside.click({ button: "right" });

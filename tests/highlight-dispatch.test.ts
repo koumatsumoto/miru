@@ -26,6 +26,25 @@ it.each(publicLanguages)(
   },
 );
 
+it.each([
+  ["task.PY", "pY attributes", "python"],
+  ["window.pyw", "python", "python"],
+  ["module.pyi", "PYTHON", "python"],
+  [".github/workflows/check.YAML", "yMl title", "yaml"],
+  ["config.yml", "YAML", "yaml"],
+])("recognizes %s and fence %s as %s", (filename, fence, language) => {
+  const fromFile = languages.forFilename(filename);
+  expect(fromFile?.id).toBe(language);
+  expect(languages.forFence(fence)).toBe(fromFile);
+});
+
+it("leaves unsupported filenames and similar fence labels plain", () => {
+  expect(languages.forFilename("notes.txt")).toBeUndefined();
+  expect(languages.forFilename("bad.yaml.bak")).toBeUndefined();
+  expect(languages.forFence("pythonish")).toBeUndefined();
+  expect(languages.forFence("yaml-like")).toBeUndefined();
+});
+
 it("uses the Explorer-provided basename without interpreting a literal backslash as a separator", () => {
   const source = '{"name": "🐈" /* notes */}';
   const filename = "notes\\TSCONFIG.JSON";
