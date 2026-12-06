@@ -101,6 +101,7 @@ export async function readRegular(
     async function verifyName() {
       const current = await lstat(target).catch(changedIfMissing);
       if (current.ino !== info.ino || current.dev !== info.dev) throw changed();
+      return current;
     }
     if (root) {
       const actual = await realpath(
@@ -128,7 +129,15 @@ export async function readRegular(
       (capacity === limit && bytes.length === limit && (await handle.stat()).size > limit);
     // The editor may also replace the selected path during the body read. Keep
     // appends on the same file, but never label the previous file as its replacement.
-    if (root) await verifyName();
+    if (root) {
+      const current = await verifyName();
+      // A truncate or same-length save may have mixed two versions across short reads.
+      if (
+        current.size < info.size ||
+        (current.size === info.size && current.mtimeMs !== info.mtimeMs)
+      )
+        throw changed();
+    }
     if (oversized)
       throw new FileReadLimitExceeded("読み込み中にファイルが上限サイズを超えました。");
     return bytes;

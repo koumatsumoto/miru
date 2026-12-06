@@ -10,6 +10,7 @@ import {
   realpath,
   rename,
   rm,
+  utimes,
   writeFile,
 } from "node:fs/promises";
 import os from "node:os";
@@ -148,6 +149,36 @@ it("does not publish the previous file under an editor's atomically replaced pat
     await rm(root, { recursive: true, force: true });
   }
 });
+
+it.each(["new notes", "new"])(
+  "does not join old and new text after an in-place editor save to %j",
+  async (saved) => {
+    const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-in-place-save-")));
+    try {
+      const target = path.join(root, "draft.md");
+      await writeFile(target, "old draft");
+      // Equal-length versions must also be distinguishable on coarse timestamp filesystems.
+      await utimes(target, 1, 1);
+      const key = Buffer.alloc(32);
+      const workspace = new Workspace(root, key);
+      await workspace.open(root);
+      const id = workspace.id(target);
+      const operation = createViewerOperation({ home: root }, key);
+      const read = () =>
+        operation({ op: "read", id, context: { root, selected: id, diffMode: false } });
+      readObserver.afterRead = async (file, count) => {
+        if (file !== target || !count) return;
+        readObserver.afterRead = undefined;
+        await writeFile(target, saved);
+      };
+      await expect(read()).rejects.toThrow("ファイルが変わりました");
+      await expect(read()).resolves.toMatchObject({ text: saved, relativePath: "draft.md" });
+    } finally {
+      readObserver.afterRead = undefined;
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
 
 it("retains a small buffer when a file grows slightly during a preview read", async () => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-growing-preview-")));
