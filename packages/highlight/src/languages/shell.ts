@@ -3,6 +3,7 @@ import type { Language, ScanContext } from "../index.ts";
 const commandWords = new Set(
   "if then elif else fi for select while until do done case esac function".split(" "),
 );
+const declarationCommands = new Set(["alias", "declare", "export", "local", "readonly", "typeset"]);
 const commandFollows = new Set(["if", "then", "elif", "else", "while", "until", "do"]);
 // Longest spelling first for each leading character.
 const operators: Readonly<Record<string, readonly string[]>> = {
@@ -54,6 +55,11 @@ function afterWordGap(source: string, start: number) {
     at = escapeEnd(source, at);
   }
   return at;
+}
+
+function isProcessOpening(source: string, at: number) {
+  const c = source.charAt(at);
+  return (c === "<" || c === ">") && source[afterLineJoins(source, at + 1)] === "(";
 }
 
 // Bash's pipeline grammar permits time [-p] [--], not arbitrary utility options.
@@ -281,6 +287,10 @@ function hereBodyEnd(source: string, start: number, { delimiter, stripTabs, quot
 type CasePhase = "subject" | "delimiter" | "arm" | "pattern" | "body";
 const logicalName = /[A-Za-z_](?:[A-Za-z_0-9]|\\(?:\r\n?|\n))*/y;
 const plainWord = /[^ \t\r\n"'`$\\|&;()<>]+/y;
+function plainWordEnd(source: string, start: number) {
+  plainWord.lastIndex = start;
+  return plainWord.test(source) ? plainWord.lastIndex : start + 1;
+}
 type Emit = ScanContext["emit"];
 
 // One scope describes which unquoted words are reserved and which parentheses
@@ -295,6 +305,8 @@ class CommandScope {
   private functionName = false;
   private loopHeader: "subject" | "delimiter" | undefined;
   private conditionDepth: number | undefined;
+  private declarationArgs = false;
+  private arrayDepth: number | undefined;
 
   constructor(pending: HereDoc[]) {
     this.pending = pending;
@@ -305,7 +317,7 @@ class CommandScope {
   }
 
   private takeWord() {
-    if (this.wordStart) {
+    if (this.wordStart && this.arrayDepth === undefined) {
       this.loopHeader = this.loopHeader === "subject" ? "delimiter" : undefined;
       const last = this.cases.length - 1;
       if (this.cases[last] === "subject") this.cases[last] = "delimiter";
@@ -336,13 +348,15 @@ class CommandScope {
       }
       this.pending.length = 0;
       this.wordStart = true;
+      if (this.arrayDepth !== undefined) return at;
+      this.declarationArgs = false;
       if (this.position !== "piped") this.position = "command";
       this.redirect = undefined;
       this.functionName = false;
       if (this.loopHeader !== "delimiter") this.loopHeader = undefined;
       return at;
     }
-    if (this.wordStart && c === "#") {
+    if (this.wordStart && c === "#" && !this.arrayDepth) {
       const at = lineEnd(source, start);
       emit?.(start, at, "comment");
       return at;
@@ -354,6 +368,22 @@ class CommandScope {
     if (c === '"' || c === "'" || c === "`" || c === "$") {
       this.takeWord();
       return "word";
+    }
+
+    const array = this.arrayDepth;
+    if (array !== undefined) {
+      this.wordStart = false;
+      if (isProcessOpening(source, start)) return "process";
+      if ("()|".includes(c)) {
+        // Parentheses inside an extglob are part of the element, not a subshell.
+        if (c === "(") {
+          if (array >= maxGroupDepth) return source.length;
+          this.arrayDepth = array + 1;
+        } else if (c === ")") this.arrayDepth = array === 0 ? undefined : array - 1;
+        emit?.(start, start + 1, "operator");
+        return start + 1;
+      }
+      return plainWordEnd(source, start);
     }
 
     const phase = this.cases[this.cases.length - 1];
@@ -380,7 +410,7 @@ class CommandScope {
     if (condition !== undefined) {
       // A conditional has operands, not commands. Group delimiters (including
       // regex parentheses) must not open subshells or end a surrounding $(...).
-      if ((c === "<" || c === ">") && source[afterLineJoins(source, start + 1)] === "(") {
+      if (isProcessOpening(source, start)) {
         this.wordStart = false;
         return "process";
       }
@@ -395,8 +425,7 @@ class CommandScope {
         return end;
       }
       this.wordStart = false;
-      plainWord.lastIndex = start;
-      return plainWord.test(source) ? plainWord.lastIndex : start + 1;
+      return plainWordEnd(source, start);
     }
     if (
       this.wordStart &&
@@ -415,14 +444,16 @@ class CommandScope {
     if (
       this.wordStart &&
       this.redirect === undefined &&
-      (this.position !== "argument" || this.loopHeader !== undefined || !inCommands)
+      (this.position !== "argument" ||
+        this.declarationArgs ||
+        this.loopHeader !== undefined ||
+        !inCommands)
     ) {
       const at = this.name(source, start, phase, emit);
       if (at !== undefined) return at;
     }
     this.takeWord();
-    plainWord.lastIndex = start;
-    return plainWord.test(source) ? plainWord.lastIndex : start + 1;
+    return plainWordEnd(source, start);
   }
 
   private operator(source: string, start: number, emit?: Emit) {
@@ -457,6 +488,7 @@ class CommandScope {
       if (this.commandStart()) this.position = "prefix";
       this.redirect = "target";
     } else {
+      this.declarationArgs = false;
       this.position = op === "|" || op === "|&" ? "piped" : "command";
       this.redirect = undefined;
     }
@@ -503,12 +535,23 @@ class CommandScope {
     ) {
       this.cases.pop();
       this.position = "argument";
-    } else if (inCommands && this.position !== "argument" && assignment) {
-      emit?.(start, at, "property");
-      emit?.(at, at + assignment, "operator");
-      this.position = "prefix";
-      this.wordStart = false;
-      return at + assignment;
+    } else if (inCommands && assignment && (this.position !== "argument" || this.declarationArgs)) {
+      const end = at + assignment;
+      const opening = afterLineJoins(source, end);
+      const array = source[opening] === "(";
+      if (array || this.position !== "argument") {
+        emit?.(start, at, "property");
+        emit?.(at, end, "operator");
+        if (!this.declarationArgs) this.position = "prefix";
+        this.wordStart = false;
+        if (!array) return end;
+        this.arrayDepth = 0;
+        this.wordStart = true;
+        emit?.(opening, opening + 1, "operator");
+        return opening + 1;
+      }
+      this.takeWord();
+      return end;
     } else if (
       inCommands &&
       this.loopHeader !== "subject" &&
@@ -529,6 +572,14 @@ class CommandScope {
       }
       this.position = commandFollows.has(word) ? "command" : "argument";
     } else {
+      if (
+        bare &&
+        inCommands &&
+        this.position !== "argument" &&
+        !this.functionName &&
+        declarationCommands.has(word)
+      )
+        this.declarationArgs = true;
       this.takeWord();
       return at;
     }

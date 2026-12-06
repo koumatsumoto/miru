@@ -497,6 +497,70 @@ it("marks case keywords only in their own phase, including the last arm without 
 });
 
 it.each([
+  ["values=(if then fi) more+=(case while done)", ["values", "more"]],
+  ["declare -a values=(if then fi) more+=(case while done)", ["values", "more"]],
+  ["typeset -A values=([if]=then [case]=while)", ["values"]],
+  ["local -a values=(if then fi)", ["values"]],
+  ["readonly values=(if then fi)", ["values"]],
+  ["export values=(if then fi)", ["values"]],
+  ["alias values=(if then fi)", ["values"]],
+  ["values=\\" + "\r\n(then # not a command\r\n else)", ["values"]],
+])("does not treat Bash array elements as commands in %s", (array, names) => {
+  const marks = ranges(array + "; if check; then :; fi");
+  expect(marks.filter(([kind]) => kind === "keyword").map(([, word]) => word)).toEqual([
+    "if",
+    "then",
+    "fi",
+  ]);
+  expect(marks.filter(([kind]) => kind === "property").map(([, word]) => word)).toEqual(names);
+});
+
+it("keeps array patterns and expansions separate from real subshell commands", () => {
+  const source = [
+    "values=(if @(!(then|while)|case) $(read_item) \"$name\" '--)' \\) done)",
+    "(case item in (item) :;; esac)",
+    "printf '%s' 'values=(if)'",
+  ].join("\n");
+  const marks = ranges(source);
+  expect(marks.filter(([kind]) => kind === "keyword").map(([, word]) => word)).toEqual([
+    "case",
+    "in",
+    "esac",
+  ]);
+  expect(marks).toContainEqual(["string", "$(read_item)"]);
+  expect(marks).toContainEqual(["property", "$name"]);
+  expect(marks).toContainEqual(["string", "'values=(if)'"]);
+});
+
+it("keeps an array and its process substitution inside the outer command substitution", () => {
+  const process = ["<(cat <<'DOC'", ") $document", "DOC", ")"].join("\n");
+  const array = "values=(if " + process + ' "$(read_item)" then)';
+  const substitution = "$( " + array + '; printf "%s" "${values[@]}" )';
+  const marks = ranges("out=" + substitution + '; echo "$out"');
+  expect(marks).toContainEqual(["string", substitution]);
+  expect(marks).toContainEqual(["property", "$out"]);
+  expect(marks.filter(([kind]) => kind === "keyword")).toEqual([]);
+  expect(ranges(array)).toContainEqual(["string", process]);
+});
+
+it("retains queued outer here-document data when a multiline array starts on the same row", () => {
+  const source = [
+    "cat <<END; values=(if",
+    ") $document while",
+    "END",
+    "then)",
+    "if ready; then :; fi",
+  ].join("\n");
+  const marks = ranges(source);
+  expect(marks).toContainEqual(["string", ") $document while\n"]);
+  expect(marks.filter(([kind]) => kind === "keyword").map(([, word]) => word)).toEqual([
+    "if",
+    "then",
+    "fi",
+  ]);
+});
+
+it.each([
   "[[ ok && case == x ]]",
   "[[ ok && case ]]",
   "[[ (then || elif) && done ]]",
