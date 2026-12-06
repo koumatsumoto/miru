@@ -795,6 +795,7 @@ export function createTree({
       if (query.trim()) {
         const request = new AbortController();
         searchRequest = request;
+        const announceNoMatches = notifyIfUnchanged();
         const progress = appendEmpty(tree, 0, "");
         progress.setAttribute("role", "status");
         const timer = setTimeout(() => {
@@ -823,7 +824,7 @@ export function createTree({
         else {
           const message = result.truncated ? "検索は途中までです" : "一致する項目はありません";
           appendEmpty(tree, 0, message);
-          if (!result.truncated && !result.gitMessage) notify(message);
+          if (!result.truncated && !result.gitMessage) announceNoMatches(message);
         }
         if (result.truncated)
           report(new Error("すべての検索結果を確認できませんでした。" + (result.gitMessage ?? "")));
