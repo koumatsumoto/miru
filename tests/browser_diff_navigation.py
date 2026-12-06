@@ -434,6 +434,42 @@ def check_diff_navigation(browser, url, home, git_env):
                         renamed.write_bytes(original)
                     page.locator("[data-mode=diff]").press("Enter")
                     expect(new_pane).to_contain_text("Only in the working tree")
+
+                    # A keyboard user must not lose focus to the document body when a
+                    # new read fails and the active Preview button becomes unavailable.
+                    preview = page.locator("[data-mode=preview]")
+                    held = []
+
+                    def is_read(request):
+                        return request.url == endpoint and (request.post_data_json or {}).get("op") == "read"
+
+                    def hold_read(route):
+                        if is_read(route.request):
+                            held.append(route)
+                        else:
+                            route.continue_()
+
+                    for move_focus in (False, True):
+                        page.route(endpoint, hold_read)
+                        try:
+                            with page.expect_request(is_read):
+                                preview.press("Enter")
+                            if move_focus:
+                                page.locator("#query").focus()
+                            held.pop().fulfill(status=503, json={"error": "本文を取得できません。"})
+                            expect(preview).to_be_hidden()
+                            expect(page.locator("#status")).to_have_text("本文を取得できません。")
+                            expect(new_pane).to_contain_text("Only in the working tree")
+                            expect(page.locator("#query") if move_focus else content).to_be_focused()
+                        finally:
+                            for route in held:
+                                route.continue_()
+                            page.unroute(endpoint, hold_read)
+                        if not move_focus:
+                            row(renamed.name).click()
+                            expect(preview).to_be_enabled()
+                            page.locator("[data-mode=diff]").press("Enter")
+                            expect(new_pane).to_contain_text("Only in the working tree")
                 if file == extra:
                     panes.last.hover()
                     page.mouse.wheel(90, 0)

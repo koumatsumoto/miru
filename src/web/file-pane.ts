@@ -86,6 +86,7 @@ export function createFilePane(api: ViewerClient) {
     for (const button of modeButtons) {
       const choice = readMode(button.dataset["mode"]);
       const supported = choice !== undefined && supportsMode(choices, choice);
+      if (!supported && document.activeElement === button) content.focus({ preventScroll: true });
       button.hidden = choice !== "diff" && !supported;
       button.disabled = busy || !supported;
     }
@@ -112,8 +113,6 @@ export function createFilePane(api: ViewerClient) {
       delete current.file;
       current.sourceError = errorMessage(error);
     }
-    if (!sourceModes(current.file).code && document.activeElement?.matches("[data-mode=code]"))
-      content.focus({ preventScroll: true });
     renderControls();
   }
   function loadData(entry: SelectedFile, context: ViewContext): FileData {
