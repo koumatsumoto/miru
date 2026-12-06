@@ -234,7 +234,10 @@ do not navigate there expecting Miru.
   Matching changed lines line up across the two panes, with a stronger tint on
   the characters that changed.
   The file buttons move within changed files already shown in the Explorer, without
-  expanding folders for you. The stage choice stays the same.
+  expanding folders for you. The stage choice stays the same. Returning to Code for
+  the same file rereads the working copy and restores your previous scroll position
+  and selected lines. Opening another file or jumping to a new line takes precedence.
+  If the reread fails, Miru keeps the current diff and shows a notice.
 - Source files and Markdown code fences use offline syntax highlighting for
   TypeScript (`.ts .mts .cts`), JavaScript (`.js .mjs .cjs`), TSX, JSX,
   Markdown, JSON (including `.webmanifest`), JSONC (including `tsconfig.json` and `jsconfig.json`),
