@@ -16,6 +16,7 @@ test("the Explorer creates a file on disk, keeps it on cancel, and deletes only 
       const entry = path.join(root, name);
       const menuItem = (label) => page.getByRole("menuitem", { name: label, exact: true });
 
+      await expect(tree.getByRole("button", { name: "existing.txt", exact: true })).toBeVisible();
       await page.locator("#folder-name").press("Shift+F10");
       await Promise.all([
         page.waitForEvent("dialog").then((dialog) => dialog.accept(name)),
