@@ -29,7 +29,7 @@ let busy = true;
 let currentState: State | null = null;
 let startupFailed = false;
 let retryListing: (() => Promise<void>) | undefined;
-bindExplorerResize(element("explorer-resize"));
+bindExplorerResize(element("explorer-resize"), element("folder-name"));
 const stage = element<HTMLSelectElement>("stage");
 stage.value = tab.current()?.stage ?? "unstaged";
 // Preferences are independent of the current top and remain keyboard-accessible
