@@ -234,3 +234,51 @@ test("changing the top folder limits the next full-text search to that subtree",
     },
   );
 });
+
+test("a slow Explorer filter shows progress only for the current search and clears it after failure", async ({
+  browser,
+}) => {
+  await withViewer(
+    {
+      browser,
+      async prepare({ root }) {
+        await writeFile(path.join(root, "before.txt"), "before");
+        await writeFile(path.join(root, "after.txt"), "after");
+      },
+    },
+    async ({ page }) => {
+      const tree = page.locator("#tree");
+      const query = page.locator("#tree-query");
+      const progress = tree.getByRole("status");
+      const release = Promise.withResolvers();
+      const nextStarted = Promise.withResolvers();
+      await page.route("**/api", async (route) => {
+        const { op, query: term } = route.request().postDataJSON();
+        if (op !== "tree-search") return route.fallback();
+        if (term === "error")
+          return route.fulfill({ status: 422, json: { error: "一覧を取得できません。" } });
+        if (term === "after") nextStarted.resolve();
+        await release.promise;
+        await route.fallback();
+      });
+      await page.locator("#tree-filter-toggle").click();
+      try {
+        await query.fill("before");
+        await expect(progress).toHaveText("検索中…");
+        await expect(tree.getByRole("button")).toHaveCount(0);
+        await query.fill("after");
+        await nextStarted.promise;
+        await expect(progress).toHaveText("検索中…");
+        release.resolve();
+        await expect(tree.getByRole("button", { name: "after.txt", exact: true })).toBeVisible();
+        await expect(tree.getByRole("button", { name: "before.txt", exact: true })).toHaveCount(0);
+        await expect(progress).toHaveCount(0);
+        await query.fill("error");
+        await expect(page.locator("#status")).toHaveText("一覧を取得できません。");
+        await expect(progress).toHaveCount(0);
+      } finally {
+        release.resolve();
+      }
+    },
+  );
+});

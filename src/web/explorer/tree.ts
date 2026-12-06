@@ -21,6 +21,7 @@ import {
   type ViewerOutput,
 } from "../../shared/viewer-api";
 import type { ViewerClient } from "../api";
+import { skeletonDelay } from "../loading-skeleton";
 import { element, errorMessage, notify, notifyIfUnchanged } from "../dom";
 
 export type NavigateArgs = ["parent"] | ["top", string];
@@ -402,6 +403,7 @@ export function createTree({
       empty.style.setProperty("--tree-depth", String(depth));
       empty.textContent = text;
       container.append(empty);
+      return empty;
     }
     function draw(
       entries: (Entry & { displayPath?: string })[],
@@ -793,6 +795,11 @@ export function createTree({
       if (query.trim()) {
         const request = new AbortController();
         searchRequest = request;
+        const progress = appendEmpty(tree, 0, "");
+        progress.setAttribute("role", "status");
+        const timer = setTimeout(() => {
+          if (!request.signal.aborted) progress.textContent = "検索中…";
+        }, skeletonDelay);
         let result: ViewerOutput<"tree-search">;
         try {
           result = await api(
@@ -805,6 +812,8 @@ export function createTree({
           if (request.signal.aborted) return;
           throw error;
         } finally {
+          clearTimeout(timer);
+          progress.remove();
           if (searchRequest === request) searchRequest = undefined;
         }
         if (!active()) return;
