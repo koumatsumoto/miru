@@ -6,7 +6,7 @@ import path from "node:path";
 import { repositoryState } from "../src/server/git/worktree";
 import { searchWorktreePaths } from "../src/server/search/git-inventory";
 import { checkoutEnvironment } from "../src/server/git-environment";
-import { parseTreeQuery, searchTree } from "../src/server/tree-search";
+import { parseTreeQuery, searchTree } from "../src/server/tree/filter";
 import { Workspace } from "../src/server/workspace";
 import { startServer } from "../src/server/server";
 import { createViewerOperation } from "../src/server/viewer-operations";

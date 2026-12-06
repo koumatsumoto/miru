@@ -1,5 +1,5 @@
 import path from "node:path";
-import { dependencyFolderKind } from "../shared/dependency-folders.js";
+import { dependencyFolderKind } from "../../shared/dependency-folders.js";
 
 const gitMetadataName = ".git";
 const variableNames = [".env", ".dev.vars"];

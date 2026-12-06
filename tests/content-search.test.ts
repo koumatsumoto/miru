@@ -15,13 +15,13 @@ import {
 } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { searchContents } from "../src/server/content-search";
+import { searchContents } from "../src/server/search/content";
 import { readContent } from "../src/server/file/read";
 import { searchInRoot } from "../src/server/search/paths";
 import * as directories from "../src/server/directory-names";
 import * as gitInventory from "../src/server/search/git-inventory";
 import { checkoutEnvironment } from "../src/server/git-environment";
-import { parseTreeQuery, searchTree } from "../src/server/tree-search";
+import { parseTreeQuery, searchTree } from "../src/server/tree/filter";
 import { createViewerOperation } from "../src/server/viewer-operations";
 import { Workspace } from "../src/server/workspace";
 import type { ContentSearch } from "../src/shared/viewer-api";

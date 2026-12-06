@@ -6,7 +6,7 @@ import {
   contentSearchGitExcludes,
   excludedContentDirectory,
   excludedContentName,
-} from "../content-search-scope.js";
+} from "./content-scope.js";
 import {
   GitDiscoveryUnavailable,
   NoGitWorktree,

@@ -24,10 +24,10 @@ import {
   repositoryState,
 } from "../src/server/git/worktree";
 import { checkoutEnvironment } from "../src/server/git-environment";
-import { searchContents } from "../src/server/content-search";
+import { searchContents } from "../src/server/search/content";
 import { changedChildren, listDirectory } from "../src/server/tree/directory";
 import { readContent } from "../src/server/file/read";
-import { listTree } from "../src/server/tree-operations";
+import { listTree } from "../src/server/tree/operations";
 import { Workspace } from "../src/server/workspace";
 import { createViewerOperation } from "../src/server/viewer-operations";
 const dirs: string[] = [];
