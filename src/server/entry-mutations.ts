@@ -1,7 +1,8 @@
 import { constants, type Stats } from "node:fs";
-import { lstat, mkdir, open, opendir, realpath, rmdir, unlink } from "node:fs/promises";
+import { lstat, mkdir, open, realpath, rmdir, unlink } from "node:fs/promises";
 import path from "node:path";
 import type { ReceivedInput, ViewerOutput } from "../shared/viewer-api.js";
+import { directoryName, openDirectory } from "./directory-names.js";
 import { nodeErrorCode } from "./node-errors.js";
 import { isWindowsFileName } from "./windows-file-name.js";
 import { pathTooLongMessage, UserError, type Workspace } from "./workspace.js";
@@ -143,9 +144,12 @@ async function planDeletion(entry: Deletion): Promise<Deletion[]> {
   for (const { target, info } of entries) {
     if (!info.isDirectory()) continue;
     if (!sameEntry(await canonicalDirectory(target), info)) throw directoryChanged();
-    for await (const { name } of await opendir(target)) {
+    for await (const childEntry of await openDirectory(target)) {
       if (entries.length >= deletionEntryLimit)
         throw new UserError("項目が多すぎます。小さなフォルダに分けて削除してください。");
+      const name = directoryName(childEntry.name);
+      if (name === null)
+        throw new UserError("UTF-8 で表示できない名前を含むフォルダは削除できません。");
       if (gitMetadata(name)) throw new UserError("Git の管理情報を含むフォルダは削除できません。");
       const child = path.join(target, name);
       const childInfo = await lstat(child);

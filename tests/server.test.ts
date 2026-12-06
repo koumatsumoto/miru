@@ -2155,6 +2155,40 @@ describe("Explorer filesystem operations", () => {
     expect(await readFile(path.join(module, "index.js"), "utf8")).toBe("export const value = 1;\n");
   });
 
+  it.skipIf(process.platform !== "linux")(
+    "preserves an imported folder when a filename cannot be represented in its Explorer listing",
+    async () => {
+      const { root, api } = await fixture();
+      const imported = path.join(root, "files", "archive");
+      const nested = path.join(imported, "documents");
+      await mkdir(nested, { recursive: true });
+      const visible = path.join(imported, "keep.txt");
+      const legacy = Buffer.concat([
+        Buffer.from(nested + path.sep),
+        Buffer.from("café.txt", "latin1"),
+      ]);
+      await writeFile(visible, "Readable");
+      await writeFile(legacy, "Archive text");
+      try {
+        const view: unknown = await (await api("state")).json();
+        if (!isNavigationState(view) || !view.root) throw new Error("Missing root");
+        const id = (await mutationEntries(api, view.root.id)).get("archive");
+        const nestedId = id && (await mutationEntries(api, id)).get("documents");
+        if (!nestedId) throw new Error("Missing imported folder");
+        expect((await mutationEntries(api, nestedId)).size).toBe(0);
+        const response = await api("delete-entry", { id, directory: true });
+        expect(response.status).toBe(400);
+        expect(await response.json()).toEqual({
+          error: "UTF-8 で表示できない名前を含むフォルダは削除できません。",
+        });
+        expect(await readFile(visible, "utf8")).toBe("Readable");
+        expect(await readFile(legacy, "utf8")).toBe("Archive text");
+      } finally {
+        await rm(legacy, { force: true });
+      }
+    },
+  );
+
   it("updates an explicitly expanded Python dependency listing after deleting only its selected subfolder", async () => {
     const { root, api } = await fixture();
     const files = path.join(root, "files");
