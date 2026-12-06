@@ -1,113 +1,132 @@
 # Miru
 
-Miru is a desktop browser viewer for **quickly and safely reading local files**.
-Run `miru` to open a file or folder without an editor or a Git repository. Use the
-diff view when you want to see what changed.
+Miru は、パソコンのブラウザーで**手元のファイルを素早く安全に読む**ためのツールです。エディターや Git リポジトリがなくても、ファイルやフォルダを開けます。差分表示は、変更を確かめたいときに使います。
 
-Miru has **zero external requests while viewing** and **zero runtime npm
-dependencies**. Markdown, highlighting, diffs, and diagrams run locally. The
-explicit `miru update` command and apps you choose to open are outside the
-viewer's offline policy.
+閲覧中の外部通信と実行時の npm 依存はありません。Markdown、構文の色付け、差分、図の表示は端末内で処理します。明示的な `miru update` と、利用者が起動した外部アプリは対象外です。
 
-## License
+<a id="quick-start-browser-viewer"></a>
 
-Miru’s original code is [0BSD](LICENSE). Copy and paste it into your own
-projects, modify it, or redistribute it for personal or commercial use.
-No credit or license notice is required for Miru’s own code.
+## はじめる
 
-Third-party [character tables](https://github.com/koumatsumoto/miru/blob/main/packages/markdown/src/data/SOURCES.md) and
-[conformance test fixtures](https://github.com/koumatsumoto/miru/blob/main/packages/markdown/test/spec/SOURCES.md)
-keep their own licenses and notices.
-In a packed installation, see `dist/THIRD_PARTY_LICENSES.txt` for the
-bundled runtime data notices.
+Node.js **24.11 以降の 24 系、または 26 以降**と npm が必要です。差分確認や GitHub からの更新には、PATH に Git が必要です。スマートフォンのブラウザーはサポートしていません。
 
-## Quick start: browser viewer
-
-Miru runs locally and opens in a desktop browser on the same computer.
-Smartphone browsers (iOS and Android) are not supported. On Windows, use
-native PowerShell for Windows files or WSL to view WSL files and Git repositories
-without copying them to Windows.
-
-- Node.js **24.11+ (24.x)** or **26+** and npm. Git on PATH is needed for
-  showing changes and diffs, and for the explicit update from GitHub.
-- From the cloned repository, install dependencies and build once:
+ソースを取得したら、リポジトリの直下で一度ビルドします。配布ファイルから入れる場合は[配布と削除](#distribution)を参照してください。
 
 ```sh
 npm ci --include=dev --include=optional --ignore-scripts
 npm run build
 ```
 
-From a built checkout on native Windows, open a file or directory in PowerShell:
+**WSL・Linux・macOS** では、ビルドしたリポジトリで `npm link` を実行すると `miru` が使えます。システムサービスは入りません。リンクを作らない場合は、実際のビルド先を指定して `node /path/to/miru/dist/cli.mjs` を使います。
+
+```sh
+npm link
+miru .               # 今いるフォルダを開く
+miru notes.md        # ファイルを開く
+miru diff            # 今いるフォルダの変更を確認する
+miru server          # 常駐サーバーを起動する（任意）
+miru status          # 常駐状態を確認する
+miru stop            # 常駐を停止する
+```
+
+最初の `miru <path>` でサーバーが起動します。既定のアドレスは `http://127.0.0.1:41783/`。同じアドレスでも閲覧場所はタブごとに独立し、ターミナルを閉じても、ログアウトや WSL の停止までは使えます。ポートを変更するときは停止してから `MIRU_PORT`（1024–65535）を指定します。既に動いているポートを別の端末で使うときは未指定にします。
+
+**ネイティブ Windows** は PowerShell で手元の Windows ファイルを開きます。WSL 内のファイルは WSL から Linux パスで開けます。Windows 側へコピーする必要はありません。
 
 ```powershell
 node .\dist\cli.mjs --foreground 'C:\Projects\My notes\README.md'
 ```
 
-The foreground viewer runs until Ctrl+C. The resident commands below are for
-WSL, Linux, and macOS. Use `miru --help` to list commands.
+`--foreground` は Ctrl+C で終了します。ブラウザーが開かないときは `MIRU_NO_OPEN=1`（旧名 `EV_NO_OPEN=1` も可）で表示されたアドレスを開きます。常駐の起動リンクは一度限りなので共有しないでください。アドレスは書き換えず、前面起動では `localhost`、常駐では `127.0.0.1` を使います。コマンド名と同名のファイルは `miru -- update` のように区別します。
 
-On WSL, Linux, and macOS, run `npm link` from the built Miru checkout to register
-the `miru` command. It links that checkout without installing a system
-service. Without a link, run `node /path/to/miru/dist/cli.mjs` instead of `miru`,
-using the actual path to your build.
+<a id="viewing"></a>
+<a id="find-a-file"></a>
+
+## ファイルを探す
+
+`miru` はホーム、`miru .` は現在のフォルダを開きます。ツリーでファイルを選ぶだけでは、閲覧範囲の起点（以下、トップ）は変わりません。フォルダの行末ボタンでトップを移動し、↑で親へ戻れます。左の絞り込みはツリーの表示だけを変えます。既定では `.git` を隠し、`node_modules` は表示します。
+
+ヘッダー検索は現在のトップから探します。2文字以上入力し、↓で候補へ移動、Escapeで検索語を消します。フォルダの候補はそのフォルダを、ファイルの候補はその親をトップにして開きます。
+
+- **ファイル名**：入力中に名前・相対パスを検索します。本文は読みません。シンボリックリンクと `.git` は対象外です。親からは依存フォルダの中を探さず、そのフォルダをトップにすれば名前検索できます。
+- **全文**：選んだときだけ本文を読み、候補から該当行を開きます。検索語を変えると **ファイル名** に戻ります。通常のフォルダでは Git は不要ですが、Git 作業ツリーの全文検索には必要です。無視設定で除外された未追跡ファイル、依存フォルダ、シンボリックリンク、バイナリ、`.env`・`.dev.vars` 系は検索しません。
+
+全文検索に索引はありません。512 KiB を超えるファイルは読み飛ばします。途中までの結果が出たら絞り込んでください。名前検索は最大100件・30,000項目・約1.8秒、全文検索は最大150行・10,000項目・64 MiBで、約2秒を過ぎると新たな読み取りを始めません。
+
+<a id="read-and-share-lines"></a>
+
+## 原文を読む・行を共有する
+
+読める形式に応じて **プレビュー**・**コード**・**差分** が使えます。Markdown はプレビューとコード、ラスター画像はプレビューで読めます。HTML や SVG を含む UTF-8 のテキストは原文を表示します。本文と個々のプレビュー資源の上限は 2 MiB。対応していない構文や上限を超える色付けでは、原文をそのまま表示します。
+
+行番号をクリックすると1行、ドラッグまたは Shift+クリックで範囲を選べます。行番号を右クリックし、**行のパスをコピー** で位置を、**行の内容をコピー** で改行や空白を含む原文を取得します。
 
 ```sh
-npm link
-miru server          # start the local server in the background (optional)
-miru .               # open this folder without occupying the terminal
-miru notes.md        # open this file in its own view
-miru diff            # show changes under the current folder
-miru status          # show whether the resident server is running
-miru stop            # stop the resident server
-miru update          # fetch official main, build and switch to it
+miru src/example.ts:42
+miru 'notes/meeting memo.txt:42-48'
 ```
 
-The first `miru <path>` starts the resident server if needed. Each tab keeps
-its own view at the same address (default `http://127.0.0.1:41783/`). An
-occupied port is an error. To change `MIRU_PORT` (1024–65535), stop Miru first;
-leave it unset in other terminals to reuse the running port. The server survives
-terminal closure, not login or WSL shutdown. Use `--` before a name that
-matches a command: `miru -- update`.
+コピーされるパスは **閲覧トップからの相対パス** です。たとえば `miru src` の画面で `example.ts:42` をコピーしたら、`src` を作業ディレクトリにして開きます。別の人や AI に渡すときもトップを添えると、同名ファイルを取り違えません。1文字の名前は `./a:42` としてコピーします。POSIX で `name:42` という実ファイルを開くなら `miru -- 'name:42'` とします。
 
-Use `miru --foreground <path>` to keep one viewer in the terminal until Ctrl+C.
-If no browser opens, use `MIRU_NO_OPEN=1` to print a fresh link. Open it
-promptly; a resident launch link is single-use and should not be shared.
-`EV_NO_OPEN=1` is also supported. Use the printed address: the resident server
-expects `127.0.0.1` and the foreground server expects `localhost`.
-In WSL, use Linux paths. Miru opens the browser on Windows and converts paths
-to Windows form only when handing files to Windows apps.
+Markdown プレビューは表やタスク一覧に対応します。リンクは無効で、生の HTML は `details`・`summary`・`br`・`kbd` とトップ内のラスター画像に限定します。画像は同じものの再掲も含め、1文書40箇所まで表示します。開けない文書は **コード** で読めます。構文ごとの対応と退避動作は[テストの案内](https://github.com/koumatsumoto/miru/blob/main/docs/reading-spec.md)にまとめています。
 
-### Update a linked checkout
+<a id="offline-diagrams"></a>
 
-On WSL, Linux and macOS, run **`miru update`** from any directory. It updates
-the linked checkout, not your current directory: that checkout must be yours,
-not group- or world-writable, and on clean `main` with the official GitHub
-HTTPS or SSH `origin`. Git and npm must be on PATH.
+### Mermaid の図
 
-Miru builds the official revision in a temporary worktree using locked
-dependencies, without install scripts. It starts the new server before
-switching; failed fetches, builds, or starts leave the old server usable.
-Reload your existing tabs after a successful switch. If you used a different
-port for each view in an older build, run `miru <path>` once to open the fixed address.
-Miru never switches branches, resets, stashes, or overwrites conflicting ignored files.
+フローチャート、シーケンス図、ER 図、クラス図、状態図、円グラフ、タイムラインの閲覧に対応します。スタイル、リンク、設定は適用しません。描画対象は1文書につき先頭の8個までで、描けない場合は記法を原文で読めます。
 
-- **Local changes:** use `miru update --local` to rebuild the linked working
-  tree without fetching or installing. Update the link's installed build
-  dependencies yourself when the lockfile changes.
-- **Interrupted updates:** if writing the switch fails after the fast-forward,
-  fix the reported permissions and rerun; do not reset Git. If a stale lock is
-  reported, first check no update or build is running for that checkout, then
-  remove only `.cache/miru-builds/update.lock`. Leave the build directories and
-  `active.json` in place.
-- **Native Windows:** `miru update` is unavailable. Update and rebuild the
-  checkout before restarting, or [replace the tarball](#distribution) on any platform.
+````markdown
+```mermaid
+flowchart LR
+  A[開始] --> B[確認]
+```
+````
 
-**One-time migration from a launcher that shipped PDF.js or Mermaid Tiny:**
-in the clean linked official checkout on `main`, rebuild the launcher and
-explicitly update the local build. The old launcher cannot validate the new
-asset format. The same link and browser tabs can use the new generation after
-this change. Subsequent updates use `miru update`. For a packed installation,
-use the [tarball replacement steps](#distribution).
+<a id="review-changes"></a>
+
+### 差分を確認する
+
+`miru diff` は現在のフォルダ以下の変更だけを開きます。Windows のビルド済みチェックアウトでは `node .\dist\cli.mjs --foreground diff` を使えます。
+
+**unstaged** はインデックスから作業ツリー、**staged** は HEAD からインデックスの比較です。削除されたファイルも Git の差分で読めます。通常の一覧を優先し、Git の状態が取得できない場合でもファイルは読めます。選んだステージを読めなければ、読める別のステージを使います。未追跡のファイルやトップの外から移動したファイルは追加として表示し、トップ外の原文は読みません。Miru はステージ・コミットを行わず、元の改行も書き換えません。
+
+差分から原文へ戻ると、外部で保存された変更も読み直します。同じファイルのコードに戻ると元の位置・選択範囲が復元されます。読み直せないときは、読める差分と理由を表示します。
+
+<a id="file-actions-and-settings"></a>
+
+### ファイル操作と設定
+
+ツリーや見出しを右クリックするか、Shift+F10 でメニューを開きます。パスのコピー、ファイルマネージャーで表示、作成・削除ができます。フォルダの削除は確認が必要です。対象はフォルダ自体を含め最大10万項目とし、内部のシンボリックリンクはたどりません。トップや Git の管理情報を含むフォルダは保護されます。
+
+**ファイルを編集** は Windows／WSL で Notepad、macOS で TextEdit に引き渡します。ネイティブ Linux ではパスをコピーしてエディターで開きます。Linux でファイルマネージャーを利用するには `gdbus` と `FileManager1` 対応のデスクトップ環境が必要です。HTML と PDF は **既定のアプリで開く** から明示的に渡せます。Miru 自体は PDF の本文を読みません。
+
+仕切りはドラッグまたは矢印キーで動かせます。テーマは左下の設定で変え、閲覧中のファイルとは別の `~/.miru/settings.json` に保存します。右下にバージョンと、取得できる場合はビルドの識別子が出ます。外部で保存した変更は、同じファイルを選び直すか、ブラウザーを再読み込みすると反映されます。
+
+<a id="security-boundary"></a>
+
+## 安全に使う
+
+Miru は端末内でのみ使い、外部へ公開したりリバースプロキシの背後に置いたりしないでください。サーバー側で認証と閲覧範囲を確認しますが、同じ OS 権限で動くほかのソフトウェアからの保護を目的とはしていません。Markdown は隔離フレームで表示し、HTML は原文として扱います。
+
+閲覧中に Git のリモートデータを取得したり、外部の差分ツールや Git LFS などのフィルターを実行したりしません。フィルターが必要なら理由を示して Git 状態の取得を見送ります。サブモジュールの中を読むときは、そのフォルダを明示的に開きます。[設計上の境界](https://github.com/koumatsumoto/miru/blob/main/docs/architecture.md#5-閲覧時の通信安全性性能)も参照してください。
+
+<a id="update-a-linked-checkout"></a>
+
+## 更新する
+
+WSL・Linux・macOS のリンク版は、どのディレクトリからでも `miru update` で更新できます。対象は `npm link` した公式チェックアウトです。自分が所有し、他の利用者が書き込めず、未変更の `main` と公式 HTTPS または SSH の `origin` が必要です。Git と npm は PATH に置きます。
+
+公式版は一時作業ツリーでロック済みの依存を使い、インストールスクリプトなしでビルドします。失敗しても旧サーバーを使えます。成功したら既存のタブを再読み込みしてください。ブランチの切替、reset、stash、競合する無視対象の上書きは行いません。
+
+- ローカルの作業ツリーをビルドし直すだけなら `miru update --local`。取得・依存のインストールはしません。ロックファイル変更後は依存を更新してから使います。
+- 世代の切り替えに失敗したら、報告された権限を直して再実行します。Git を reset しないでください。古いロックが残った場合は、更新やビルドが動いていないことを確認してから `.cache/miru-builds/update.lock` だけを削除し、ビルド先のディレクトリと `active.json` は残します。
+- ネイティブ Windows は `miru update` に対応していません。ソース版はチェックアウトを更新してビルドし直し、再起動します。配布版は[新しい tarball に入れ替えます](#distribution)。
+
+<details>
+<summary>PDF.js／Mermaid Tiny を含む旧リンク版からの移行（一度だけ）</summary>
+
+公式チェックアウトの未変更の `main` で、新しいランチャーをビルドしてから世代を切り替えます。以前の版でビューごとに別ポートを使っていた場合は、移行後に `miru <path>` で固定アドレスを開きます。
 
 ```sh
 git pull --ff-only origin main
@@ -116,227 +135,26 @@ npm run build
 node ./dist/cli.mjs update --local
 ```
 
-## Viewing
+次回からは `miru update` を使います。配布版の移行は[入れ替え手順](#distribution)に従います。
 
-### Find a file
+</details>
 
-`miru` opens your home; `miru .` opens the current directory. Paths are relative
-to the calling directory. Selecting a file in the tree keeps the viewing top.
-Expand a folder to see its children, use its right-hand button to make it the
-top, or choose ↑ to move up. The funnel filters the tree by name, path, Git
-ignore rules or changes. By default the tree hides `.git`, not `node_modules`.
+<a id="distribution"></a>
 
-Header search starts under the current top. Type at least two characters, then
-use ↓ to reach results or Escape to clear. Choosing a folder makes it the new
-top; choosing a file opens it under its containing folder.
+## 配布と削除
 
-- **ファイル名** searches names and relative paths as you type, without reading
-  file contents. It skips `.git` and symlinks, and lists dependency folders without
-  searching inside them. Up to 100 results, 30,000 entries or about 1.8 seconds.
-- **全文** searches content only when selected; editing the query returns to
-  **ファイル名**. Selecting a match opens its line in Code. Git is required inside
-  a worktree, not in a plain folder. The search skips ignored untracked files,
-  dependency folders, symlinks, binary files, and `.env` / `.dev.vars` variants
-  (even examples). Files over 512 KiB are skipped in full. There is no index:
-  a search reads up to 64 MiB, 150 matching lines or 10,000 entries and stops
-  starting reads after about two seconds. Narrow the query if results are partial.
-
-### Read and share lines
-
-Select **プレビュー**, **コード** or **差分** when available. Miru remembers your
-preferred mode, and falls back to an available one. Markdown offers Preview
-and Code, raster images offer Preview, and UTF-8 files including HTML and SVG
-can be read as source. The text and individual resource limit is 2 MiB.
-
-In Code, click a line number to select it; click it again to clear. Drag or
-Shift-click to select a range. Right-click the gutter and choose **行のパスをコピー**
-for a reusable reference, or **行の内容をコピー** for the source including the
-original inter-line whitespace. Open a reference with `miru src/example.ts:42`
-or `miru src/example.ts:42-48`. Quote paths with spaces. Copied paths start at
-the viewing top: if you opened `miru src`, use `example.ts:42` from `src`.
-One-letter names are copied as `./a:42` to avoid Windows drive ambiguity.
-On POSIX systems, `miru -- 'name:42'` instead opens that literal filename.
-
-Source files and Markdown fences share offline highlighting: JavaScript,
-TypeScript, JSX/TSX, C#, Python, Markdown, JSON/JSONC, YAML, TOML, dotenv,
-Git ignore/attributes, shell, SQL, HTML, XML, CSS, CSV and TSV. Highlighting
-does not validate or execute code. Unsupported or over-budget input stays
-plain. See the [reading tests](https://github.com/koumatsumoto/miru/blob/main/docs/reading-spec.md)
-for supported syntax and fallback examples.
-
-Markdown Preview supports GFM, including tables and static task checkmarks.
-Document links are disabled. Raw HTML is limited to details/summary, br, kbd
-and local raster img; other tags display as text. Images resolve within the
-viewing top; missing images show a label. A document can
-show up to 40 eligible image placements, including repeats. Unsupported or
-over-budget diagrams stay readable as source (see [offline diagrams](#offline-diagrams)).
-If a large or deeply nested document cannot preview, use Code. If small
-files repeatedly cannot preview, rebuild the checkout or [replace the tarball](#distribution).
-
-### Review changes
-
-Run `miru diff` to start with changes under the current folder, not the entire
-parent repository. On native Windows, use `miru --foreground diff` or
-`node .\dist\cli.mjs --foreground diff` from a built checkout. If Git status
-is unavailable, Miru shows the regular tree.
-A deleted file opens its Diff instead of a missing working copy. Choose
-**unstaged** for index → working tree or **staged** for HEAD → index. Miru
-uses the other stage when the selected one has no readable change. Untracked
-files compare against an empty side. A Git-reported move in from outside
-the top appears as an addition; Miru does not read the source outside that top. Miru never stages or commits and does not run filters or normalize
-line endings. The headings identify different final line endings on text sides.
-
-Use previous/next change to move between blocks and the file buttons to move
-between changed files already shown. Returning to Code or Preview rereads the
-working copy; Code restores the scroll position and selected lines for the same
-file. If rereading fails, Miru keeps the available diff and explains why.
-
-### File actions and settings
-
-Right-click the top or a tree row, or use Shift+F10 / Menu on the keyboard.
-Enter activates an item; Escape returns focus. Menus can copy a path, reveal
-a file in the file manager, or create and delete entries. Folder deletion
-requires confirmation, counts up to 100,000 entries including the folder,
-and does not follow symlinks inside it. The top and folders containing Git
-metadata are protected. On macOS, Finder reveals a folder in its parent; on
-Windows, WSL and Linux, the file manager opens the selected folder. On Linux,
-this needs a desktop file manager that supports `FileManager1` and the
-`gdbus` command. If the file manager is unavailable, use **パスをコピー**.
-
-**ファイルを編集** opens supported text files in Notepad on Windows/WSL or
-TextEdit on macOS. On native Linux, copy the path and open it in
-your editor. **既定のアプリで開く** hands HTML or PDF to the OS, even above the
-text limit. Miru shows a PDF's name without reading the document.
-
-Drag the Explorer divider or focus it and use the arrow keys; Home sets the
-minimum width. Tab reaches the scrollable preview and diff panes; the skip
-link focuses file content without changing modes. The lower-left gear changes
-the theme, saved outside the viewed files in `~/.miru/settings.json`. The
-lower right shows the app version and build revision when available. Reload
-the page for external file changes; `miru update --local` rebuilds Miru itself.
-
-## Security boundary
-
-Miru protects the viewer against websites and unauthenticated local requests,
-not against other software running with your OS access. Do not expose or
-reverse-proxy it. Each tab has a viewing top, enforced by the server for file and
-Git reads. Markdown is rendered in an isolated frame; HTML stays source.
-
-Viewing does not fetch remote Git objects or run external diff tools. If a
-clean/process filter such as Git LFS is configured, Miru explains why Git status
-is unavailable rather than running the filter.
-Open a submodule explicitly to inspect its files. Ordinary file viewing remains
-available. See the [architecture guide](https://github.com/koumatsumoto/miru/blob/main/docs/architecture.md#5-閲覧時の通信安全性性能)
-for the HTTP, preview, and Git boundaries.
-
-## Development and verification
-
-See [architecture](https://github.com/koumatsumoto/miru/blob/main/docs/architecture.md)
-for ownership and boundaries, the [reading tests](https://github.com/koumatsumoto/miru/blob/main/docs/reading-spec.md)
-for executable behavior, [design](https://github.com/koumatsumoto/miru/blob/main/docs/design-system.md)
-for UI decisions, and [AGENTS.md](https://github.com/koumatsumoto/miru/blob/main/AGENTS.md)
-for working conventions.
-
-```sh
-npm run check                 # types, lint, format, unit tests and build
-npm audit --include=dev --audit-level=low
-npm run test:pack             # verify offline install, startup and uninstall
-npm pack                      # distributable tarball, builds via prepack
-```
-
-Use `npm run dev` to rebuild the CLI and viewer on changes without starting
-Miru. Vite+ runs the build and static checks; its Vitest integration requires
-the `vite` npm alias.
-
-Playwright Test (`@playwright/test`) runs the built CLI in disposable
-workspaces. The installed Miru package does not require Playwright or its
-test browser. CI runs Chromium on Linux (Node 24 and 26), checks the built
-package with Node 24.11.0, and runs native Windows local API and Explorer
-binding checks without opening windows. It also verifies offline installation,
-resident restart and update against a local upstream.
-
-On WSL, Linux, or macOS, run `npm run build && node scripts/daemon-smoke.mjs`
-to check the resident server lifecycle with disposable local fixtures.
-
-Keep Chromium checks focused on user journeys that cross the browser and local
-filesystem (such as creating and deleting a file in Explorer) or behavior only a real
-browser can verify. Exercise parsing and other input variants in unit tests and
-packaging or restart behavior in their CLI smoke tests; do not repeat those
-matrices in Chromium. Reuse the local fixture and wait for observable state,
-not fixed delays, when extending a journey.
-
-```sh
-npx playwright install chromium   # once, or set CHROMIUM_PATH to an existing Chromium
-npm run build && npm run test:browser
-```
-
-### Manual WSL/Windows acceptance still required
-
-On Ubuntu WSL, open a file with Japanese text and filename, and confirm it
-appears in the Windows browser without pasting a URL. Close the test terminal
-and reload; if that fails, check `wsl --list --running` in PowerShell. Confirm
-two views share the port but keep their state, including after an update.
-
-On native Windows, use the PowerShell command above with a local `.txt` path
-containing spaces and a `:2-3` suffix inside the quotes. Check the line range
-at the printed `localhost` address, then stop the viewer with Ctrl+C. On both
-platforms, check Explorer and explicit HTML/PDF opens with the OS file associations.
-
-## Offline diagrams
-
-Miru supports a reading-oriented subset of flowcharts, sequence diagrams, ER
-diagrams, class diagrams, state diagrams, pie charts, and timelines. It does not
-apply Mermaid styling, links, or configuration. Two examples:
-
-````markdown
-```mermaid
-flowchart LR
-  A[開始] --> B{確認}
-  B -->|はい| C(完了)
-```
-
-```mermaid
-sequenceDiagram
-  participant Web as 画面
-  participant Git as Git
-  Web->>Git: 差分を取得
-  Git-->>Web: 結果
-```
-````
-
-Unrecognized syntax stays readable as source rather than rendering a partial
-diagram. Only the first eight Mermaid fences in each document are eligible to
-render, and fences with errors also count toward that limit. The [diagram tests](https://github.com/koumatsumoto/miru/tree/main/packages/diagram/test)
-show the accepted syntax and resource limits.
-
-## Distribution
-
-`npm pack` normally rebuilds via `prepack`. If your npm configuration disables
-lifecycle scripts (`ignore-scripts=true`), use `npm run prepack && npm pack`
-so a failed build is never packaged.
-
-Install the tarball printed by `npm pack` (use the actual filename):
+`npm pack` は `prepack` でビルドして tarball を作ります。設定で `ignore-scripts=true` にしている場合は `npm run prepack && npm pack` を使います。インストールには出力されたファイル名を指定してください。
 
 ```sh
 npm install --global --offline --no-update-notifier --engine-strict ./koumatsumoto-miru-0.1.0.tgz
 ```
 
-`--offline` keeps package resolution local, and `--no-update-notifier` suppresses npm’s own version check.
-If `--engine-strict` reports `EBADENGINE`, switch to a supported Node.js version before retrying.
+配布版は Windows でも `miru --foreground <path>` で開けます。`EBADENGINE` が出たら対応する Node.js に切り替えます。配布版の入れ替え・削除の前は、前面を Ctrl+C、常駐を `miru stop` で終了させます。削除は `npm uninstall --global @koumatsumoto/miru`。ソースと保存した設定は残ります。
 
-Before replacing or removing a packed installation, stop any foreground
-viewer with Ctrl+C. On WSL, Linux, and macOS, also run `miru stop` to stop
-the resident server. To upgrade, install the newer tarball and open a fresh
-view; `miru update` is only for a linked source checkout.
+<details>
+<summary>旧コマンド <code>ev</code> の npm リンクが残っている場合</summary>
 
-To remove the installation or global npm link, run
-`npm uninstall --global @koumatsumoto/miru` after stopping the viewer.
-This does not remove your source checkout or saved preferences.
-
-**Upgrading an old npm link:** If your checkout registered the retired `ev`
-command, stop Miru and uninstall the global link **before updating that checkout**.
-After updating, rebuild and run `npm link`. If you already updated, npm may leave
-its old POSIX link behind. Remove it only if it still points to Miru:
+旧チェックアウトを更新する前に停止し、グローバルリンクをアンインストールしてください。更新済みで POSIX の古いリンクだけが残った場合は、Miru を指していることを条件に解除します。
 
 ```sh
 old="$(npm prefix --global)/bin/ev"
@@ -345,8 +163,35 @@ if [ -L "$old" ] && [ "$(readlink "$old")" = "../lib/node_modules/@koumatsumoto/
 fi
 ```
 
-The npm tarball contains `dist/cli.mjs`, a versioned asset manifest, the web
-viewer and its reading worker, and notices for retained data assets. The five
-library workspaces build from one root lockfile and are bundled into Miru, not
-installed separately. For their public entry points and responsibilities, see
-the [architecture guide](https://github.com/koumatsumoto/miru/blob/main/docs/architecture.md).
+新しいチェックアウトをビルドして `npm link` をやり直します。
+
+</details>
+
+<a id="development-and-verification"></a>
+
+## 開発と検証
+
+設計は[アーキテクチャ](https://github.com/koumatsumoto/miru/blob/main/docs/architecture.md)、画面は[デザイン](https://github.com/koumatsumoto/miru/blob/main/docs/design-system.md)、振る舞いは[テスト](https://github.com/koumatsumoto/miru/blob/main/docs/reading-spec.md)、変更時の手順は[開発ガイド](https://github.com/koumatsumoto/miru/blob/main/AGENTS.md)を参照します。
+
+```sh
+npm run dev                       # 変更時にビルド。Miru自体は起動しない
+npm run check                     # 型、Lint、整形、単体テスト、ビルド
+npm run test:pack                 # オフライン導入、起動、アンインストール
+npm audit --include=dev --audit-level=low  # 開発依存の監査（閲覧とは別）
+npx playwright install chromium  # 初回のみ。既存Chromiumは CHROMIUM_PATH で指定可
+npm run build && npm run test:browser
+```
+
+常駐サーバーの検証は、WSL・Linux・macOS で `npm run build && node scripts/daemon-smoke.mjs` を実行します。Playwright は開発専用です。CI は Linux で Chromium と常駐、ネイティブ Windows でローカル API・Git・Explorer、Node 24.11.0 で配布ファイルを検証します。実機のウィンドウ起動を代替するものではありません。
+
+<a id="manual-wslwindows-acceptance-still-required"></a>
+
+WSL 実機では日本語のファイル名と本文、Windows ブラウザーの起動、ターミナルを閉じたあとの再読み込み、更新後も個別のタブを確かめます。ネイティブ Windows 実機では空白を含むパスに `:2-3` を付けて開き、該当行を確認します。どちらも Explorer と HTML／PDF の外部起動は別途確認します。
+
+<a id="license"></a>
+
+## ライセンス
+
+Miru のオリジナルコードは [0BSD](LICENSE) です。個人・商用を問わず、コピー、改変、再配布にクレジットやライセンス表記は不要です。
+
+第三者の[文字データ](https://github.com/koumatsumoto/miru/blob/main/packages/markdown/src/data/SOURCES.md)と[仕様のテスト資料](https://github.com/koumatsumoto/miru/blob/main/packages/markdown/test/spec/SOURCES.md)には、それぞれのライセンスと帰属表示が適用されます。配布版に同梱するデータの帰属表示は `dist/THIRD_PARTY_LICENSES.txt` にあります。
