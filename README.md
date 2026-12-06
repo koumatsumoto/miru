@@ -298,13 +298,10 @@ npm pack                     # distributable tarball, builds via prepack
 
 To rebuild on source or build-config changes, run `npm run dev`. It rebuilds the CLI and viewer without starting the server.
 
-Browser acceptance uses Python 3.12+, Playwright **1.62.0**, and Chromium. Install
-those separately in a test environment, then run `npm run build && npm run test:browser`.
-GitHub Actions uses Playwright's installed Chromium. Locally, `CHROMIUM_PATH`
-overrides `/usr/bin/chromium` if present, with Playwright's Chromium as the fallback.
-The test uses temporary input files and a local
-receiver to check that previews send no requests, and saves screenshots under
-`.cache/`.
+Browser acceptance uses Playwright Test (`@playwright/test`) with Chromium
+to run the built CLI in disposable workspaces. GitHub Actions installs the matching Chromium; locally you can
+use the same browser or point `CHROMIUM_PATH` at an existing executable.
+Neither the browser nor Playwright is required by the installed Miru CLI.
 On pull requests and pushes to `main`, CI installs the locked tools without running
 dependency lifecycle scripts. It then runs static checks, unit tests, builds,
 the npm audit, offline package installation, resident-service and local-upstream
@@ -324,9 +321,8 @@ matrices in Chromium. Reuse the local fixture and wait for observable state,
 not fixed delays, when extending a journey.
 
 ```sh
-python -m pip install playwright==1.62.0
-python -m playwright install chromium
-npm run test:browser
+npx playwright install chromium   # once, unless using CHROMIUM_PATH
+npm run build && npm run test:browser
 ```
 
 ### Manual WSL/Windows acceptance still required

@@ -38,6 +38,6 @@ Miru はデスクトップでファイルを読むための道具です。小さ
 
 [実行手順](../README.md#development-and-verification)に従い、変更した経路を実画面でも確認します。
 
-- 配置・状態: [左右の見出し、長い名前、テーマと強制カラー](../tests/browser.py)、[右ペインのスクロール](../tests/browser_viewer_scrollbars.py)。
-- キーボード: [ツリー](../tests/browser_tree_navigation.py)、[メニューの開閉・フォーカス復帰](../tests/browser_navigation_menus.py)、[全文検索の結果・空・対象外](../tests/browser_content_search.py)。
-- 閲覧: [表示モード](../tests/browser_file_modes.py)、[差分](../tests/browser_diff_navigation.py)、[行範囲の操作とコピー](../tests/browser_code_range.py)。本文や画像処理を変える場合は[プレビューの隔離](../tests/browser_preview_resources.py)も確認します。
+- 配置・状態: [長いファイル名、ペインのスクロール、テーマの保持](../tests/browser-node/navigation.test.mjs)。
+- キーボード: [ツリーの移動、メニューとフォーカスの復帰](../tests/browser-node/navigation.test.mjs)、[全文検索から該当行を開く](../tests/browser-node/search-diff.test.mjs)。
+- 閲覧: [表示モードとプレビュー資源](../tests/browser-node/preview.test.mjs)、[差分](../tests/browser-node/search-diff.test.mjs)、[行範囲の操作とコピー](../tests/browser-node/ranges.test.mjs)。

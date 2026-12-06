@@ -1,0 +1,225 @@
+import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { test } from "@playwright/test";
+import { assertEventually, withViewer } from "./fixtures.mjs";
+
+// One-pixel PNGs in different colors: the browser still decodes actual images.
+const red =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+const blue =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC";
+const png = (source) => Buffer.from(source, "base64");
+
+const tree = (page) => page.getByRole("navigation", { name: "ファイルツリー" });
+const entry = (page, name) => tree(page).getByText(name, { exact: true });
+const pane = (page) => page.getByRole("region", { name: "ファイルの内容" });
+const preview = (page) => page.frameLocator("iframe.document-preview");
+const mode = (page, name) => page.locator(`[data-mode=${name}]`);
+
+async function selectedMode(page, name) {
+  await mode(page, name).and(page.locator('[aria-pressed="true"]')).waitFor();
+}
+
+async function select(page, filename, expectedMode) {
+  await entry(page, filename).click();
+  await assertEventually(async () =>
+    assert.equal(await page.locator("#file-name").textContent(), filename),
+  );
+  await selectedMode(page, expectedMode);
+}
+
+test("Markdown resolves each document's relative images locally and leaves unavailable images readable", async ({
+  browser,
+}) => {
+  await withViewer(
+    {
+      browser,
+      async prepare({ root }) {
+        for (const [directory, name, color] of [
+          ["first", "最初のノート", red],
+          ["second", "次のノート", blue],
+        ]) {
+          const folder = join(root, directory);
+          await mkdir(folder);
+          await writeFile(join(folder, "cover.png"), png(color));
+          await writeFile(
+            join(folder, "notes.md"),
+            `# ${name}\n\n![表紙](cover.png)\n\n![もう一度](cover.png)\n`,
+          );
+        }
+        await writeFile(
+          join(root, "figures.md"),
+          [
+            "# 図を読む",
+            "![ローカルの図](図%201.png)",
+            "![添付なし](missing.png)",
+            "![外部の参考図](https://example.invalid/reference.png)",
+            "## 続きの説明",
+          ].join("\n\n"),
+        );
+        await writeFile(join(root, "図 1.png"), png(red));
+      },
+    },
+    async ({ page, context, url }) => {
+      const resources = [];
+      const external = [];
+      const origin = new URL(url).origin;
+      context.on("request", (request) => {
+        const address = new URL(request.url());
+        if (
+          (address.protocol === "http:" || address.protocol === "https:") &&
+          address.origin !== origin
+        )
+          external.push(address.origin);
+        if (
+          address.origin === origin &&
+          address.pathname === "/api" &&
+          request.method() === "POST"
+        ) {
+          const operation = request.postDataJSON();
+          if (operation.op === "resource") resources.push(operation.reference);
+        }
+      });
+      for (const [directory, title, expected] of [
+        ["first", "最初のノート", red],
+        ["second", "次のノート", blue],
+      ]) {
+        await entry(page, directory).click();
+        const row = entry(page, "notes.md");
+        await assertEventually(async () =>
+          assert.equal(await row.count(), directory === "first" ? 1 : 2),
+        );
+        await (directory === "first" ? row.first() : row.last()).click();
+        const frame = preview(page);
+        await frame.getByRole("heading", { name: title, exact: true }).waitFor();
+        for (const description of ["表紙", "もう一度"]) {
+          const image = frame.getByAltText(description, { exact: true });
+          assert.equal(await image.getAttribute("src"), `data:image/png;base64,${expected}`);
+          assert.equal(
+            await image.evaluate(async (element) => {
+              await element.decode();
+              return element.naturalWidth;
+            }),
+            1,
+          );
+        }
+      }
+      assert.deepEqual(resources, ["cover.png", "cover.png"]);
+
+      await select(page, "figures.md", "preview");
+      const frame = preview(page);
+      await frame.getByRole("heading", { name: "続きの説明", exact: true }).waitFor();
+      await frame.getByAltText("ローカルの図", { exact: true }).waitFor();
+      await frame.getByText("添付なし（読み込めません）", { exact: true }).waitFor();
+      await frame.getByText("外部の参考図（読み込めません）", { exact: true }).waitFor();
+      assert.deepEqual(resources, ["cover.png", "cover.png", "図%201.png", "missing.png"]);
+      assert.deepEqual(external, []);
+    },
+  );
+});
+
+test("Markdown can switch between a rendered diagram and the original source", async ({
+  browser,
+}) => {
+  const document =
+    "# 配置の確認\n\n```mermaid\nflowchart LR\n  A[準備] --> B[完了]\n```\n\n## 続き\n";
+  await withViewer(
+    {
+      browser,
+      async prepare({ root }) {
+        await writeFile(join(root, "diagram.md"), document);
+        await writeFile(join(root, "empty.md"), "");
+      },
+    },
+    async ({ page }) => {
+      await select(page, "diagram.md", "preview");
+      const frame = preview(page);
+      const figure = frame.locator(".mermaid-figure img");
+      await figure.waitFor();
+      assert.ok(
+        await figure.evaluate(async (image) => {
+          await image.decode();
+          return image.naturalWidth > 0 && image.naturalHeight > 0;
+        }),
+      );
+      await frame.getByRole("heading", { name: "続き", exact: true }).waitFor();
+
+      await mode(page, "code").click();
+      await selectedMode(page, "code");
+      const source = pane(page).locator("pre.code");
+      await source.waitFor();
+      assert.equal(await source.textContent(), document);
+      assert.equal(await page.locator("iframe.document-preview").count(), 0);
+
+      await mode(page, "preview").click();
+      await figure.waitFor();
+      await frame.getByRole("heading", { name: "配置の確認", exact: true }).waitFor();
+      await select(page, "empty.md", "preview");
+      await pane(page).getByText("このMarkdownファイルは空です。", { exact: true }).waitFor();
+      assert.equal(await page.locator("iframe.document-preview").count(), 0);
+    },
+  );
+});
+
+test("file-mode fallback does not replace an explicit preference or another tab's current view", async ({
+  browser,
+}) => {
+  await withViewer(
+    {
+      browser,
+      async prepare({ root, git }) {
+        await writeFile(join(root, "readme.md"), "# はじめに\n");
+        await writeFile(join(root, "notes.md"), "# ノート\n");
+        await writeFile(join(root, "status.txt"), "before\n");
+        await writeFile(join(root, "pixel.png"), png(blue));
+        await git("init", "-q");
+        await git("add", "readme.md", "notes.md", "status.txt", "pixel.png");
+        await git("commit", "-qm", "initial files");
+        await writeFile(join(root, "status.txt"), "unstaged\n");
+      },
+    },
+    async ({ page, context, url }) => {
+      const other = await context.newPage();
+      await other.goto(url);
+      for (const tab of [page, other]) {
+        await select(tab, "readme.md", "preview");
+        assert.equal(await mode(tab, "diff").isDisabled(), true);
+      }
+
+      await select(page, "status.txt", "code");
+      await mode(page, "preview").waitFor({ state: "hidden" });
+      await select(page, "notes.md", "preview");
+
+      await select(page, "status.txt", "code");
+      await mode(page, "code").click();
+      await selectedMode(other, "preview");
+      await select(other, "notes.md", "code");
+      await select(page, "pixel.png", "preview");
+      await pane(page).locator(".image-preview img").waitFor();
+      await mode(page, "code").waitFor({ state: "hidden" });
+      await select(page, "notes.md", "code");
+
+      await page.reload();
+      await assertEventually(async () =>
+        assert.equal(await page.locator("#file-name").textContent(), "notes.md"),
+      );
+      await selectedMode(page, "code");
+
+      await select(page, "status.txt", "code");
+      await page.waitForFunction(() => !document.querySelector('[data-mode="diff"]').disabled);
+      await mode(page, "diff").click();
+      await selectedMode(page, "diff");
+      await pane(page).locator(".diff-side .removed").filter({ hasText: "before" }).waitFor();
+      await pane(page).locator(".diff-side .added").filter({ hasText: "unstaged" }).waitFor();
+
+      await select(page, "readme.md", "preview");
+      await select(page, "status.txt", "diff");
+      await pane(page).locator(".diff-side .added").filter({ hasText: "unstaged" }).waitFor();
+      await select(page, "readme.md", "preview");
+      await mode(page, "preview").click();
+      await select(page, "status.txt", "code");
+      await select(page, "notes.md", "preview");
+    },
+  );
+});
