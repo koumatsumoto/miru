@@ -1,6 +1,7 @@
 import { readFilePrefix } from "./bounded-read.js";
 import { missingPath, missingPathComponent, nodeErrorCode } from "./node-errors.js";
 import { isTheme, type Theme } from "../shared/theme.js";
+import { isRecord } from "../shared/viewer-api.js";
 import { randomBytes } from "node:crypto";
 import { constants, type Stats } from "node:fs";
 import { lstat, mkdir, open, realpath, rename, rm } from "node:fs/promises";
@@ -118,62 +119,57 @@ async function currentSettings(file: string) {
   return info;
 }
 
+function parseTheme(buffer: Buffer): Theme | undefined {
+  try {
+    const data: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(buffer));
+    if (isRecord(data) && Object.hasOwn(data, "theme") && isTheme(data["theme"]))
+      return data["theme"];
+  } catch {
+    // An invalid optional preference shouldn't prevent using the viewer.
+  }
+  return undefined;
+}
+
 export async function readPreferences(home: string): Promise<{ theme?: Theme }> {
-  return (
-    (await inSettings(home, false, async (directory, recheck) => {
-      const file = path.join(directory, settingsFile);
-      for (let attempt = 0; attempt < 2; attempt++) {
-        if (!(await currentSettings(file))) return {};
-        const handle = await open(file, constants.O_RDONLY | noFollow).catch(absentSettings);
-        // Moving settings aside resets the theme, even between lstat and open.
-        if (!handle) return {};
-        try {
-          const info = await handle.stat();
-          validateSettingsFile(info);
-          await recheck();
-          if (process.platform !== "linux") {
-            const current = await currentSettings(file);
-            if (!current) return {};
-            // A concurrent atomic save may have replaced this still-open file.
-            // Reopen once rather than restoring the browser default immediately.
-            if (!sameFile(current, info)) continue;
-          }
-          const buffer = await readFilePrefix(handle, sizeLimit + 1, info.size);
-          if (buffer.length > sizeLimit) throw new UserError(oversizedMessage);
-          try {
-            const data: unknown = JSON.parse(
-              new TextDecoder("utf-8", { fatal: true }).decode(buffer),
-            );
-            if (
-              data &&
-              typeof data === "object" &&
-              Object.hasOwn(data, "theme") &&
-              "theme" in data &&
-              isTheme(data.theme)
-            )
-              return { theme: data.theme };
-          } catch {
-            // An invalid optional preference shouldn't prevent using the viewer.
-          }
-          return {};
-        } finally {
-          await handle.close();
+  const theme = await inSettings(home, false, async (directory, recheck) => {
+    const file = path.join(directory, settingsFile);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (!(await currentSettings(file))) return;
+      const handle = await open(file, constants.O_RDONLY | noFollow).catch(absentSettings);
+      // Moving settings aside resets the theme, even between lstat and open.
+      if (!handle) return;
+      try {
+        const info = await handle.stat();
+        validateSettingsFile(info);
+        await recheck();
+        if (process.platform !== "linux") {
+          const current = await currentSettings(file);
+          if (!current) return;
+          // A concurrent atomic save may have replaced this still-open file.
+          // Reopen once rather than restoring the browser default immediately.
+          if (!sameFile(current, info)) continue;
         }
+        const buffer = await readFilePrefix(handle, sizeLimit + 1, info.size);
+        if (buffer.length > sizeLimit) throw new UserError(oversizedMessage);
+        return parseTheme(buffer);
+      } finally {
+        await handle.close();
       }
-      return {};
-    }).catch((error: unknown) => {
-      const code = nodeErrorCode(error);
-      if (code === "EACCES" || code === "EPERM")
-        throw new UserError(
-          "テーマ設定を読み込めませんでした。.miru の設定を読み取れる状態か確認して、設定を開き直してください。",
-        );
-      if (code === "EIO")
-        throw new UserError(
-          "テーマ設定の読み取り中にストレージエラーが発生しました。.miru があるストレージの状態を確認し、設定を開き直してください。",
-        );
-      throw error;
-    })) ?? {}
-  );
+    }
+    return undefined;
+  }).catch((error: unknown) => {
+    const code = nodeErrorCode(error);
+    if (code === "EACCES" || code === "EPERM")
+      throw new UserError(
+        "テーマ設定を読み込めませんでした。.miru の設定を読み取れる状態か確認して、設定を開き直してください。",
+      );
+    if (code === "EIO")
+      throw new UserError(
+        "テーマ設定の読み取り中にストレージエラーが発生しました。.miru があるストレージの状態を確認し、設定を開き直してください。",
+      );
+    throw error;
+  });
+  return theme === undefined ? {} : { theme };
 }
 
 export async function setThemePreference(home: string, theme: unknown): Promise<{ theme: Theme }> {

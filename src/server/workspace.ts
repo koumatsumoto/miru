@@ -26,10 +26,7 @@ export function explicitTargetError(reason: unknown): UserError | undefined {
 
 export const inside = (root: string, target: string): boolean => {
   const relative = path.relative(root, target);
-  return (
-    relative === "" ||
-    (!relative.startsWith(`..${path.sep}`) && relative !== ".." && !path.isAbsolute(relative))
-  );
+  return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 };
 export function absolutePath(value: unknown): string {
   if (
@@ -77,13 +74,15 @@ export class Workspace {
     if (!inside(root, target)) throw new UserError("表示範囲外のパスです。");
     return target;
   }
-  id(target: string): string {
+  #openedRoot(): string {
     if (!this.root) throw new UserError("先にフォルダを開いてください。");
-    return this.#encode("entry", this.root, target);
+    return this.root;
+  }
+  id(target: string): string {
+    return this.#encode("entry", this.#openedRoot(), target);
   }
   entryPath(id: unknown): string {
-    if (!this.root) throw new UserError("先にフォルダを開いてください。");
-    return this.#decode("entry", this.root, id);
+    return this.#decode("entry", this.#openedRoot(), id);
   }
   searchId(root: string, target: string): string {
     return this.#encode("search", root, target);
@@ -137,8 +136,8 @@ export class Workspace {
     id: unknown,
     mode: "required" | "allow-missing" | "git-file",
   ): Promise<string> {
-    const target = this.entryPath(id);
-    const root = this.root!;
+    const root = this.#openedRoot();
+    const target = this.#decode("entry", root, id);
     const gitFile = mode === "git-file";
     const absent = (reason: unknown) =>
       missingPath(reason) || (gitFile && nodeErrorCode(reason) === "ENOTDIR");
@@ -191,10 +190,9 @@ export class Workspace {
     }
   }
   async parent(): Promise<void> {
-    if (!this.root) throw new UserError("先にフォルダを開いてください。");
-    await this.open(path.dirname(this.root), undefined, "directory");
+    await this.open(path.dirname(this.#openedRoot()), undefined, "directory");
   }
   async top(id: unknown): Promise<void> {
-    await this.open(await this.resolve(id), this.root!, "directory");
+    await this.open(await this.resolve(id), this.#openedRoot(), "directory");
   }
 }
