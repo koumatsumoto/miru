@@ -8,6 +8,7 @@ import {
   realpath,
   rename,
   rm,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import os from "node:os";
@@ -279,6 +280,14 @@ it.each([
     await linkedLauncher(root, to);
     expect(await preferredEntry(entry)).toBe(legacy);
     expect(await preferredEntry(entry, true)).toBe(entry);
+    if (process.platform !== "win32") {
+      // With --preserve-symlinks-main Node reports the global npm command path.
+      const alias = path.join(root, "ev");
+      await symlink(entry, alias);
+      expect(await preferredEntry(alias)).toBe(legacy);
+      expect(await preferredEntry(alias, true)).toBe(alias);
+      expect(await preferredEntry(legacy, true)).toBe(legacy);
+    }
     await expect(
       updateLocalBuild(entry, "local", async (_, publish) => {
         await publish(async () => {

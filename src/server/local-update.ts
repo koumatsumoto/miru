@@ -272,7 +272,11 @@ export async function preferredEntry(originalEntry: string, localUpdate = false)
     const stableDirectory = path.join(root, "dist");
     // On the one-time migration command, an older active CLI cannot validate a
     // newer artifact. Only a rebuilt, valid stable launcher takes priority.
-    if (localUpdate && active && path.dirname(originalEntry) === stableDirectory) {
+    if (
+      localUpdate &&
+      active &&
+      (await realpath(originalEntry)) === path.join(stableDirectory, CLI_NAME)
+    ) {
       const stable = await validateBuild(stableDirectory).catch(() => undefined);
       if (stable && stable.format > active.format) return originalEntry;
     }
