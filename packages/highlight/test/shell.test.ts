@@ -511,6 +511,16 @@ it.each([
   ).toEqual(["[[", "]]", "if", "then", "fi"]);
 });
 
+it("does not color an exclamation attached to a conditional operand as negation", () => {
+  expect(ranges("[[ !ready && ! !blocked && name != other ]]")).toEqual([
+    ["keyword", "[["],
+    ["operator", "&&"],
+    ["operator", "!"],
+    ["operator", "&&"],
+    ["keyword", "]]"],
+  ]);
+});
+
 it("does not mistake quoted or continued bracket text for a different conditional boundary", () => {
   const open = "[" + "\\" + "\r\n[";
   const close = "]" + "\\" + "\r\n]";

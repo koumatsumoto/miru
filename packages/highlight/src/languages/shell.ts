@@ -384,7 +384,9 @@ class CommandScope {
         this.wordStart = false;
         return "process";
       }
-      if ("|&;()<>!".includes(c)) {
+      const negation =
+        c === "!" && this.wordStart && isBoundary(source[afterLineJoins(source, start + 1)]);
+      if (negation || "|&;()<>".includes(c)) {
         const [, end] = operatorAt(source, start);
         if (c === "(") this.conditionDepth = condition + 1;
         else if (c === ")" && condition > 0) this.conditionDepth = condition - 1;
