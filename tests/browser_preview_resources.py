@@ -6,7 +6,7 @@ import re
 import struct
 import subprocess
 from tempfile import TemporaryDirectory
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 import zlib
 
 from playwright.sync_api import expect
@@ -369,6 +369,35 @@ def check_preview_for_resolved_modes(page, entry):
     expect(frame.get_by_role("heading", name="Continue reading", exact=True)).to_be_visible()
 
 
+def check_escaped_image_after_code_view(page, entry, fetched, picture, reference, source):
+    start = len(fetched)
+    entry("figures.md").click()
+    frame = page.frame_locator("iframe.document-preview")
+    inline = frame.get_by_alt_text("Reference", exact=True)
+    sized = frame.get_by_alt_text("Author’s box", exact=True)
+
+    def expect_picture():
+        data = "data:image/png;base64," + b64encode(picture.read_bytes()).decode()
+        for image in (inline, sized):
+            expect(image).to_have_attribute("src", data)
+            assert image.evaluate("async img => { await img.decode(); return img.naturalWidth; }") == 1
+
+    expect_picture()
+    widths = []
+    for width in (1100, 780):
+        page.set_viewport_size({"width": width, "height": 730})
+        box = sized.bounding_box()
+        assert abs(box["width"] / box["height"] - 1.5) < 0.01
+        widths.append(box["width"])
+    assert 0 < widths[1] < widths[0] < 1200
+    page.get_by_role("button", name="コード", exact=True).press("Enter")
+    assert page.locator("#content pre.code").text_content() == source
+    picture.write_bytes(pixel((244, 146, 30)))
+    page.get_by_role("button", name="プレビュー", exact=True).press("Enter")
+    expect_picture()
+    assert fetched[start:] == [reference, reference]
+
+
 def check_preview_scroll_after_deletion(browser, build, home, env):
     with TemporaryDirectory(prefix="preview-deletion-", dir=home) as temporary:
         root = Path(temporary)
@@ -477,6 +506,16 @@ def check_preview_resources(browser, build, home, env):
             encoding="utf-8",
         )
         (root / "malformed-preview.png").write_bytes(b"truncated picture")
+        # One URL decode must distinguish a literal %20 in a filename from a real space.
+        picture = root / "図 日本 # %20.PNG"
+        reference = quote(picture.name, safe="") + "?v=1#thumbnail"
+        figures = (
+            "# Figures\n\n![Reference][figure]\n\n"
+            f'<img src="{reference}" alt="Author’s box" width="1200" height="800">\n\n'
+            f"[figure]: {reference}\n"
+        )
+        picture.write_bytes(pixel((17, 116, 49)))
+        (root / "figures.md").write_text(figures, encoding="utf-8")
         (root / "retry.md").write_text("# Recovered\n", encoding="utf-8")
         (root / "utf16.md").write_bytes("# not UTF-8".encode("utf-16"))
         (root / "exact.txt").write_bytes(b"x" * MAX_FILE_BYTES)
@@ -549,6 +588,7 @@ def check_preview_resources(browser, build, home, env):
                 check_preview_for_resolved_modes(page, entry)
                 check_source_copy_after_highlight_timeout(page, url, entry, copy_source)
                 check_selected_text_while_highlight_arrives(page, entry, copy_source)
+                check_escaped_image_after_code_view(page, entry, fetched, picture, reference, figures)
                 assert not remote, remote
             finally:
                 page.close()
