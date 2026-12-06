@@ -1,3 +1,10 @@
+// The archive producer and installer use the same paths for the viewer's fixed entries.
+export const builtViewerEntries = Object.freeze({
+  cli: "cli.mjs",
+  index: "web/index.html",
+  licenses: "THIRD_PARTY_LICENSES.txt",
+});
+
 // Producers and staged updates agree on the maximum generated viewer page size.
 export const builtViewerHtmlByteLimit = 512 * 1024;
 

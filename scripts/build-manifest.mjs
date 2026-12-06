@@ -1,5 +1,6 @@
 import {
   builtHtmlAssetReferences,
+  builtViewerEntries,
   builtViewerHtmlByteLimit,
   hasBuiltJavaScriptEntry,
   isReadingWorkerAsset,
@@ -14,16 +15,11 @@ const root = path.resolve(
   process.env.MIRU_BUILD_DIR ?? fileURLToPath(new URL("../dist", import.meta.url)),
 );
 const assets = "web/assets/";
-const entries = {
-  cli: "cli.mjs",
-  index: "web/index.html",
-  licenses: "THIRD_PARTY_LICENSES.txt",
-};
 
 function checkHtmlSize(size) {
   if (size > builtViewerHtmlByteLimit)
     throw new Error(
-      `Built HTML exceeds the ${builtViewerHtmlByteLimit}-byte limit: ${entries.index}`,
+      `Built HTML exceeds the ${builtViewerHtmlByteLimit}-byte limit: ${builtViewerEntries.index}`,
     );
 }
 
@@ -73,13 +69,13 @@ if (webAssets.includes(assets + "mermaid.tiny.js"))
   throw new Error("The build contains the obsolete Mermaid Tiny bundle.");
 const workers = webAssets.filter(isReadingWorkerAsset);
 if (workers.length !== 1) throw new Error("Expected one bundled reading worker.");
-for (const file of [...Object.values(entries), ...webAssets]) {
+for (const file of [...Object.values(builtViewerEntries), ...webAssets]) {
   const info = await lstat(path.join(root, file));
   if (!info.isFile() || info.size === 0)
     throw new Error("Build artifact is not a nonempty regular file: " + file);
-  if (file === entries.index) checkHtmlSize(info.size);
+  if (file === builtViewerEntries.index) checkHtmlSize(info.size);
 }
-const htmlBytes = await readFile(path.join(root, entries.index));
+const htmlBytes = await readFile(path.join(root, builtViewerEntries.index));
 checkHtmlSize(htmlBytes.byteLength);
 const html = htmlBytes.toString("utf8");
 if (html.split("__EV_SESSION__").length !== 2)
@@ -93,5 +89,6 @@ if (!hasBuiltJavaScriptEntry(html))
   throw new Error("Built HTML does not reference a JavaScript entry.");
 await writeFile(
   path.join(root, "build-manifest.json"),
-  JSON.stringify({ format: 3, entries: { ...entries, worker: workers[0] }, webAssets }) + "\n",
+  JSON.stringify({ format: 3, entries: { ...builtViewerEntries, worker: workers[0] }, webAssets }) +
+    "\n",
 );

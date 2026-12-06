@@ -9,6 +9,7 @@ import { checkDependencyFields } from "./dependency-fields.mjs";
 import { foregroundOrigin } from "./foreground-smoke.mjs";
 import {
   builtHtmlAssetReferences,
+  builtViewerEntries,
   hasBuiltJavaScriptEntry,
   isReadingWorkerAsset,
 } from "../src/server/web-asset-path.ts";
@@ -23,17 +24,12 @@ function runNpm(args, options) {
   return execFileSync("npm", args, options); // Standalone POSIX invocation.
 }
 
-const releaseEntries = {
-  cli: "cli.mjs",
-  index: "web/index.html",
-  licenses: "THIRD_PARTY_LICENSES.txt",
-};
 const requiredFiles = [
   "LICENSE",
   "README.md",
   "package.json",
   "dist/build-manifest.json",
-  ...Object.values(releaseEntries).map((file) => "dist/" + file),
+  ...Object.values(builtViewerEntries).map((file) => "dist/" + file),
 ];
 
 function archivePaths(archive) {
@@ -102,7 +98,7 @@ try {
   if (
     !manifest.bin ||
     Object.keys(manifest.bin).length !== 1 ||
-    manifest.bin.miru !== "dist/" + releaseEntries.cli
+    manifest.bin.miru !== "dist/" + builtViewerEntries.cli
   )
     throw new Error("The installed package must declare only miru for its CLI.");
   const projectLicense = await readFile(new URL("../LICENSE", import.meta.url), "utf8");
@@ -129,7 +125,7 @@ try {
     throw new Error("Installed miru command did not show the Miru help banner.");
   // Keep direct ownership of the long-running foreground Node process on Windows.
   const launcher = windows ? process.execPath : path.join(bin, "miru");
-  const launcherArgs = windows ? [path.join(root, "dist", "cli.mjs")] : [];
+  const launcherArgs = windows ? [path.join(root, "dist", builtViewerEntries.cli)] : [];
   if (windows) {
     const resident = spawnSync(launcher, [...launcherArgs, "server"], {
       encoding: "utf8",
@@ -145,7 +141,7 @@ try {
   const missingHome = path.join(directory, "missing-home");
   const failedLaunch = spawnSync(
     process.execPath,
-    [path.join(root, "dist", "cli.mjs"), "--foreground"],
+    [path.join(root, "dist", builtViewerEntries.cli), "--foreground"],
     {
       env: { ...process.env, HOME: missingHome, USERPROFILE: missingHome, MIRU_NO_OPEN: "1" },
       encoding: "utf8",
@@ -218,7 +214,7 @@ try {
     layout.format !== 3 ||
     !layout.entries ||
     Object.hasOwn(layout.entries, "mermaid") ||
-    Object.entries(releaseEntries).some(([key, file]) => layout.entries[key] !== file)
+    Object.entries(builtViewerEntries).some(([key, file]) => layout.entries[key] !== file)
   )
     throw new Error("Invalid packed layout.");
   const workers = layout.webAssets.filter(isReadingWorkerAsset);
