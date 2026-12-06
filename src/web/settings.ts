@@ -109,6 +109,13 @@ export function bindSettings({
   // Click also commits the selected browser default when no preference has been saved.
   themeFields.addEventListener("click", (event) => void chooseTheme(event));
   themeFields.addEventListener("change", (event) => void chooseTheme(event));
+  // Browsers need not emit a click for Space on a radio that is already checked.
+  themeFields.addEventListener("keydown", (event) => {
+    if (event.key !== " " || !(event.target instanceof HTMLInputElement) || !event.target.checked)
+      return;
+    event.preventDefault();
+    if (!event.repeat) void chooseTheme(event);
+  });
   showSelectedTheme();
   return { setOpen: setSettings, refresh: loadTheme };
 }
