@@ -26,10 +26,12 @@ it.each(["ordinary folder", "Git worktree"] as const)(
       }
 
       if (scope === "Git worktree") {
+        const globalConfig = path.join(home, "fixture.gitconfig");
+        await writeFile(globalConfig, "");
         execFileSync("git", ["-C", home, "init", "-q"], {
           env: {
             ...checkoutEnvironment(),
-            GIT_CONFIG_GLOBAL: os.devNull,
+            GIT_CONFIG_GLOBAL: globalConfig,
             GIT_CONFIG_NOSYSTEM: "1",
             GIT_CONFIG_COUNT: "0",
           },
