@@ -133,6 +133,11 @@ test("desktop divider and a long filename leave source, preview and actual Git c
     },
     async ({ page, root }) => {
       const handle = page.getByRole("separator", { name: "サイドナビの幅" });
+      // The static shell already has a separator; wait until the viewer has bound its controls.
+      await page
+        .frameLocator(".document-preview")
+        .getByRole("heading", { name: "After" })
+        .waitFor();
       const width = Number(await handle.getAttribute("aria-valuenow"));
       await handle.press("ArrowRight");
       assert.equal(Number(await handle.getAttribute("aria-valuenow")), width + 12);
