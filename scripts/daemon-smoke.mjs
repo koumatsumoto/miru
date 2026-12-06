@@ -156,6 +156,15 @@ if (process.env.MIRU_SMOKE_BUILD === "bad") {
     );
     const originalIndex = await readFile(path.join(dist, "web/index.html"), "utf8");
     assert(!originalIndex.includes(updatedMarker), "fixture begins on the old generation");
+    // An invalid setting is reported before Git, npm, or a local build runs.
+    for (const args of [["update"], ["update", "--local"]]) {
+      await assert.rejects(
+        command(args, { MIRU_PORT: "0", MIRU_SMOKE_BUILD: "fail" }),
+        (error) => error.stdout === "" && /1024〜65535/u.test(error.stderr),
+      );
+      await assert.rejects(stat(path.join(checkout, ".cache")), { code: "ENOENT" });
+      await assert.rejects(stat(env.MIRU_SMOKE_INVOKED), { code: "ENOENT" });
+    }
     canStop = true;
 
     // An interrupted local state file can stop the child before it advertises readiness.

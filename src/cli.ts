@@ -11,7 +11,7 @@ import { missingPath } from "./server/node-errors.js";
 import { explicitTargetError } from "./server/workspace.js";
 import { openBrowser } from "./server/browser.js";
 import { serveDaemon } from "./server/daemon.js";
-import { residentHost } from "./server/daemon-protocol.js";
+import { residentHost, residentPort } from "./server/daemon-protocol.js";
 import {
   ensureResident,
   openResident,
@@ -161,6 +161,9 @@ Resident server and self-update: WSL/Linux/macOS. Native Windows uses foreground
         printStatus(null);
         return;
       case "update": {
+        // Reject malformed settings before creating the update cache or running Git/npm.
+        // The server compares the configured port again at the actual handoff.
+        residentPort();
         const result = await updateLocalBuild(entry, command.mode, replaceResident);
         if (result.warning) console.error(`Miru: ${result.warning}`);
         const revision = result.revision ? ` (main ${result.revision.slice(0, 12)})` : "";
