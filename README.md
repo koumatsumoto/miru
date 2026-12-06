@@ -175,7 +175,9 @@ files repeatedly cannot preview, rebuild the checkout or [replace the tarball](#
 ### Review changes
 
 Run `miru diff` to start with changes under the current folder, not the entire
-parent repository. If Git status is unavailable, Miru shows the regular tree.
+parent repository. On native Windows, use `miru --foreground diff` or
+`node .\dist\cli.mjs --foreground diff` from a built checkout. If Git status
+is unavailable, Miru shows the regular tree.
 A deleted file opens its Diff instead of a missing working copy. Choose
 **unstaged** for index → working tree or **staged** for HEAD → index. Miru
 uses the other stage when the selected one has no readable change. Untracked
@@ -195,12 +197,15 @@ Enter activates an item; Escape returns focus. Menus can copy a path, reveal
 a file in the file manager, or create and delete entries. Folder deletion
 requires confirmation, counts up to 100,000 entries including the folder,
 and does not follow symlinks inside it. The top and folders containing Git
-metadata are protected. On macOS, Finder reveals a folder in its parent;
-on Windows, WSL and Linux the file manager opens the selected folder.
+metadata are protected. On macOS, Finder reveals a folder in its parent; on
+Windows, WSL and Linux, the file manager opens the selected folder. On Linux,
+this needs a desktop file manager that supports `FileManager1` and the
+`gdbus` command. If the file manager is unavailable, use **パスをコピー**.
 
 **ファイルを編集** opens supported text files in Notepad on Windows/WSL or
-TextEdit on macOS. **既定のアプリで開く** hands HTML or PDF to the OS, even
-above the text limit. Miru shows a PDF's name without reading the document.
+TextEdit on macOS. On native Linux, copy the path and open it in
+your editor. **既定のアプリで開く** hands HTML or PDF to the OS, even above the
+text limit. Miru shows a PDF's name without reading the document.
 
 Drag the Explorer divider or focus it and use the arrow keys; Home sets the
 minimum width. Tab reaches the scrollable preview and diff panes; the skip
