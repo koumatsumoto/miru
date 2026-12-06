@@ -490,9 +490,15 @@ export function createTree(
             if (state?.selected) {
               select({ ...entry, ...state.selected, deleted: false }, keepDiff);
               const focusRow = document.activeElement === button;
+              const reloadGeneration = generation + 1;
               await reloadTree(true);
               await folderRestoration;
-              if (focusRow && document.activeElement === document.body)
+              if (
+                focusRow &&
+                generation === reloadGeneration &&
+                currentQuery() &&
+                document.activeElement === document.body
+              )
                 (
                   tree.querySelector<HTMLButtonElement>(".tree-file[aria-current]") ?? heading
                 ).focus({
