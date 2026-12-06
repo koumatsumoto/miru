@@ -318,7 +318,7 @@ it.each([
     const shown = pane.show(
       entry("report.md"),
       view(mode),
-      false,
+      "select",
       atLine ? { from: 2, to: 2 } : undefined,
     );
     (await next("read")).fail(new Error(reason));
@@ -364,6 +364,37 @@ it("does not publish a delayed diff fallback after the user selects another file
   expect(status.textContent).toBe("");
 });
 
+it("reselects the same row to retry the file and Git, but reuses both when changing its view", async () => {
+  const { pane, next, content, buttons } = fixture("manual");
+  const file = entry("notes.md");
+  pane.updateControls(file, false);
+  const first = pane.show(file, view("code"), "select");
+  (await next("read")).fail(new Error("File busy"));
+  (await next("diff-stages")).respond({ stages: [] });
+  await first;
+  expect(content.textContent).toBe("File busy");
+
+  const retry = pane.show(file, view("code"), "select");
+  (await next("read")).respond(text("fresh Markdown", "text/markdown"));
+  (await next("diff-stages")).respond({ stages: ["staged"] });
+  await retry;
+  expect(content.textContent).toBe("fresh Markdown");
+  expect(buttons.diff.disabled).toBe(false);
+
+  const sameFile = { ...file };
+  pane.updateControls(sameFile, false);
+  const preview = pane.show(sameFile, view("preview"), "redisplay");
+  (await next("resource")).respond({ mime: "image/png", data: "preview" });
+  await preview;
+  expect(content.textContent).toBe("fresh Markdown");
+  const compare = pane.show(sameFile, view("diff"), "redisplay");
+  const diff = await next("diff");
+  expect(diff.input).toEqual({ id: file.id, stage: "staged" });
+  diff.respond({ before: "old", after: "changed", binary: false });
+  await compare;
+  expect(content.textContent).toBe("changed");
+});
+
 it("disables removed file modes without switching the pane", async () => {
   const { pane, next, content, buttons, diffOptions, stage } = fixture("manual");
   const file = entry("old.txt");
@@ -391,7 +422,7 @@ it("disables removed file modes without switching the pane", async () => {
   expect(content.textContent).toBe("snapshot");
   expect(content.getAttribute("aria-busy")).toBeUndefined();
 
-  const compare = pane.show(deleted, view("diff"));
+  const compare = pane.show(deleted, view("diff"), "redisplay");
   const diff = await next("diff");
   expect(diff.input).toEqual({ id: file.id, stage: "staged" });
   diff.respond({ before: "before", after: "", binary: false });
@@ -503,11 +534,16 @@ it.each([
   async ({ nextFile, newer, expected }) => {
     const { pane, next } = fixture();
     const makeGutter = mockGutter();
-    const opened = pane.show(entry("read.ts"), view("code"), false, { from: 2, to: 3 });
+    const opened = pane.show(entry("read.ts"), view("code"), "select", { from: 2, to: 3 });
     const original = await next();
-    const first = pane.show(entry(nextFile), view("code"), nextFile === "read.ts", newer);
+    const first = pane.show(
+      entry(nextFile),
+      view("code"),
+      nextFile === "read.ts" ? "sync" : "select",
+      newer,
+    );
     const firstRead = await next();
-    const last = pane.show(entry(nextFile), view("code"), true);
+    const last = pane.show(entry(nextFile), view("code"), "sync");
     const lastRead = await next();
     const fileContent = { ...text("one\r\ntwo\r\nthree"), relativePath: nextFile };
     lastRead.respond(fileContent);
@@ -520,7 +556,7 @@ it.each([
 
     // A new page owns a new pane. Re-reading the same file must not replay the old hint.
     const reload = fixture();
-    const reread = reload.pane.show(entry(nextFile), view("code"), true);
+    const reread = reload.pane.show(entry(nextFile), view("code"), "sync");
     (await reload.next()).respond(fileContent);
     await reread;
     expect(makeGutter).toHaveBeenCalledTimes(2);
@@ -538,12 +574,12 @@ it.each([
     const { pane, next, content, status } = fixture();
     const makeGutter = mockGutter();
     const location = { from: 2, to: 3 };
-    const opened = pane.show(entry("read.ts"), view("code"), false, location);
+    const opened = pane.show(entry("read.ts"), view("code"), "select", location);
     (await next()).fail(new Error("Unreadable"));
     await opened;
     expect(content.textContent).toBe("Unreadable");
     expect(makeGutter).not.toHaveBeenCalled();
-    const reopened = pane.show(entry(nextFile), view(nextMode), sameView);
+    const reopened = pane.show(entry(nextFile), view(nextMode), sameView ? "sync" : "select");
     const mime = nextMode === "preview" ? "text/markdown" : "text/plain";
     const file = { ...text("one\ntwo\nthree", mime), relativePath: nextFile };
     (await next()).respond(file);
@@ -558,7 +594,11 @@ it.each([
       expect(makeGutter).not.toHaveBeenCalled();
     }
     // A successful display consumes the old hint. Future syncs follow the reader, not the CLI.
-    const synced = pane.show(entry(nextFile), view("code"), nextMode === "code");
+    const synced = pane.show(
+      entry(nextFile),
+      view("code"),
+      nextMode === "code" ? "sync" : "select",
+    );
     (await next()).respond(file);
     await synced;
     expect(makeGutter.mock.lastCall?.[1].location).toBeUndefined();
@@ -576,7 +616,7 @@ it.each([
     const file = entry(name);
     const copied = "パスをコピーしました。";
     mockGutter(name === "short.txt");
-    const opened = pane.show(file, view("code"), false, { from: 88, to: 88 });
+    const opened = pane.show(file, view("code"), "select", { from: 88, to: 88 });
     if (newer === "before completion") notify(copied);
     if (name !== "manual.pdf") {
       (await next()).respond({
