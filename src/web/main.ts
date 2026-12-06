@@ -48,10 +48,14 @@ function show(action: FilePaneAction, location?: ReadingLocation) {
 let clearGitWarning: (() => void) | undefined;
 const tree = createTree(
   api,
+  () => {
+    if (busy || !opened) return false;
+    settings.setOpen(false);
+    return true;
+  },
   (entry: Entry, keepDiff) => {
     const view = tab.current();
-    if (busy || !opened || !view) return;
-    settings.setOpen(false);
+    if (busy || !opened || !view) return false;
     // The tree updates its row in place when Git reports a deletion; keep the opened snapshot.
     opened.file = { ...entry };
     tab.update({
@@ -60,6 +64,7 @@ const tree = createTree(
     });
     updateFileControls();
     show("select");
+    return true;
   },
   navigate,
   openFileAction,

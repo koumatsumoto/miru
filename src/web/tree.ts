@@ -58,7 +58,8 @@ interface Folder {
 
 export function createTree(
   api: ViewerClient,
-  select: (entry: Entry, keepDiff?: boolean) => void,
+  beginSelect: () => boolean,
+  select: (entry: Entry, keepDiff?: boolean) => boolean,
   navigate: (...args: NavigateArgs) => Promise<void>,
   fileAction: (op: FileAction, id: string) => Promise<void>,
   mutateEntry: (entry: Entry, change: { name: string; directory: boolean } | null) => Promise<void>,
@@ -474,7 +475,8 @@ export function createTree(
           if (topButton) menu.bindRow(topButton, entry, recursive);
         } else menu.bindRow(button, entry);
         async function selectFile(keepDiff?: boolean) {
-          if (!active()) return;
+          // Close Settings as part of the explicit selection, never after the file check.
+          if (!active() || !beginSelect()) return;
           selectedId = entry.id;
           pendingId = null;
           markSelected(button);
@@ -488,7 +490,7 @@ export function createTree(
             );
             if (!active() || selectedButton !== button) return;
             if (state?.selected) {
-              select({ ...entry, ...state.selected, deleted: false }, keepDiff);
+              if (!select({ ...entry, ...state.selected, deleted: false }, keepDiff)) return;
               const focusRow = document.activeElement === button;
               const reloadGeneration = generation + 1;
               await reloadTree(true);

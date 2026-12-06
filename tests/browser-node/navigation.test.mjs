@@ -286,3 +286,51 @@ test("reopening Settings reads the theme saved by another tab before choosing a 
     await expect(other.locator("html")).toHaveAttribute("data-theme", "dark");
   });
 });
+
+test("a pending deleted-file check does not close Settings opened afterwards", async ({
+  browser,
+}) => {
+  const name = "notes.txt";
+  const restored = "restored source\n";
+  await withViewer(
+    {
+      browser,
+      async prepare({ root, git }) {
+        await git("init", "-q");
+        await writeFile(path.join(root, name), restored);
+        await git("add", "--", name);
+        await git("commit", "-qm", "note");
+        await git("rm", "--", name);
+      },
+    },
+    async ({ page, git }) => {
+      const row = page.locator("#tree").getByRole("button", { name: /notes\.txt · 削除済み/u });
+      await expect(row).toBeVisible();
+      await git("restore", "--source=HEAD", "--staged", "--worktree", "--", name);
+      const started = Promise.withResolvers();
+      const resume = Promise.withResolvers();
+      await page.route("**/api", async (route) => {
+        if (route.request().postDataJSON()?.op === "refresh") {
+          started.resolve();
+          await resume.promise;
+        }
+        await route.fallback();
+      });
+      const toggle = page.getByRole("button", { name: "設定", exact: true });
+      const settings = page.locator("#settings-title");
+      try {
+        await row.click();
+        await started.promise;
+        await toggle.click();
+        await expect(settings).toBeFocused();
+      } finally {
+        resume.resolve();
+      }
+      await expect(page.locator("#content pre.code")).toHaveJSProperty("textContent", restored);
+      await expect(toggle).toHaveAttribute("aria-expanded", "true");
+      await expect(settings).toBeFocused();
+      await page.locator("#tree").getByRole("button", { name, exact: true }).click();
+      await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    },
+  );
+});
