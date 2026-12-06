@@ -153,7 +153,7 @@ def check_content_search(browser, build, home, env):
                 page.locator(".code-range-gutter").press("Shift+ArrowDown")
                 expect(page.locator(".code-range-status")).to_have_text("3〜4行を選択")
 
-                # Another process can remove a file between the search and opening.
+                # Another process can rename a file between the search and opening.
                 temporary = scope / "temporary-search.txt"
                 temporary.write_text("example", encoding="utf-8")
                 query.fill("temporary-search")
@@ -161,7 +161,8 @@ def check_content_search(browser, build, home, env):
                 expect(expired).to_be_visible()
                 query.press("ArrowDown")
                 expect(expired).to_be_focused()
-                temporary.unlink()
+                renamed = temporary.with_name("temporary-search-renamed.txt")
+                temporary.rename(renamed)
                 with page.expect_response(
                     lambda response: response.url == origin + "/api"
                     and response.request.post_data_json.get("op") == "openSearch"
@@ -175,8 +176,12 @@ def check_content_search(browser, build, home, env):
                 expect(page.locator("#search-panel")).to_be_hidden()
                 expect(page.locator("#file-name")).to_have_text(name)
                 expect(page.locator(".code-range-status")).to_have_text("3〜4行を選択")
-                query.press("Enter")
-                expect(page.locator("#status")).to_have_text("0件")
+                before_retry = len(observed)
+                query.press("ArrowDown")
+                expect(results.get_by_role("button", name=f"· {renamed.name}", exact=True)).to_be_focused()
+                assert [r["op"] for r in observed[before_retry:] if r["op"] in ("search", "content-search")] == ["search"]
+                expect(page.locator(".code-range-status")).to_have_text("3〜4行を選択")
+                page.keyboard.press("Escape")
 
                 stale_term = "StaleContentReview"
                 draft = scope / "draft-content.txt"
