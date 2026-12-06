@@ -13,7 +13,7 @@ import {
   readRegular,
 } from "./file/read.js";
 import { openSearchResult, searchInRoot } from "./search/paths.js";
-import { readDiffStages, readSelectedDiff, unavailableDiff } from "./git.js";
+import { readDiffStages, readSelectedDiff, unavailableDiff } from "./git/compare.js";
 import { contentSearchTimeoutMs, searchContents } from "./content-search.js";
 import { localResource } from "./preview-resources.js";
 import { createEntry, deleteEntry } from "./entry-mutations.js";

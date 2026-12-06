@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, rename, rm, symlink, unlink, writeFile } from "node:fs/
 import os from "node:os";
 import path from "node:path";
 import * as files from "../src/server/tree/directory";
-import { repositoryState } from "../src/server/git";
+import { repositoryState } from "../src/server/git/worktree";
 import { Workspace } from "../src/server/workspace";
 import { startServer } from "../src/server/server";
 import { createViewerOperation } from "../src/server/viewer-operations";
@@ -16,8 +16,8 @@ import {
   type ViewerOutput,
 } from "../src/shared/viewer-api";
 
-vi.mock("../src/server/git", async (original) => ({
-  ...(await original<typeof import("../src/server/git")>()),
+vi.mock("../src/server/git/worktree", async (original) => ({
+  ...(await original<typeof import("../src/server/git/worktree")>()),
   repositoryState: vi.fn(),
 }));
 
@@ -90,8 +90,9 @@ it.each(["list", "list-batch", "tree-git", "tree-search"] as const)(
       if (op === "tree-git") return api(op, { ids: [top], excludeGit: true }, saved);
       return api(op, { ...filters, query: "note" }, saved);
     };
-    const { repositoryState: actual } =
-      await vi.importActual<typeof import("../src/server/git")>("../src/server/git");
+    const { repositoryState: actual } = await vi.importActual<
+      typeof import("../src/server/git/worktree")
+    >("../src/server/git/worktree");
     git.mockImplementation(actual);
     git.mockImplementationOnce(async (...args) => {
       const snapshot = await actual(...args);

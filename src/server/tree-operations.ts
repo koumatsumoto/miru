@@ -26,7 +26,7 @@ import {
   incompleteGitStatus,
   isGitDeletion,
   repositoryState,
-} from "./git.js";
+} from "./git/worktree.js";
 import { parseTreeQuery, searchTree } from "./tree-search.js";
 import { UserError, type Workspace } from "./workspace.js";
 

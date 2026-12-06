@@ -14,7 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import { expect, it, vi } from "vite-plus/test";
 import * as files from "../src/server/file/read";
-import * as inventory from "../src/server/git";
+import * as inventory from "../src/server/search/git-inventory";
 import { GitDiscoveryUnavailable } from "../src/server/git/read-command";
 import { Workspace } from "../src/server/workspace";
 import { isNavigationState, type LineLocation } from "../src/shared/viewer-api";

@@ -7,9 +7,9 @@ import { sourceLineBreaks } from "../shared/source-line-breaks.js";
 import { hasTwoSearchCharacters, isRasterMime, type ContentSearch } from "../shared/viewer-api.js";
 import { excludedContentDirectory, excludedContentName } from "./content-search-scope.js";
 import { FileReadLimitExceeded, isTextContent, mediaType, readRegular } from "./file/read.js";
-import { searchWorktreePaths } from "./git.js";
 import { GitDiscoveryUnavailable } from "./git/read-command.js";
 import { missingPathComponent } from "./node-errors.js";
+import { searchWorktreePaths } from "./search/git-inventory.js";
 import { foldSearchText } from "../shared/search-case.js";
 import { inside, UserError, type Workspace } from "./workspace.js";
 
