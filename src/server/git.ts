@@ -221,7 +221,7 @@ export async function searchWorktreePaths(
       return inventory(false);
     });
   } catch (error) {
-    signal.throwIfAborted();
+    if (signal.aborted) throw error;
     if (error instanceof OutsideGitWorktree) return { paths: [], incomplete: false };
     if (error instanceof NoGitWorktree) return null;
     if (nodeErrorCode(error) === "ENOENT") {
