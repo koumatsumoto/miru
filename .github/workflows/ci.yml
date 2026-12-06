@@ -21,15 +21,14 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci --include=dev --include=optional --ignore-scripts
+      - name: Check for non-Node source tooling
+        run: |
+          files=$(git ls-files -- '*.py')
+          if [[ -n "$files" ]]; then printf 'Unexpected Python source files:\n%s\n' "$files"; exit 1; fi
       - run: npm run check
       - run: npm audit --include=dev --audit-level=low
       - run: node scripts/daemon-smoke.mjs
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
-        with:
-          python-version: "3.12"
-      - run: python tests/test_generate_markdown_data.py
-      - run: python -m pip install playwright==1.62.0
-      - run: python -m playwright install --with-deps chromium
+      - run: npx playwright install --with-deps chromium
       - run: npm run test:browser
       - name: Use the oldest supported Node for the packaged artifact
         if: matrix.node == 24
@@ -38,18 +37,6 @@ jobs:
           node-version: 24.11.0
           package-manager-cache: false
       - run: npm --offline --no-update-notifier --ignore-scripts run test:pack
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        if: always()
-        with:
-          name: browser-screenshots-node-${{ matrix.node }}
-          path: |
-            .cache/miru-browser.png
-            .cache/miru-browser-failure.png
-            .cache/miru-mermaid-dark.png
-            .cache/miru-mermaid-light.png
-          include-hidden-files: true
-          if-no-files-found: ignore
-          retention-days: 7
   windows-reveal:
     runs-on: windows-latest
     steps:
