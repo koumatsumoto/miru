@@ -154,165 +154,97 @@ do not navigate there expecting Miru.
 
 ## Viewing
 
-- `miru` opens your home directory; `miru .` opens the current directory.
-  Relative paths are resolved from the current directory, not from your home or
-  the linked checkout. Miru reports missing paths instead of guessing a match.
-- Regular browsing is not limited to changed paths and offers per-file Git comparison.
-  Launch `miru diff` from the folder you want to inspect. It keeps that folder as
-  the viewing top, shows only changed paths, and opens diffs by default.
-  If Git status is unavailable, Miru shows the regular file tree instead.
-  Detecting a parent repository never widens the visible top.
-- Light and dark GitHub-style colors follow the browser preference initially, with
-  a manual choice saved in `~/.miru/settings.json`. Document, code and diff colors change together.
-  GFM tables, task lists (static checkmarks), strikethrough and fenced code are
-  supported. Document links stay disabled to preserve the local safety boundary.
-- A `mermaid` fence can render a supported diagram as a static PNG using
-  Miru's built-in Canvas renderer. It does not run Mermaid. No separate
-  renderer, external network request, external fonts, or SVG is needed.
-  **Mermaidソース** reveals the exact fence content. If a diagram is unsupported
-  or too large, Miru keeps the source visible with an explanation.
-  See [offline diagrams](#offline-diagrams) for examples.
-- The header search finds files and folders under the current top by name or partial
-  relative path, using at least two Unicode code points after trimming whitespace.
-  Use Down Arrow to reach the results and Escape to clear the search. Search waits
-  briefly after input and skips `.git` and symlinks. Dependency folders such as `node_modules` can appear as
-  results, but the search does not enter them from a parent folder. It stops at
-  100 results, 30,000 entries, or approximately 1.8 seconds. When a folder cannot be read,
-  matches from the remaining folders are shown as partial. Narrow a truncated search.
-  A new query clears the previous results. Selecting a folder result
-  makes it the top. Selecting a file result makes its containing folder the top
-  and opens the file in regular mode.
-- Select **全文** in the switch above the path suggestions to search text in the same top
-  folder. Editing the query switches back to **ファイル名**; select **全文** again
-  to search the new text. Select a result to open its line in Code. Full-text search requires Git in a worktree, but not in an ordinary folder.
-  The local search skips Git-ignored untracked files, dependency folders,
-  `.env` and `.dev.vars` variants (including examples), symbolic links, and binary
-  files. You can still find variable files by name and open them. Files larger than
-  512 KiB are skipped entirely, even if their first line matches. Each search reads
-  at most 64 MiB across files and stops at 150 matching lines or 10,000 entries.
-  It stops starting file reads at about two seconds and waits for reads already
-  in progress before responding. Partial results are labeled; no index is created.
-  Header search, tree filtering, and full-text search match lowercased text and
-  treat Greek sigma forms (Σ, σ, ς) as the same letter without normalizing the source.
-- Click a folder to expand its children. The normal tree hides `.git` by default;
-  uncheck **.git を除外** to show it. `node_modules` stays visible by default. The funnel
-  beside the folder heading filters the current tree by filename, relative path,
-  Git ignore rules, or Git changes. Matching paths appear in the tree itself.
-  Move the pointer over the file tree to show indentation guides for expanded folders.
-  Activate the button at the right of a folder row to make that folder the top.
-  On hover or keyboard focus, the button takes the place of the Git change dot if present.
-  Use the ↑ button to show one parent level.
-  To open a context menu, right-click a row or the top name, or focus it and press
-  Shift+F10 (or the Menu key). Enter activates the focused item. Escape closes the menu and
-  returns focus. Tab reaches files and the scrollable preview/diff panes; the skip
-  link focuses the file content without switching modes. Selecting a file in the tree leaves the top unchanged.
-- Drag the Explorer divider to resize the sidebar (desktop, 200px minimum). Focus the divider
-  and use the arrow keys to resize or Home to go to the minimum. The preview stays blank until
-  you select a file. Choose Preview, Code, or Diff when available. Miru remembers
-  the last display button you choose and uses it when you open another file in the
-  same browser. If that mode is unavailable, Miru opens an available view. Markdown
-  offers Preview and Code, raster images offer Preview, and other UTF-8 files
-  (including SVG and HTML) offer Code. The text and individual resource read limit
-  is **2 MiB**.
-- Open a source location with `miru src/example.ts:42` or select a range with
-  `miru src/example.ts:42-48`. Run from the viewing root for copied relative
-  references; quote arguments with spaces. For example, after opening `miru src`
-  or `miru src/example.ts`, copying line 42 of that file yields `example.ts:42`.
-  Run that reference from `src`, or use `miru src/example.ts:42` from its parent.
-  A filename consisting of one ASCII
-  letter at the viewing root is copied as `./a:42` so Windows does not read it
-  as a drive path. On Linux (including WSL) and macOS, use
-  `miru -- 'name:42'` for a filename that ends in a literal colon and number.
-  Native Windows does not allow colons in filenames.
-  In Code, click a line number to select it and click it again to clear the
-  single-line selection. Drag or Shift-click line numbers to select a range.
-  Right-click a line number to open the menu for that line or its selected
-  range. Choose 「行のパスをコピー」 to copy its relative path with line numbers,
-  or 「行の内容をコピー」 to copy the selected source, including whitespace and
-  line breaks between selected lines.
-- In a diff, use the previous/next change buttons to read consecutive change blocks.
-  Matching changed lines line up across the two panes, with a stronger tint on
-  the characters that changed.
-  The file buttons move within changed files already shown in the Explorer, without
-  expanding folders for you. The stage choice stays the same. Returning to Code or
-  Preview for the same file rereads the working copy. Code also restores the previous
-  scroll position and selected lines, unless you open another file or jump to a new
-  line. If the reread fails, Miru keeps an available comparison and shows a notice.
-- Source files and Markdown code fences use offline syntax highlighting for
-  TypeScript (`.ts .mts .cts`), JavaScript (`.js .mjs .cjs`), TSX, JSX,
-  Markdown, JSON (including `.webmanifest`), JSONC (including `tsconfig.json` and `jsconfig.json`),
-  Python 3 (`.py .pyi .pyw`), and YAML (`.yaml .yml`).
-  Fence labels include `python`/`py` and `yaml`/`yml`. Python includes interpolated
-  strings and common declaration and pattern forms.
-  YAML uses 1.2 scalar colors and recognizes comments, properties, and block/flow
-  collections without resolving custom tags or aliases. Highlighting is lexical,
-  not validation or execution. Incomplete strings and ambiguous YAML continuations
-  can be colored conservatively; YAML folding never changes the displayed source.
-  Git ignore and attributes, DotEnv (`.env`, `.env.*`, `.dev.vars.example`), and TOML
-  recognize file names as well as fence labels (`gitignore`, `gitattributes`,
-  `env`, `toml`). `uv.lock` is also recognized as TOML.
-  Shell (`.sh .bash`, fences `sh`/`bash`/`shell`) and SQL (`.sql`, fence `sql`)
-  cover common Bash and SQLite syntax without expansion or execution.
-  HTML (`.html .htm`), XML (`.xml .xbrl .xsd .svg`), CSS, CSV, and TSV use
-  their corresponding fence labels (`html`, `xml`, `css`, `csv`, `tsv`).
-  Markup and CSS highlight source syntax, not DOM or layout. Malformed HTML is
-  not repaired into a browser DOM, and CSS Nesting is not fully classified. HTML
-  and SVG remain source-only. CSV marks only commas
-  between fields, and TSV marks every literal tab, even between quotes.
-  C# (`.cs .csx`, fences `csharp`/`cs`/`c#`) includes regular, verbatim, raw,
-  and interpolated strings. Compiler directives are shown as text without evaluation.
-  Unknown and over-budget text remains plain within the normal file read limit.
-- The isolated Markdown preview supports GFM, disabled links, and up to 40
-  eligible relative raster image placements per render, including repeats. Paths are resolved from the document
-  within the visible top; missing or unreadable image files display a label. Raw Markdown HTML supports
-  `details[open]` in document flow, `summary` inside it, `br`, `kbd`, and
-  `img[src,alt,title,width,height]`. Other tags display as text. Document
-  scripts, user CSS, and network requests are disabled.
-  You can keep reading the source if a preview fails. For a single large or deeply nested document,
-  this can happen even below the text read limit. If several small Markdown files also show only
-  source after reopening, check the installation: rebuild a source checkout, or follow the
-  [tarball replacement steps](#distribution) with a known-good local archive.
-- Click **既定のアプリで開く** from an HTML or PDF selection to hand the
-  original file to the OS. PDF selections show the file name and open action
-  without reading the document. The open action also works above the text
-  limit. The OS chooses the associated app and window.
-- Git changes, new files, deleted paths, and containing folders share one accent
-  color. A top inside a repository detects the parent repository, but marks only
-  paths below the visible top. Selecting a Git-deleted file opens Diff instead
-  of trying to show its missing source. The
-  selected comparison stage carries over when available. Explorer dims Git-ignored folders
-  and identifies them in the accessible row name.
-- Diff shows **unstaged: index → working tree** or **staged: HEAD → index**, with
-  before on the left and after on the right. Miru opens the other comparison stage
-  when the selected stage has no readable change. Untracked files are empty → current
-  on the unstaged side.
-  Deleted files, rename sources, unborn HEAD, binary content,
-  and unmerged files are handled explicitly. Diff compares the selected path,
-  not commit history. For a Git-reported move from outside the visible top,
-  Miru omits the source path and contents and shows a readable destination
-  as an addition. The viewer never stages,
-  commits, or updates the Git index. The displayed diff compares stored
-  text without applying Git filters or normalizing line endings. When Git reports
-  a change, the comparison can show CRLF in the working file against LF in the index.
-  The pane headings identify differing final line endings when both sides
-  have text; individual interior line endings are not annotated.
-- The lower-left gear opens Settings in the viewer. Light/dark is stored in
-  `~/.miru/settings.json`, outside the viewed files. The lower right shows the app version and
-  build revision when available. Reload the page after external changes to files.
-  `miru update --local` rebuilds changes to Miru itself.
-- Folder menus offer **パスをコピー**, **フォルダ内を全て展開**,
-  **ファイルマネージャーで開く**, **ファイルを追加**,
-  **フォルダを追加**, and **フォルダを削除** in that order where available.
-  Enter a name to create an empty file or folder. After confirmation, folder deletion
-  removes the folder and all its contents, up to 100,000 entries including the folder
-  itself. Miru protects the viewing top and folders containing Git metadata. When
-  deleting a folder, Miru removes symbolic links inside it without following them.
-- File menus offer **パスをコピー**, **ファイルマネージャーで開く**,
-  **ファイルを編集**, and **ファイルを削除**. The edit action opens supported text files
-  in Notepad on Windows/WSL or TextEdit on macOS. Save source edits in the external
-  editor. The file manager reveals files. On macOS, Finder also reveals folders
-  in their parent instead of opening them, so selecting an app bundle does not launch it.
-  On Windows, WSL, and Linux, the file manager opens the selected folder.
+### Find a file
+
+`miru` opens your home; `miru .` opens the current directory. Paths are relative
+to the calling directory. Selecting a file in the tree keeps the viewing top.
+Expand a folder to see its children, use its right-hand button to make it the
+top, or choose ↑ to move up. The funnel filters the tree by name, path, Git
+ignore rules or changes. By default the tree hides `.git`, not `node_modules`.
+
+Header search starts under the current top. Type at least two characters, then
+use ↓ to reach results or Escape to clear. Choosing a folder makes it the new
+top; choosing a file opens it under its containing folder.
+
+- **ファイル名** searches names and relative paths as you type, without reading
+  file contents. It skips `.git` and symlinks, and lists dependency folders without
+  searching inside them. Up to 100 results, 30,000 entries or about 1.8 seconds.
+- **全文** searches content only when selected; editing the query returns to
+  **ファイル名**. Selecting a match opens its line in Code. Git is required inside
+  a worktree, not in a plain folder. The search skips ignored untracked files,
+  dependency folders, symlinks, binary files, and `.env` / `.dev.vars` variants
+  (even examples). Files over 512 KiB are skipped in full. There is no index:
+  a search reads up to 64 MiB, 150 matching lines or 10,000 entries and stops
+  starting reads after about two seconds. Narrow the query if results are partial.
+
+### Read and share lines
+
+Select **プレビュー**, **コード** or **差分** when available. Miru remembers your
+preferred mode, and falls back to an available one. Markdown offers Preview
+and Code, raster images offer Preview, and UTF-8 files including HTML and SVG
+can be read as source. The text and individual resource limit is 2 MiB.
+
+In Code, click a line number to select it; click it again to clear. Drag or
+Shift-click to select a range. Right-click the gutter and choose **行のパスをコピー**
+for a reusable reference, or **行の内容をコピー** for the source including the
+original inter-line whitespace. Open a reference with `miru src/example.ts:42`
+or `miru src/example.ts:42-48`. Quote paths with spaces. Copied paths start at
+the viewing top: if you opened `miru src`, use `example.ts:42` from `src`.
+One-letter names are copied as `./a:42` to avoid Windows drive ambiguity.
+On POSIX systems, `miru -- 'name:42'` instead opens that literal filename.
+
+Source files and Markdown fences share offline highlighting: JavaScript,
+TypeScript, JSX/TSX, C#, Python, Markdown, JSON/JSONC, YAML, TOML, dotenv,
+Git ignore/attributes, shell, SQL, HTML, XML, CSS, CSV and TSV. Highlighting
+does not validate or execute code. Unsupported or over-budget input stays
+plain. See the [reading tests](https://github.com/koumatsumoto/miru/blob/main/docs/reading-spec.md)
+for supported syntax and fallback examples.
+
+Markdown Preview supports GFM, including tables and static task checkmarks.
+Document links are disabled. Raw HTML is limited to details/summary, br, kbd
+and local raster img; other tags display as text. Images resolve within the
+viewing top; missing images show a label. A document can
+show up to 40 eligible image placements, including repeats. Unsupported or
+over-budget diagrams stay readable as source (see [offline diagrams](#offline-diagrams)).
+If a large or deeply nested document cannot preview, use Code. If small
+files repeatedly cannot preview, rebuild the checkout or [replace the tarball](#distribution).
+
+### Review changes
+
+Run `miru diff` to start with changes under the current folder, not the entire
+parent repository. If Git status is unavailable, Miru shows the regular tree.
+A deleted file opens its Diff instead of a missing working copy. Choose
+**unstaged** for index → working tree or **staged** for HEAD → index. Miru
+uses the other stage when the selected one has no readable change. Untracked
+files compare against an empty side. A Git-reported move in from outside
+the top appears as an addition; Miru does not read the source outside that top. Miru never stages or commits and does not run filters or normalize
+line endings. The headings identify different final line endings on text sides.
+
+Use previous/next change to move between blocks and the file buttons to move
+between changed files already shown. Returning to Code or Preview rereads the
+working copy; Code restores the scroll position and selected lines for the same
+file. If rereading fails, Miru keeps the available diff and explains why.
+
+### File actions and settings
+
+Right-click the top or a tree row, or use Shift+F10 / Menu on the keyboard.
+Enter activates an item; Escape returns focus. Menus can copy a path, reveal
+a file in the file manager, or create and delete entries. Folder deletion
+requires confirmation, counts up to 100,000 entries including the folder,
+and does not follow symlinks inside it. The top and folders containing Git
+metadata are protected. On macOS, Finder reveals a folder in its parent;
+on Windows, WSL and Linux the file manager opens the selected folder.
+
+**ファイルを編集** opens supported text files in Notepad on Windows/WSL or
+TextEdit on macOS. **既定のアプリで開く** hands HTML or PDF to the OS, even
+above the text limit. Miru shows a PDF's name without reading the document.
+
+Drag the Explorer divider or focus it and use the arrow keys; Home sets the
+minimum width. Tab reaches the scrollable preview and diff panes; the skip
+link focuses file content without changing modes. The lower-left gear changes
+the theme, saved outside the viewed files in `~/.miru/settings.json`. The
+lower right shows the app version and build revision when available. Reload
+the page for external file changes; `miru update --local` rebuilds Miru itself.
 
 ## Security boundary
 
