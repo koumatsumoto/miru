@@ -6,6 +6,7 @@ import path from "node:path";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 import { checkDependencyFields } from "./dependency-fields.mjs";
+import { foregroundOrigin } from "./foreground-smoke.mjs";
 import {
   builtHtmlAssetReferences,
   hasBuiltJavaScriptEntry,
@@ -412,41 +413,4 @@ async function stopViewer(viewer) {
     clearTimeout(escalation);
     viewer.stdout.destroy();
   }
-}
-
-// The actual startup contract is one complete foreground announcement. Never
-// retain subsequent logs or print an unexpected line (it may include a grant).
-function foregroundOrigin(viewer) {
-  return new Promise((resolve, reject) => {
-    const limit = 512;
-    const prefix = Buffer.alloc(limit);
-    let size = 0;
-    const timeout = setTimeout(() => finish(new Error("Packaged CLI startup timed out.")), 10000);
-    const invalid = () => finish(new Error("Packaged CLI did not announce a valid local origin."));
-    const failed = () => finish(new Error("Packaged CLI failed to start."));
-    const exited = () => finish(new Error("Packaged CLI exited before startup."));
-    function finish(error, url) {
-      clearTimeout(timeout);
-      viewer.off("error", failed).off("exit", exited);
-      viewer.stdout.off("data", data).off("end", exited);
-      viewer.stdout.resume();
-      if (error) reject(error);
-      else resolve(url);
-    }
-    function data(chunk) {
-      const newline = chunk.indexOf(10);
-      const count = newline >= 0 ? newline : chunk.length;
-      if (size + count > limit) return invalid();
-      chunk.copy(prefix, size, 0, count);
-      size += count;
-      if (newline < 0) return;
-      const match = /^Miru: (http:\/\/localhost:([0-9]{1,5}))\/?\r?$/u.exec(
-        prefix.toString("utf8", 0, size),
-      );
-      if (!match || Number(match[2]) < 1 || Number(match[2]) > 65535) return invalid();
-      finish(undefined, match[1]);
-    }
-    viewer.once("error", failed).once("exit", exited);
-    viewer.stdout.on("data", data).once("end", exited);
-  });
 }
