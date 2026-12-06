@@ -6,7 +6,6 @@ import {
   type GitDiff,
   type Stage,
 } from "../shared/viewer-api.js";
-import { execFile } from "node:child_process";
 import path from "node:path";
 import { lstat, realpath } from "node:fs/promises";
 import { isUtf8 } from "node:buffer";
@@ -17,6 +16,18 @@ import {
 } from "./content-search-scope.js";
 import { isTextContent, mediaType, readRegular } from "./file/read.js";
 import { inside, UserError } from "./workspace.js";
+import {
+  gitCommandTimeoutMs,
+  gitOutputByteLimit,
+  GitDiscoveryUnavailable,
+  GitStatusTooLarge,
+  NoGitWorktree,
+  OutsideGitWorktree,
+  readGit,
+  readGitOutput,
+  type GitBounds,
+} from "./git/read-command.js";
+
 export interface GitChange {
   path: string;
   originalPath?: string;
@@ -25,147 +36,11 @@ export interface GitChange {
 }
 export const isGitDeletion = (change: GitChange) =>
   change.indexStatus === "D" || change.worktreeStatus === "D";
-const LIMIT = 2 * 1024 * 1024;
-const GIT_TIMEOUT_MS = 6000;
 export const incompleteGitStatus =
   "Gitの変更を一部確認できませんでした。アクセス権を確認してください。";
-import { checkoutEnvironment, DISABLE_GIT_FSMONITOR } from "./git-environment.js";
-type GitBounds = { timeout?: number; signal?: AbortSignal };
-type GitOptions = GitBounds & { explicitPathspecs?: true };
-
-class NoGitWorktree extends Error {}
-class OutsideGitWorktree extends NoGitWorktree {}
-class GitStatusTooLarge extends Error {}
-
-function worktreeDiagnostic(stderr: string) {
-  const line = stderr.split(/\r?\n/u, 1)[0] ?? "";
-  if (line === "fatal: this operation must be run in a work tree") return new OutsideGitWorktree();
-  if (
-    line === "fatal: not a git repository" ||
-    line.startsWith("fatal: not a git repository (or any of the parent directories): ") ||
-    line.startsWith("fatal: not a git repository (or any parent up to mount point ")
-  )
-    return new NoGitWorktree();
-  return;
-}
-
-async function gitOutput(
-  repo: string,
-  args: string[],
-  input?: Buffer,
-  bounds?: GitOptions,
-  overflow?: "keep-complete-paths" | "status-too-large",
-): Promise<{ stdout: Buffer; incomplete: boolean }> {
-  bounds?.signal?.throwIfAborted();
-  const checkIgnore = args[0] === "check-ignore";
-  const discovering =
-    (args[0] === "rev-parse" && args[1] === "--show-toplevel") ||
-    (args[0] === "ls-files" && overflow === "keep-complete-paths");
-  return new Promise((resolve, reject) => {
-    const child = execFile(
-      "git",
-      [
-        "--no-optional-locks",
-        // check-ignore rejects even plain names under --literal-pathspecs.
-        // Its caller passes ./-prefixed, NUL-delimited names via stdin instead.
-        ...(checkIgnore || bounds?.explicitPathspecs ? [] : ["--literal-pathspecs"]),
-        "-c",
-        DISABLE_GIT_FSMONITOR,
-        "-c",
-        "submodule.recurse=false",
-        "-c",
-        "status.submoduleSummary=false",
-        "-c",
-        "core.hooksPath=/dev/null",
-        "-c",
-        "diff.external=",
-        "-c",
-        "core.pager=cat",
-        "-C",
-        repo,
-        ...args,
-      ],
-      {
-        encoding: "buffer",
-        maxBuffer: LIMIT,
-        timeout: bounds?.timeout ?? GIT_TIMEOUT_MS,
-        signal: bounds?.signal,
-        windowsHide: true,
-        env: {
-          ...checkoutEnvironment(),
-          ...(discovering || bounds?.timeout !== undefined ? { LC_ALL: "C", LANG: "C" } : {}),
-          GIT_OPTIONAL_LOCKS: "0",
-          GIT_NO_LAZY_FETCH: "1",
-          // Defense in depth for Git versions/configuration that still attempt a fetch.
-          GIT_ALLOW_PROTOCOL: "",
-          GIT_TERMINAL_PROMPT: "0",
-          GIT_PAGER: "cat",
-          GIT_EXTERNAL_DIFF: "",
-          GIT_CONFIG_COUNT: "0",
-          GIT_LITERAL_PATHSPECS: "0",
-          GIT_GLOB_PATHSPECS: "0",
-          GIT_NOGLOB_PATHSPECS: "0",
-          GIT_ICASE_PATHSPECS: "0",
-        },
-      },
-      (error, stdout, stderr) => {
-        const discoveryMessage =
-          discovering && error?.code === 128 ? stderr?.toString("utf8") : undefined;
-        const noWorktree = discoveryMessage && worktreeDiagnostic(discoveryMessage);
-        if (!error || (checkIgnore && error.code === 1)) {
-          resolve({ stdout, incomplete: (stderr?.length ?? 0) > 0 });
-        } else if (
-          discoveryMessage &&
-          /^fatal: (?:not a git repository|gitfile does not point to a valid repository): /mu.test(
-            discoveryMessage,
-          )
-        ) {
-          // A reported gitdir path is not Git's ordinary "no repository in parent directories".
-          reject(new GitDiscoveryUnavailable("metadata"));
-        } else if (noWorktree) {
-          reject(noWorktree);
-        } else if (
-          overflow &&
-          error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" &&
-          stdout.length === LIMIT &&
-          stderr?.length === 0 &&
-          !bounds?.signal?.aborted
-        ) {
-          if (overflow === "status-too-large") reject(new GitStatusTooLarge());
-          else {
-            // execFile retains the byte prefix. A partial UTF-8 character or path is never a record.
-            resolve({ stdout: stdout.subarray(0, stdout.lastIndexOf(0) + 1), incomplete: true });
-          }
-        } else reject(error);
-      },
-    );
-    if (input !== undefined) {
-      child.stdin?.on("error", reject);
-      child.stdin?.end(input);
-    }
-  });
-}
-async function git(
-  repo: string,
-  args: string[],
-  input?: Buffer,
-  bounds?: GitOptions,
-): Promise<Buffer> {
-  return (await gitOutput(repo, args, input, bounds)).stdout;
-}
-export class GitDiscoveryUnavailable extends UserError {
-  constructor(reason: "executable" | "metadata") {
-    super(
-      reason === "metadata"
-        ? "Gitの管理情報が見つかりません。リポジトリや作業ツリーの移動先を確認してください。通常のファイル閲覧は利用できます。"
-        : "Gitコマンドが見つかりません。Gitをインストールし、PATHを確認してください。通常のファイル閲覧は利用できます。",
-    );
-  }
-}
-
 export async function detectRepository(top: string, signal?: AbortSignal): Promise<string | null> {
   try {
-    const output = await git(
+    const output = await readGit(
       top,
       ["rev-parse", "--show-toplevel"],
       undefined,
@@ -188,7 +63,7 @@ export async function searchWorktreePaths(
 ): Promise<{ paths: Iterable<string>; incomplete: boolean } | null> {
   const bounds = { timeout: 750, signal };
   const inventory = (sparse: boolean) =>
-    gitOutput(
+    readGitOutput(
       top,
       [
         "ls-files",
@@ -276,7 +151,7 @@ export async function searchWorktreePaths(
 }
 
 // Never pass directory contents as a shell command or one unbounded argument
-// list. Each input and its possible check-ignore output fit under LIMIT.
+// list. Each input and its possible check-ignore output fit under gitOutputByteLimit.
 function* nameBatches(names: Iterable<string>, byteLimit: number) {
   let batch: string[] = [];
   let bytes = 0;
@@ -341,7 +216,7 @@ export async function ignoredNames(
       [wild, true],
     ] as const) {
       for (const batch of nameBatches(paths, 256 * 1024)) {
-        const result = await git(
+        const result = await readGit(
           cwd,
           ["check-ignore", "-z", "--stdin", ...(noIndex ? ["--no-index"] : [])],
           Buffer.from(batch.join("\0") + "\0"),
@@ -362,7 +237,7 @@ export async function ignoredNames(
     const contentsCandidates = [...ignoredContents].filter((name) => !ignored.has(name));
     const contentsPaths = contentsCandidates.map((name) => "./" + prefix + name + "/");
     for (const batch of nameBatches(contentsPaths, 12 * 1024)) {
-      const visible = await git(
+      const visible = await readGit(
         cwd,
         [
           "ls-files",
@@ -384,7 +259,7 @@ export async function ignoredNames(
     // Keep tracked files and directories with any tracked descendants, even
     // when an ignore rule now matches them. Keep argv below Windows' limit.
     for (const batch of nameBatches(literalIndexChecks, 12 * 1024)) {
-      const tracked = await git(
+      const tracked = await readGit(
         cwd,
         ["ls-files", "--cached", "-z", "--", ...batch],
         undefined,
@@ -409,7 +284,7 @@ async function readStatus(repo: string, top: string, signal?: AbortSignal, file?
   // filters inherited from user/system config. Do not execute status in such repos.
   // Inspecting config reads values only; no filter commands are ever evaluated here.
   try {
-    const filters = await git(
+    const filters = await readGit(
       repo,
       ["config", "--null", "--name-only", "--get-regexp", "^filter\\..*\\.(clean|process)$"],
       undefined,
@@ -422,7 +297,7 @@ async function readStatus(repo: string, top: string, signal?: AbortSignal, file?
   } catch (error) {
     if (nodeErrorCode(error) !== 1) throw error;
   }
-  const deadline = performance.now() + GIT_TIMEOUT_MS;
+  const deadline = performance.now() + gitCommandTimeoutMs;
   const recovery =
     file !== undefined &&
     inside(top, file) &&
@@ -466,7 +341,7 @@ async function statusAt(
   recoverOverflow = false,
 ) {
   const relative = path.relative(repo, scope).split(path.sep).join("/") || ".";
-  const { stdout, incomplete } = await gitOutput(
+  const { stdout, incomplete } = await readGitOutput(
     repo,
     [
       "status",
@@ -530,18 +405,18 @@ export async function getStatus(
 
 async function hasHead(repo: string, bounds?: GitBounds): Promise<boolean> {
   try {
-    await git(repo, ["rev-parse", "--verify", "--quiet", "HEAD"], undefined, bounds);
+    await readGit(repo, ["rev-parse", "--verify", "--quiet", "HEAD"], undefined, bounds);
     return true;
   } catch (error) {
     if (nodeErrorCode(error) !== 1) throw error;
     // Only a symbolic HEAD whose branch ref does not exist is an unborn branch.
     // A damaged/missing referenced object is not an empty side of the diff.
     // Git allows Unicode spaces in ref names; remove only the output record terminator.
-    const ref = (await git(repo, ["symbolic-ref", "--quiet", "HEAD"], undefined, bounds))
+    const ref = (await readGit(repo, ["symbolic-ref", "--quiet", "HEAD"], undefined, bounds))
       .toString("utf8")
       .replace(/\r?\n$/u, "");
     try {
-      await git(repo, ["show-ref", "--verify", "--quiet", ref], undefined, bounds);
+      await readGit(repo, ["show-ref", "--verify", "--quiet", ref], undefined, bounds);
     } catch (refError) {
       if (nodeErrorCode(refError) === 1) return false;
       throw refError;
@@ -561,7 +436,7 @@ async function blob(
   if (!inside(repo, target)) throw new Error("Path outside repository.");
   if (rev && !(await hasHead(repo, bounds))) return;
   const records = (
-    await git(
+    await readGit(
       repo,
       rev
         ? ["ls-tree", "-z", "HEAD", "--", relative]
@@ -593,12 +468,12 @@ async function blob(
   if (!oid || !/^[a-f0-9]{40,64}$/u.test(oid))
     throw new UserError("Gitオブジェクトを確認できません。");
   try {
-    return await git(repo, ["cat-file", "blob", oid], undefined, bounds);
+    return await readGit(repo, ["cat-file", "blob", oid], undefined, bounds);
   } catch (error) {
     const code = nodeErrorCode(error);
     if (code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
       throw new UserError(
-        `Gitの${side}が大きすぎるため差分表示できません（上限 ${LIMIT / 1024 / 1024} MiB）。`,
+        `Gitの${side}が大きすぎるため差分表示できません（上限 ${gitOutputByteLimit / 1024 / 1024} MiB）。`,
       );
     if (code === 128 || code === 1)
       throw new UserError(
@@ -762,7 +637,8 @@ export async function readDiff(
         deleted &&
         (await lstat(file)).isDirectory() &&
         path.relative(file, await realpath(file)) === "";
-      if (!replacedByDirectory) after = await readRegular(file, LIMIT, root, false, signal);
+      if (!replacedByDirectory)
+        after = await readRegular(file, gitOutputByteLimit, root, false, signal);
     } catch (error) {
       // A regular file replacing an ancestor also leaves no working-tree side.
       if (!missingPathComponent(error)) throw error;
