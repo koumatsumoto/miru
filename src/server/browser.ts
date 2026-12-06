@@ -74,13 +74,20 @@ async function windowsPathForWsl(target: string, env: BrowserEnvironment): Promi
     throw new Error("WSLのファイルパスをWindows形式に変換できませんでした。");
   return result;
 }
-async function launchDefault(target: string, environment: BrowserEnvironment) {
-  if (environment.platform === "win32" || isWsl(environment)) {
+async function openAssociation(
+  target: string,
+  kind: "url" | "file",
+  env: BrowserEnvironment,
+): Promise<DesktopHandoff> {
+  const wsl = isWsl(env);
+  if (env.platform === "win32" || wsl) {
+    // Convert only filenames in WSL; keep the launch URL out of PowerShell arguments.
+    const value = wsl && kind === "file" ? await windowsPathForWsl(target, env) : target;
     const program =
       "$ErrorActionPreference = 'Stop'\n" +
       "$name = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))\n" +
       "Start-Process -FilePath $name";
-    await environment.run(
+    await env.run(
       "powershell.exe",
       [
         "-NoProfile",
@@ -88,31 +95,27 @@ async function launchDefault(target: string, environment: BrowserEnvironment) {
         "-EncodedCommand",
         Buffer.from(program, "utf16le").toString("base64"),
       ],
-      Buffer.from(target, "utf8").toString("base64"),
+      Buffer.from(value, "utf8").toString("base64"),
     );
-  } else if (environment.platform === "darwin") await environment.run("open", [target]);
-  else await (environment.launch ?? launchDetached)("xdg-open", [target]);
+  } else {
+    const opener = env.platform === "darwin" ? "open" : "xdg-open";
+    // Keep the existing foreground URL fallback on other platforms.
+    if (opener === "xdg-open" && (env.platform === "linux" || kind === "file"))
+      return (env.launch ?? launchDetached)(opener, [target]);
+    await env.run(opener, [target]);
+  }
+  return "accepted";
 }
 
-export async function openBrowser(
-  url: string,
-  environment: BrowserEnvironment = systemEnvironment(),
-): Promise<DesktopHandoff> {
-  if (environment.platform === "win32" || isWsl(environment)) {
-    // The one-use launch URL belongs in the input stream, not in PowerShell's command line.
-    await launchDefault(url, environment);
-  } else if (environment.platform === "linux") {
-    return (environment.launch ?? launchDetached)("xdg-open", [url]);
-  } else await environment.run(environment.platform === "darwin" ? "open" : "xdg-open", [url]);
-  return "accepted";
+export function openBrowser(url: string, env: BrowserEnvironment = systemEnvironment()) {
+  return openAssociation(url, "url", env);
 }
 
 export async function openDefaultFile(
   target: string,
-  environment: BrowserEnvironment = systemEnvironment(),
-) {
-  const filename = isWsl(environment) ? await windowsPathForWsl(target, environment) : target;
-  return launchDefault(filename, environment);
+  env: BrowserEnvironment = systemEnvironment(),
+): Promise<void> {
+  await openAssociation(target, "file", env);
 }
 
 // Explorer's /select,<path> has its own comma/quote parser and unreliable
