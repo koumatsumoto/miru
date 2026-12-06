@@ -229,3 +229,33 @@ test("reads the selected original while the Git comparison metadata is still loa
     },
   );
 });
+for (const activation of ["click", "Space"]) {
+  test(`explicitly choosing the browser's default theme with ${activation} keeps it after the system theme changes`, async ({
+    browser,
+  }) => {
+    await withViewer({ browser }, async ({ page, home }) => {
+      const file = path.join(home, ".miru", "settings.json");
+      const ops = [];
+      page.on("request", (request) => {
+        if (request.method() === "POST" && new URL(request.url()).pathname === "/api")
+          ops.push(request.postDataJSON().op);
+      });
+      const toggle = page.getByRole("button", { name: "設定", exact: true });
+      await toggle.click();
+      const light = page.getByRole("radio", { name: "ライト" });
+      await expect(light).toBeChecked();
+      await light.focus();
+      await assert.rejects(readFile(file), { code: "ENOENT" });
+      if (activation === "click") await light.click();
+      else await light.press("Space");
+      await expect.poll(() => readFile(file, "utf8").catch(() => "")).toBe('{"theme":"light"}\n');
+      await expect(light).toBeEnabled();
+      await light.click();
+
+      await page.emulateMedia({ colorScheme: "dark" });
+      await page.reload();
+      await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+      assert.equal(ops.filter((op) => op === "set-theme").length, 1);
+    });
+  });
+}
