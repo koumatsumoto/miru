@@ -115,7 +115,7 @@ Miru は端末内でのみ使い、外部へ公開したりリバースプロキ
 
 ## 更新する
 
-WSL・Linux・macOS のリンク版は、どのディレクトリからでも `miru update` で更新できます。対象は `npm link` した公式チェックアウトです。自分が所有し、他の利用者が書き込めず、未変更の `main` と公式 HTTPS または SSH の `origin` が必要です。
+WSL・Linux・macOS のリンク版は、どのディレクトリからでも `miru update` で更新できます。対象は `npm link` した公式チェックアウトです。自分が所有し、他の利用者が書き込めず、未変更の `main` と公式 HTTPS または SSH の `origin` が必要です。Git と npm は PATH に置きます。
 
 公式版は一時作業ツリーでロック済みの依存を使い、インストールスクリプトなしでビルドします。失敗しても旧サーバーを使えます。成功したら既存のタブを再読み込みしてください。ブランチの切替、reset、stash、競合する無視対象の上書きは行いません。
 
@@ -149,7 +149,7 @@ node ./dist/cli.mjs update --local
 npm install --global --offline --no-update-notifier --engine-strict ./koumatsumoto-miru-0.1.0.tgz
 ```
 
-`EBADENGINE` が出たら対応する Node.js に切り替えます。配布版の入れ替え・削除の前は、前面を Ctrl+C、常駐を `miru stop` で終了させます。削除は `npm uninstall --global @koumatsumoto/miru`。ソースと保存した設定は残ります。
+配布版は Windows でも `miru --foreground <path>` で開けます。`EBADENGINE` が出たら対応する Node.js に切り替えます。配布版の入れ替え・削除の前は、前面を Ctrl+C、常駐を `miru stop` で終了させます。削除は `npm uninstall --global @koumatsumoto/miru`。ソースと保存した設定は残ります。
 
 <details>
 <summary>旧コマンド <code>ev</code> の npm リンクが残っている場合</summary>
@@ -194,4 +194,4 @@ WSL 実機では日本語のファイル名と本文、Windows ブラウザー�
 
 Miru のオリジナルコードは [0BSD](LICENSE) です。個人・商用を問わず、コピー、改変、再配布にクレジットやライセンス表記は不要です。
 
-第三者の[文字データ](https://github.com/koumatsumoto/miru/blob/main/packages/markdown/src/data/SOURCES.md)と[仕様のテスト資料](https://github.com/koumatsumoto/miru/blob/main/packages/markdown/test/spec/SOURCES.md)には、それぞれのライセンスが適用されます。配布版に同梱するデータの帰属表示は `dist/THIRD_PARTY_LICENSES.txt` にあります。
+第三者の[文字データ](https://github.com/koumatsumoto/miru/blob/main/packages/markdown/src/data/SOURCES.md)と[仕様のテスト資料](https://github.com/koumatsumoto/miru/blob/main/packages/markdown/test/spec/SOURCES.md)には、それぞれのライセンスと帰属表示が適用されます。配布版に同梱するデータの帰属表示は `dist/THIRD_PARTY_LICENSES.txt` にあります。
