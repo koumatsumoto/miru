@@ -96,6 +96,33 @@ describe("C# names and expressions", () => {
     ]);
   });
 
+  it("keeps inferred local and foreach declarations recognizable across comments and line breaks", () => {
+    const source = [
+      "var /* local */ @class // value follows",
+      "  = GetReport();",
+      "foreach (var // identify the item",
+      "  report /* source follows */ in reports) Use(report);",
+      "int var = 1; Use(var /* argument */);",
+    ].join("\r\n");
+    expectSpans(source, [
+      ["var", "keyword"],
+      ["/* local */", "comment"],
+      ["@class", "plain"],
+      ["// value follows", "comment"],
+      ["=", "operator"],
+      ["foreach", "keyword"],
+      ["var", "keyword"],
+      ["// identify the item", "comment"],
+      ["report", "plain"],
+      ["/* source follows */", "comment"],
+      ["in", "keyword"],
+      ["int", "type"],
+      ["var", "plain"],
+      ["var", "plain"],
+      ["/* argument */", "comment"],
+    ]);
+  });
+
   it("distinguishes a record declaration from a variable used with is, switch, or with", () => {
     expectSpans(
       "record @class(int Count); bool Test(@class record) { return record is { Count: 0 }; } " +

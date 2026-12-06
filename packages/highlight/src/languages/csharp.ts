@@ -134,7 +134,7 @@ function contextual(
   if (!["record", "var", "yield", "global", "await", "partial", "file", "where"].includes(word))
     return false;
   const adjacent = afterPadding(source, end);
-  const i = word === "var" ? adjacent : afterCodeTrivia(source, adjacent);
+  const i = afterCodeTrivia(source, adjacent);
   if (word === "global" && source.startsWith("::", i)) return allowAlias;
   const name = i + Number(source[i] === "@");
   const nextEnd = identifierEnd(source, name);
@@ -166,8 +166,8 @@ function contextual(
     }
     return typeHeads.has(head) || head === "enum" || head === "delegate";
   }
-  const tail = afterPadding(source, nextEnd);
   if (word === "record") {
+    const tail = afterPadding(source, nextEnd);
     // Only the explicit record forms may cross trivia. Keep the heuristic for
     // an implicit declaration local, since "record" can also be an identifier.
     if (next === "struct" || next === "class") return true;
@@ -176,6 +176,7 @@ function contextual(
       !keywords.has(next) && !types.has(next) && ["(", "{", ":", "<"].includes(source.charAt(tail))
     );
   }
+  const tail = afterCodeTrivia(source, nextEnd);
   return (
     ["", "{", "}", ";", "(", "using", "ref", "out"].includes(previous) &&
     (source[tail] === "=" ||
