@@ -10,7 +10,6 @@ const navigation = [
   () => request("session", "parent", {}),
   () => request("session", "refresh", {}),
   () => request("session", "top", { id: "folder" }),
-  () => request("session", "openEntry", { id: "file" }),
   () => request("session", "openSearch", { id: "file" }),
 ];
 const state: State = {

@@ -28,10 +28,7 @@ export function tabClient(url: string, headers: Record<string, string>) {
       headers,
       body: JSON.stringify({ op, context, ...data }),
     });
-    if (
-      response.ok &&
-      ["state", "home", "parent", "top", "openSearch", "openEntry", "refresh"].includes(op)
-    ) {
+    if (response.ok && ["state", "home", "parent", "top", "openSearch", "refresh"].includes(op)) {
       const result = (await response.clone().json()) as Snapshot;
       context = {
         root: result.root.displayPath,

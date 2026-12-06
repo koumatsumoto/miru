@@ -138,7 +138,10 @@ describe("Explorer filesystem operations", () => {
     if (!drafts || !retained) throw new Error("Missing fixture entries");
     expect((await second("state")).status).toBe(200);
     expect((await mutationEntries(second, top)).get("drafts")).toBe(drafts);
-    expect((await second("openEntry", { id: retained })).status).toBe(200);
+    const selection = await second("refresh", {
+      context: { root: state.root.displayPath, selected: retained, diffMode: state.diffMode },
+    });
+    expect(await selection.json()).toMatchObject({ selected: { id: retained } });
 
     // The OS removes the folder before either confirmation reaches the server.
     await rm(removed, { recursive: true });

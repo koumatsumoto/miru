@@ -197,10 +197,6 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
       return { ...opened, location };
     },
     refresh: ({ workspace, context, diffMode }) => state(workspace, diffMode, context?.selected),
-    openEntry: async ({ workspace, body, diffMode }) => {
-      await workspace.open(await workspace.resolve(body.id), workspace.root!);
-      return state(workspace, diffMode);
-    },
     list: ({ workspace, body, context, signal }) =>
       listTree(workspace, body, context?.selected, signal),
     "list-batch": ({ workspace, body, signal }) => listBatch(workspace, body, signal),
