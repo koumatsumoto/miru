@@ -5,7 +5,6 @@ import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { foregroundOrigin } from "../../scripts/foreground-smoke.mjs";
@@ -13,18 +12,6 @@ import { fixtureGitEnvironment } from "../fixtures/git-environment.mjs";
 
 const exec = promisify(execFile);
 const cli = fileURLToPath(new URL("../../dist/cli.mjs", import.meta.url));
-
-export async function assertEventually(assertion, { timeout = 5000 } = {}) {
-  const end = performance.now() + timeout;
-  for (;;) {
-    try {
-      return await assertion();
-    } catch (error) {
-      if (performance.now() >= end) throw error;
-      await delay(40);
-    }
-  }
-}
 
 function fixtureEnvironment(home, runtime) {
   return {
@@ -97,22 +84,27 @@ export async function withViewer(
   const children = [];
   let context;
   let resident = false;
+  const origins = new Set();
   try {
     await mkdir(root, { recursive: true });
     await prepare?.({ root, home, git });
     if (mode === "resident") env.MIRU_PORT = await freePort();
     else assert.equal(mode, "foreground");
     const startCli = async (...args) => {
+      let url;
       if (mode === "foreground") {
         const child = await startForeground(args, opts);
         children.push(child);
-        return child.url;
+        url = child.url;
+      } else {
+        resident = true;
+        const { stdout } = await exec(process.execPath, [cli, ...args], opts);
+        const match = /^Miru: (http:\/\/127\.0\.0\.1:\d+\/#grant=[a-f0-9]{64})\r?$/mu.exec(stdout);
+        if (!match) throw new Error("Miru resident did not announce a local view.");
+        url = match[1];
       }
-      resident = true;
-      const { stdout } = await exec(process.execPath, [cli, ...args], opts);
-      const match = /^Miru: (http:\/\/127\.0\.0\.1:\d+\/#grant=[a-f0-9]{64})\r?$/mu.exec(stdout);
-      if (!match) throw new Error("Miru resident did not announce a local view.");
-      return match[1];
+      origins.add(new URL(url).origin);
+      return url;
     };
     const url = await startCli(target ?? root);
     context = await browser.newContext({ viewport, colorScheme: "light" });
@@ -124,12 +116,9 @@ export async function withViewer(
       external = new Set();
     context.on("page", (p) => p.on("pageerror", (e) => errors.push(e)));
     await context.route("**/*", async (route) => {
-      const u = new URL(route.request().url());
-      if (
-        ["http:", "https:"].includes(u.protocol) &&
-        !["127.0.0.1", "localhost", "[::1]"].includes(u.hostname)
-      ) {
-        external.add(u.origin);
+      const { protocol, origin } = new URL(route.request().url());
+      if (["http:", "https:"].includes(protocol) && !origins.has(origin)) {
+        external.add(origin);
         await route.abort();
         return;
       }

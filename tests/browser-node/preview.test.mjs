@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import { assertEventually, withViewer } from "./fixtures.mjs";
+import { withViewer } from "./fixtures.mjs";
 
 // One-pixel PNGs in different colors: the browser still decodes actual images.
 const red =
@@ -24,9 +24,7 @@ async function selectedMode(page, name) {
 
 async function select(page, filename, expectedMode) {
   await entry(page, filename).click();
-  await assertEventually(async () =>
-    assert.equal(await page.locator("#file-name").textContent(), filename),
-  );
+  await expect(page.locator("#file-name")).toHaveText(filename);
   await selectedMode(page, expectedMode);
 }
 
@@ -64,20 +62,9 @@ test("Markdown resolves each document's relative images locally and leaves unava
     },
     async ({ page, context, url }) => {
       const resources = [];
-      const external = [];
-      const origin = new URL(url).origin;
+      const api = new URL("/api", url).href;
       context.on("request", (request) => {
-        const address = new URL(request.url());
-        if (
-          (address.protocol === "http:" || address.protocol === "https:") &&
-          address.origin !== origin
-        )
-          external.push(address.origin);
-        if (
-          address.origin === origin &&
-          address.pathname === "/api" &&
-          request.method() === "POST"
-        ) {
+        if (request.url() === api && request.method() === "POST") {
           const operation = request.postDataJSON();
           if (operation.op === "resource") resources.push(operation.reference);
         }
@@ -88,9 +75,7 @@ test("Markdown resolves each document's relative images locally and leaves unava
       ]) {
         await entry(page, directory).click();
         const row = entry(page, "notes.md");
-        await assertEventually(async () =>
-          assert.equal(await row.count(), directory === "first" ? 1 : 2),
-        );
+        await expect(row).toHaveCount(directory === "first" ? 1 : 2);
         await (directory === "first" ? row.first() : row.last()).click();
         const frame = preview(page);
         await frame.getByRole("heading", { name: title, exact: true }).waitFor();
@@ -115,7 +100,6 @@ test("Markdown resolves each document's relative images locally and leaves unava
       await frame.getByText("添付なし（読み込めません）", { exact: true }).waitFor();
       await frame.getByText("外部の参考図（読み込めません）", { exact: true }).waitFor();
       assert.deepEqual(resources, ["cover.png", "cover.png", "図%201.png", "missing.png"]);
-      assert.deepEqual(external, []);
     },
   );
 });
@@ -311,9 +295,7 @@ test("file-mode fallback does not replace an explicit preference or another tab'
       await select(page, "notes.md", "code");
 
       await page.reload();
-      await assertEventually(async () =>
-        assert.equal(await page.locator("#file-name").textContent(), "notes.md"),
-      );
+      await expect(page.locator("#file-name")).toHaveText("notes.md");
       await selectedMode(page, "code");
 
       await select(page, "status.txt", "code");
