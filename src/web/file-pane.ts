@@ -154,10 +154,11 @@ export function createFilePane(api: ViewerClient) {
     stageControl.value = stage;
     let diff = await compare(stage);
     if (signal.aborted) return;
-    // Status suggests candidates; only checking their contents may enable them.
+    // A comparison can lose its text content without changing the Git status.
     if (
       diff.recheckStages === true ||
-      (!diff.message && !diff.notice && !diff.binary && diff.before === diff.after)
+      diff.binary ||
+      (!diff.message && !diff.notice && diff.before === diff.after)
     ) {
       await readStages(current, context, signal);
       if (signal.aborted) return;
