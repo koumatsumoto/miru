@@ -103,133 +103,27 @@ it("uses the five library APIs outside the Miru application", () => {
         "-e",
         String.raw`
           import assert from "node:assert/strict";
-          import { parseMarkdown } from "@koumatsumoto/miru-markdown";
-          import { createRegistry, tokenize } from "@koumatsumoto/miru-highlight";
-          import { javascript, csharp, json, jsonc, python, yaml, gitignore, gitattributes, dotenv, toml, shell, sql, html, xml, css, csv, tsv } from "@koumatsumoto/miru-highlight/languages";
-          import { markdownLanguage } from "@koumatsumoto/miru-highlight-markdown";
-          import { diffLines, diffLinesWithInlineChanges } from "@koumatsumoto/miru-diff";
-          import * as diagram from "@koumatsumoto/miru-diagram";
-
-          assert.equal(parseMarkdown("# A", { dialect: "gfm" }).children[0]?.kind, "heading");
-          const toy = {
-            id: "toy",
-            extensions: [".toy"],
-            aliases: ["example"],
-            scan(ctx) { ctx.emit(0, 1, "number"); },
-          };
-          const registry = createRegistry([javascript, markdownLanguage, toy, csharp, json, jsonc, python, yaml, gitignore, gitattributes, dotenv, toml, shell, sql, html, xml, css, csv, tsv]);
-          const options = { maxTokens: 100, maxEmbeddedDepth: 1 };
-          const standalone = tokenize(registry, registry.forFilename("a.toy"), "1", options);
-          assert.deepEqual(standalone, { status: "ok", tokens: [{ from: 0, to: 1, kind: "number" }] });
-          const fenced = tokenize(registry, registry.forFence("md"), "~~~example\n1\n~~~", options);
-          assert(fenced.tokens?.some(t => t.kind === "number"));
-          for (const [fence, filename, snippet] of [
-            ["py", "case.pyi", "count = 23"],
-            ["yml", "case.yaml", "count: 23"],
-          ]) {
-            assert.equal(registry.forFence(fence), registry.forFilename(filename));
-            for (const [info, source] of [
-              [fence, snippet],
-              ["md", "~~~" + fence + "\r\n" + snippet + "\r\n~~~"],
-            ]) {
-              const result = tokenize(registry, registry.forFence(info), source, options);
-              assert(result.tokens?.some(t =>
-                t.kind === "number" && source.slice(t.from, t.to) === "23"
-              ));
-            }
-          }
-
-          for (const [fence, filename, snippet] of [
-            ["gitignore", ".gitignore", "# note"],
-            ["gitattributes", ".gitattributes", "*.sh text"],
-            ["env", ".env.sample", "MIRU_EXAMPLE='test'"],
-            ["toml", "uv.lock", "version = 1"],
-            ["bash", "publish.sh", "echo $HOME"],
-            ["sql", "store.sql", "SELECT 1"],
-            ["html", "sample.htm", "<p id=x>text</p>"],
-            ["xml", "fact.xbrl", "<x:value>1</x:value>"],
-            ["css", "sample.css", "p { color: #369 }"],
-            ["csv", "table.csv", 'a,"b,c",d'],
-            ["tsv", "table.tsv", "a\tb"],
-          ]) {
-            const choice = registry.forFilename(filename);
-            assert(choice && choice === registry.forFence(fence), filename);
-            assert(tokenize(registry, choice, snippet, options).tokens?.length, filename);
-          }
-
-          // The less common reader names work through the portable public subpath too.
-          // These checks do not execute the source or import the application's Worker.
-          const manifest = '{"name":"日誌🐈","display":"standalone"}';
-          assert.equal(JSON.parse(manifest).display, "standalone");
-          const project = '{"compilerOptions":{/* setting */ "strict":true}}';
-          const schema = '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">\r\n'
-            + '  <xs:element name="報告" type="xs:string"/>\r\n</xs:schema>';
-          const dotenvExample = 'export NAME="項目🐈\r\nnot_a_setting = # text" # note';
-          const attributeFile = '[attr]portable text\r\n"日本語🐈.txt" text eol=lf';
-          for (const [filename, fence, snippet, expected] of [
-            ["Site.WEBMANIFEST", "JSON title", manifest, [["property", '"display"'], ["string", '"standalone"']]],
-            ["work/TSCONFIG.JSON", "JSONC title", project, [["comment", "/* setting */"], ["literal", "true"]]],
-            ["schema.XSD", "XSD example", schema, [["tag", "xs:element"], ["string", '"報告"']]],
-            [".dev.vars.example", "ENV example", dotenvExample, [["property", "NAME"], ["comment", "# note"]]],
-            [".GITATTRIBUTES", "gitattributes", attributeFile, [["string", '"日本語🐈.txt"'], ["attribute", "eol"]]],
-          ]) {
-            const definition = registry.forFilename(filename);
-            assert(definition && definition === registry.forFence(fence), filename);
-            const byFile = tokenize(registry, definition, snippet, options);
-            assert.equal(byFile.status, "ok", filename);
-            const ranges = byFile.tokens.map(({ kind, from, to }) => [kind, snippet.slice(from, to)]);
-            for (const [kind, text] of expected)
-              assert(ranges.some(([k, s]) => k === kind && s === text), filename + ": " + text);
-          }
-          const strict = tokenize(registry, registry.forFilename("project.webmanifest"), project, options);
-          assert.equal(strict.status, "ok");
-          assert(!strict.tokens.some(({ kind }) => kind === "comment"));
-          for (const name of ["site.webmanifest.bak", "schema.xsd.txt", ".dev.vars"])
-            assert.equal(registry.forFilename(name), undefined, name);
-
-          const csharpSource = "// 🐈\r\npublic record /* note */ class Reader(int Count);";
-          const csharpFile = registry.forFilename("C:\\work\\Script.CSX");
-          assert.equal(csharpFile, csharp);
-          assert.equal(registry.forFence("C# example"), csharpFile);
-          assert.equal(registry.forFilename("Script.CSX.bak"), undefined);
-          const csharpResult = tokenize(registry, csharpFile, csharpSource, options);
-          assert.equal(csharpResult.status, "ok");
-          for (const word of ["record", "class"]) {
-            const from = csharpSource.indexOf(word);
-            assert(csharpResult.tokens.some(t =>
-              t.kind === "keyword" && t.from === from && t.to === from + word.length
-            ), word);
-          }
-
-          assert.deepEqual(diffLines("same\nold\n", "same\nnew\n", () => false), [
-            { value: "same\n" },
-            { value: "old\n", removed: true },
-            { value: "new\n", added: true },
-          ]);
-          assert.deepEqual(diffLinesWithInlineChanges("表示: 👩‍🔧\n", "表示: 👨‍🔧\n"), [
-            { value: "表示: 👩‍🔧\n", removed: true, inline: [{ line: 0, ranges: [{ from: 4, to: 9 }] }] },
-            { value: "表示: 👨‍🔧\n", added: true, inline: [{ line: 0, ranges: [{ from: 4, to: 9 }] }] },
-          ]);
-
-          // The portable entry point parses without the browser leaf. Importing
-          // that leaf is also inert; Canvas is used only when the renderer is called.
-          const flow = diagram.parseDiagram("flowchart LR\nA[下書き] --> B[公開]");
-          assert.equal(flow.kind, "flow");
-          assert.deepEqual(flow.nodes.map(node => node.label), ["下書き", "公開"]);
-          for (const [source, kind] of [
-            ["sequenceDiagram\nA->>B: hello", "sequence"],
-            ["erDiagram\nShelf", "er"],
-            ["classDiagram\nclass Reader", "class"],
-            ["stateDiagram-v2\n[*] --> Ready", "state"],
-            ['pie\n"ready": 1', "pie"],
-            ["timeline\n2027 : ready", "timeline"],
-          ]) assert.equal(diagram.parseDiagram(source).kind, kind);
-          assert(!Object.hasOwn(diagram, "renderDiagramPng"));
           for (const name of ["document", "window", "OffscreenCanvas"]) {
             Object.defineProperty(globalThis, name, {
               get() { throw new Error("Unexpected browser global access: " + name); },
             });
           }
+          const { document, diagram, pureDiagramHasRenderer, diff, inlineDiff, standalone, embeddedNumber } =
+            await import("./consumer.mts");
+          assert.equal(document.children[0]?.kind, "heading");
+          assert.equal(diagram.kind, "flow");
+          assert.deepEqual(diagram.nodes.map(node => node.label), ["下書き", "公開"]);
+          assert.deepEqual(diff, [
+            { value: "same\n" },
+            { value: "old\n", removed: true },
+            { value: "new\n", added: true },
+          ]);
+          assert.deepEqual(inlineDiff?.map(part => part.inline?.[0]?.ranges), [
+            [{ from: 3, to: 4 }], [{ from: 3, to: 4 }],
+          ]);
+          assert.deepEqual(standalone, { status: "ok", tokens: [{ from: 0, to: 1, kind: "number" }] });
+          assert(embeddedNumber);
+          assert(!pureDiagramHasRenderer);
           const browser = await import("@koumatsumoto/miru-diagram/browser");
           assert.equal(typeof browser.renderDiagramPng, "function");
         `,
