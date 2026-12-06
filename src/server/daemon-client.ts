@@ -370,11 +370,17 @@ export async function openResident(entryPath: string, options: OpenOptions): Pro
   });
 }
 
-export async function residentStatus(): Promise<DaemonStatus | undefined> {
-  const directory = await runtimeDirectory("inspect").catch((error: unknown) => {
+async function existingRuntimeDirectory(): Promise<string | undefined> {
+  try {
+    return await runtimeDirectory("inspect");
+  } catch (error) {
     if (exceptionErrno(error) !== "ENOENT") throw error;
     return undefined;
-  });
+  }
+}
+
+export async function residentStatus(): Promise<DaemonStatus | undefined> {
+  const directory = await existingRuntimeDirectory();
   if (!directory) return undefined;
   const socketPath = await readPublishedDaemon(directory);
   if (!socketPath) return undefined;
@@ -385,7 +391,8 @@ export async function residentStatus(): Promise<DaemonStatus | undefined> {
 }
 
 export async function stopResident(): Promise<boolean> {
-  const directory = await runtimeDirectory();
+  const directory = await existingRuntimeDirectory();
+  if (!directory) return false;
   return locked(directory, async () => {
     const socketPath = await readPublishedDaemon(directory);
     const status = socketPath ? await existing(socketPath) : undefined;

@@ -1,8 +1,8 @@
-import { chmod, lstat, mkdir, mkdtemp, readdir, realpath, rm } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vite-plus/test";
-import { residentStatus } from "../src/server/daemon-client";
+import { residentStatus, stopResident } from "../src/server/daemon-client";
 import { residentPort } from "../src/server/daemon-protocol";
 
 afterEach(() => vi.unstubAllEnvs());
@@ -70,6 +70,30 @@ it.skipIf(process.getuid === undefined)(
       await mkdir(directory, { mode: 0o700 });
       await chmod(directory, 0o755);
       await expect(residentStatus()).rejects.toThrow("0700");
+    } finally {
+      await rm(parent, { recursive: true, force: true });
+    }
+  },
+);
+
+it.skipIf(process.getuid === undefined)(
+  "stops idempotently after restart and still clears saved browser access from an existing runtime",
+  async () => {
+    const parent = await realpath(await mkdtemp(path.join(os.tmpdir(), "ms-")));
+    try {
+      const directory = path.join(parent, "run");
+      vi.stubEnv("MIRU_RUNTIME_DIR", path.join(directory, "viewer"));
+      await expect(stopResident()).resolves.toBe(false);
+      expect(await readdir(parent)).toEqual([]);
+
+      vi.stubEnv("MIRU_RUNTIME_DIR", directory);
+      await expect(stopResident()).resolves.toBe(false);
+      expect(await readdir(parent)).toEqual([]);
+
+      await mkdir(directory, { mode: 0o700 });
+      await writeFile(path.join(directory, "browser.key"), "previous session", { mode: 0o600 });
+      await expect(stopResident()).resolves.toBe(false);
+      expect(await readdir(directory)).toEqual([]);
     } finally {
       await rm(parent, { recursive: true, force: true });
     }
