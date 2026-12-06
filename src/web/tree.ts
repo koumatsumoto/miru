@@ -1,4 +1,4 @@
-import { createMenuPosition, moveMenuFocus } from "./navigation-menu";
+import { bindExplorerMenu } from "./explorer/context-menu";
 import { compareTreeEntries } from "../shared/tree-order.js";
 import { dependencyFolderKind } from "../shared/dependency-folders.js";
 import {
@@ -20,7 +20,7 @@ import {
   type ViewerOutput,
 } from "../shared/viewer-api";
 import type { ViewerClient } from "./api";
-import { element, errorMessage, notify, notifyIfUnchanged, notifyOnCompletion } from "./dom";
+import { element, errorMessage, notify, notifyIfUnchanged } from "./dom";
 
 export type NavigateArgs = ["parent"] | ["top", string];
 const dependencyLabels = {
@@ -62,7 +62,6 @@ function childPath(parent: string, name: string) {
 
 const expansionLimits = { folders: 150, depth: 12, rows: expansionRowLimit, ms: 5000 } as const;
 class ExpansionLimit extends Error {}
-type ExpandAction = () => (() => Promise<void>) | undefined;
 interface Folder {
   id: string;
   path: string;
@@ -122,169 +121,8 @@ export function createTree(
   const tree = element("tree");
   const explorer = element("explorer");
   const heading = element("folder-name");
-  const context = element("context-menu");
-  const menuPosition = createMenuPosition(context, 0);
-  let rootPrefix = "";
+  const menu = bindExplorerMenu({ explorer, heading, fileAction, mutateEntry, retry });
   let folderOccurrence = 0;
-  let menuTrigger: {
-    element: HTMLElement;
-    entry: Entry | null;
-    scrollTop: number;
-    scrollLeft: number;
-  } | null = null;
-  const close = (focus?: HTMLElement, preventScroll = false) => {
-    if (context.hidden) return;
-    menuPosition.close();
-    menuTrigger = null;
-    context.hidden = true;
-    context.replaceChildren();
-    if (focus?.isConnected) focus.focus({ preventScroll });
-  };
-  // Folder restoration and retained Git rows can move an otherwise unchanged
-  // trigger. Keep the open menu only when it still belongs at that position.
-  function checkMenuAfterLayout() {
-    const anchor = menuTrigger?.element;
-    if (!anchor) return;
-    const top = anchor.getBoundingClientRect().top;
-    return () => {
-      if (menuTrigger?.element === anchor && anchor.getBoundingClientRect().top !== top)
-        close(context.contains(document.activeElement) ? anchor : undefined, true);
-    };
-  }
-  // The menu follows viewport coordinates, not a row that just scrolled away.
-  explorer.addEventListener(
-    "scroll",
-    () => {
-      if (
-        menuTrigger &&
-        (menuTrigger.scrollTop !== explorer.scrollTop ||
-          menuTrigger.scrollLeft !== explorer.scrollLeft)
-      )
-        close(context.contains(document.activeElement) ? menuTrigger.element : undefined, true);
-    },
-    { passive: true },
-  );
-  document.addEventListener("click", () => close());
-  document.addEventListener("pointerdown", (event) => {
-    if (event.target instanceof Node && !context.contains(event.target)) close();
-  });
-  window.addEventListener("blur", () => close());
-  document.addEventListener("keydown", (event) => {
-    if (context.hidden) return;
-    if (event.key === "Escape") {
-      event.preventDefault();
-      close(menuTrigger?.element);
-    } else if (event.key === "Tab") close(menuTrigger?.element);
-  });
-  context.onpointermove = () => delete context.dataset["keyboard"];
-  context.onkeydown = (event) => moveMenuFocus(context, event);
-  function menu(
-    event: MouseEvent | KeyboardEvent,
-    entry: Entry | null,
-    root = false,
-    expand?: ExpandAction,
-  ) {
-    event.preventDefault();
-    close();
-    const trigger = event.currentTarget as HTMLElement;
-    menuTrigger = {
-      element: trigger,
-      entry,
-      scrollTop: explorer.scrollTop,
-      scrollLeft: explorer.scrollLeft,
-    };
-    const rect = trigger.getBoundingClientRect();
-    const x = event instanceof MouseEvent ? event.clientX : rect.left;
-    const y = event instanceof MouseEvent ? event.clientY : rect.bottom;
-    function addItem(label: string, action: () => Promise<void>) {
-      const button = document.createElement("button");
-      button.className = "navigation-item";
-      button.type = "button";
-      button.tabIndex = -1;
-      button.textContent = label;
-      button.setAttribute("role", "menuitem");
-      button.onclick = () => {
-        close(trigger);
-        void action();
-      };
-      context.append(button);
-    }
-    if (entry) {
-      addItem("パスをコピー", async () => {
-        const finish = notifyOnCompletion();
-        try {
-          await navigator.clipboard.writeText(entry.path);
-          finish("パスをコピーしました。");
-        } catch {
-          finish(
-            "パスをコピーできませんでした。ブラウザーのクリップボード設定を確認してください。",
-          );
-        }
-      });
-    }
-    if (entry?.directory) {
-      const action = expand?.();
-      if (action) addItem("フォルダ内を全て展開", action);
-      if (!entry.deleted) {
-        addItem("ファイルマネージャーで開く", () => fileAction("open-folder", entry.id));
-      }
-      if (!entry.deleted && !entry.symlink) {
-        for (const directory of [false, true]) {
-          const kind = directory ? "フォルダ" : "ファイル";
-          addItem(`${kind}を追加`, async () => {
-            const name = window.prompt(`追加する${kind}の名前を入力してください。`);
-            if (name) await mutateEntry(entry, { name, directory });
-          });
-        }
-      }
-    } else if (entry && !entry.deleted) {
-      addItem("ファイルマネージャーで開く", () => fileAction("reveal", entry.id));
-      addItem("ファイルを編集", () => fileAction("edit", entry.id));
-    }
-    if (entry && !root && !entry.deleted && !entry.symlink) {
-      addItem(entry.directory ? "フォルダを削除" : "ファイルを削除", async () => {
-        const contents = entry.directory ? "とその中身をすべて" : "を";
-        const target = entry.path.startsWith(rootPrefix)
-          ? entry.path.slice(rootPrefix.length)
-          : entry.path;
-        if (window.confirm(`「${target}」${contents}削除します。この操作は元に戻せません。`))
-          await mutateEntry(entry, null);
-      });
-    }
-    const recovery = root ? retry() : undefined;
-    if (recovery) addItem("再試行", recovery);
-    if (!context.childElementCount) return;
-    context.setAttribute(
-      "aria-label",
-      !entry || entry.directory ? "フォルダの操作" : "ファイルの操作",
-    );
-    context.toggleAttribute("data-keyboard", !(event instanceof MouseEvent));
-    context.hidden = false;
-    menuPosition.open(x, y);
-    context.querySelector<HTMLButtonElement>("button")?.focus();
-  }
-  function keyboardMenu(
-    event: KeyboardEvent,
-    entry: Entry | null,
-    root = false,
-    expand?: ExpandAction,
-  ) {
-    if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))
-      menu(event, entry, root, expand);
-  }
-  function bindHeading(entry: Entry | null, expand?: ExpandAction) {
-    rootPrefix = entry ? childPath(entry.path, "") : "";
-    heading.oncontextmenu = (event) => menu(event, entry, true, expand);
-    heading.onkeydown = (event) => keyboardMenu(event, entry, true, expand);
-  }
-  bindHeading(null);
-  function bindRowMenu(button: HTMLButtonElement, entry: Entry, expand?: ExpandAction) {
-    const kind = entry.directory ? "フォルダ" : "ファイル";
-    button.setAttribute("aria-haspopup", "menu");
-    button.setAttribute("aria-description", `Shift+F10で${kind}の操作メニューを開きます。`);
-    button.oncontextmenu = (event) => menu(event, entry, false, expand);
-    button.onkeydown = (event) => keyboardMenu(event, entry, false, expand);
-  }
   let generation = 0;
   let renderReads: AbortController | undefined;
   let searchRequest: AbortController | undefined;
@@ -388,7 +226,7 @@ export function createTree(
     renderReads = new AbortController();
     const { signal } = renderReads;
     cancelExpansion();
-    close();
+    menu.close();
     tree.replaceChildren();
     const active = () => generation === current && currentQuery();
     currentRows = active;
@@ -466,7 +304,7 @@ export function createTree(
       expansionChanged(id, true);
       // The old rows will be replaced. Keep keyboard users in the Explorer,
       // without moving focus from Settings or another independent control.
-      if (tree.contains(document.activeElement) || context.contains(document.activeElement))
+      if (tree.contains(document.activeElement) || menu.hasFocus())
         heading.focus({ preventScroll: true });
       const nextGeneration = generation + 1;
       try {
@@ -691,7 +529,7 @@ export function createTree(
           let listed: Folder[] | undefined;
           let pending: Promise<TreeListing> | undefined;
           function setExpanded(open: boolean) {
-            const checkMenu = checkMenuAfterLayout();
+            const checkMenu = menu.beforeLayout();
             nested.hidden = !open;
             icon
               .querySelector("path")
@@ -750,9 +588,9 @@ export function createTree(
           if (topButton) folderIdentities.set(topButton, entry.id);
           folders.push(folder);
           const recursive = () => (folder.recursive ? () => expandAll([folder]) : undefined);
-          bindRowMenu(button, entry, recursive);
-          if (topButton) bindRowMenu(topButton, entry, recursive);
-        } else bindRowMenu(button, entry);
+          menu.bindRow(button, entry, recursive);
+          if (topButton) menu.bindRow(topButton, entry, recursive);
+        } else menu.bindRow(button, entry);
         function selectFile(keepDiff?: boolean) {
           if (!active()) return;
           selectedId = entry.id;
@@ -860,27 +698,20 @@ export function createTree(
             row.entry.symlink ||
             (row.folder && !row.folder.needsListing()))
         ) {
-          const ownedMenu = menuTrigger && row.group.contains(menuTrigger.element);
-          if (
-            row.group.contains(document.activeElement) ||
-            (ownedMenu && context.contains(document.activeElement))
-          )
-            restoreFocusTo = row.entry.id;
-          if (ownedMenu) close();
+          if (menu.prepareRowRemoval(row.group)) restoreFocusTo = row.entry.id;
           row.entry.deleted = true;
           row.group.remove();
           listing.rows.delete(row.entry.id);
           removedSubtree ||= Boolean(row.folder);
           continue;
         }
-        const menuChanged = row.entry.deleted !== isDeleted && menuTrigger?.entry === row.entry;
+        const deletionChanged = row.entry.deleted !== isDeleted;
         row.entry.changed = changed.has(row.entry.id) || isDeleted;
         row.entry.deleted = isDeleted;
         row.entry.ignored = isIgnored;
         if (isDeleted) row.entry.externalKind = null;
         row.decorate();
-        if (menuChanged)
-          close(context.contains(document.activeElement) ? row.button : undefined, true);
+        if (deletionChanged) menu.invalidateEntry(row.entry, row.button);
       }
       if (removedSubtree) {
         for (const [id, children] of listings) {
@@ -969,7 +800,7 @@ export function createTree(
               );
               if (!active()) return;
               if (result.git === "ready") {
-                const checkMenu = checkMenuAfterLayout();
+                const checkMenu = menu.beforeLayout();
                 for (const id of ids) {
                   const occurrences = listings.get(id);
                   const delta = result.folders[id];
@@ -1017,7 +848,8 @@ export function createTree(
           changed: false,
         }
       : null;
-    bindHeading(rootEntry);
+    const rootPrefix = rootEntry ? childPath(rootEntry.path, "") : "";
+    menu.bindHeading(rootEntry, rootPrefix);
     if (rootEntry) {
       if (query.trim()) {
         const request = new AbortController();
@@ -1057,7 +889,7 @@ export function createTree(
       rootFilters = result.filters;
       showStatus(result);
       const folders = drawListing(rootEntry, result, tree, 0);
-      bindHeading(rootEntry, () =>
+      menu.bindHeading(rootEntry, rootPrefix, () =>
         folders.some((folder) => folder.recursive) ? () => expandAll(folders) : undefined,
       );
       // Direct folder choices retire only a branch from the saved walk.
