@@ -560,7 +560,8 @@ export function createTree(
         const button = document.createElement("button");
         button.className = entry.directory ? "tree-entry" : "tree-entry tree-file";
         if (!entry.directory) {
-          if (entry.id === selectedId) markSelected(button);
+          // Loading another occurrence of the same file is not a new selection.
+          if (entry.id === selectedId && !selectedButton?.isConnected) markSelected(button);
           if (entry.id === pendingId) pendingButton = button;
         }
         if (entry.directory) button.setAttribute("aria-expanded", "false");

@@ -387,16 +387,28 @@ def check_alias_children_controls(browser, url, home, env):
                 _, second_group, second_docs = expand(tree, second)
                 ids = [docs.get_attribute("aria-controls") for docs in (first_docs, second_docs)]
                 assert ids[0] != ids[1]
-                for docs in (first_docs, second_docs):
-                    docs.press("Enter")
-                    expect(docs).to_have_attribute("aria-expanded", "true")
-                for group, id_ in zip((first_group, second_group), ids):
+                def note_in(group, id_):
                     expect(page.locator(f'[id="{id_}"]')).to_have_count(1)
-                    expect(group.locator(f'[id="{id_}"]').get_by_role("button", name="notes.txt")).to_be_visible()
+                    return group.locator(f'[id="{id_}"]').get_by_role("button", name="notes.txt")
+
+                first_docs.press("Enter")
+                expect(first_docs).to_have_attribute("aria-expanded", "true")
+                first_note = note_in(first_group, ids[0])
+                expect(first_note).to_be_visible()
+                first_note.press("Enter")
+                expect(first_note).to_have_attribute("aria-current", "true")
+                expect(page.locator("#content pre.code")).to_have_text("Project notes")
+
+                second_docs.press("Enter")
+                expect(second_docs).to_have_attribute("aria-expanded", "true")
+                second_note = note_in(second_group, ids[1])
+                expect(second_note).to_be_visible()
+                expect(first_note).to_have_attribute("aria-current", "true", timeout=1200)
+                expect(second_note).not_to_have_attribute("aria-current", "true")
+                expect(second_docs).to_be_focused()
 
                 first_row.press("Enter")
                 expect(first_group).to_be_hidden()
-                second_note = second_group.locator(f'[id="{ids[1]}"]').get_by_role("button", name="notes.txt")
                 expect(second_note).to_be_visible()
                 second_note.press("Enter")
                 expect(second_note).to_have_attribute("aria-current", "true")
