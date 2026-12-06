@@ -74,6 +74,7 @@ export function createExplorerRowView(
   name.className = "tree-label";
   const label = entry.displayPath ?? entry.name;
   name.textContent = label;
+  name.title = label;
   button.style.setProperty("--tree-depth", String(depth));
   if (entry.directory) button.append(treeIcon("chevron", "tree-chevron"));
   button.append(icon, name);

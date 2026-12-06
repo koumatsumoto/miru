@@ -84,6 +84,34 @@ test("browse a folder, copy a file path, search within the top, and return to th
   );
 });
 
+test("truncated Explorer labels expose the full name without changing selection", async ({
+  browser,
+}) => {
+  const prefix = "2026年12月_運用設計レビュー_リリース前の最終確認_";
+  const names = [prefix + "営業.txt", prefix + "経理.txt"];
+  await withViewer(
+    {
+      browser,
+      async prepare({ root }) {
+        for (const [index, name] of names.entries())
+          await writeFile(path.join(root, name), `部署${index + 1}\n`);
+      },
+    },
+    async ({ page }) => {
+      const tree = page.getByRole("navigation", { name: "ファイルツリー" });
+      for (const [index, name] of names.entries()) {
+        const row = tree.getByRole("button", { name, exact: true });
+        const label = row.locator(".tree-label");
+        await label.hover();
+        assert.ok(await label.evaluate((node) => node.scrollWidth > node.clientWidth));
+        await expect(label).toHaveAttribute("title", name);
+        await row.click();
+        await expect(page.locator("#content .code")).toHaveText(`部署${index + 1}`);
+      }
+    },
+  );
+});
+
 for (const reload of [false, true]) {
   test(`returns to the existing parent after the current folder is renamed (${reload ? "reloaded" : "open tab"})`, async ({
     browser,
