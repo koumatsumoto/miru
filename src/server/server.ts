@@ -5,7 +5,11 @@ import { readFile, readdir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { builtHtmlAssetReferences, isWebAssetPath } from "./web-asset-path.js";
+import {
+  builtHtmlAssetReferences,
+  hasBuiltJavaScriptEntry,
+  isWebAssetPath,
+} from "./web-asset-path.js";
 import { missingPath } from "./node-errors.js";
 import { UserError } from "./workspace.js";
 import { createViewerOperation, type ViewerOptions } from "./viewer-operations.js";
@@ -52,7 +56,8 @@ export async function loadWebAssets(webRoot?: string): Promise<WebAssets> {
   const index = await readFile(path.join(root, "index.html"), "utf8").catch(
     reportMissingBundleFile,
   );
-  if (index.split("__EV_SESSION__").length !== 2) throw new Error(incompleteBundleNotice);
+  if (index.split("__EV_SESSION__").length !== 2 || !hasBuiltJavaScriptEntry(index))
+    throw new Error(incompleteBundleNotice);
   async function walk(directory: string, prefix: string): Promise<void> {
     for (const entry of await readdir(directory, { withFileTypes: true })) {
       if (!isWebAssetPath(entry.name)) continue;

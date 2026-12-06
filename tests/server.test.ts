@@ -38,33 +38,40 @@ function fixtureGit(directory: string, ...args: string[]) {
 const incompleteBundleNotice =
   "表示用ファイルが不完全です。ソース版は再ビルドし、配布版は再インストールしてください。";
 
+const viewerScript = '<script type="module" src="/assets/view.js"></script>';
+
 it("gives recovery steps for missing installed viewer files without confusing other IO errors", async () => {
   const web = await mkdtemp(path.join(os.tmpdir(), "miru-incomplete-install-"));
   cleanup.push(() => rm(web, { recursive: true, force: true }));
   await expect(loadWebAssets(web)).rejects.toMatchObject({ message: incompleteBundleNotice });
-  await writeFile(path.join(web, "index.html"), "__EV_SESSION__");
+  const html = "__EV_SESSION__" + viewerScript;
+  await writeFile(path.join(web, "index.html"), html);
   await expect(loadWebAssets(web)).rejects.toMatchObject({ message: incompleteBundleNotice });
   const assets = path.join(web, "assets");
   await writeFile(assets, "not a directory");
   await expect(loadWebAssets(web)).rejects.toMatchObject({ code: "ENOTDIR" });
   await rm(assets);
   await mkdir(assets);
-  await expect(loadWebAssets(web)).resolves.toMatchObject({ index: "__EV_SESSION__" });
+  await writeFile(path.join(assets, "view.js"), "export {};");
+  await expect(loadWebAssets(web)).resolves.toMatchObject({ index: html });
 });
 
-it("requires exactly one session marker to load the built viewer", async () => {
+it("does not open a blank viewer when its installed HTML loses the entry script or session marker", async () => {
   const web = await mkdtemp(path.join(os.tmpdir(), "miru-built-viewer-"));
   cleanup.push(() => rm(web, { recursive: true, force: true }));
   await mkdir(path.join(web, "assets"));
+  await writeFile(path.join(web, "assets", "view.js"), "export {};");
   const index = path.join(web, "index.html");
   const template = (markers: number) =>
     `<meta name="ev-session" content="${"__EV_SESSION__".repeat(markers)}">`;
   for (const markers of [0, 2]) {
-    await writeFile(index, template(markers));
+    await writeFile(index, template(markers) + viewerScript);
     await expect(loadWebAssets(web)).rejects.toThrow(incompleteBundleNotice);
   }
   await writeFile(index, template(1));
-  expect((await loadWebAssets(web)).index).toBe(template(1));
+  await expect(loadWebAssets(web)).rejects.toThrow(incompleteBundleNotice);
+  await writeFile(index, template(1) + viewerScript);
+  expect((await loadWebAssets(web)).index).toBe(template(1) + viewerScript);
 });
 
 it("loads the viewer only when all assets declared by the built HTML are present and nonempty", async () => {

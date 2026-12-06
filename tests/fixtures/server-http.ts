@@ -49,8 +49,9 @@ export async function fixture(withTarget = true) {
   await mkdir(path.join(root, "web", "assets"));
   await writeFile(
     path.join(root, "web", "index.html"),
-    '<meta name="ev-session" content="__EV_SESSION__">',
+    '<meta name="ev-session" content="__EV_SESSION__"><script type="module" src="/assets/view.js"></script>',
   );
+  await writeFile(path.join(root, "web", "assets", "view.js"), "export {};");
   await mkdir(path.join(root, "files"));
   await mkdir(path.join(root, "other"));
   await writeFile(path.join(root, "files", "test.md"), "# Local");
