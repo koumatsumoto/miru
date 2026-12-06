@@ -1,5 +1,4 @@
 import { isUtf8 } from "node:buffer";
-import { lstat } from "node:fs/promises";
 import path from "node:path";
 import { dependencyFolderNames } from "../../shared/dependency-folders.js";
 import {
@@ -7,13 +6,9 @@ import {
   excludedContentDirectory,
   excludedContentName,
 } from "./content-scope.js";
-import {
-  GitDiscoveryUnavailable,
-  NoGitWorktree,
-  OutsideGitWorktree,
-  readGitOutput,
-} from "../git/read-command.js";
-import { missingPath, nodeErrorCode } from "../node-errors.js";
+import { NoGitWorktree, OutsideGitWorktree, readGitOutput } from "../git/read-command.js";
+import { confirmOutsideWorktreeWithoutGit } from "../git/worktree.js";
+import { nodeErrorCode } from "../node-errors.js";
 
 // Prune untracked install directories before Git walks them. The search still checks
 // returned paths, including tracked ones. Trailing slashes leave ordinary files alone.
@@ -63,17 +58,7 @@ export async function searchWorktreePaths(
     if (signal.aborted) throw error;
     if (error instanceof OutsideGitWorktree) return { paths: [], incomplete: false };
     if (error instanceof NoGitWorktree) return null;
-    if (nodeErrorCode(error) === "ENOENT") {
-      // No Git binary: only a genuinely ordinary folder may skip Git ignore rules.
-      for (let parent = top; !signal.aborted; parent = path.dirname(parent)) {
-        const metadata = await lstat(path.join(parent, ".git")).catch((problem: unknown) => {
-          if (!missingPath(problem)) throw problem;
-          return null;
-        });
-        if (metadata) throw new GitDiscoveryUnavailable("executable");
-        if (parent === path.dirname(parent)) return null;
-      }
-    }
+    if (nodeErrorCode(error) === "ENOENT") return confirmOutsideWorktreeWithoutGit(top, signal);
     throw error;
   }
   const { stdout, incomplete } = result;

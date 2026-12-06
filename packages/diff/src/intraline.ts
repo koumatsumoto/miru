@@ -120,6 +120,9 @@ export function annotateInlineChanges(parts: DiffPart[], shouldStop: () => boole
     const oldRows = diffPartRows(removed.value);
     const newRows = diffPartRows(added.value);
     if (oldRows.length * newRows.length > maxLinePairs) continue;
+    // A pure line-ending change has no inline ranges. Save the budget for actual edits.
+    if (oldRows.length === newRows.length && oldRows.every((row, i) => row === newRows[i]))
+      continue;
     const before = segmentLines(oldRows, segmenter);
     const after = segmentLines(newRows, segmenter);
     const width = after.length + 1;
