@@ -108,8 +108,32 @@ function diffChange(file: string, stage: Stage, changes: GitChange[]) {
   return { change, status, changed: hasChange(status) };
 }
 
-function changesForFile(file: string, changes: GitChange[]) {
-  return changes.filter((item) => item.path === file || item.originalPath === file);
+async function changesForFile(file: string, changes: GitChange[]) {
+  const matching = (name: string) =>
+    changes.filter((item) => item.path === name || item.originalPath === name);
+  const exact = { gitFile: file, relevant: matching(file) };
+  if (process.platform !== "win32" || exact.relevant.length) return exact;
+
+  // Explorer may use the new on-disk spelling while status and the index retain the old one.
+  // Only one recorded spelling that still names this regular file may supply the Git sides.
+  const folded = file.toLowerCase();
+  let gitFile: string | undefined;
+  for (const change of changes) {
+    for (const name of [change.path, change.originalPath]) {
+      if (!name || name.toLowerCase() !== folded) continue;
+      if (gitFile && gitFile !== name) return exact;
+      gitFile = name;
+    }
+  }
+  if (gitFile) {
+    try {
+      if ((await lstat(gitFile)).isFile() && (await realpath(gitFile)) === file)
+        return { gitFile, relevant: matching(gitFile) };
+    } catch (error) {
+      if (!missingPathComponent(error)) throw error;
+    }
+  }
+  return exact;
 }
 
 function stageCandidates(file: string, changes: GitChange[]) {
@@ -130,13 +154,13 @@ export async function readDiffStages(
   const { repo, changes, gitMessage, incomplete } = await repositoryState(root, signal, file);
   if (gitMessage) return { stages: [], message: gitMessage };
   if (!repo) return { stages: [] };
-  const relevant = changesForFile(file, changes);
+  const { gitFile, relevant } = await changesForFile(file, changes);
   const stages: Stage[] = [];
   let message: string | undefined;
-  const candidates = stageCandidates(file, relevant);
+  const candidates = stageCandidates(gitFile, relevant);
   for (const stage of candidates) {
     try {
-      const diff = await readDiff(repo, file, stage, relevant, root, signal);
+      const diff = await readDiff(repo, file, stage, relevant, root, signal, gitFile);
       if (!diff.binary && !diff.message && (diff.notice || diff.before !== diff.after))
         stages.push(stage);
       else message ??= diff.message;
@@ -164,13 +188,13 @@ export async function readSelectedDiff(
   const { repo, changes, gitMessage, incomplete } = await repositoryState(root, signal, file);
   if (!repo || gitMessage)
     return unavailableDiff(gitMessage ?? "表示中のフォルダはGit管理外です。");
-  const relevant = changesForFile(file, changes);
+  const { gitFile, relevant } = await changesForFile(file, changes);
   // An incomplete inventory may prove a recorded change, but not the absence of one.
-  if (incomplete && !diffChange(file, stage, relevant).changed)
+  if (incomplete && !diffChange(gitFile, stage, relevant).changed)
     return unavailableDiff(incompleteGitStatus);
   let result: GitDiff;
   try {
-    result = await readDiff(repo, file, stage, relevant, root, signal);
+    result = await readDiff(repo, file, stage, relevant, root, signal, gitFile);
   } catch (error) {
     if (incomplete || knownCandidates === undefined || !(error instanceof FileReadLimitExceeded))
       throw error;
@@ -185,7 +209,7 @@ export async function readSelectedDiff(
   if (
     !incomplete &&
     knownCandidates &&
-    stageCandidates(file, relevant).join() !== knownCandidates.join()
+    stageCandidates(gitFile, relevant).join() !== knownCandidates.join()
   )
     return { ...result, recheckStages: true };
   return result;
@@ -198,13 +222,14 @@ export async function readDiff(
   changes: GitChange[],
   root?: string,
   signal?: AbortSignal,
+  gitFile = file,
 ): Promise<GitDiff> {
   signal?.throwIfAborted();
   const bounds = signal ? { signal } : undefined;
   const boundary = root ?? repo;
   if (!inside(boundary, file)) throw new UserError("比較対象が表示範囲外です。");
   const staged = stage === "staged";
-  const { change, status, changed } = diffChange(file, stage, changes);
+  const { change, status, changed } = diffChange(gitFile, stage, changes);
   if (
     change &&
     (change.indexStatus === "U" ||
@@ -217,7 +242,7 @@ export async function readDiff(
       "未追跡のファイルにはステージ済みの差分がありません。「未ステージ」で確認できます。",
     );
   const original = change?.originalPath;
-  const source = status === "R" || status === "C" ? (original ?? file) : file;
+  const source = status === "R" || status === "C" ? (original ?? gitFile) : gitFile;
   if (
     isBinaryMediaPath(file) ||
     (original &&
@@ -246,7 +271,7 @@ export async function readDiff(
   if (staged) {
     // A file added with intent after a staged deletion has an empty index
     // placeholder, but it is still absent from the staged comparison.
-    if (status !== "D") after = await blob(repo, "", file, "変更後", bounds);
+    if (status !== "D") after = await blob(repo, "", gitFile, "変更後", bounds);
   }
   // Without an index blob, only a change in this stage makes the working file comparable.
   else if (changed || before !== undefined) {
@@ -282,7 +307,7 @@ export async function readDiff(
     );
   if (
     !notice &&
-    source !== file &&
+    source !== gitFile &&
     (status === "R" || status === "C") &&
     before !== undefined &&
     after !== undefined &&
