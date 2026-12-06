@@ -113,7 +113,10 @@ export function createTree(
   retry: () => (() => Promise<void>) | undefined,
   refreshFilters: (restoreExpanded: boolean) => Promise<void>,
   expansionChanged: (id: string, expanded: boolean) => void,
-  presentStatus: (result: TreeStatus) => string | null | undefined,
+  presentStatus: (
+    result: TreeStatus,
+    publishNotice: ReturnType<typeof notifyIfUnchanged>,
+  ) => string | null | undefined,
   presentSelectedDeletion: (wasDeleted: (file: SelectedFile) => boolean) => void,
 ) {
   const tree = element("tree");
@@ -370,8 +373,11 @@ export function createTree(
       button.classList.add("selected");
       button.setAttribute("aria-current", "true");
     }
-    function showStatus(result: TreeStatus) {
-      const id = presentStatus(result);
+    function showStatus(
+      result: TreeStatus,
+      publishNotice: ReturnType<typeof notifyIfUnchanged> = notify,
+    ) {
+      const id = presentStatus(result, publishNotice);
       if (id === undefined) return;
       selectedId = id;
       pendingId = null;
@@ -873,6 +879,7 @@ export function createTree(
       pumping = true;
       const request = new AbortController();
       metadataRequest = request;
+      const publishNotice = notifyIfUnchanged();
       const encoder = new TextEncoder();
       const limited = "表示の上限に達したため、Gitの変更をすべて確認できませんでした。";
       try {
@@ -929,14 +936,14 @@ export function createTree(
               }
               // The initial batch owns filter status and saved selection. Later
               // child batches update only their own rows.
-              if (rootEntry && ids.includes(rootEntry.id)) showStatus(result);
+              if (rootEntry && ids.includes(rootEntry.id)) showStatus(result, publishNotice);
               else warning ||= result.gitMessage ?? "";
             }
           } catch (error) {
             if (!active()) return;
-            report(error);
+            publishNotice(errorMessage(error));
           }
-          if (warning) report(new Error(warning));
+          if (warning) publishNotice(warning);
           // Keep descendant badges batched until the saved folders have been walked.
           if (restoring) break;
         }

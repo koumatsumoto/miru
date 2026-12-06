@@ -12,6 +12,7 @@ from browser_fixtures import folder_top_button
 
 def check_tree_navigation(browser, url, home, env):
     check_changed_folder_after_revert(browser, url, home, env)
+    check_late_git_notice_after_search(browser, url, home, env)
     check_splitter_gesture_completion(browser, url)
     endpoint = url + "/api"
     with tempfile.TemporaryDirectory(prefix="tree-navigation-", dir=home) as fixture:
@@ -243,6 +244,60 @@ def check_changed_folder_after_revert(browser, url, home, env):
                         blocked.chmod(0o700)
                         (blocked / "untracked.txt").unlink()
                         blocked.rmdir()
+
+
+def check_late_git_notice_after_search(browser, url, home, env):
+    """Background Git details never replace the latest explicit search announcement."""
+    if os.name != "posix" or os.geteuid() == 0:
+        return
+    with tempfile.TemporaryDirectory(prefix="late-git-notice-", dir=home) as fixture:
+        root = Path(fixture)
+        guide = root / "release-guide.txt"
+        guide.write_text("base", encoding="utf-8")
+        for args in (("init", "-q"), ("add", guide.name), ("-c", "user.name=Miru", "-c",
+                     "user.email=fixture@localhost", "commit", "-qm", "base")):
+            subprocess.run(["git", "-C", str(root), *args], env=env, check=True)
+        guide.write_text("working copy", encoding="utf-8")
+        blocked = root / "private"
+        blocked.mkdir()
+        (blocked / "untracked.txt").touch()
+        blocked.chmod(0)
+        try:
+            for search in (False, True):
+                with browser.new_context() as context:
+                    page = context.new_page()
+                    page.goto(url)
+                    page.evaluate("""root => {
+                      const fetchNormally = window.fetch;
+                      window.fetch = async (url, init) => {
+                        const request = url === "/api" ? JSON.parse(init.body) : {};
+                        if (request.op !== "tree-git" || request.context.root !== root)
+                          return fetchNormally(url, init);
+                        const response = await fetchNormally(url, init);
+                        const result = await response.clone().json();
+                        document.body.dataset.lateGitNotice = result.gitMessage ?? "no warning";
+                        await new Promise(resolve => window.releaseLateGitNotice = resolve);
+                        return response;
+                      };
+                    }""", str(root))
+                    folder_top_button(page.get_by_role("button", name=root.name, exact=True)).press("Enter")
+                    expect(page.locator("body")).to_have_attribute("data-late-git-notice", re.compile("アクセス権"))
+                    expect(page.locator("#folder-name")).to_have_attribute("title", str(root))
+                    if search:
+                        query = page.get_by_role("searchbox", name="ファイルを検索")
+                        query.fill("release-guide")
+                        expect(page.locator("#results .result")).to_have_text(f"· {guide.name}")
+                        expect(page.locator("#search-summary")).to_have_text("1件 · 途中まで")
+                        expect(page.locator("#status")).to_contain_text("検索結果は途中までです")
+                    page.evaluate("window.releaseLateGitNotice()")
+                    expect(page.locator("#tree").get_by_role("button", name=f"{guide.name} · Gitの変更あり")).to_be_visible()
+                    if search:
+                        expect(query).to_be_focused()
+                        expect(page.locator("#status")).to_contain_text("検索結果は途中までです", timeout=1200)
+                    else:
+                        expect(page.locator("#status")).to_contain_text("アクセス権")
+        finally:
+            blocked.chmod(0o700)
 
 
 def check_splitter_gesture_completion(browser, url):

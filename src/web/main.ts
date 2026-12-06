@@ -47,7 +47,7 @@ function show(keepContent = false, location?: ReadingLocation) {
   return filePane.show(selected, view, keepContent, location);
 }
 
-let gitWarning: string | undefined;
+let clearGitWarning: (() => void) | undefined;
 const tree = createTree(
   api,
   (entry: Entry, keepDiff) => {
@@ -68,11 +68,13 @@ const tree = createTree(
   () => (startupFailed ? retryStartup : retryListing ? retryTree : undefined),
   (restoreExpanded) => renderTree(undefined, undefined, { restoreExpanded }),
   tab.rememberFolder,
-  (result) => {
+  (result, publishNotice) => {
     filters.update(tab.current()?.filters, result.filters);
-    if (result.gitMessage || (gitWarning && element("status").textContent === gitWarning))
-      notify(result.gitMessage ?? "");
-    gitWarning = result.gitMessage;
+    if (result.gitMessage) clearGitWarning = publishNotice(result.gitMessage);
+    else {
+      clearGitWarning?.();
+      clearGitWarning = undefined;
+    }
     const view = tab.current();
     const pending = currentState?.pendingSelection;
     const restored = result.selected;
