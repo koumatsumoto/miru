@@ -58,12 +58,13 @@ interface Folder {
 
 export function createTree(
   api: ViewerClient,
-  select: (entry: Entry, keepDiff?: boolean) => void,
+  beginSelect: () => boolean,
+  select: (entry: Entry, keepDiff?: boolean) => boolean,
   navigate: (...args: NavigateArgs) => Promise<void>,
   fileAction: (op: FileAction, id: string) => Promise<void>,
   mutateEntry: (entry: Entry, change: { name: string; directory: boolean } | null) => Promise<void>,
   retry: () => (() => Promise<void>) | undefined,
-  refreshFilters: (restoreExpanded: boolean) => Promise<void>,
+  refreshTree: (restoreExpanded: boolean) => Promise<void>,
   expansionChanged: (id: string, expanded: boolean) => void,
   presentStatus: (
     result: TreeStatus,
@@ -86,7 +87,7 @@ export function createTree(
   const folderIdentities = new WeakMap<Element, string>();
   const fileSelections = new WeakMap<
     HTMLButtonElement,
-    { id: string; select: (keepDiff?: boolean) => void }
+    { id: string; select: (keepDiff?: boolean) => Promise<void> }
   >();
 
   function changedNeighbours() {
@@ -123,7 +124,7 @@ export function createTree(
     move(direction: "previous" | "next") {
       const row = changedNeighbours()[direction];
       if (!row) return;
-      fileSelections.get(row)?.select(true);
+      void fileSelections.get(row)?.select(true).catch(report);
       row.scrollIntoView({ block: "nearest", inline: "nearest" });
     },
   };
@@ -258,11 +259,14 @@ export function createTree(
       // without moving focus from Settings or another independent control.
       if (tree.contains(document.activeElement) || menu.hasFocus())
         heading.focus({ preventScroll: true });
+      // A mismatch during automatic expansion must not restart the same walk.
+      await reloadTree(!walking);
+    }
+    async function reloadTree(restoreExpanded: boolean) {
       const nextGeneration = generation + 1;
       try {
         // The ordinary listing owner also supplies recovery if this reload fails.
-        // A mismatch during automatic expansion must not restart the same walk.
-        await refreshFilters(!walking);
+        await refreshTree(restoreExpanded);
       } catch (error) {
         if (generation === nextGeneration && currentQuery()) report(error);
       }
@@ -470,11 +474,41 @@ export function createTree(
           menu.bindRow(button, entry, recursive);
           if (topButton) menu.bindRow(topButton, entry, recursive);
         } else menu.bindRow(button, entry);
-        function selectFile(keepDiff?: boolean) {
-          if (!active()) return;
+        async function selectFile(keepDiff?: boolean) {
+          // Close Settings as part of the explicit selection, never after the file check.
+          if (!active() || !beginSelect()) return;
           selectedId = entry.id;
           pendingId = null;
           markSelected(button);
+          if (entry.deleted) {
+            // A Git-retained row can outlive a restore in the editor or terminal.
+            const state = await api("refresh", {}, { ...view, selected: entry.id }, signal).catch(
+              (error: unknown) => {
+                if (active() && selectedButton === button) report(error);
+                return null;
+              },
+            );
+            if (!active() || selectedButton !== button) return;
+            if (state?.selected) {
+              if (!select({ ...entry, ...state.selected, deleted: false }, keepDiff)) return;
+              const focusRow = document.activeElement === button;
+              const reloadGeneration = generation + 1;
+              await reloadTree(true);
+              await folderRestoration;
+              if (
+                focusRow &&
+                generation === reloadGeneration &&
+                currentQuery() &&
+                document.activeElement === document.body
+              )
+                (
+                  tree.querySelector<HTMLButtonElement>(".tree-file[aria-current]") ?? heading
+                ).focus({
+                  preventScroll: true,
+                });
+              return;
+            }
+          }
           select(entry, keepDiff);
         }
         if (!folder) fileSelections.set(button, { id: entry.id, select: selectFile });
@@ -503,7 +537,7 @@ export function createTree(
                 if (!dependency && !button.closest(".tree-children[data-defer-restore]"))
                   await walk(descendants, () => manualChoice === folderAction && folder.expanded);
               }
-            } else selectFile();
+            } else await selectFile();
           } catch (error) {
             if (active() && button.isConnected) {
               // Only a successful retry of this folder may clear its own diagnostic.

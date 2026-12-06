@@ -21,6 +21,7 @@ import { listBatch, listTree, filterTree, treeGit } from "./tree-operations.js";
 import {
   isRasterMime,
   isStage,
+  isStageList,
   readLineLocation,
   readViewContext,
   type LineLocation,
@@ -277,12 +278,15 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
     },
     diff: async ({ workspace, body, signal }) => {
       if (!isStage(body.stage)) throw new UserError("比較対象を選んでください。");
+      const { knownCandidates } = body;
+      if (knownCandidates !== undefined && !isStageList(knownCandidates))
+        throw new UserError("比較候補が無効です。");
       const target = await comparableFile(workspace, body.id);
       return target === null
         ? unavailableDiff(
             "シンボリックリンク自体の差分は表示できません。リンク先は通常のファイル表示で確認できます。",
           )
-        : readSelectedDiff(workspace.root!, target, body.stage, signal);
+        : readSelectedDiff(workspace.root!, target, body.stage, signal, knownCandidates);
     },
     edit: async ({ workspace, body }) => {
       const target = await editablePath(workspace, body.id);

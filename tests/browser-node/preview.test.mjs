@@ -340,3 +340,49 @@ test("file-mode fallback does not replace an explicit preference or another tab'
     },
   );
 });
+
+test("switching from diff through preview to code keeps the freshly saved document", async ({
+  browser,
+}) => {
+  const file = "notes.md";
+  const fresh = "# New working copy\n";
+  await withViewer(
+    {
+      browser,
+      target: file,
+      async prepare({ root, git }) {
+        await git("init", "-q");
+        await writeFile(join(root, file), "# Committed\n");
+        await git("add", "--", file);
+        await git("commit", "-qm", "initial note");
+        await writeFile(join(root, file), "# Earlier edit\n");
+      },
+    },
+    async ({ root, page }) => {
+      await expect(preview(page).getByRole("heading", { name: "Earlier edit" })).toBeVisible();
+      await mode(page, "diff").click();
+      await expect(pane(page).locator(".diff-side .added")).toContainText("Earlier edit");
+      await writeFile(join(root, file), fresh);
+      const started = Promise.withResolvers();
+      const resume = Promise.withResolvers();
+      let reads = 0;
+      await page.route("**/api", async (route) => {
+        if (route.request().postDataJSON()?.op === "read") {
+          reads++;
+          started.resolve();
+          await resume.promise;
+        }
+        await route.fallback();
+      });
+      try {
+        await mode(page, "preview").click();
+        await started.promise;
+        await mode(page, "code").click();
+      } finally {
+        resume.resolve();
+      }
+      await expect(pane(page).locator("pre.code")).toHaveJSProperty("textContent", fresh);
+      assert.equal(reads, 1);
+    },
+  );
+});

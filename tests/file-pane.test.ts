@@ -389,7 +389,7 @@ it("reselects the same row to retry the file and Git, but reuses both when chang
   expect(content.textContent).toBe("fresh Markdown");
   const compare = pane.show(sameFile, view("diff"), "redisplay");
   const diff = await next("diff");
-  expect(diff.input).toEqual({ id: file.id, stage: "staged" });
+  expect(diff.input).toEqual({ id: file.id, stage: "staged", knownCandidates: ["staged"] });
   diff.respond({ before: "old", after: "changed", binary: false });
   await compare;
   expect(content.textContent).toBe("changed");
@@ -424,7 +424,7 @@ it("disables removed file modes without switching the pane", async () => {
 
   const compare = pane.show(deleted, view("diff"), "redisplay");
   const diff = await next("diff");
-  expect(diff.input).toEqual({ id: file.id, stage: "staged" });
+  expect(diff.input).toEqual({ id: file.id, stage: "staged", knownCandidates: ["staged"] });
   diff.respond({ before: "before", after: "", binary: false });
   await compare;
   expect(buttons.code.getAttribute("aria-pressed")).toBe("false");
@@ -479,7 +479,7 @@ it("renders source while Git checks run and ignores a late Git reply after selec
   const freshRead = await next("read");
   freshGit.respond({ stages: ["staged"] });
   const diff = await next("diff");
-  expect(diff.input).toEqual({ id: fresh.id, stage: "staged" });
+  expect(diff.input).toEqual({ id: fresh.id, stage: "staged", knownCandidates: ["staged"] });
   diff.respond({ before: "before", after: "fresh diff", binary: false });
   await opened;
   expect(content.textContent).toBe("fresh diff");

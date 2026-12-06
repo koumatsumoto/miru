@@ -128,7 +128,7 @@ test("a working-copy search opens the original, compares each Git stage, and ret
   );
 });
 
-test("the tree reads before Git status, then restores a saved selection after external deletion", async ({
+test("the tree reads before Git status and follows a saved file through deletion and restoration", async ({
   browser,
 }) => {
   await withViewer(
@@ -144,7 +144,7 @@ test("the tree reads before Git status, then restores a saved selection after ex
         await writeFile(file, "changed text");
       },
     },
-    async ({ page, root }) => {
+    async ({ page, root, git }) => {
       const gitStatus = Promise.withResolvers();
       let pending = false;
       await page.route("**/api", async (route) => {
@@ -172,6 +172,15 @@ test("the tree reads before Git status, then restores a saved selection after ex
       await expect(row).toHaveAccessibleName(/削除済み/);
       await expect(row).toHaveAttribute("aria-current", "true");
       await expect(page.locator("#content .diff-side").first()).toContainText("original text");
+
+      // Undoing the deletion outside Miru makes that same row readable again.
+      const index = await git("ls-files", "--stage");
+      await git("restore", "--", "overview.txt");
+      await row.press("Enter");
+      await expect(page.locator("#content pre.code")).toHaveText("original text");
+      await expect(row).toHaveAccessibleName("overview.txt");
+      await expect(row).toBeFocused();
+      assert.equal(await git("ls-files", "--stage"), index);
 
       await page.locator("#tree").getByRole("button", { name: "next.txt", exact: true }).click();
       await expect(page.locator("#content pre.code")).toHaveText("next file");
@@ -289,10 +298,13 @@ test("changing the top folder limits the next full-text search to that subtree",
   );
 });
 
-for (const [name, change] of [
-  ["when all changes are staged, reopening Diff selects the staged comparison", "all"],
-  ["when only part is staged, reopening Diff offers both comparisons", "partial"],
-  ["when the last edit is discarded, reopening Diff shows the restored source", "discard"],
+for (const [name, change, firstOpen] of [
+  ["all changes staged: reopening Diff selects the staged comparison", "all", false],
+  ["all changes staged: the first Diff selects the staged comparison", "all", true],
+  ["partial staging: reopening Diff offers both comparisons", "partial", false],
+  ["partial staging: the first Diff offers both comparisons", "partial", true],
+  ["last edit discarded: reopening Diff shows the restored source", "discard", false],
+  ["last edit discarded: the first Diff shows the restored source", "discard", true],
 ]) {
   test(name, async ({ browser }) => {
     await withViewer(
@@ -322,17 +334,19 @@ for (const [name, change] of [
           const { op, stage } = request.postDataJSON();
           if (op === "diff" || op === "diff-stages") reads.push(stage ?? op);
         });
-        await diff.click();
-        await expect(stage).toHaveValue("unstaged");
-        await expect(sides.nth(0)).toContainText("before");
-        await expect(sides.nth(1)).toContainText("working copy");
-        assert.deepEqual(reads, ["unstaged"]);
+        if (!firstOpen) {
+          await diff.click();
+          await expect(stage).toHaveValue("unstaged");
+          await expect(sides.nth(0)).toContainText("before");
+          await expect(sides.nth(1)).toContainText("working copy");
+          assert.deepEqual(reads, ["unstaged"]);
 
-        await code.click();
-        await expect(page.locator("#content pre.code")).toHaveJSProperty(
-          "textContent",
-          "working copy\n",
-        );
+          await code.click();
+          await expect(page.locator("#content pre.code")).toHaveJSProperty(
+            "textContent",
+            "working copy\n",
+          );
+        }
         if (change === "discard") {
           await writeFile(path.join(root, "notes.txt"), "before\n");
           await diff.click();
@@ -356,7 +370,7 @@ for (const [name, change] of [
           await expect(stage).toHaveValue("unstaged");
           await expect(sides.nth(0)).toContainText("now staged");
           await expect(sides.nth(1)).toContainText("later edit");
-          await expect(stage.locator('option[value="staged"]')).toBeEnabled();
+          await expect(stage.locator('option[value="staged"]')).toHaveJSProperty("disabled", false);
           await stage.selectOption("staged");
         }
         await expect(stage).toHaveValue("staged");
@@ -365,7 +379,7 @@ for (const [name, change] of [
         assert.deepEqual(reads, [
           "unstaged",
           "diff-stages",
-          ...(editsRemain ? ["unstaged"] : []),
+          ...(editsRemain && !firstOpen ? ["unstaged"] : []),
           "staged",
         ]);
         assert.equal(await git("ls-files", "--stage"), index);
@@ -373,3 +387,93 @@ for (const [name, change] of [
     );
   });
 }
+
+test("a stable partial stage does not recheck or enable a comparison with a binary side", async ({
+  browser,
+}) => {
+  await withViewer(
+    {
+      browser,
+      async prepare({ root, git }) {
+        const file = path.join(root, "converted.txt");
+        await git("init", "-q");
+        await writeFile(file, Buffer.from([0, 1]));
+        await git("add", "--", "converted.txt");
+        await git("commit", "-qm", "original format");
+        await writeFile(file, "converted\n");
+        await git("add", "--", "converted.txt");
+        await writeFile(file, "corrected\n");
+      },
+    },
+    async ({ page }) => {
+      await page
+        .locator("#tree")
+        .getByRole("button", { name: /^converted\.txt/ })
+        .click();
+      const diff = page.getByRole("button", { name: "差分", exact: true });
+      await expect(diff).toBeEnabled();
+      const operations = [];
+      page.on("request", (r) => {
+        if (r.url().endsWith("/api")) operations.push(r.postDataJSON().op);
+      });
+      await diff.click();
+      await expect(page.locator("#content .diff-side").nth(0)).toContainText("converted");
+      await expect(page.locator("#content .diff-side").nth(1)).toContainText("corrected");
+      await expect(page.locator('#stage option[value="staged"]')).toHaveJSProperty(
+        "disabled",
+        true,
+      );
+      assert.deepEqual(
+        operations.filter((op) => op === "diff" || op === "diff-stages"),
+        ["diff"],
+      );
+    },
+  );
+});
+
+test("the first diff keeps the readable stage when an external save changes the working copy encoding", async ({
+  browser,
+}) => {
+  const name = "notes.txt";
+  await withViewer(
+    {
+      browser,
+      target: name,
+      async prepare({ root, git }) {
+        const file = path.join(root, name);
+        await git("init", "-q");
+        await writeFile(file, "before\n");
+        await git("add", "--", name);
+        await git("commit", "-qm", "initial note");
+        await writeFile(file, "staged note\n");
+        await git("add", "--", name);
+        await writeFile(file, "working copy\n");
+      },
+    },
+    async ({ page, root, git }) => {
+      const diff = page.getByRole("button", { name: "差分", exact: true });
+      await expect(page.locator("#content pre.code")).toHaveText("working copy");
+      await expect(diff).toBeEnabled();
+      const index = await git("ls-files", "--stage");
+      const status = await git("status", "--short");
+      await writeFile(path.join(root, name), Buffer.from("\uFEFFworking copy\n", "utf16le"));
+      assert.equal(await git("status", "--short"), status);
+
+      const reads = [];
+      page.on("request", (request) => {
+        if (!request.url().endsWith("/api")) return;
+        const { op, stage } = request.postDataJSON();
+        if (op === "diff" || op === "diff-stages") reads.push(stage ?? op);
+      });
+      await diff.click();
+      const stage = page.getByRole("combobox", { name: "比較対象" });
+      const sides = page.locator("#content .diff-side");
+      await expect(stage).toHaveValue("staged");
+      await expect(stage.locator('option[value="unstaged"]')).toHaveJSProperty("disabled", true);
+      await expect(sides.nth(0)).toContainText("before");
+      await expect(sides.nth(1)).toContainText("staged note");
+      assert.deepEqual(reads, ["unstaged", "diff-stages", "staged"]);
+      assert.equal(await git("ls-files", "--stage"), index);
+    },
+  );
+});
