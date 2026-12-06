@@ -242,8 +242,12 @@ it.skipIf(process.platform !== "win32")(
   "reads both Git stages after an external case-only rename without altering the index",
   async () => {
     const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-checkout-case-")));
+    const config = path.join(root, ".git", "fixture-global-config");
+    vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+    vi.stubEnv("GIT_CONFIG_GLOBAL", config);
     try {
       git(root, "init", "-q");
+      await writeFile(config, "");
       git(root, "config", "core.ignoreCase", "true");
       git(root, "config", "core.autocrlf", "false");
       const old = path.join(root, "notes.txt");
@@ -280,8 +284,10 @@ it.skipIf(process.platform !== "win32")(
       const row = listing.entries.find(({ name }) => name === "Notes.txt");
       if (!row) throw new Error("Expected the on-disk name in Explorer");
       const id = row.id;
-      await expect(api({ op: "tree-git", ids: [state.root.id], context })).resolves.toMatchObject({
-        git: "ready",
+      const overlay = await api({ op: "tree-git", ids: [state.root.id], context });
+      if (!("git" in overlay)) throw new Error("Expected Explorer Git metadata");
+      expect(overlay.git, overlay.gitMessage).toBe("ready");
+      expect(overlay).toMatchObject({
         folders: { [state.root.id]: { changedIds: [id] } },
       });
       await expect(api({ op: "read", id, context })).resolves.toMatchObject({ text: "working\n" });
@@ -298,6 +304,7 @@ it.skipIf(process.platform !== "win32")(
       });
       expect(await readFile(index)).toEqual(snapshot);
     } finally {
+      vi.unstubAllEnvs();
       await rm(root, { recursive: true, force: true });
     }
   },
