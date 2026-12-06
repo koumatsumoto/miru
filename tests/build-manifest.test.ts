@@ -442,6 +442,7 @@ it("builds the tarball separately from staged updates and certifies only complet
     for (const notice of ["SOURCES.md", "WHATWG-LICENSE.txt", "UNICODE-LICENSE.txt"]) {
       write("packages/markdown/src/data/" + notice, "fixture notice\n");
     }
+    write("scripts/VITE-LICENSE.txt", "Vite terms\n");
     const activeMarker = ".cache/miru-builds/active.json";
     const publishedManifest = ".cache/miru-builds/build-active/build-manifest.json";
     const published = [
@@ -588,6 +589,7 @@ function copyNoticeProducer(checkout: string) {
   const producer = path.join(checkout, "scripts", "licenses.mjs");
   mkdirSync(path.dirname(producer), { recursive: true });
   writeFileSync(producer, readFileSync(new URL("../scripts/licenses.mjs", import.meta.url)));
+  writeFileSync(path.join(path.dirname(producer), "VITE-LICENSE.txt"), "Vite terms\n");
   return producer;
 }
 
@@ -621,7 +623,7 @@ it("uses its own checkout notices even when verifying from a different directory
     const target = path.join(checkout, "dist", "THIRD_PARTY_LICENSES.txt");
     expect(existsSync(path.join(elsewhere, "dist"))).toBe(false);
     expect(readFileSync(target, "utf8")).toBe(
-      "# Bundled third-party data notices\n\nOriginal notices\n\nWHATWG terms\n\nUnicode terms\n",
+      "# Bundled third-party notices\n\nOriginal notices\n\nWHATWG terms\n\nUnicode terms\n\nVite terms\n",
     );
     const verified = run("--check");
     expect(verified.status, verified.stderr).toBe(0);
@@ -641,9 +643,10 @@ it("keeps the previous bundled notices when any source notice is blank", () => {
   const bundled = path.join(output, "THIRD_PARTY_LICENSES.txt");
   const producer = copyNoticeProducer(root);
   const sources = {
-    "SOURCES.md": "Attribution\n",
-    "WHATWG-LICENSE.txt": "WHATWG terms\n",
-    "UNICODE-LICENSE.txt": "Unicode terms\n",
+    [path.join(source, "SOURCES.md")]: "Attribution\n",
+    [path.join(source, "WHATWG-LICENSE.txt")]: "WHATWG terms\n",
+    [path.join(source, "UNICODE-LICENSE.txt")]: "Unicode terms\n",
+    [path.join(root, "scripts/VITE-LICENSE.txt")]: "Vite terms\n",
   };
   const generate = () =>
     spawnSync(process.execPath, [producer], {
@@ -654,19 +657,18 @@ it("keeps the previous bundled notices when any source notice is blank", () => {
   try {
     mkdirSync(source, { recursive: true });
     for (const filename of Object.keys(sources)) {
-      for (const [name, contents] of Object.entries(sources))
-        writeFileSync(path.join(source, name), contents);
+      for (const [name, contents] of Object.entries(sources)) writeFileSync(name, contents);
       const valid = generate();
       expect(valid.status, valid.stderr).toBe(0);
       const previous = readFileSync(bundled, "utf8");
       expect(previous).toBe(
-        "# Bundled third-party data notices\n\n" + Object.values(sources).join("\n"),
+        "# Bundled third-party notices\n\n" + Object.values(sources).join("\n"),
       );
       for (const blank of ["", " \n\t"]) {
-        writeFileSync(path.join(source, filename), blank);
+        writeFileSync(filename, blank);
         const invalid = generate();
         expect(invalid.status).not.toBe(0);
-        expect(invalid.stderr).toContain(filename);
+        expect(invalid.stderr).toContain(path.basename(filename));
         expect(readFileSync(bundled, "utf8")).toBe(previous);
       }
     }
@@ -696,7 +698,7 @@ it("verifies the exact installed notices without repairing a missing or stale pa
     expect(existsSync(output)).toBe(false);
 
     mkdirSync(output, { recursive: true });
-    const expected = "# Bundled third-party data notices\n\n出典\n\nBSD terms\n\nTerms\n";
+    const expected = "# Bundled third-party notices\n\n出典\n\nBSD terms\n\nTerms\n\nVite terms\n";
     writeFileSync(target, expected);
     const valid = check();
     expect(valid.status, valid.stderr).toBe(0);

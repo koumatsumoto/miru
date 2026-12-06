@@ -180,4 +180,4 @@ fi
 
 Miru のオリジナルコードは [0BSD](LICENSE) です。個人・商用を問わず、コピー、改変、再配布にクレジットやライセンス表記は不要です。
 
-第三者の[文字データ](https://github.com/koumatsumoto/miru/blob/main/packages/markdown/src/data/SOURCES.md)と[仕様のテスト資料](https://github.com/koumatsumoto/miru/blob/main/packages/markdown/test/spec/SOURCES.md)には、それぞれのライセンスと帰属表示が適用されます。配布版に同梱するデータの帰属表示は `dist/THIRD_PARTY_LICENSES.txt` にあります。
+第三者の[文字データ](https://github.com/koumatsumoto/miru/blob/main/packages/markdown/src/data/SOURCES.md)と[仕様のテスト資料](https://github.com/koumatsumoto/miru/blob/main/packages/markdown/test/spec/SOURCES.md)には、それぞれのライセンスが適用されます。配布版の文字データと Vite の読み込み補助コードの帰属表示は `dist/THIRD_PARTY_LICENSES.txt` にあります。
