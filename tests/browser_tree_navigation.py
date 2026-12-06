@@ -11,6 +11,7 @@ from browser_fixtures import folder_top_button
 
 
 def check_tree_navigation(browser, url, home, env):
+    check_changed_folder_after_revert(browser, url, home, env)
     check_splitter_gesture_completion(browser, url)
     endpoint = url + "/api"
     with tempfile.TemporaryDirectory(prefix="tree-navigation-", dir=home) as fixture:
@@ -163,6 +164,69 @@ def check_tree_navigation(browser, url, home, env):
             check_manual_expansion_takes_over_restoration(browser, url, old_top, change_git, manual)
         check_saved_selection_during_folder_restoration(browser, url, old_top)
         check_filter_scope_recovery(browser, url, old_top)
+
+
+def check_changed_folder_after_revert(browser, url, home, env):
+    """An open folder's empty result describes its own, possibly partial Git snapshot."""
+    with tempfile.TemporaryDirectory(prefix="reverted-folders-", dir=home) as fixture:
+        root = Path(fixture)
+        folders = [root / name for name in ("first", "second")]
+        for folder in folders:
+            folder.mkdir()
+            (folder / "tracked.txt").write_text("base", encoding="utf-8")
+        for args in (("init", "-q"), ("add", "."), ("-c", "user.name=Miru", "-c",
+                     "user.email=fixture@localhost", "commit", "-qm", "base")):
+            subprocess.run(["git", "-C", str(root), *args], env=env, check=True)
+        for batched in (False, True):
+            for partial in (False, True):
+                if partial and (os.name != "posix" or os.geteuid() == 0):
+                    continue
+                for folder in folders:
+                    (folder / "tracked.txt").write_text("changed", encoding="utf-8")
+                page = browser.new_page()
+                blocked = root / "unreadable"
+                try:
+                    page.goto(url)
+                    folder_top_button(page.get_by_role("button", name=root.name, exact=True)).press("Enter")
+                    expect(page.locator("#folder-name")).to_have_attribute("title", str(root))
+                    expect(page.locator("body")).to_have_attribute("aria-busy", "false")
+                    expect(page.get_by_role("button", name="first · Gitの変更あり", exact=True)).to_be_visible()
+                    page.get_by_role("button", name="絞り込み", exact=True).press("Enter")
+                    page.locator("#changed-only").check()
+                    page.locator("#tree-query").press("Escape")
+                    rows = [page.get_by_role("button", name=f"{f.name} · Gitの変更あり", exact=True)
+                            for f in folders]
+                    for row in rows:
+                        expect(row).to_be_visible()
+                    for folder in folders:
+                        (folder / "tracked.txt").write_text("base", encoding="utf-8")
+                    if partial:
+                        blocked.mkdir()
+                        (blocked / "untracked.txt").touch()
+                        blocked.chmod(0)
+                    if batched:
+                        page.locator("#folder-name").press("Shift+F10")
+                        action = page.get_by_role("menuitem", name="フォルダ内を全て展開")
+                    else:
+                        action = rows[0]
+                    op = "list-batch" if batched else "list"
+                    with page.expect_response(lambda r: r.url == url + "/api" and
+                                              r.request.post_data_json.get("op") == op) as sent:
+                        action.press("Enter")
+                    reply = sent.value.json()
+                    assert reply["filters"]["applied"]["changedOnly"]
+                    assert bool(reply.get("gitMessage")) == partial
+                    message = "確認できた範囲に変更ファイルはありません" if partial else "変更ファイルはありません"
+                    for row in (rows if batched else rows[:1]):
+                        expect(row).to_have_attribute("aria-expanded", "true")
+                        children = page.locator(f'[id="{row.get_attribute("aria-controls")}"]')
+                        expect(children.locator(".tree-empty")).to_have_text(message)
+                finally:
+                    page.close()
+                    if blocked.exists():
+                        blocked.chmod(0o700)
+                        (blocked / "untracked.txt").unlink()
+                        blocked.rmdir()
 
 
 def check_splitter_gesture_completion(browser, url):

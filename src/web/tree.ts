@@ -358,7 +358,6 @@ export function createTree(
     let pendingButton: HTMLButtonElement | undefined;
 
     let rootFilters: TreeFilterState;
-    let rootGitWarning = false;
     const treeContext = (restore: boolean): ViewContext => ({
       ...view,
       selected: restore ? pendingId : null,
@@ -394,7 +393,11 @@ export function createTree(
       if (folder && "error" in folder) throw new Error(folder.error);
       if (folder && "limited" in folder) throw new ExpansionLimit();
       return batch && folder
-        ? { entries: folder.entries, filters: batch.filters }
+        ? {
+            entries: folder.entries,
+            filters: batch.filters,
+            ...(batch.gitMessage && { gitMessage: batch.gitMessage }),
+          }
         : api(
             "list",
             { id, ...filters, ...(!deleted ? phase : {}) },
@@ -679,7 +682,7 @@ export function createTree(
                     if (next.entries.length > budget.rows) throw new ExpansionLimit();
                     budget.rows -= next.entries.length;
                   }
-                  listed = drawListing(entry, next.entries, nested, depth + 1);
+                  listed = drawListing(entry, next, nested, depth + 1);
                 }
               }
               setExpanded(true);
@@ -741,31 +744,30 @@ export function createTree(
           }
         };
       }
-      if (!entries.length) {
-        const { changedOnly, excludeGit, excludeIgnored } = rootFilters.applied;
-        if (changedOnly && container === tree)
-          appendEmpty(
-            container,
-            depth,
-            rootGitWarning
-              ? "確認できた範囲に変更ファイルはありません"
-              : "変更ファイルはありません",
-          );
-        else if (!changedOnly)
-          appendEmpty(
-            container,
-            depth,
-            excludeGit || excludeIgnored ? "表示する項目はありません" : "空のフォルダ",
-          );
-      }
       return folders;
     }
 
-    function drawListing(parent: Entry, entries: Entry[], container: HTMLElement, depth: number) {
+    function drawListing(
+      parent: Entry,
+      result: TreeListing,
+      container: HTMLElement,
+      depth: number,
+    ) {
       const listing: Listing | undefined =
         plain && !parent.deleted ? { parent, container, depth, rows: new Map() } : undefined;
       // A browser and its local server may collate filenames differently.
-      const folders = draw(entries.toSorted(compareTreeEntries), container, depth, listing);
+      const folders = draw(result.entries.toSorted(compareTreeEntries), container, depth, listing);
+      if (!result.entries.length) {
+        const { changedOnly, excludeGit, excludeIgnored } = result.filters.applied;
+        const message = changedOnly
+          ? result.gitMessage
+            ? "確認できた範囲に変更ファイルはありません"
+            : "変更ファイルはありません"
+          : excludeGit || excludeIgnored
+            ? "表示する項目はありません"
+            : "空のフォルダ";
+        appendEmpty(container, depth, message);
+      }
       if (listing) {
         listings.set(parent.id, listing);
         queued.add(parent.id);
@@ -998,9 +1000,8 @@ export function createTree(
       });
       if (!active() || !result) return;
       rootFilters = result.filters;
-      rootGitWarning = Boolean(result.gitMessage);
       showStatus(result);
-      const folders = drawListing(rootEntry, result.entries, tree, 0);
+      const folders = drawListing(rootEntry, result, tree, 0);
       bindHeading(rootEntry, () =>
         folders.some((folder) => folder.recursive) ? () => expandAll(folders) : undefined,
       );
