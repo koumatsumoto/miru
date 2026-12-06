@@ -383,7 +383,8 @@ export function createTree(
       pendingId = null;
       if (id && pendingButton) markSelected(pendingButton);
     }
-    const listings = new Map<string, Listing>();
+    // One Git scope can be visible in multiple branches through a shortcut.
+    const listings = new Map<string, Set<Listing>>();
     const queued = new Set<string>();
     let restoring = true;
     let bulkExpansionStarted = false;
@@ -779,7 +780,9 @@ export function createTree(
         appendEmpty(container, depth, message);
       }
       if (listing) {
-        listings.set(parent.id, listing);
+        const occurrences = listings.get(parent.id);
+        if (occurrences) occurrences.add(listing);
+        else listings.set(parent.id, new Set([listing]));
         queued.add(parent.id);
         if (!restoring) void applyMetadata();
       }
@@ -838,10 +841,12 @@ export function createTree(
           close(context.contains(document.activeElement) ? row.button : undefined, true);
       }
       if (removedSubtree) {
-        for (const [id, child] of listings) {
-          if (child.container.isConnected) continue;
-          queued.delete(id);
-          listings.delete(id);
+        for (const [id, children] of listings) {
+          for (const child of children) if (!child.container.isConnected) children.delete(child);
+          if (!children.size) {
+            queued.delete(id);
+            listings.delete(id);
+          }
         }
       }
       if (deleted.size)
@@ -926,10 +931,11 @@ export function createTree(
               if (result.git === "ready") {
                 const checkMenu = checkMenuAfterLayout();
                 for (const id of ids) {
-                  const listing = listings.get(id);
+                  const occurrences = listings.get(id);
                   const delta = result.folders[id];
-                  if (listing && delta && "changedIds" in delta) applyFolder(listing, delta);
-                  else if (delta && "limited" in delta) warning ||= limited;
+                  if (occurrences && delta && "changedIds" in delta) {
+                    for (const listing of occurrences) applyFolder(listing, delta);
+                  } else if (delta && "limited" in delta) warning ||= limited;
                   else
                     warning ||=
                       delta && "error" in delta

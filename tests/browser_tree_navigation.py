@@ -15,7 +15,7 @@ def check_tree_navigation(browser, url, home, env):
     check_late_git_notice_after_search(browser, url, home, env)
     check_splitter_gesture_completion(browser, url)
     check_filter_panel_after_scroll(browser, url, home)
-    check_alias_children_controls(browser, url, home)
+    check_alias_children_controls(browser, url, home, env)
     endpoint = url + "/api"
     with tempfile.TemporaryDirectory(prefix="tree-navigation-", dir=home) as fixture:
         old_top = Path(fixture)
@@ -346,7 +346,7 @@ def check_filter_panel_after_scroll(browser, url, home):
             expect(query).to_have_value("work-note")
 
 
-def check_alias_children_controls(browser, url, home):
+def check_alias_children_controls(browser, url, home, env):
     """Each visible occurrence of a directory controls its own children."""
     with tempfile.TemporaryDirectory(prefix="tree-alias-controls-", dir=home) as fixture:
         root = Path(fixture)
@@ -361,26 +361,30 @@ def check_alias_children_controls(browser, url, home):
             raise
 
         direct = "projects"
-        alias = "quick-notes · シンボリックリンク"
+        alias = "quick-notes"
+
+        def enter_workspace(page):
+            page.goto(url)
+            tree = page.locator("#tree")
+            folder_top_button(tree.get_by_role("button", name=root.name, exact=True)).press("Enter")
+            expect(page.locator("#folder-name")).to_have_attribute("title", str(root))
+            expect(page.locator("body")).to_have_attribute("aria-busy", "false")
+            return tree
+
+        def expand(tree, name):
+            row = tree.get_by_role("button", name=re.compile(r"^" + re.escape(name) + r"(?: ·|$)"))
+            row.press("Enter")
+            group = tree.locator(f'[id="{row.get_attribute("aria-controls")}"]')
+            docs = group.get_by_role("button", name=re.compile(r"^docs(?: ·|$)"))
+            expect(docs).to_be_visible()
+            return row, group, docs
+
         for first, second in ((direct, alias), (alias, direct)):
             with browser.new_context() as context:
                 page = context.new_page()
-                page.goto(url)
-                tree = page.locator("#tree")
-                folder_top_button(tree.get_by_role("button", name=root.name, exact=True)).press("Enter")
-                expect(page.locator("#folder-name")).to_have_attribute("title", str(root))
-                expect(page.locator("body")).to_have_attribute("aria-busy", "false")
-
-                def expand(name):
-                    row = tree.get_by_role("button", name=name, exact=True)
-                    row.press("Enter")
-                    group = tree.locator(f'[id="{row.get_attribute("aria-controls")}"]')
-                    docs = group.get_by_role("button", name="docs", exact=True)
-                    expect(docs).to_be_visible()
-                    return row, group, docs
-
-                first_row, first_group, first_docs = expand(first)
-                _, second_group, second_docs = expand(second)
+                tree = enter_workspace(page)
+                first_row, first_group, first_docs = expand(tree, first)
+                _, second_group, second_docs = expand(tree, second)
                 ids = [docs.get_attribute("aria-controls") for docs in (first_docs, second_docs)]
                 assert ids[0] != ids[1]
                 for docs in (first_docs, second_docs):
@@ -397,6 +401,49 @@ def check_alias_children_controls(browser, url, home):
                 second_note.press("Enter")
                 expect(second_note).to_have_attribute("aria-current", "true")
                 expect(page.locator("#content pre.code")).to_have_text("Project notes")
+
+        # The same plain listing arriving through both paths must receive one
+        # physical Git delta in both places, even while its response is delayed.
+        for args in (("init", "-q"), ("add", "--", "projects", "quick-notes"),
+                     ("-c", "user.name=Miru", "-c", "user.email=fixture@localhost", "commit", "-qm", "base")):
+            subprocess.run(["git", "-C", str(root), *args], env=env, check=True)
+        (target / "notes.txt").write_text("Project changed notes", encoding="utf-8")
+        with browser.new_context() as context:
+            page = context.new_page()
+            tree = enter_workspace(page)
+            page.evaluate("""() => {
+              const fetchNormally = window.fetch;
+              let docsId;
+              window.fetch = async (url, init) => {
+                if (url !== "/api") return fetchNormally(url, init);
+                const request = JSON.parse(init.body);
+                const response = await fetchNormally(url, init);
+                if (request.op === "list") {
+                  const listing = await response.clone().json();
+                  if (listing.entries?.some(row => row.name === "notes.txt")) docsId = request.id;
+                } else if (request.op === "tree-git" && request.ids.includes(docsId)) {
+                  const delta = await response.clone().json();
+                  if (!delta.folders[docsId]?.changedIds.length)
+                    throw new Error("Expected the real Git delta for notes.txt");
+                  window.fetch = fetchNormally;
+                  document.body.dataset.aliasGit = "held";
+                  await new Promise(resolve => window.releaseAliasGit = resolve);
+                }
+                return response;
+              };
+            }""")
+            _, first_group, first_docs = expand(tree, direct)
+            _, second_group, second_docs = expand(tree, alias)
+            for group, docs in ((first_group, first_docs), (second_group, second_docs)):
+                docs.press("Enter")
+                expect(group.get_by_role("button", name="notes.txt", exact=True)).to_be_visible()
+                expect(page.locator("body")).to_have_attribute("data-alias-git", "held")
+            page.evaluate("window.releaseAliasGit()")
+            for group in (second_group, first_group):
+                expect(group.get_by_role("button", name="notes.txt · Gitの変更あり", exact=True)).to_be_visible()
+            expect(second_docs).to_be_focused()
+            second_group.get_by_role("button", name="notes.txt · Gitの変更あり", exact=True).press("Enter")
+            expect(page.locator("#content pre.code")).to_have_text("Project changed notes")
 
 
 def check_splitter_gesture_completion(browser, url):
