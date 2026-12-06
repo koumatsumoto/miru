@@ -5,7 +5,7 @@ import { realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { literalLinePathHint, parsePublicCommand } from "./cli/arguments.js";
+import { isLocalUpdateCommand, literalLinePathHint, parsePublicCommand } from "./cli/arguments.js";
 import { startServer } from "./server/server.js";
 import { missingPath } from "./server/node-errors.js";
 import { explicitTargetError } from "./server/workspace.js";
@@ -92,10 +92,7 @@ async function main() {
 
   // npm link stays on the stable checkout launcher. A successful update also
   // makes new CLI behavior available, without changing the link or live dist.
-  const activeEntry = await preferredEntry(
-    entry,
-    raw.length === 2 && raw[0] === "update" && raw[1] === "--local",
-  );
+  const activeEntry = await preferredEntry(entry, isLocalUpdateCommand(raw));
   if (activeEntry !== entry) {
     const activeCli = spawn(process.execPath, [activeEntry, ...raw], { stdio: "inherit" });
     // A caller may signal only the linked launcher, not the foreground
