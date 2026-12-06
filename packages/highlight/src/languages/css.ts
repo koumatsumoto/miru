@@ -183,6 +183,8 @@ function scan({ source, emit }: ScanContext) {
     }
     const wasHead = head;
     head = false;
+    // @scope has selector lists inside its root and limit parentheses.
+    const inSelector = !value && (!atRule || (atRule === "scope" && brackets > 0));
     const wordEnd =
       c === "@" ? identifierEnd(source, i + 1) : c === "#" ? matchEnd(name, source, i + 1) : i;
     if (c === '"' || c === "'") {
@@ -196,7 +198,7 @@ function scan({ source, emit }: ScanContext) {
       if (c === "@") {
         if (wasHead && !brackets) atRule = asciiName(source.slice(i + 1, wordEnd));
         emit(i, wordEnd, "keyword");
-      } else if (!value && !atRule) emit(i, wordEnd, "attribute");
+      } else if (inSelector) emit(i, wordEnd, "attribute");
       else if (value && hexColor.test(asciiName(source.slice(i, wordEnd))))
         emit(i, wordEnd, "literal");
       i = wordEnd;
@@ -256,7 +258,7 @@ function scan({ source, emit }: ScanContext) {
           i = Math.min(close + 1, source.length);
           continue;
         }
-      } else if (!value && !atRule) emit(i, end, "tag");
+      } else if (inSelector) emit(i, end, "tag");
       i = end;
       continue;
     }
@@ -264,10 +266,8 @@ function scan({ source, emit }: ScanContext) {
       emit(i, i + 1, "punctuation");
     if (c === "(" || c === "[") {
       brackets++;
-      // @scope has selector lists inside its root and limit parentheses.
       // Square blocks inside declaration values (e.g. grid line names) are not selectors.
-      if (c === "[" && !value && (!atRule || (atRule === "scope" && brackets > 1)))
-        attributeSelector = "name";
+      if (c === "[" && inSelector) attributeSelector = "name";
     } else if ((c === ")" || c === "]") && brackets > 0) {
       brackets--;
       if (c === "]") attributeSelector = undefined;

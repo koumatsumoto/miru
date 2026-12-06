@@ -395,6 +395,21 @@ it.each(["@scope", String.raw`@\73 cope`])(
   },
 );
 
+it("distinguishes scope boundary type and ID selectors from at-rule values", () => {
+  const source = [
+    "@scope (main#catalog) to (section#archive) {",
+    "  article.card:has(img[data-preview]) { color: #08f; }",
+    "}",
+    "@supports (--example: #unchanged) { span { color: #123; } }",
+  ].join("\n");
+  const tokens = marked(source, css);
+  const of = (kind: TokenKind) =>
+    tokens.filter((token) => token.kind === kind).map(({ text }) => text);
+  expect(of("tag")).toEqual(["main", "section", "article", "img", "span"]);
+  expect(of("attribute")).toEqual(["#catalog", "#archive", ".card", "data-preview"]);
+  expect(of("literal")).toEqual(["#08f", "#123"]);
+});
+
 it("keeps CSS attribute escapes and incomplete text in their original ranges", () => {
   const name = String.raw`data-\73 tate`;
   const source = `a[${name} = "unfinished\r\n]\r\n.card { color: #08f }`;
