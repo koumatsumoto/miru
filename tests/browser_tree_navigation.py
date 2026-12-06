@@ -221,6 +221,22 @@ def check_changed_folder_after_revert(browser, url, home, env):
                         expect(row).to_have_attribute("aria-expanded", "true")
                         children = page.locator(f'[id="{row.get_attribute("aria-controls")}"]')
                         expect(children.locator(".tree-empty")).to_have_text(message)
+                    if partial and not batched:
+                        page.get_by_role("button", name="絞り込み", exact=True).press("Enter")
+                        with page.expect_response(lambda r: r.url == url + "/api" and
+                                                  r.request.post_data_json.get("op") == "tree-search") as found:
+                            page.locator("#tree-query").fill("tracked")
+                        search = found.value.json()
+                        assert search["truncated"] and not search["entries"]
+                        expect(page.locator("#tree .tree-empty")).to_have_text("検索は途中までです")
+                        expect(page.locator("#status")).to_contain_text(search["gitMessage"])
+                        (root / "readable-match.txt").touch()
+                        page.locator("#tree-query").fill("readable-match")
+                        expect(page.locator("#tree")).to_contain_text("readable-match.txt")
+                        expect(page.locator("#status")).to_contain_text(search["gitMessage"])
+                        blocked.chmod(0o700)
+                        page.locator("#tree-query").fill("no-such-match")
+                        expect(page.locator("#status")).to_have_text("一致する項目はありません")
                 finally:
                     page.close()
                     if blocked.exists():

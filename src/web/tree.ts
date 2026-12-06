@@ -991,7 +991,8 @@ export function createTree(
           appendEmpty(tree, 0, message);
           if (!result.truncated && !result.gitMessage) notify(message);
         }
-        if (result.truncated) report(new Error("すべての検索結果を確認できませんでした。"));
+        if (result.truncated)
+          report(new Error("すべての検索結果を確認できませんでした。" + (result.gitMessage ?? "")));
         return;
       }
       const result = await list(rootEntry.id, true).catch((error: unknown) => {
