@@ -31,12 +31,12 @@ export function createTabSession(
     if (!pendingGrant) return Promise.reject(new Error(reconnect));
     connecting = request(pendingGrant, "connect", {})
       .then((result) => {
+        const location = readLineLocation(result.location);
         if (
           !canReadToken(result.token) ||
           (result.target !== undefined && typeof result.target !== "string") ||
           typeof result.diff !== "boolean" ||
-          (result.location !== undefined &&
-            (!result.target || result.diff || !readLineLocation(result.location)))
+          (result.location !== undefined && (!result.target || result.diff || !location))
         )
           throw new Error("Miruの接続情報を取得できませんでした。");
         token = result.token;
@@ -45,7 +45,7 @@ export function createTabSession(
           ...(result.target !== undefined && { target: result.target }),
           ...(result.diff && { diffMode: true }),
         };
-        pendingLocation = readLineLocation(result.location);
+        pendingLocation = location;
         writeTab(storage, { token, launch });
         return token;
       })
