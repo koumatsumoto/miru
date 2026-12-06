@@ -439,7 +439,7 @@ it("builds the tarball separately from staged updates and certifies only complet
     ]) {
       write(file, readFileSync(new URL("../" + file, import.meta.url), "utf8"));
     }
-    for (const notice of ["SOURCES.md", "UNICODE-LICENSE.txt"]) {
+    for (const notice of ["SOURCES.md", "WHATWG-LICENSE.txt", "UNICODE-LICENSE.txt"]) {
       write("packages/markdown/src/data/" + notice, "fixture notice\n");
     }
     const activeMarker = ".cache/miru-builds/active.json";
@@ -604,6 +604,7 @@ it("uses its own checkout notices even when verifying from a different directory
       const data = path.join(project, "packages", "markdown", "src", "data");
       mkdirSync(data, { recursive: true });
       writeFileSync(path.join(data, "SOURCES.md"), source + "\n");
+      writeFileSync(path.join(data, "WHATWG-LICENSE.txt"), "WHATWG terms\n");
       writeFileSync(path.join(data, "UNICODE-LICENSE.txt"), "Unicode terms\n");
     }
     const env = { ...process.env };
@@ -620,7 +621,7 @@ it("uses its own checkout notices even when verifying from a different directory
     const target = path.join(checkout, "dist", "THIRD_PARTY_LICENSES.txt");
     expect(existsSync(path.join(elsewhere, "dist"))).toBe(false);
     expect(readFileSync(target, "utf8")).toBe(
-      "# Bundled third-party data notices\n\nOriginal notices\n\nUnicode terms\n",
+      "# Bundled third-party data notices\n\nOriginal notices\n\nWHATWG terms\n\nUnicode terms\n",
     );
     const verified = run("--check");
     expect(verified.status, verified.stderr).toBe(0);
@@ -633,15 +634,17 @@ it("uses its own checkout notices even when verifying from a different directory
   }
 });
 
-it("keeps the previous bundled notices when either source notice is blank", () => {
+it("keeps the previous bundled notices when any source notice is blank", () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "miru-license-notices-"));
   const source = path.join(root, "packages/markdown/src/data");
   const output = path.join(root, "dist");
   const bundled = path.join(output, "THIRD_PARTY_LICENSES.txt");
   const producer = copyNoticeProducer(root);
-  const names = ["SOURCES.md", "UNICODE-LICENSE.txt"];
-  const attribution = "Attribution\n";
-  const terms = "Terms\n";
+  const sources = {
+    "SOURCES.md": "Attribution\n",
+    "WHATWG-LICENSE.txt": "WHATWG terms\n",
+    "UNICODE-LICENSE.txt": "Unicode terms\n",
+  };
   const generate = () =>
     spawnSync(process.execPath, [producer], {
       cwd: root,
@@ -650,13 +653,15 @@ it("keeps the previous bundled notices when either source notice is blank", () =
     });
   try {
     mkdirSync(source, { recursive: true });
-    for (const filename of names) {
-      writeFileSync(path.join(source, "SOURCES.md"), attribution);
-      writeFileSync(path.join(source, "UNICODE-LICENSE.txt"), terms);
+    for (const filename of Object.keys(sources)) {
+      for (const [name, contents] of Object.entries(sources))
+        writeFileSync(path.join(source, name), contents);
       const valid = generate();
       expect(valid.status, valid.stderr).toBe(0);
       const previous = readFileSync(bundled, "utf8");
-      expect(previous).toBe("# Bundled third-party data notices\n\n" + attribution + "\n" + terms);
+      expect(previous).toBe(
+        "# Bundled third-party data notices\n\n" + Object.values(sources).join("\n"),
+      );
       for (const blank of ["", " \n\t"]) {
         writeFileSync(path.join(source, filename), blank);
         const invalid = generate();
@@ -685,18 +690,19 @@ it("verifies the exact installed notices without repairing a missing or stale pa
   try {
     mkdirSync(source, { recursive: true });
     writeFileSync(path.join(source, "SOURCES.md"), "出典\n");
+    writeFileSync(path.join(source, "WHATWG-LICENSE.txt"), "BSD terms\n");
     writeFileSync(path.join(source, "UNICODE-LICENSE.txt"), "Terms\n");
     expect(check().status).not.toBe(0);
     expect(existsSync(output)).toBe(false);
 
     mkdirSync(output, { recursive: true });
-    const expected = "# Bundled third-party data notices\n\n出典\n\nTerms\n";
+    const expected = "# Bundled third-party data notices\n\n出典\n\nBSD terms\n\nTerms\n";
     writeFileSync(target, expected);
     const valid = check();
     expect(valid.status, valid.stderr).toBe(0);
     for (const stale of [
       expected + "Obsolete notice\n",
-      expected.replace("出典\n\nTerms", "Terms\n\n出典"),
+      expected.replace("BSD terms\n\nTerms", "Terms\n\nBSD terms"),
       expected.replace("出典", ""),
     ]) {
       writeFileSync(target, stale);
