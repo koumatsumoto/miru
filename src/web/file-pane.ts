@@ -251,8 +251,9 @@ export function createFilePane(api: ViewerClient) {
           current.sourceReady &&
           (previousMode === "diff" || view.mode === "diff")
         )
-          await readSource(current, context, signal);
-        else if (current.sourceReady) await current.sourceReady;
+          current.sourceReady = readSource(current, context, current.controller.signal);
+        // The next presentation of this file shares the fresh read; another file cancels it.
+        if (current.sourceReady) await current.sourceReady;
       }
       if (signal.aborted) return;
       const resolve = () =>
