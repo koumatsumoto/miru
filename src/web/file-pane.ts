@@ -249,7 +249,7 @@ export function createFilePane(api: ViewerClient) {
           !location &&
           sameData &&
           previousMode === "diff" &&
-          view.mode === "code"
+          view.mode !== "diff"
         )
           await readSource(current, context, signal);
         else if (current.sourceReady) await current.sourceReady;

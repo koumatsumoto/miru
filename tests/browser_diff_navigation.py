@@ -418,6 +418,22 @@ def check_diff_navigation(browser, url, home, git_env):
                     expect(stage).to_have_value("unstaged")
                     expect(stage).to_be_focused()
                     expect(position).to_have_text("– / 1")
+
+                    # An external save during a comparison must also reach the rendered
+                    # Markdown, without listing the tree or asking Git for stages again.
+                    original = renamed.read_bytes()
+                    try:
+                        renamed.write_bytes(original.replace(b"Before the rename", b"Saved during comparison"))
+                        start = len(requests)
+                        page.locator("[data-mode=preview]").press("Enter")
+                        expect(page.frame_locator("iframe.document-preview").locator("h1")).to_have_text(
+                            "Saved during comparison"
+                        )
+                        assert requests[start:] == ["read"], requests[start:]
+                    finally:
+                        renamed.write_bytes(original)
+                    page.locator("[data-mode=diff]").press("Enter")
+                    expect(new_pane).to_contain_text("Only in the working tree")
                 if file == extra:
                     panes.last.hover()
                     page.mouse.wheel(90, 0)
