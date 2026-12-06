@@ -1518,6 +1518,46 @@ it.each(["renamed", "replaced"] as const)(
   },
 );
 
+it("does not open a notice file when the parent being opened was moved", async () => {
+  const { root, newTab } = await fixture(false);
+  const tab = newTab();
+  const parent = path.join(root, "files");
+  const child = path.join(parent, "docs");
+  const archive = path.join(root, "archive");
+  await mkdir(child);
+  await writeFile(path.join(child, "notes.txt"), "Original document");
+  const active: unknown = await (
+    await tab("state", { target: path.join(child, "notes.txt") })
+  ).json();
+  if (!isNavigationState(active) || !active.selected) throw new Error("Missing selected document");
+
+  try {
+    fileStat.beforeStat = async (target) => {
+      if (target !== parent) return;
+      fileStat.beforeStat = undefined;
+      await rename(parent, archive);
+      await writeFile(parent, "Notes moved into archive");
+    };
+    const stale = await tab("parent");
+    expect(stale.status).toBe(400);
+    expect(await stale.json()).toEqual({
+      error: "フォルダが変わりました。ページを再読み込みしてください。",
+    });
+  } finally {
+    fileStat.beforeStat = undefined;
+  }
+
+  await rename(parent, path.join(root, "move-notice.txt"));
+  await rename(archive, parent);
+  expect(await (await tab("refresh")).json()).toEqual(active);
+  expect(await (await tab("read", { id: active.selected.id })).json()).toMatchObject({
+    text: "Original document",
+  });
+  const recovered = await tab("parent");
+  expect(recovered.status).toBe(200);
+  expect(await recovered.json()).toMatchObject({ root: { displayPath: parent }, selected: null });
+});
+
 it("keeps a tab's selection while its root is temporarily absent and reads current bytes when it returns", async () => {
   const { root, newTab } = await fixture(false);
   const tab = newTab();

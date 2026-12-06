@@ -193,7 +193,7 @@ export class Workspace {
   }
   async parent(): Promise<void> {
     if (!this.root) throw new UserError("先にフォルダを開いてください。");
-    await this.open(path.dirname(this.root));
+    await this.open(path.dirname(this.root), undefined, "directory");
   }
   async top(id: unknown): Promise<void> {
     await this.open(await this.resolve(id), this.root!, "directory");
