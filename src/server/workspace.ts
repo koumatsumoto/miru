@@ -91,10 +91,17 @@ export class Workspace {
   searchPath(root: string, id: unknown): string {
     return this.#decode("search", root, id);
   }
-  async open(target: string, boundary?: string): Promise<void> {
-    const resolved = await realpath(target);
+  async open(target: string, boundary?: string, kind?: "directory"): Promise<void> {
+    const changed = () => new UserError("フォルダが変わりました。ページを再読み込みしてください。");
+    const stillPresent = (error: unknown): never => {
+      if (kind === "directory" && (missingPath(error) || nodeErrorCode(error) === "ENOTDIR"))
+        throw changed();
+      throw error;
+    };
+    const resolved = await realpath(target).catch(stillPresent);
     if (boundary && !inside(boundary, resolved)) throw new UserError("表示範囲外のパスです。");
-    const info = await stat(resolved);
+    const info = await stat(resolved).catch(stillPresent);
+    if (kind === "directory" && !info.isDirectory()) throw changed();
     if (!info.isDirectory() && !info.isFile())
       throw new UserError("通常のファイル・フォルダだけを開けます。");
     this.root = info.isDirectory() ? resolved : path.dirname(resolved);
@@ -189,8 +196,6 @@ export class Workspace {
     await this.open(path.dirname(this.root));
   }
   async top(id: unknown): Promise<void> {
-    const target = await this.resolve(id);
-    if (!(await lstat(target)).isDirectory()) throw new UserError("フォルダを選んでください。");
-    await this.open(target, this.root!);
+    await this.open(await this.resolve(id), this.root!, "directory");
   }
 }

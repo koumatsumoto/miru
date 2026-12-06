@@ -28,10 +28,19 @@ const directoryOpen = vi.hoisted(() => ({
   afterOpen: undefined as ((target: string) => Promise<void>) | undefined,
 }));
 
+const fileStat = vi.hoisted(() => ({
+  beforeStat: undefined as ((target: string) => Promise<void>) | undefined,
+}));
+
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
   return {
     ...actual,
+    stat: async (...args: Parameters<typeof actual.stat>) => {
+      const beforeStat = fileStat.beforeStat;
+      if (beforeStat && typeof args[0] === "string") await beforeStat(args[0]);
+      return actual.stat(...args);
+    },
     open: async (...args: Parameters<typeof actual.open>) => {
       const handle = await actual.open(...args);
       const afterOpen = fileOpen.afterOpen;
@@ -1455,6 +1464,59 @@ it("does not rebase a restored root through a replacement symlink and can recove
   const found = await (await b("openSearch", { id: matches.results[0].id })).json();
   expect(found.selected.name).toBe("secret");
 });
+
+it.each(["renamed", "replaced"] as const)(
+  "keeps the current selection when the folder chosen as top is %s before its final check",
+  async (change) => {
+    const { root, newTab } = await fixture(false);
+    const tab = newTab();
+    const top = path.join(root, "files");
+    const folder = path.join(top, "drafts");
+    const moved = path.join(top, "archive");
+    await mkdir(folder);
+    await writeFile(path.join(folder, "notes.txt"), "Original folder contents");
+    const active: unknown = await (
+      await tab("state", { target: path.join(top, "test.md") })
+    ).json();
+    if (!isNavigationState(active) || !active.root || !active.selected)
+      throw new Error("Missing current selection");
+    const originalFolderId = (await mutationEntries(tab, active.root.id)).get("drafts");
+    if (!originalFolderId) throw new Error("Missing folder");
+
+    try {
+      // Rename the real directory after its path was resolved, before the final stat.
+      fileStat.beforeStat = async (target) => {
+        if (target !== folder) return;
+        fileStat.beforeStat = undefined;
+        await rename(folder, moved);
+        if (change === "replaced") await writeFile(folder, "Move notice, not the requested folder");
+      };
+      const stale = await tab("top", { id: originalFolderId });
+      expect(stale.status).toBe(400);
+      expect(await stale.json()).toEqual({
+        error: "フォルダが変わりました。ページを再読み込みしてください。",
+      });
+    } finally {
+      fileStat.beforeStat = undefined;
+    }
+    expect(await (await tab("refresh")).json()).toEqual(active);
+    expect(await (await tab("read", { id: active.selected.id })).json()).toMatchObject({
+      text: "# Local",
+    });
+    const archive = (await mutationEntries(tab, active.root.id)).get("archive");
+    if (!archive) throw new Error("Missing moved folder");
+    const reopened = await tab("top", { id: archive });
+    expect(reopened.status).toBe(200);
+    const newState: unknown = await reopened.json();
+    if (!isNavigationState(newState) || !newState.root) throw new Error("Missing new top");
+    expect(newState).toMatchObject({ root: { displayPath: moved }, selected: null });
+    const notes = (await mutationEntries(tab, newState.root.id)).get("notes.txt");
+    expect(await (await tab("read", { id: notes })).json()).toMatchObject({
+      text: "Original folder contents",
+      relativePath: "notes.txt",
+    });
+  },
+);
 
 it("keeps a tab's selection while its root is temporarily absent and reads current bytes when it returns", async () => {
   const { root, newTab } = await fixture(false);
