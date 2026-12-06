@@ -1,7 +1,9 @@
 import { isTheme } from "../shared/theme";
 import {
+  diffStages,
   isNavigationState,
   isRecord,
+  isStage,
   type State,
   type ViewerInput,
   type ViewerOperation,
@@ -48,8 +50,8 @@ function validReply(op: ViewerOperation, result: unknown): boolean {
     const { stages, message } = result;
     return (
       Array.isArray(stages) &&
-      stages.length <= 2 &&
-      stages.every((stage) => stage === "unstaged" || stage === "staged") &&
+      stages.length <= diffStages.length &&
+      stages.every(isStage) &&
       (message === undefined || typeof message === "string")
     );
   }

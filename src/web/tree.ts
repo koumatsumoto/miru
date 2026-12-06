@@ -117,6 +117,7 @@ export function createTree(
     publishNotice: ReturnType<typeof notifyIfUnchanged>,
   ) => string | null | undefined,
   presentSelectedDeletion: (wasDeleted: (file: SelectedFile) => boolean) => void,
+  report: (error: unknown) => void,
 ) {
   const tree = element("tree");
   const explorer = element("explorer");
@@ -367,9 +368,6 @@ export function createTree(
   }
   function cancelExpansion() {
     expansion++;
-  }
-  function report(error: unknown) {
-    tree.dispatchEvent(new CustomEvent("tree-error", { detail: error }));
   }
   async function render(
     state: State,

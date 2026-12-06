@@ -25,7 +25,7 @@ interface HeaderSearchOptions {
   open: (destination: SearchDestination) => Promise<void>;
   notify: (message: string) => () => void;
 }
-type Search = { value: string; generation: number; mode: "path" | "content" };
+type Search = { value: string; mode: "path" | "content"; controller: AbortController };
 
 export function bindHeaderSearch({
   form,
@@ -45,11 +45,10 @@ export function bindHeaderSearch({
   const document = form.ownerDocument;
   loading.append(createLoadingSkeleton());
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let generation = 0;
   let composing = false;
-  let activeGeneration: number | undefined;
-  let pending: Search | undefined;
-  let activeRequest: AbortController | undefined;
+  let current: Search | undefined;
+  // An aborted fetch must settle before starting the latest queued input.
+  let running = false;
   let searchFailed = false;
   let resultFocus: "waiting" | "requested" | "ready" = "waiting";
   let clearNotice: (() => void) | undefined;
@@ -74,8 +73,10 @@ export function bindHeaderSearch({
     clearNotice?.();
     clearNotice = undefined;
     clearTimeout(timer);
-    pending = undefined;
-    activeRequest?.abort();
+    timer = undefined;
+    const abandoned = current;
+    current = undefined;
+    abandoned?.controller.abort();
     searchFailed = false;
     resultFocus = "waiting";
     if (close) {
@@ -86,7 +87,6 @@ export function bindHeaderSearch({
     results.hidden = true;
     results.replaceChildren();
     hideLoading();
-    return ++generation;
   }
 
   function clear() {
@@ -100,12 +100,14 @@ export function bindHeaderSearch({
       dismissResults();
       return;
     }
-    const current = dismissResults(false);
+    dismissResults(false);
+    current = { mode, value, controller: new AbortController() };
     panel.hidden = false;
     setMode(mode);
     if (mode === "content") summary.textContent = "検索中…";
     timer = setTimeout(() => {
-      void showSearch({ value, generation: current, mode });
+      timer = undefined;
+      void showSearch();
     }, delay);
   }
 
@@ -130,23 +132,19 @@ export function bindHeaderSearch({
     (results.querySelector("button") ?? (searchFailed ? active : other)).focus();
   }
 
-  async function showSearch(next: Search) {
-    const { value, generation: current, mode } = next;
-    if (current !== generation || isBusy()) return;
-    if (activeGeneration !== undefined) {
-      pending = next;
-      return;
-    }
-    activeGeneration = current;
+  async function showSearch() {
+    const next = current;
+    if (!next || timer !== undefined || running || isBusy()) return;
+    const { value, mode, controller } = next;
+    running = true;
     form.setAttribute("aria-busy", "true");
     const loadingTimer = setTimeout(() => {
-      if (current === generation) loading.hidden = false;
+      if (current === next) loading.hidden = false;
     }, skeletonDelay);
-    activeRequest = new AbortController();
     try {
       if (mode === "content") {
-        const result = await searchContents(value, activeRequest.signal);
-        if (current !== generation) return;
+        const result = await searchContents(value, controller.signal);
+        if (current !== next) return;
         if (result.skipped === "excluded-root") {
           summary.textContent = "検索対象外";
           announce("このフォルダは全文検索の対象外です。ファイル名検索は使えます。");
@@ -165,8 +163,8 @@ export function bindHeaderSearch({
             : `全文検索 ${result.results.length}件`,
         );
       } else {
-        const result = await search(value, activeRequest.signal);
-        if (current !== generation) return;
+        const result = await search(value, controller.signal);
+        if (current !== next) return;
         for (const item of result.results)
           resultButton(`${item.directory ? "▸" : "·"} ${item.displayPath}`, {
             id: item.id,
@@ -181,24 +179,22 @@ export function bindHeaderSearch({
       }
       results.hidden = !results.childElementCount;
     } catch (error) {
-      if (current === generation) {
+      if (current === next) {
         searchFailed = true;
         summary.textContent = "";
         announce(errorMessage(error));
       }
     } finally {
       clearTimeout(loadingTimer);
-      activeRequest = undefined;
-      if (current === generation) {
+      running = false;
+      if (current === next) {
+        current = undefined;
         hideLoading();
         const requested = resultFocus === "requested";
         resultFocus = "ready";
         if (requested && document.activeElement === query) focusFirstResult();
       }
-      activeGeneration = undefined;
-      const waiting = pending;
-      pending = undefined;
-      if (waiting) void showSearch(waiting);
+      void showSearch();
     }
   }
 
@@ -226,8 +222,7 @@ export function bindHeaderSearch({
       results.hidden &&
       resultFocus !== "requested" &&
       modeOnScreen === "path" &&
-      activeGeneration !== generation &&
-      pending?.generation !== generation
+      (!current || timer !== undefined)
     )
       queueSearch("path", 0);
   };

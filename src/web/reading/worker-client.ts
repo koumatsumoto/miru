@@ -1,4 +1,4 @@
-import type { HighlightBlock, Reply, Request } from "./worker";
+import type { HighlightBlock, Reply, RequestPayload } from "./worker";
 const requestTimeoutMs = 4_000;
 
 let sequence = 0;
@@ -8,12 +8,7 @@ let cancel: (() => void) | undefined;
 export function cancelReading() {
   cancel?.();
 }
-function request(
-  input:
-    | Omit<Extract<Request, { op: "parse" }>, "id">
-    | Omit<Extract<Request, { op: "highlight" }>, "id">
-    | Omit<Extract<Request, { op: "diff" }>, "id">,
-) {
+function request(input: RequestPayload) {
   cancelReading();
   try {
     worker ??= new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });

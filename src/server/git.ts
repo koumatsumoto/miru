@@ -1,5 +1,11 @@
 import { missingPath, missingPathComponent, nodeErrorCode } from "./node-errors.js";
-import { isRasterMime, type DiffStages, type GitDiff, type Stage } from "../shared/viewer-api.js";
+import {
+  diffStages,
+  isRasterMime,
+  type DiffStages,
+  type GitDiff,
+  type Stage,
+} from "../shared/viewer-api.js";
 import { execFile } from "node:child_process";
 import path from "node:path";
 import { lstat, realpath } from "node:fs/promises";
@@ -19,7 +25,8 @@ export interface GitChange {
 }
 const LIMIT = 2 * 1024 * 1024;
 const GIT_TIMEOUT_MS = 6000;
-const INCOMPLETE_STATUS = "Gitの変更を一部確認できませんでした。アクセス権を確認してください。";
+export const incompleteGitStatus =
+  "Gitの変更を一部確認できませんでした。アクセス権を確認してください。";
 import { checkoutEnvironment, DISABLE_GIT_FSMONITOR } from "./git-environment.js";
 type GitBounds = { timeout?: number; signal?: AbortSignal };
 type GitOptions = GitBounds & { explicitPathspecs?: true };
@@ -647,6 +654,10 @@ function binaryDiffPath(target: string) {
   return mime === "application/pdf" || isRasterMime(mime);
 }
 
+export function unavailableDiff(message: string, binary = false): GitDiff {
+  return { before: "", after: "", binary, message };
+}
+
 export async function readDiffStages(
   root: string,
   file: string,
@@ -660,7 +671,7 @@ export async function readDiffStages(
   const relevant = changes.filter((item) => item.path === file || item.originalPath === file);
   const stages: Stage[] = [];
   let message: string | undefined;
-  for (const stage of ["unstaged", "staged"] as const) {
+  for (const stage of diffStages) {
     if (!diffChange(file, stage, relevant).changed) continue;
     try {
       const diff = await readDiff(repo, file, stage, relevant, root, signal);
@@ -673,7 +684,7 @@ export async function readDiffStages(
       message ??= error instanceof UserError ? error.message : "Gitの比較対象を読み込めません。";
     }
   }
-  if (incomplete) message ??= INCOMPLETE_STATUS;
+  if (incomplete) message ??= incompleteGitStatus;
   return { stages, ...(!stages.length && message ? { message } : {}) };
 }
 
@@ -685,15 +696,10 @@ export async function readSelectedDiff(
 ): Promise<GitDiff> {
   const { repo, changes, gitMessage, incomplete } = await repositoryState(root, signal, file);
   if (!repo || gitMessage)
-    return {
-      before: "",
-      after: "",
-      binary: false,
-      message: gitMessage ?? "表示中のフォルダはGit管理外です。",
-    };
+    return unavailableDiff(gitMessage ?? "表示中のフォルダはGit管理外です。");
   // An incomplete inventory may prove a recorded change, but not the absence of one.
   if (incomplete && !diffChange(file, stage, changes).changed)
-    return { before: "", after: "", binary: false, message: INCOMPLETE_STATUS };
+    return unavailableDiff(incompleteGitStatus);
   return readDiff(repo, file, stage, changes, root, signal);
 }
 
@@ -717,19 +723,11 @@ export async function readDiff(
       change.worktreeStatus === "U" ||
       ["AA", "DD"].includes(change.indexStatus + change.worktreeStatus))
   )
-    return {
-      before: "",
-      after: "",
-      binary: false,
-      message: "競合が未解決です。Miruの外で解決してください。",
-    };
+    return unavailableDiff("競合が未解決です。Miruの外で解決してください。");
   if (staged && status === "?")
-    return {
-      before: "",
-      after: "",
-      binary: false,
-      message: "未追跡のファイルにはステージ済みの差分がありません。「未ステージ」で確認できます。",
-    };
+    return unavailableDiff(
+      "未追跡のファイルにはステージ済みの差分がありません。「未ステージ」で確認できます。",
+    );
   const original = change?.originalPath;
   const source = status === "R" || status === "C" ? (original ?? file) : file;
   if (
@@ -740,7 +738,7 @@ export async function readDiff(
       binaryDiffPath(original))
   ) {
     return changed
-      ? { before: "", after: "", binary: true, message: "バイナリの差分はテキスト表示できません。" }
+      ? unavailableDiff("バイナリの差分はテキスト表示できません。", true)
       : { before: "", after: "", binary: false };
   }
   let before: Buffer | undefined, after: Buffer | undefined;
@@ -780,12 +778,9 @@ export async function readDiff(
       // covers sparse checkouts and a newly created file vanishing after status.
       if (!deleted) {
         signal?.throwIfAborted();
-        return {
-          before: "",
-          after: "",
-          binary: false,
-          message: "作業ツリーに比較対象が見つかりません。Gitで削除は確認されていません。",
-        };
+        return unavailableDiff(
+          "作業ツリーに比較対象が見つかりません。Gitで削除は確認されていません。",
+        );
       }
     }
   }
@@ -793,12 +788,9 @@ export async function readDiff(
   // An untracked file omitted by Git status (for example, ignored source)
   // is not a new addition. A tracked empty file still has a blob.
   if (!change && before === undefined && after === undefined)
-    return {
-      before: "",
-      after: "",
-      binary: false,
-      message: "このファイルはGitの比較対象ではありません。通常のファイル表示で確認できます。",
-    };
+    return unavailableDiff(
+      "このファイルはGitの比較対象ではありません。通常のファイル表示で確認できます。",
+    );
   if (
     !notice &&
     source !== file &&
@@ -823,12 +815,7 @@ export async function readDiff(
   after ??= Buffer.alloc(0);
   if (!isTextContent(before) || !isTextContent(after)) {
     if (!changed && before.equals(after)) return { before: "", after: "", binary: false };
-    return {
-      before: "",
-      after: "",
-      binary: true,
-      message: "バイナリまたはUTF-8以外のテキストの差分は表示できません。",
-    };
+    return unavailableDiff("バイナリまたはUTF-8以外のテキストの差分は表示できません。", true);
   }
   return {
     before: before.toString("utf8"),

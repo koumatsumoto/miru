@@ -32,7 +32,10 @@ export function readViewContext(value: unknown): ViewContext | undefined {
   return undefined;
 }
 
-export type Stage = "unstaged" | "staged";
+export const diffStages = ["unstaged", "staged"] as const;
+export type Stage = (typeof diffStages)[number];
+export const isStage = (value: unknown): value is Stage =>
+  diffStages.some((stage) => stage === value);
 export type FileAction = "reveal" | "edit" | "open-folder";
 
 export const treeFilterKeys = ["excludeGit", "excludeIgnored", "changedOnly"] as const;
