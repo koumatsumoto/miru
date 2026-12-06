@@ -30,16 +30,16 @@ export function row(text: string, number: number) {
     at += value.length;
     return true;
   }
-  function optionalName() {
+  function optionalName(pattern = identifier) {
     peek();
-    identifier.lastIndex = at;
-    const token = identifier.exec(text);
+    pattern.lastIndex = at;
+    const token = pattern.exec(text);
     if (!token) return;
-    at = identifier.lastIndex;
+    at = pattern.lastIndex;
     return token[0];
   }
-  function name() {
-    return optionalName() ?? invalid();
+  function name(pattern = identifier) {
+    return optionalName(pattern) ?? invalid();
   }
   function spaceAhead() {
     return text[at] === " " || text[at] === "\t";

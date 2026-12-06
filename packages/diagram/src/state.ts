@@ -26,6 +26,11 @@ type Draft = Omit<StateNode, "label"> & {
 
 type Transition = StateEdge & { row: number; parent: string | undefined };
 
+// A state ID may be a word in another script. Keep the arrow and other
+// delimiters distinct even when no whitespace separates them from an ID.
+const stateIdentifier =
+  /[\p{L}\p{N}_][\p{L}\p{M}\p{N}_.]*(?:-[\p{L}\p{N}_][\p{L}\p{M}\p{N}_.]*)*/uy;
+
 export function stateBody() {
   const nodes = new Map<string, Draft>();
   const edges: Transition[] = [];
@@ -83,7 +88,7 @@ export function stateBody() {
         : rememberNode(from, "state", input.number).id;
     const to = input.take("[*]")
       ? marker("final", input.number)
-      : rememberNode(input.name(), "state", input.number).id;
+      : rememberNode(input.name(stateIdentifier), "state", input.number).id;
     edges.push({
       from: start,
       to,
@@ -104,16 +109,16 @@ export function stateBody() {
       if (!input.take("-->")) return input.invalid();
       return transition(undefined, input);
     }
-    const id = input.name();
+    const id = input.name(stateIdentifier);
     if (input.take("-->")) return transition(id, input);
     if (id === "state") {
       if (input.peek() === '"') {
         const caption = input.alias();
         if (!caption.trim() || input.name() !== "as") return input.invalid();
-        const target = input.name();
+        const target = input.name(stateIdentifier);
         return declare(target, caption, input.take("{"), input);
       }
-      const target = input.name();
+      const target = input.name(stateIdentifier);
       return declare(target, undefined, input.take("{"), input);
     }
     // Accessibility metadata describes the diagram, not a state.
