@@ -467,7 +467,7 @@ def check_diff_navigation(browser, url, home, git_env):
                             page.unroute(endpoint, hold_read)
                         if not move_focus:
                             row(renamed.name).click()
-                            expect(preview).to_be_enabled()
+                            expect(page.locator("[data-mode=diff]")).to_be_enabled()
                             page.locator("[data-mode=diff]").press("Enter")
                             expect(new_pane).to_contain_text("Only in the working tree")
                 if file == extra:
