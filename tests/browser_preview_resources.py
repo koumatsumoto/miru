@@ -1,8 +1,10 @@
 """Exercise local preview budgets and same-name images through the bundled viewer."""
 
 from base64 import b64encode
+import os
 from pathlib import Path
 import re
+import stat
 import struct
 import subprocess
 from tempfile import TemporaryDirectory
@@ -31,6 +33,36 @@ def pixel(color, size=None):
     result = header + data + png_chunk(b"tEXt", prefix + b"A" * padding) + end
     assert len(result) == size
     return result
+
+
+def check_preview_read_permission_recovery(page, entry, file):
+    if os.name != "posix":
+        print("SKIP real preview permission recovery: requires POSIX permissions")
+        return
+    mode = stat.S_IMODE(file.stat().st_mode)
+    try:
+        file.chmod(0)
+        # Root, capabilities or unusual filesystems may still permit opening it.
+        try:
+            with file.open("rb"):
+                print("SKIP real preview permission recovery: file is still readable")
+                return
+        except PermissionError:
+            pass
+        entry(file.name).click()
+        pane = page.locator("#content")
+        expect(pane).to_contain_text("アクセス権")
+        expect(pane).not_to_contain_text("Recovered")
+        expect(pane.locator("iframe, pre")).to_have_count(0)
+        expect(page.locator("#status")).to_contain_text("アクセス権")
+    finally:
+        file.chmod(mode)
+
+    entry("empty.md").click()
+    entry(file.name).click()
+    frame = pane.frame_locator("iframe.document-preview")
+    expect(frame.get_by_role("heading", name="Recovered", exact=True)).to_be_visible()
+    expect(page.locator("#status")).to_have_text("")
 
 
 def check_preview_status(page, url, entry):
@@ -584,6 +616,7 @@ def check_preview_resources(browser, build, home, env):
                 assert page.locator("#content pre").text_content().count("x") == MAX_FILE_BYTES
                 check_optional_fence_highlighting(page, entry)
                 check_preview_status(page, url, entry)
+                check_preview_read_permission_recovery(page, entry, root / "retry.md")
                 check_diagram_theme_during_image_read(page, url, entry)
                 check_preview_for_resolved_modes(page, entry)
                 check_source_copy_after_highlight_timeout(page, url, entry, copy_source)
