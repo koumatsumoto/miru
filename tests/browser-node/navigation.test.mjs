@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
 import { withViewer } from "./fixtures.mjs";
@@ -80,6 +80,39 @@ test("browse a folder, copy a file path, search within the top, and return to th
       await expect(page.locator("#content .code")).toHaveJSProperty("textContent", "読めた\n");
       await page.getByRole("button", { name: "親を一段表示" }).press("Enter");
       await tree.getByRole("button", { name: "outside.txt", exact: true }).waitFor();
+    },
+  );
+});
+
+test("returns to the existing parent after the current folder is renamed outside Miru", async ({
+  browser,
+}) => {
+  await withViewer(
+    {
+      browser,
+      target: "資料/notes.txt",
+      async prepare({ root }) {
+        await mkdir(path.join(root, "資料"));
+        await writeFile(path.join(root, "資料", "notes.txt"), "作業中のメモ\n");
+        await writeFile(path.join(root, "overview.txt"), "親フォルダの案内\n");
+      },
+    },
+    async ({ page, root }) => {
+      const reader = page.locator("#content");
+      const heading = page.locator("#folder-name");
+      const tree = page.getByRole("navigation", { name: "ファイルツリー" });
+      await expect(reader.locator("pre.code")).toContainText("作業中のメモ");
+      await rename(path.join(root, "資料"), path.join(root, "過去資料"));
+      await page.getByRole("button", { name: "親を一段表示" }).press("Enter");
+      await expect(heading).toHaveAttribute("title", root);
+      await expect(heading).toBeFocused();
+      await expect(tree.getByRole("button", { name: "過去資料", exact: true })).toBeVisible();
+      await expect(reader).not.toContainText("作業中のメモ");
+      await tree.getByRole("button", { name: "overview.txt", exact: true }).click();
+      await expect(reader.locator("pre.code")).toContainText("親フォルダの案内");
+      await tree.getByRole("button", { name: "過去資料", exact: true }).press("Enter");
+      await tree.getByRole("button", { name: "notes.txt", exact: true }).click();
+      await expect(reader.locator("pre.code")).toContainText("作業中のメモ");
     },
   );
 });

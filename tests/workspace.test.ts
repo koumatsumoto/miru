@@ -73,6 +73,20 @@ describe("explicit scope and bounded files", () => {
     await ws.top(ws.id(path.join(root, "visible")));
     expect(ws.root).toBe(path.join(root, "visible"));
   });
+  it.skipIf(process.platform === "win32")(
+    "does not redirect an explicit parent action through a replacement symlink",
+    async () => {
+      const { root, ws } = await fixture();
+      const parent = path.join(root, "visible");
+      const child = path.join(parent, "notes");
+      await mkdir(child);
+      await ws.open(child);
+      await rename(parent, path.join(root, "archive"));
+      await symlink(path.join(root, "outside"), parent, "dir");
+      await expect(ws.parent()).rejects.toThrow("フォルダが変わりました。");
+      expect(ws.root).toBe(child);
+    },
+  );
   it("search excludes .git and node_modules but directory browsing does not", async () => {
     const { root, ws } = await fixture();
     for (const excluded of [".git", "node_modules"]) {
