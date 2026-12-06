@@ -7,6 +7,7 @@ export function bindTreeFilterControls(
   change: (key: keyof TreeFilters, input: HTMLInputElement) => Promise<void>,
   cancelSearch: () => void,
 ) {
+  const explorer = element("explorer");
   const filterToggle = element<HTMLButtonElement>("tree-filter-toggle");
   const filterPanel = element("tree-filters");
   const treeQuery = element<HTMLInputElement>("tree-query");
@@ -28,6 +29,20 @@ export function bindTreeFilterControls(
     )
       setFilterPanel(false);
   });
+  explorer.addEventListener(
+    "scroll",
+    () => {
+      if (filterPanel.hidden) return;
+      const viewport = explorer.getBoundingClientRect();
+      const panel = filterPanel.getBoundingClientRect();
+      // Keyboard movement within a short window may reveal part of the popup.
+      if (panel.bottom > viewport.top && panel.top < viewport.bottom) return;
+      const ownsFocus = filterPanel.contains(document.activeElement);
+      setFilterPanel(false);
+      if (ownsFocus) filterToggle.focus({ preventScroll: true });
+    },
+    { passive: true },
+  );
   window.addEventListener("blur", () => {
     if (!filterPanel.hidden && document.activeElement?.matches("iframe.document-preview"))
       setFilterPanel(false);

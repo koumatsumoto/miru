@@ -14,6 +14,7 @@ def check_tree_navigation(browser, url, home, env):
     check_changed_folder_after_revert(browser, url, home, env)
     check_late_git_notice_after_search(browser, url, home, env)
     check_splitter_gesture_completion(browser, url)
+    check_filter_panel_after_scroll(browser, url, home)
     endpoint = url + "/api"
     with tempfile.TemporaryDirectory(prefix="tree-navigation-", dir=home) as fixture:
         old_top = Path(fixture)
@@ -298,6 +299,50 @@ def check_late_git_notice_after_search(browser, url, home, env):
                         expect(page.locator("#status")).to_contain_text("アクセス権")
         finally:
             blocked.chmod(0o700)
+
+
+def check_filter_panel_after_scroll(browser, url, home):
+    """Scrolling the popup out of view closes it without losing the filter."""
+    with tempfile.TemporaryDirectory(prefix="filter-scroll-", dir=home) as fixture:
+        root = Path(fixture)
+        for index in range(60):
+            (root / f"work-note-{index:02}.txt").touch()
+        (root / "unrelated.txt").touch()
+        with browser.new_context(viewport={"width": 1050, "height": 620}) as context:
+            page = context.new_page()
+            page.goto(url)
+            folder_top_button(page.get_by_role("button", name=root.name, exact=True)).press("Enter")
+            expect(page.locator("#folder-name")).to_have_attribute("title", str(root))
+            expect(page.locator("body")).to_have_attribute("aria-busy", "false")
+            explorer = page.locator("#explorer")
+            toggle = page.get_by_role("button", name="絞り込み", exact=True)
+            panel = page.locator("#tree-filters")
+            query = page.locator("#tree-query")
+            toggle.press("Enter")
+            expect(query).to_be_focused()
+            query.fill("work-note")
+            expect(page.locator("#tree .tree-label")).to_have_count(60)
+            expect(page.get_by_role("button", name="unrelated.txt", exact=True)).to_have_count(0)
+            expect(panel).to_be_in_viewport()
+            box = explorer.bounding_box()
+            page.mouse.move(box["x"] + 30, box["y"] + box["height"] - 55)
+            page.mouse.wheel(0, 60)
+            page.wait_for_function("(el) => el.scrollTop >= 40", arg=explorer.element_handle())
+            expect(panel).to_be_in_viewport()
+            expect(query).to_be_focused()
+            page.mouse.wheel(0, 370)
+            page.wait_for_function("(el) => el.scrollTop >= 300", arg=explorer.element_handle())
+            expect(panel).to_be_hidden(timeout=1300)
+            expect(toggle).to_have_attribute("aria-expanded", "false")
+            expect(toggle).to_be_focused()
+            expect(toggle).to_have_attribute("data-active", "")
+            expect(query).to_have_value("work-note")
+            expect(page.locator("#tree .tree-label")).to_have_count(60)
+            assert explorer.evaluate("node => node.scrollTop") >= 300
+            page.keyboard.press("Enter")
+            expect(panel).to_be_in_viewport()
+            expect(query).to_be_focused()
+            expect(query).to_have_value("work-note")
 
 
 def check_splitter_gesture_completion(browser, url):
