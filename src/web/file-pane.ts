@@ -20,6 +20,10 @@ import { foldSearchText } from "../shared/search-case";
 /** A search hint lives only until this read or its same-file retry completes. */
 export type ReadingLocation = LineLocation & { searchTerm?: string };
 
+// Selections read the current file and Git state; a sync also keeps the reader’s place.
+// Redisplaying changes the presentation of the selection already loaded.
+export type FilePaneAction = "select" | "sync" | "redisplay";
+
 type FileData = {
   entry: SelectedFile;
   controller: AbortController;
@@ -69,7 +73,7 @@ export function createFilePane(api: ViewerClient) {
     content.replaceChildren(p);
   }
   function available() {
-    const current = selected && data?.entry === selected ? data : undefined;
+    const current = selected && data?.entry.id === selected.id ? data : undefined;
     return { ...current?.source, stages: current?.stages ?? [] };
   }
   function renderControls() {
@@ -152,22 +156,17 @@ export function createFilePane(api: ViewerClient) {
   async function show(
     entry: State["selected"],
     view: TabView,
-    keepContent = false,
+    action: FilePaneAction = "select",
     location?: ReadingLocation,
   ) {
+    const keepContent = action === "sync";
+    const reuseData = action === "redisplay" && entry !== null && data?.entry.id === entry.id;
     // An in-app sync keeps this file and mode. Keep its range even if another
     // sync supersedes the replacement read before a new gutter can render.
     // Keep the one-shot reference until the first replacement gutter can actually paint it.
     if (keepContent) location ??= pendingRead?.location ?? unreadLocation;
     // Switching views of the same file does not discard the place where the reader left its source.
-    if (
-      !keepContent &&
-      !location &&
-      view.mode !== "code" &&
-      rangeGutter &&
-      data &&
-      data.entry === entry
-    )
+    if (reuseData && !location && view.mode !== "code" && rangeGutter && data)
       data.parkedSource = {
         left: content.scrollLeft,
         top: content.scrollTop,
@@ -195,12 +194,12 @@ export function createFilePane(api: ViewerClient) {
     rangeGutter = undefined;
     themedPreview = false;
     const { context } = view;
-    const sameData = data?.entry === entry;
-    if (!sameData) {
+    if (!reuseData) {
       const parkedSource = keepPosition ? data?.parkedSource : undefined;
       data?.controller.abort();
       data = entry ? loadData(entry, context) : undefined;
       if (data && parkedSource) data.parkedSource = parkedSource;
+      renderControls();
     }
     const current = data;
     if (current && location) delete current.parkedSource;
@@ -240,13 +239,7 @@ export function createFilePane(api: ViewerClient) {
       if (view.mode === "diff" && current.stagesReady) await current.stagesReady;
       if (view.mode !== "diff" || !current.stages.length) {
         // An editor may have saved the working file while its Git comparison was open.
-        if (
-          !keepContent &&
-          !location &&
-          sameData &&
-          previousMode === "diff" &&
-          view.mode !== "diff"
-        )
+        if (reuseData && !location && previousMode === "diff" && view.mode !== "diff")
           await readSource(current, context, signal);
         else if (current.sourceReady) await current.sourceReady;
       }

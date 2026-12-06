@@ -10,7 +10,7 @@ import { openBrowserTab } from "./tab-session";
 import { element, errorMessage, notify, notifyOnCompletion } from "./dom";
 import { createTree, type NavigateArgs } from "./tree";
 import { createModePreference, externalKind } from "./file-modes";
-import { createFilePane, type ReadingLocation } from "./file-pane";
+import { createFilePane, type FilePaneAction, type ReadingLocation } from "./file-pane";
 import { createTabView, diffStage, readMode } from "./tab-view";
 import { bindTreeFilterControls } from "./tree-filter-controls";
 import { bindSettings } from "./settings";
@@ -38,9 +38,9 @@ function updateFileControls() {
   filePane.updateControls(opened?.file ?? null, busy);
   setExternalBusy();
 }
-function show(keepContent = false, location?: ReadingLocation) {
+function show(action: FilePaneAction, location?: ReadingLocation) {
   const view = tab.current();
-  if (opened && view) void filePane.show(opened.file, view, keepContent, location);
+  if (opened && view) void filePane.show(opened.file, view, action, location);
 }
 
 let clearGitWarning: (() => void) | undefined;
@@ -50,13 +50,14 @@ const tree = createTree(
     const view = tab.current();
     if (busy || !opened || !view) return;
     settings.setOpen(false);
+    // The tree updates its row in place when Git reports a deletion; keep the opened snapshot.
     opened.file = { ...entry };
     tab.update({
       context: { ...view.context, selected: entry.id },
       mode: keepDiff || view.context.diffMode ? "diff" : modePreference.read(),
     });
     updateFileControls();
-    show();
+    show("select");
   },
   navigate,
   openFileAction,
@@ -88,7 +89,7 @@ const tree = createTree(
     const id = restored?.id ?? null;
     tab.update({ context: { ...view.context, selected: id } });
     updateFileControls();
-    if (restored) show();
+    if (restored) show("select");
     return id;
   },
   (wasDeleted) => {
@@ -147,7 +148,10 @@ async function apply(
   filters.reset(sameFolder, revealFolder !== undefined);
   notify("");
   // The reader owns its own pending state. A slow preview cannot disable the tree.
-  show(keepContent, location && searchTerm ? { ...location, searchTerm } : location);
+  show(
+    keepContent ? "sync" : "select",
+    location && searchTerm ? { ...location, searchTerm } : location,
+  );
   await renderTree(undefined, undefined, revealFolder ? { revealFolder } : {});
 }
 function setBusy(value: boolean, selectingFile = false) {
@@ -286,7 +290,7 @@ const settings = bindSettings({
   readTheme: () => api("preferences", {}),
   writeTheme: (value) => api("set-theme", { theme: value }),
   onThemeChanged() {
-    if (!opened?.file?.deleted && filePane.needsThemeRefresh()) show();
+    if (!opened?.file?.deleted && filePane.needsThemeRefresh()) show("redisplay");
   },
 });
 element("version-value").textContent = __MIRU_VERSION__;
@@ -336,12 +340,12 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("[data-mode]")
     // Don't abandon a pending source location by restarting the same render.
     if (filePane.isShowing(mode)) return;
     updateFileControls();
-    show();
+    show("redisplay");
   };
 stage.onchange = () => {
   if (busy || !opened?.file) return;
   tab.update({ stage: diffStage(stage.value) });
-  show();
+  show("redisplay");
 };
 const openingExternals = new Set<string>();
 const externalButton = element<HTMLButtonElement>("external");
