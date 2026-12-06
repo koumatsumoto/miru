@@ -334,8 +334,7 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
         !info.isFile() ||
         fresh !== target ||
         info.dev !== original.dev ||
-        info.ino !== original.ino ||
-        externalKind(fresh) !== kind
+        info.ino !== original.ino
       )
         throw new UserError("ファイルが変わりました。更新して再度選んでください。");
       try {
