@@ -30,6 +30,14 @@ jobs:
       - run: node scripts/daemon-smoke.mjs
       - run: npx playwright install --with-deps chromium
       - run: npm run test:browser
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: failure()
+        with:
+          name: browser-failure-node-${{ matrix.node }}
+          path: .cache/miru-browser-failure.png
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Use the oldest supported Node for the packaged artifact
         if: matrix.node == 24
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
