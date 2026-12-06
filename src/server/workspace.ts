@@ -117,6 +117,7 @@ export class Workspace {
       this.root = actual;
     } catch (error) {
       if (missingPath(error) || nodeErrorCode(error) === "ENOTDIR") throw changed();
+      if (nodeErrorCode(error) === "ELOOP") throw new UserError(unresolvedLinkMessage);
       throw error;
     }
   }

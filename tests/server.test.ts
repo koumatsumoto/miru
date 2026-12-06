@@ -350,6 +350,32 @@ it.skipIf(process.platform === "win32")(
     });
   },
 );
+it.skipIf(process.platform === "win32")(
+  "reports a circular replacement of the saved top and retries the same selection after repair",
+  async () => {
+    const { root, api } = await fixture();
+    const folder = path.join(root, "files");
+    const archived = path.join(root, "archived");
+    const opened: unknown = await (
+      await api("state", { target: path.join(folder, "test.md") })
+    ).json();
+    if (!isNavigationState(opened) || !opened.selected) throw new Error("Expected a selected file");
+    await rename(folder, archived);
+    await symlink(path.basename(folder), folder, "dir");
+    for (const response of [await api("refresh"), await api("read", { id: opened.selected.id })]) {
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({
+        error: "シンボリックリンクを解決できません。リンクの循環や段数を確認してください。",
+      });
+    }
+    await rm(folder);
+    await rename(archived, folder);
+    expect(await (await api("refresh")).json()).toEqual(opened);
+    expect(await (await api("read", { id: opened.selected.id })).json()).toMatchObject({
+      text: "# Local",
+    });
+  },
+);
 it.skipIf(process.platform !== "linux")(
   "reports a filename exceeding the filesystem byte limit without losing the tab’s previous selection",
   async () => {
