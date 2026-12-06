@@ -77,6 +77,27 @@ it("keeps line-ending-only matches uncolored when repeated row text moves", () =
   ]);
 });
 
+it("still highlights a later code edit after a block of settings changes line endings", () => {
+  const settings = Array.from(
+    { length: 40 },
+    (_, i) => `export const setting${i} = readSetting("service-${i}");`,
+  );
+  const oldSettings = settings.join("\r\n") + "\r\n";
+  const newSettings = settings.join("\n") + "\n";
+  const oldPort = "port = 8080\n";
+  const newPort = "port = 8081\n";
+  const inline = [{ line: 0, ranges: [{ from: 10, to: 11 }] }];
+  expect(
+    diffLinesWithInlineChanges(oldSettings + "\n" + oldPort, newSettings + "\n" + newPort),
+  ).toEqual([
+    { value: oldSettings, removed: true },
+    { value: newSettings, added: true },
+    { value: "\n" },
+    { value: oldPort, removed: true, inline },
+    { value: newPort, added: true, inline },
+  ]);
+});
+
 it.each([
   ["same\nremoved\n", "same\n"],
   ["same\n", "same\nadded\n"],
