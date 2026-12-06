@@ -4,6 +4,15 @@ import type { Request } from "../src/web/reading/worker";
 import { isHighlightable, syntaxLimits } from "../src/web/reading/limits";
 
 describe("the source highlighting limit", () => {
+  it("leaves empty sources plain and caps total source length in UTF-16 units", () => {
+    expect(isHighlightable("")).toBe(false);
+    const shortLine = "x".repeat(Math.floor(syntaxLimits.line / 2)) + "🐈\n";
+    const rows = shortLine.repeat(Math.floor(syntaxLimits.block / shortLine.length));
+    const atLimit = rows + "x".repeat(syntaxLimits.block - rows.length);
+    expect(isHighlightable(atLimit)).toBe(true);
+    expect(isHighlightable(atLimit + "x")).toBe(false);
+  });
+
   it.each(["\n", "\r\n", "\r"])(
     "accepts only the supported number of physical lines with %j",
     (end) => {
