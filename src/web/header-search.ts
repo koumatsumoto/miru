@@ -207,7 +207,9 @@ export function bindHeaderSearch({
     queueSearch("path");
   });
   query.addEventListener("input", (event) => {
-    if (composing || (event as InputEvent).isComposing) return;
+    if ((event as InputEvent).isComposing) return;
+    // A native clear can end composition without a compositionend event.
+    composing = false;
     queueSearch("path");
   });
   function selectMode(mode: Search["mode"]) {

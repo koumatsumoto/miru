@@ -235,6 +235,38 @@ test("changing the top folder limits the next full-text search to that subtree",
   );
 });
 
+test("filename search resumes after clearing Japanese composition with the keyboard", async ({
+  browser,
+}) => {
+  await withViewer(
+    {
+      browser,
+      prepare: ({ root }) => writeFile(path.join(root, "agenda.txt"), "Meeting notes"),
+    },
+    async ({ context, page }) => {
+      const cdp = await context.newCDPSession(page);
+      const query = page.locator("#query");
+      await query.focus();
+      const text = "ぎじろく";
+      await cdp.send("Input.imeSetComposition", {
+        text,
+        selectionStart: text.length,
+        selectionEnd: text.length,
+      });
+      await query.press("Enter");
+      await expect(query).toHaveValue(text);
+      await expect(page.locator("#search-panel")).toBeHidden();
+      await query.press("ControlOrMeta+a");
+      await query.press("Backspace");
+      await expect(query).toHaveValue("");
+      await query.pressSequentially("agenda");
+      await expect(
+        page.locator("#results").getByRole("button", { name: /agenda\.txt/ }),
+      ).toBeVisible();
+    },
+  );
+});
+
 test("a slow Explorer filter shows progress only for the current search and clears it after failure", async ({
   browser,
 }) => {
