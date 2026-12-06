@@ -22,6 +22,8 @@
 | Explorer の表示・操作と読み取り範囲            | [ツリーの段階読み込み](../tests/tree-progressive.test.ts)・[管理フォルダと Git の無視対象](../tests/browser-node/search-diff.test.mjs)・[ファイル操作](../tests/viewer-operations.test.ts)・[追加と削除](../tests/browser-node/explorer-mutations.test.mjs) |
 | ファイル名・全文検索の切替、読み取り範囲と結果 | [ツリーの検索](../tests/tree-search.test.ts)・[サーバーの全文検索](../tests/content-search.test.ts)・[検索の実画面](../tests/browser-node/search-diff.test.mjs)                                                                                             |
 
+Explorer の作成・削除を HTTP と実ファイルで確認する場合は[操作テスト](../tests/server-entry-mutations.test.ts)を参照します。
+
 Explorer の一括展開を打ち切った際の結果と再試行は、[ワークスペース](../tests/workspace.test.ts)と[ツリーの検索](../tests/tree-search.test.ts)を参照します。
 
 CommonMark/GFM の公開仕様例と拡張による違いは[適合テスト](../packages/markdown/test/conformance.test.ts)で確認できます。
