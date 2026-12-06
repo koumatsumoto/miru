@@ -1,18 +1,11 @@
-import type {
-  Content,
-  LineLocation,
-  SelectedFile,
-  Stage,
-  State,
-  ViewContext,
-} from "../shared/viewer-api";
+import type { LineLocation, SelectedFile, Stage, State, ViewContext } from "../shared/viewer-api";
 import { ApiError, reconnect, type ViewerClient } from "./api";
 import {
+  classifySource,
   externalKind,
   resolveMode,
-  sourceModes,
   supportsMode,
-  unreadableContent,
+  type FileSource,
 } from "./file-modes";
 import { renderDiff } from "./diff";
 import { element, errorMessage, notifyIfUnchanged } from "./dom";
@@ -30,7 +23,7 @@ export type ReadingLocation = LineLocation & { searchTerm?: string };
 type FileData = {
   entry: SelectedFile;
   controller: AbortController;
-  file?: Content;
+  source?: FileSource;
   sourceError?: string;
   stages: Stage[];
   gitError?: string;
@@ -77,7 +70,7 @@ export function createFilePane(api: ViewerClient) {
   }
   function available() {
     const current = selected && data?.entry === selected ? data : undefined;
-    return { ...sourceModes(current?.file), stages: current?.stages ?? [] };
+    return { ...current?.source, stages: current?.stages ?? [] };
   }
   function renderControls() {
     element("file-bar").hidden = !selected;
@@ -106,11 +99,11 @@ export function createFilePane(api: ViewerClient) {
     try {
       const file = await api("read", { id: current.entry.id }, context, signal);
       if (!ownsResult()) return;
-      current.file = file;
+      current.source = classifySource(file);
       delete current.sourceError;
     } catch (error) {
       if (!ownsResult()) return;
-      delete current.file;
+      delete current.source;
       current.sourceError = errorMessage(error);
     }
     renderControls();
@@ -259,11 +252,7 @@ export function createFilePane(api: ViewerClient) {
       }
       if (signal.aborted) return;
       const resolve = () =>
-        resolveMode(
-          { ...sourceModes(current.file), stages: current.stages },
-          view.mode,
-          view.stage,
-        );
+        resolveMode({ ...current.source, stages: current.stages }, view.mode, view.stage);
       let resolved = resolve();
       if (!resolved && current.stagesReady) {
         await current.stagesReady;
@@ -282,7 +271,7 @@ export function createFilePane(api: ViewerClient) {
       if (!resolved) {
         const problem =
           current.sourceError ??
-          unreadableContent(current.file) ??
+          current.source?.notice ??
           current.gitError ??
           (entry.deleted ? "表示できる差分がありません。" : undefined);
         if (problem) message(problem);
@@ -336,20 +325,19 @@ export function createFilePane(api: ViewerClient) {
           wrapper.append(renderedView);
           renderedView = wrapper;
         }
-      } else {
-        const file = current.file;
-        if (!file) return;
-        const rawMode = resolved.mode === "code";
-        themedPreview = !rawMode && file.mime === "text/markdown";
-        const rendered = rawMode
-          ? await renderSource(file, entry.name)
-          : await renderPreview(file, currentTheme(), entry.name, (reference) =>
-              api("resource", { id: entry.id, reference }, context, signal),
-            );
-        if (!rendered || signal.aborted) return;
+      } else if (resolved.mode === "code") {
+        const relativePath = current.source?.relativePath;
+        const rendered = await renderSource(resolved.source, entry.name);
         renderedView = rendered.element;
-        if (rendered.source !== undefined && file.relativePath)
-          lineSource = { ...rendered, relativePath: file.relativePath };
+        if (rendered.source !== undefined && relativePath)
+          lineSource = { ...rendered, relativePath };
+      } else {
+        themedPreview = resolved.source.kind === "markdown";
+        const rendered = await renderPreview(resolved.source, currentTheme(), (reference) =>
+          api("resource", { id: entry.id, reference }, context, signal),
+        );
+        if (!rendered) return;
+        renderedView = rendered;
       }
       if (signal.aborted) return;
       if (lineSource) {

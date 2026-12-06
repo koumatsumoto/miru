@@ -14,7 +14,8 @@ import os from "node:os";
 import path from "node:path";
 import { expect, it, vi } from "vite-plus/test";
 import * as files from "../src/server/file/read";
-import * as inventory from "../src/server/git";
+import * as inventory from "../src/server/search/git-inventory";
+import { GitDiscoveryUnavailable } from "../src/server/git/read-command";
 import { Workspace } from "../src/server/workspace";
 import { isNavigationState, type LineLocation } from "../src/shared/viewer-api";
 import { startServer } from "../src/server/server";
@@ -245,7 +246,7 @@ it("hands a cancelled full-text search to the next query only after the old inve
       });
       expect(runs).toHaveBeenCalledTimes(2);
       // A normal acquisition failure must release the owner just as a success does.
-      runs.mockRejectedValueOnce(new inventory.GitDiscoveryUnavailable("executable"));
+      runs.mockRejectedValueOnce(new GitDiscoveryUnavailable("executable"));
       expect((await search("FreshMarker")).status).toBe(400);
       const retry = await search("FreshMarker");
       expect(retry.status).toBe(200);

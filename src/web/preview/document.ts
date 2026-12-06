@@ -1,8 +1,8 @@
 import type { renderDiagramPng } from "@koumatsumoto/miru-diagram/browser";
 import type { Theme } from "../../shared/theme";
-import { isRasterMime, type Content } from "../../shared/viewer-api";
 import { palette, themeVariables } from "../colors";
 import documentCss from "../document.css?inline";
+import type { CodeSource, PreviewSource } from "../file-modes";
 import syntaxCss from "../reading/syntax.css?inline";
 import { cancelReading, highlightBlocks, parseDocument } from "../reading/worker-client";
 import { isHighlightable } from "../reading/limits";
@@ -219,63 +219,46 @@ function renderCode(source: string, filename: string): SourceView {
   return { element, source };
 }
 
-const unsupportedContent = "バイナリまたはUTF-8以外のテキストは表示できません。";
-
-function contentNotice(text: string): FileView {
+function contentNotice(text: string) {
   const element = document.createElement("p");
   element.className = "message";
   element.textContent = text;
-  return { element };
+  return element;
 }
 
-export async function renderSource(content: Content, filename: string): Promise<FileView> {
-  if (content.binary) return contentNotice(unsupportedContent);
-  if (content.mime === "image/svg+xml") {
+export async function renderSource(source: CodeSource, filename: string): Promise<FileView> {
+  if (source.kind === "unavailable") return { element: plainCode(source.text) };
+  if (source.kind === "svg") {
     // SVG is still delivered as image bytes; only the selected file's source is displayed.
-    const binary = atob(content.data);
+    const binary = atob(source.data);
     const bytes = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
     return renderCode(new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes), filename);
   }
-  if (content.data || isRasterMime(content.mime))
-    return { element: plainCode("この画像・バイナリのソースは表示できません。") };
-  return renderCode(content.text, filename);
+  return renderCode(source.text, filename);
 }
 
-export async function renderPreview(
-  content: Content,
-  theme: Theme,
-  filename: string,
-  resource: ReadResource,
-): Promise<FileView | undefined> {
-  if (content.binary) return contentNotice(unsupportedContent);
-  if (isRasterMime(content.mime) && !content.data) return contentNotice("画像ファイルが空です。");
-  if (content.mime === "text/markdown") {
-    if (content.text === "") return contentNotice("このMarkdownファイルは空です。");
-    const element = await markdown(content.text, theme, resource);
-    return element ? { element } : undefined;
+export async function renderPreview(source: PreviewSource, theme: Theme, resource: ReadResource) {
+  if (source.kind === "markdown") {
+    if (source.text === "") return contentNotice("このMarkdownファイルは空です。");
+    return markdown(source.text, theme, resource);
   }
-  if (content.mime === "image/svg+xml") return renderSource(content, filename);
-  if (content.mime.startsWith("image/")) {
-    const wrapper = document.createElement("div");
-    wrapper.className = "image-preview";
-    const image = document.createElement("img");
-    image.alt = "選択した画像";
-    const { signal } = lifetime;
-    image.addEventListener(
-      "error",
-      () => {
-        if (!signal.aborted)
-          image.replaceWith(
-            contentNotice("画像を表示できません。ファイルの内容または画像形式を確認してください。")
-              .element,
-          );
-      },
-      { once: true },
-    );
-    image.src = "data:" + content.mime + ";base64," + content.data;
-    wrapper.append(image);
-    return { element: wrapper };
-  }
-  return renderCode(content.text, filename);
+  const wrapper = document.createElement("div");
+  wrapper.className = "image-preview";
+  const image = document.createElement("img");
+  image.alt = "選択した画像";
+  const { signal } = lifetime;
+  image.addEventListener(
+    "error",
+    () => {
+      if (!signal.aborted)
+        image.replaceWith(
+          contentNotice("画像を表示できません。ファイルの内容または画像形式を確認してください。"),
+        );
+    },
+    { once: true },
+  );
+  image.src = "data:" + source.mime + ";base64," + source.data;
+  wrapper.append(image);
+  return wrapper;
 }

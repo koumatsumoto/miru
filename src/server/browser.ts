@@ -74,6 +74,19 @@ async function windowsPathForWsl(target: string, env: BrowserEnvironment): Promi
     throw new Error("WSLのファイルパスをWindows形式に変換できませんでした。");
   return result;
 }
+
+const windowsStopOnError = "$ErrorActionPreference = 'Stop'";
+const windowsReadName =
+  "$name = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))";
+
+// Send the fixed program as UTF-16LE and the user-provided value only as stdin data.
+function runPowerShell(env: BrowserEnvironment, program: string, value: string, sta = false) {
+  const args = ["-NoProfile", "-NonInteractive"];
+  if (sta) args.push("-STA");
+  args.push("-EncodedCommand", Buffer.from(program, "utf16le").toString("base64"));
+  return env.run("powershell.exe", args, Buffer.from(value, "utf8").toString("base64"));
+}
+
 async function openAssociation(
   target: string,
   kind: "url" | "file",
@@ -83,20 +96,8 @@ async function openAssociation(
   if (env.platform === "win32" || wsl) {
     // Convert only filenames in WSL; keep the launch URL out of PowerShell arguments.
     const value = wsl && kind === "file" ? await windowsPathForWsl(target, env) : target;
-    const program =
-      "$ErrorActionPreference = 'Stop'\n" +
-      "$name = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))\n" +
-      "Start-Process -FilePath $name";
-    await env.run(
-      "powershell.exe",
-      [
-        "-NoProfile",
-        "-NonInteractive",
-        "-EncodedCommand",
-        Buffer.from(program, "utf16le").toString("base64"),
-      ],
-      Buffer.from(value, "utf8").toString("base64"),
-    );
+    const program = `${windowsStopOnError}\n${windowsReadName}\nStart-Process -FilePath $name`;
+    await runPowerShell(env, program, value);
   } else {
     const opener = env.platform === "darwin" ? "open" : "xdg-open";
     // Keep the existing foreground URL fallback on other platforms.
@@ -122,7 +123,7 @@ export async function openDefaultFile(
 // success exit codes, especially through WSL interop. Call Windows' native
 // selection API instead. No target reaches PowerShell source or its arguments.
 const windowsSelection = `
-$ErrorActionPreference = 'Stop'
+${windowsStopOnError}
 Add-Type -Namespace Miru -Name Selection -MemberDefinition @'
 [System.Runtime.InteropServices.DllImport("ole32.dll", ExactSpelling=true)]
 private static extern int CoInitializeEx(IntPtr reserved, uint flags);
@@ -146,13 +147,13 @@ public static void Reveal(string filename) {
     WithItem(filename, item => System.Runtime.InteropServices.Marshal.ThrowExceptionForHR(SHOpenFolderAndSelectItems(item, 0, IntPtr.Zero, 0)));
 }
 '@
-$name = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))
+${windowsReadName}
 [Miru.Selection]::Reveal($name)`;
 // Folder navigation is distinct from selecting an item in its parent. Pass an
 // existing directory to Explorer as data, not to its special command-line parser.
 const windowsFolder = `
-$ErrorActionPreference = 'Stop'
-$name = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))
+${windowsStopOnError}
+${windowsReadName}
 if (-not [IO.Directory]::Exists($name)) { throw 'Directory unavailable' }
 $shell = New-Object -ComObject Shell.Application
 $shell.Explore($name)`;
@@ -167,17 +168,7 @@ async function fileManager(
     if (!path.win32.isAbsolute(filename) || filename.includes("\0"))
       throw new Error("無効なファイルパスです。");
     const program = directory ? windowsFolder : windowsSelection;
-    await env.run(
-      "powershell.exe",
-      [
-        "-NoProfile",
-        "-NonInteractive",
-        "-STA",
-        "-EncodedCommand",
-        Buffer.from(program, "utf16le").toString("base64"),
-      ],
-      Buffer.from(filename, "utf8").toString("base64"),
-    );
+    await runPowerShell(env, program, filename, true);
   } else if (env.platform === "darwin") {
     // Reveal explicitly in Finder, without opening a macOS app bundle.
     await env.run("open", ["-R", target]);
@@ -216,8 +207,8 @@ export function openDirectory(
 // Pass the selected filename to a fixed program as data, never as PowerShell
 // source. Use the system Notepad rather than PATH or a file association.
 const windowsEdit = `
-$ErrorActionPreference = 'Stop'
-$name = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))
+${windowsStopOnError}
+${windowsReadName}
 if (-not [IO.File]::Exists($name)) { throw 'File unavailable' }
 $system = [Environment]::SystemDirectory
 $start = New-Object System.Diagnostics.ProcessStartInfo
@@ -269,16 +260,7 @@ export async function editFile(
         !filename.slice(prefix[0].length).split("\\").every(isWindowsFileName)
       )
         throw invalid();
-      await env.run(
-        "powershell.exe",
-        [
-          "-NoProfile",
-          "-NonInteractive",
-          "-EncodedCommand",
-          Buffer.from(windowsEdit, "utf16le").toString("base64"),
-        ],
-        Buffer.from(filename, "utf8").toString("base64"),
-      );
+      await runPowerShell(env, windowsEdit, filename);
     } else if (env.platform === "darwin") {
       if (!path.posix.isAbsolute(target)) throw new EditorError("有効なファイルを選んでください。");
       // TextEdit may render rich documents instead of opening their source.

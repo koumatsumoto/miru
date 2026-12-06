@@ -3,10 +3,10 @@ import type { State } from "../src/shared/viewer-api";
 import { createTabSession } from "../src/web/tab-session";
 import { createTabView } from "../src/web/tab-view";
 import {
+  classifySource,
   createModePreference,
   externalKind,
   resolveMode,
-  sourceModes,
 } from "../src/web/file-modes";
 
 const token = "a".repeat(64);
@@ -175,21 +175,15 @@ it("can show the Git diff for a deleted selection without replacing the tab's re
     const tab = createTabView({ context, mode, stage: "staged", expanded: [] }, vi.fn());
     const pending = tab.apply({ ...state, selected: null, pendingSelection: file.id }, true);
     expect(pending.keepContent).toBe(false);
-    expect(
-      resolveMode({ preview: false, code: false, stages: ["unstaged"] }, mode, pending.view.stage),
-    ).toEqual({
+    expect(resolveMode({ stages: ["unstaged"] }, mode, pending.view.stage)).toEqual({
       mode: "diff",
       stage: "unstaged",
     });
     expect(tab.current()).toMatchObject({ mode, stage: "staged" });
     const refreshed = tab.apply({ ...state, selected: file }, true);
     expect(
-      resolveMode(
-        { preview: true, code: true, stages: [] },
-        refreshed.view.mode,
-        refreshed.view.stage,
-      ),
-    ).toEqual({ mode });
+      resolveMode({ ...markdownSource, stages: [] }, refreshed.view.mode, refreshed.view.stage),
+    ).toMatchObject({ mode });
     expect(refreshed.view.stage).toBe("staged");
   }
 });
@@ -202,40 +196,68 @@ it("offers the default app only for existing HTML and PDF, using the resolved ki
   expect(externalKind({ id: "missing", name: "file.html", deleted: true })).toBeNull();
 });
 
-it("offers preview for Markdown and raster, code for UTF-8 source, and neither for unsupported content", () => {
-  for (const [mime, data, binary, preview, code] of [
-    ["text/plain", "", false, false, true],
-    ["text/markdown", "", false, true, true],
-    ["text/html", "", false, false, true],
-    ["image/svg+xml", "c3Zn", false, false, true],
-    ["image/png", "cG5n", false, true, false],
-    ["image/png", "", false, false, false],
-    ["application/octet-stream", "", true, false, false],
-    ["application/pdf", "", true, false, false],
-  ] as const)
-    expect(sourceModes({ mime, data, binary, text: "" })).toEqual({ preview, code });
+const markdownSource = classifySource({
+  mime: "text/markdown",
+  data: "",
+  binary: false,
+  text: "# Notes",
+});
+const pngSource = classifySource({ mime: "image/png", data: "cG5n", binary: false, text: "" });
+
+it("routes Markdown and raster to their preview; HTML and SVG stay source-only", () => {
+  expect(markdownSource).toEqual({
+    preview: { kind: "markdown", text: "# Notes" },
+    code: { kind: "text", text: "# Notes" },
+  });
+  expect(pngSource).toEqual({ preview: { kind: "raster", mime: "image/png", data: "cG5n" } });
+  expect(
+    classifySource({
+      mime: "text/html",
+      binary: false,
+      text: "<h1>Hello</h1>",
+      data: "",
+      relativePath: "docs/index.html",
+    }),
+  ).toEqual({ code: { kind: "text", text: "<h1>Hello</h1>" }, relativePath: "docs/index.html" });
+  expect(classifySource({ mime: "image/svg+xml", binary: false, text: "", data: "c3Zn" })).toEqual({
+    code: { kind: "svg", data: "c3Zn" },
+  });
+});
+
+it("does not render empty raster or PDF, and does not interpret arbitrary MIME bytes as an image", () => {
+  expect(classifySource({ mime: "image/png", binary: false, text: "", data: "" })).toEqual({
+    notice: "画像ファイルが空です。",
+  });
+  expect(classifySource({ mime: "application/pdf", binary: true, text: "", data: "" })).toEqual({});
+  expect(classifySource({ mime: "image/unknown", binary: false, text: "", data: "eA==" })).toEqual({
+    code: { kind: "unavailable", text: "この画像・バイナリのソースは表示できません。" },
+  });
 });
 
 it("prefers code to diff when Preview is unavailable and preview to diff when Code is unavailable", () => {
   expect(
-    resolveMode({ preview: false, code: true, stages: ["staged"] }, "preview", "staged"),
-  ).toEqual({ mode: "code" });
-  expect(
-    resolveMode({ preview: true, code: false, stages: ["unstaged"] }, "code", "staged"),
-  ).toEqual({ mode: "preview" });
+    resolveMode(
+      { code: { kind: "text", text: "source" }, stages: ["staged"] },
+      "preview",
+      "staged",
+    ),
+  ).toMatchObject({ mode: "code" });
+  expect(resolveMode({ ...pngSource, stages: ["unstaged"] }, "code", "staged")).toMatchObject({
+    mode: "preview",
+  });
 });
 
 it("uses the other comparison stage when needed and prefers Preview to Code when there is no Diff", () => {
-  const markdown = { preview: true, code: true, stages: ["staged"] as const };
+  const markdown = { ...markdownSource, stages: ["staged"] as const };
   expect(resolveMode(markdown, "diff", "unstaged")).toEqual({ mode: "diff", stage: "staged" });
   expect(resolveMode({ ...markdown, stages: ["staged", "unstaged"] }, "diff", "unstaged")).toEqual({
     mode: "diff",
     stage: "unstaged",
   });
-  expect(resolveMode({ ...markdown, stages: [] }, "diff", "staged")).toEqual({ mode: "preview" });
-  expect(
-    resolveMode({ preview: false, code: false, stages: [] }, "diff", "staged"),
-  ).toBeUndefined();
+  expect(resolveMode({ ...markdown, stages: [] }, "diff", "staged")).toMatchObject({
+    mode: "preview",
+  });
+  expect(resolveMode({ stages: [] }, "diff", "staged")).toBeUndefined();
 });
 
 it("reads a shared preference on navigation while retaining the current tab's same-file mode on refresh", () => {

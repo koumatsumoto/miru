@@ -19,7 +19,7 @@ import { searchContents } from "../src/server/content-search";
 import { readContent } from "../src/server/file/read";
 import { searchInRoot } from "../src/server/search/paths";
 import * as directories from "../src/server/directory-names";
-import * as gitInventory from "../src/server/git";
+import * as gitInventory from "../src/server/search/git-inventory";
 import { checkoutEnvironment } from "../src/server/git-environment";
 import { parseTreeQuery, searchTree } from "../src/server/tree-search";
 import { createViewerOperation } from "../src/server/viewer-operations";

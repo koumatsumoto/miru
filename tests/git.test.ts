@@ -16,14 +16,13 @@ import {
 } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { readDiff, readDiffStages } from "../src/server/git/compare";
 import {
   detectRepository,
   getStatus,
   ignoredNames,
-  readDiff,
-  readDiffStages,
   repositoryState,
-} from "../src/server/git";
+} from "../src/server/git/worktree";
 import { checkoutEnvironment } from "../src/server/git-environment";
 import { searchContents } from "../src/server/content-search";
 import { changedChildren, listDirectory } from "../src/server/tree/directory";

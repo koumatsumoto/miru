@@ -254,6 +254,9 @@ package with Node 24.11.0, and runs native Windows local API and Explorer
 binding checks without opening windows. It also verifies offline installation,
 resident restart and update against a local upstream.
 
+On WSL, Linux, or macOS, run `npm run build && node scripts/daemon-smoke.mjs`
+to check the resident server lifecycle with disposable local fixtures.
+
 Keep Chromium checks focused on user journeys that cross the browser and local
 filesystem (such as creating and deleting a file in Explorer) or behavior only a real
 browser can verify. Exercise parsing and other input variants in unit tests and

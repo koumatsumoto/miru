@@ -3,7 +3,7 @@ import path from "node:path";
 import type { Entry } from "../../shared/viewer-api.js";
 import { directoryName, openDirectory } from "../directory-names.js";
 import { externalKind } from "../file/read.js";
-import { isGitDeletion, type GitChange } from "../git.js";
+import { isGitDeletion, type GitChange } from "../git/worktree.js";
 import { missingPath, nodeErrorCode } from "../node-errors.js";
 import { inside, UserError, type Workspace } from "../workspace.js";
 
