@@ -1,0 +1,261 @@
+import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { expect, test } from "@playwright/test";
+import { withViewer } from "./fixtures.mjs";
+
+test("filename search is live; a full-text result opens the matching original line in its own folder", async ({
+  browser,
+}) => {
+  await withViewer(
+    {
+      browser,
+      async prepare({ root }) {
+        await mkdir(path.join(root, "資料"));
+        await writeFile(
+          path.join(root, "資料", "議事録.md"),
+          "# 月報\r\n確定した予算はこの行です。\r\n",
+        );
+      },
+    },
+    async ({ page, root }) => {
+      const ops = [];
+      page.on("request", (r) => {
+        if (r.url().endsWith("/api")) ops.push(r.postDataJSON().op);
+      });
+      const query = page.locator("#query");
+      const results = page.locator("#results");
+      await query.fill("議事録");
+      await expect(
+        results.getByRole("button", { name: "· 資料/議事録.md", exact: true }),
+      ).toBeVisible();
+      assert.equal(ops.includes("content-search"), false);
+
+      // Editing a completed body query restores filename mode, without another body scan.
+      await query.fill("予算");
+      await page.locator("#search-contents").click();
+      await expect(results.getByRole("button", { name: /議事録\.md:2/ })).toBeVisible();
+      await query.fill("議事録");
+      await expect(page.locator("#search-paths")).toHaveAttribute("aria-pressed", "true");
+      await expect(
+        results.getByRole("button", { name: "· 資料/議事録.md", exact: true }),
+      ).toBeVisible();
+      assert.equal(ops.filter((op) => op === "content-search").length, 1);
+
+      await query.fill("予算");
+      await page.locator("#search-contents").click();
+      const hit = results.getByRole("button", { name: /資料\/議事録\.md:2/ });
+      await expect(hit.locator(".content-snippet")).toHaveText("確定した予算はこの行です。");
+      await query.press("ArrowDown");
+      await expect(hit).toBeFocused();
+      await hit.press("Enter");
+      const line = page.locator(".code-range-status").filter({ hasText: "2行を選択" });
+      await line.waitFor();
+      assert.equal(
+        await page.locator("#folder-name").getAttribute("title"),
+        path.join(root, "資料"),
+      );
+      assert.equal(await page.locator("#file-name").textContent(), "議事録.md");
+      assert.equal(await page.locator("#search-panel").isVisible(), false);
+    },
+  );
+});
+
+test("a working-copy search opens the original, compares each Git stage, and returns to the saved line", async ({
+  browser,
+}) => {
+  await withViewer(
+    {
+      browser,
+      async prepare({ root, git }) {
+        const file = path.join(root, "release.txt");
+        const summary = path.join(root, "summary.txt");
+        await git("init", "-q");
+        await writeFile(file, "common\nHEAD version\n");
+        await writeFile(summary, "Original summary\n");
+        await git("add", "--", "release.txt", "summary.txt");
+        await git("commit", "-qm", "base");
+        await writeFile(file, "common\nINDEX version\n");
+        await git("add", "--", "release.txt");
+        await writeFile(file, "common\nWORKING version\n");
+        await writeFile(summary, "Updated summary\n");
+      },
+    },
+    async ({ page, git, root }) => {
+      const before = await git("ls-files", "--stage");
+      const query = page.locator("#query");
+      await query.fill("WORKING");
+      await page.locator("#search-contents").click();
+      await page
+        .locator("#results")
+        .getByRole("button", { name: /release\.txt:2/ })
+        .click();
+      const content = page.locator("#content");
+      await content.locator(".code-range-status").filter({ hasText: "2行を選択" }).waitFor();
+      await page.getByRole("button", { name: "差分", exact: true }).click();
+      const sides = content.locator(".diff-side");
+      async function expectSides(left, right) {
+        await expect(sides.nth(0)).toContainText(left);
+        await expect(sides.nth(1)).toContainText(right);
+      }
+      await expectSides(/INDEX version/, /WORKING version/);
+      await page.getByRole("combobox", { name: "比較対象" }).selectOption("staged");
+      await expectSides(/HEAD version/, /INDEX version/);
+      await writeFile(path.join(root, "release.txt"), "common\nSAVED while comparing\n");
+      await page.getByRole("button", { name: "コード", exact: true }).click();
+      await content.locator("pre.code").filter({ hasText: "SAVED while comparing" }).waitFor();
+      assert.match(await content.locator(".code-range-status").textContent(), /2行を選択/);
+      await page.getByRole("button", { name: "差分", exact: true }).click();
+      await expectSides(/HEAD version/, /INDEX version/);
+      await page.getByRole("button", { name: "次の変更", exact: true }).press("Enter");
+      await content
+        .locator(".added[data-current-hunk]")
+        .filter({ hasText: "INDEX version" })
+        .waitFor();
+      await page.getByRole("button", { name: "次の変更ファイル", exact: true }).press("Enter");
+      await expectSides(/Original summary/, /Updated summary/);
+      assert.equal(await page.locator("#file-name").textContent(), "summary.txt");
+      await page.getByRole("button", { name: "前の変更ファイル", exact: true }).press("Enter");
+      await expectSides(/HEAD version/, /INDEX version/);
+      assert.equal(await git("ls-files", "--stage"), before);
+    },
+  );
+});
+
+test("the file tree opens real working text before Git status finishes, then marks the selected row", async ({
+  browser,
+}) => {
+  await withViewer(
+    {
+      browser,
+      async prepare({ root, git }) {
+        await git("init", "-q");
+        const file = path.join(root, "overview.txt");
+        await writeFile(file, "original text");
+        await git("add", "--", "overview.txt");
+        await git("commit", "-qm", "base");
+        await writeFile(file, "changed text");
+      },
+    },
+    async ({ page }) => {
+      const gitStatus = Promise.withResolvers();
+      let pending = false;
+      await page.route("**/api", async (route) => {
+        if (route.request().postDataJSON().op === "tree-git") {
+          pending = true;
+          await gitStatus.promise;
+        }
+        await route.fallback();
+      });
+      const row = page.locator("#tree .tree-entry").filter({ hasText: "overview.txt" });
+      try {
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await expect.poll(() => pending).toBe(true);
+        await row.click();
+        await page.locator("#content pre.code").filter({ hasText: "changed text" }).waitFor();
+        assert.equal(await row.locator(".change-dot").count(), 0);
+      } finally {
+        gitStatus.resolve();
+      }
+      await row.locator(".change-dot").waitFor();
+      assert.equal(await row.getAttribute("aria-current"), "true");
+    },
+  );
+});
+
+test("managed folders open on demand; Git-ignored folders filter out without hiding tracked files", async ({
+  browser,
+}) => {
+  await withViewer(
+    {
+      browser,
+      async prepare({ root, git }) {
+        for (const dir of ["node_modules", "output", "retained"]) {
+          await mkdir(path.join(root, dir));
+          await writeFile(path.join(root, dir, "note.txt"), `member: ${dir}`);
+        }
+        await writeFile(path.join(root, ".gitignore"), "/output/\n/retained/\n");
+        await git("init", "-q");
+        await git("add", "-f", ".gitignore", "retained/note.txt", "node_modules/note.txt");
+        await git("commit", "-qm", "base");
+      },
+    },
+    async ({ page }) => {
+      const requests = [];
+      page.on("request", (r) => {
+        if (!r.url().endsWith("/api")) return;
+        const body = r.postDataJSON();
+        if (body.op === "list") requests.push(body.id);
+        if (body.op === "list-batch") requests.push(...body.ids);
+      });
+      // Observe the full reload from before its first listing.
+      await page.reload();
+      const tree = page.locator("#tree");
+      const managed = tree.getByRole("button", { name: /node_modules.*Node\.js の依存フォルダ/ });
+      const ignored = tree.getByRole("button", { name: /output.*Gitで無視/ });
+      const retained = tree.getByRole("button", { name: /^retained/ });
+      await managed.locator(".tree-package-badge").waitFor();
+      await ignored.waitFor();
+      assert.doesNotMatch((await retained.getAttribute("aria-label")) ?? "", /Gitで無視/);
+      const id = (await managed.getAttribute("aria-controls")).slice("children-".length);
+      assert.ok(requests.length > 0 && !requests.includes(id));
+      await page.locator("#query").fill("note.txt");
+      const results = page.locator("#results");
+      await results.getByRole("button", { name: /retained\/note\.txt/ }).waitFor();
+      assert.equal(await results.getByRole("button", { name: /node_modules/ }).count(), 0);
+      await page.locator("#query").press("Escape");
+      await managed.press("Enter");
+      await tree.getByRole("button", { name: /^note\.txt/ }).click();
+      await page.locator("#content pre.code").filter({ hasText: "member: node_modules" }).waitFor();
+      assert.equal(requests.filter((item) => item === id).length, 1);
+      await page.getByRole("button", { name: "絞り込み", exact: true }).click();
+      await page.locator("#exclude-ignored").check();
+      await tree.getByRole("button", { name: /^retained/ }).waitFor();
+      await expect(tree.getByRole("button", { name: /^output/ })).toHaveCount(0);
+    },
+  );
+});
+
+test("changing the top folder limits the next full-text search to that subtree", async ({
+  browser,
+}) => {
+  await withViewer(
+    {
+      browser,
+      async prepare({ root }) {
+        for (const folder of ["仕様", "運用"]) {
+          await mkdir(path.join(root, folder));
+          await writeFile(path.join(root, folder, "手順.md"), `# ${folder}\n確認項目: ${folder}\n`);
+        }
+      },
+    },
+    async ({ page, root }) => {
+      const query = page.locator("#query");
+      const rows = page.locator("#results").getByRole("button");
+      const contents = page.getByRole("button", { name: "全文", exact: true });
+      await query.fill("確認項目");
+      await contents.click();
+      await expect(rows).toHaveCount(2);
+      await expect(rows.filter({ hasText: "仕様/手順.md:2" })).toBeVisible();
+      await expect(rows.filter({ hasText: "運用/手順.md:2" })).toBeVisible();
+      await query.press("Escape");
+      const folder = page.locator("#tree").getByRole("button", { name: "運用", exact: true });
+      await folder.hover();
+      await folder
+        .locator("..")
+        .getByRole("button", { name: "このフォルダをトップにして表示する" })
+        .click();
+      await expect(page.locator("#folder-name")).toHaveAttribute("title", path.join(root, "運用"));
+      await query.fill("確認項目");
+      await contents.click();
+      await expect(rows).toHaveCount(1);
+      await expect(rows).toContainText("確認項目: 運用");
+      await rows.click();
+      await expect(page.locator("#file-name")).toHaveAttribute(
+        "title",
+        path.join(root, "運用", "手順.md"),
+      );
+      await expect(page.locator(".code-range-status")).toHaveText("2行を選択");
+    },
+  );
+});
