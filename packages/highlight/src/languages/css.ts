@@ -264,8 +264,10 @@ function scan({ source, emit }: ScanContext) {
       emit(i, i + 1, "punctuation");
     if (c === "(" || c === "[") {
       brackets++;
+      // @scope has selector lists inside its root and limit parentheses.
       // Square blocks inside declaration values (e.g. grid line names) are not selectors.
-      if (c === "[" && !value && !atRule) attributeSelector = "name";
+      if (c === "[" && !value && (!atRule || (atRule === "scope" && brackets > 1)))
+        attributeSelector = "name";
     } else if ((c === ")" || c === "]") && brackets > 0) {
       brackets--;
       if (c === "]") attributeSelector = undefined;

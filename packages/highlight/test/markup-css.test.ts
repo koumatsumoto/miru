@@ -376,6 +376,25 @@ it("distinguishes attribute selector names, values and comparison flags from typ
   });
 });
 
+it.each(["@scope", String.raw`@\73 cope`])(
+  "recognizes attribute selectors in both root and limit of %s",
+  (scope) => {
+    const source = [
+      scope + ' ([data-役割=editor I]) to ([data-𐐨="🐈" s]) {',
+      "  a[data-link] { grid-template-columns: [start] 1fr [end] }",
+      "}",
+      "@supports (--example: [optional]) { a { color: #08f } }",
+    ].join("\r\n");
+    const tokens = marked(source, css);
+    const of = (kind: TokenKind) =>
+      tokens.filter((token) => token.kind === kind).map(({ text }) => text);
+    expect(of("attribute")).toEqual(["data-役割", "data-𐐨", "data-link"]);
+    expect(of("string")).toEqual(["editor", '"🐈"']);
+    expect(of("keyword")).toEqual([scope, "I", "s", "@supports"]);
+    expect(of("property")).toEqual(["grid-template-columns", "color"]);
+  },
+);
+
 it("keeps CSS attribute escapes and incomplete text in their original ranges", () => {
   const name = String.raw`data-\73 tate`;
   const source = `a[${name} = "unfinished\r\n]\r\n.card { color: #08f }`;
