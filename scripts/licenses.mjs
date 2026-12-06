@@ -6,15 +6,20 @@ if (mode !== undefined && mode !== "--check") throw new Error("Usage: licenses.m
 const output = path.resolve(
   process.env.MIRU_BUILD_DIR ?? fileURLToPath(new URL("../dist", import.meta.url)),
 );
-const data = new URL("../packages/markdown/src/data/", import.meta.url);
+const inputs = [
+  "../packages/markdown/src/data/SOURCES.md",
+  "../packages/markdown/src/data/WHATWG-LICENSE.txt",
+  "../packages/markdown/src/data/UNICODE-LICENSE.txt",
+  "./VITE-LICENSE.txt",
+];
 const sections = await Promise.all(
-  ["SOURCES.md", "WHATWG-LICENSE.txt", "UNICODE-LICENSE.txt"].map(async (name) => {
-    const text = await readFile(new URL(name, data), "utf8");
-    if (!text.trim()) throw new Error("Bundled data notice is empty: " + name);
+  inputs.map(async (name) => {
+    const text = await readFile(new URL(name, import.meta.url), "utf8");
+    if (!text.trim()) throw new Error("Bundled notice is empty: " + name);
     return text;
   }),
 );
-const notice = Buffer.from("# Bundled third-party data notices\n\n" + sections.join("\n"));
+const notice = Buffer.from("# Bundled third-party notices\n\n" + sections.join("\n"));
 const target = path.join(output, "THIRD_PARTY_LICENSES.txt");
 if (mode === "--check") {
   if (!(await readFile(target)).equals(notice))
