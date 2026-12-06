@@ -197,10 +197,8 @@ export function createTree(
     });
     function markSelected(button: HTMLButtonElement) {
       if (selectedButton === button) return;
-      selectedButton?.classList.remove("selected");
       selectedButton?.removeAttribute("aria-current");
       selectedButton = button;
-      button.classList.add("selected");
       button.setAttribute("aria-current", "true");
     }
     function showStatus(

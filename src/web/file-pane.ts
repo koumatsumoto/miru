@@ -145,7 +145,6 @@ export function createFilePane(api: ViewerClient) {
     for (const button of modeButtons) {
       const choice = readMode(button.dataset["mode"]);
       const active = choice !== undefined && choice === mode;
-      button.classList.toggle("active", active);
       button.setAttribute("aria-pressed", String(active));
     }
     // A changed file may no longer have a diff by the time keyboard navigation opens it.
