@@ -6,7 +6,7 @@
 
 - **ツリーを開く・移動する：** [段階読み込み](../tests/tree-progressive.test.ts)、[一括展開の打ち切りと再試行](../tests/workspace.test.ts)、[名前検索](../tests/tree-search.test.ts)、[ペイン・テーマとキーボード操作](../tests/browser-node/navigation.test.mjs)。
 - **ファイル名・本文から開く：** [全文検索の範囲](../tests/content-search.test.ts)、[切り替え・依存フォルダと無視対象・該当行への移動](../tests/browser-node/search-diff.test.mjs)。
-- **原文と表示を切り替える：** [原文と DOM](../tests/token-dom.test.ts)、[表示モード・プレビュー資源・読めない場合の表示](../tests/browser-node/preview.test.mjs)、[行指定・範囲コピーと再表示](../tests/browser-node/ranges.test.mjs)。
+- **原文と表示を切り替える：** [再試行と切り替え](../tests/file-pane.test.ts)、[原文と DOM](../tests/token-dom.test.ts)、[表示モード・プレビュー資源・読めない場合の表示](../tests/browser-node/preview.test.mjs)、[行指定・範囲コピーと再表示](../tests/browser-node/ranges.test.mjs)。
 - **作成・削除する：** [実画面](../tests/browser-node/explorer-mutations.test.mjs)、[アプリの操作](../tests/viewer-operations.test.ts)、[HTTP と実ファイル](../tests/server-entry-mutations.test.ts)。
 
 ## 内容の表示を調べる
