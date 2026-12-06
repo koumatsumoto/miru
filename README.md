@@ -68,7 +68,7 @@ miru 'notes/meeting memo.txt:42-48'
 
 コピーされるパスは **閲覧トップからの相対パス** です。たとえば `miru src` の画面で `example.ts:42` をコピーしたら、`src` を作業ディレクトリにして開きます。別の人や AI に渡すときもトップを添えると、同名ファイルを取り違えません。1文字の名前は `./a:42` としてコピーします。POSIX で `name:42` という実ファイルを開くなら `miru -- 'name:42'` とします。
 
-Markdown プレビューは表やタスク一覧に対応します。リンクは無効で、生の HTML は `details`・`summary`・`br`・`kbd` とトップ内のラスター画像に限定します。画像は同じものの再掲も含め、1文書40箇所まで表示します。開けない文書は **コード** で読めます。構文ごとの対応と退避動作は[テストの案内](https://github.com/koumatsumoto/miru/blob/main/docs/reading-spec.md)にまとめています。
+Markdown プレビューは表やタスク一覧に対応します。リンクは無効で、生の HTML は `details`・`summary`・`br`・`kbd` とトップ内のラスター画像に限定します。画像は同じものの再掲も含め、1文書40箇所まで表示します。プレビューできないときも、読み込めた原文は **コード** で確認できます。構文ごとの対応と退避動作は[テストの案内](https://github.com/koumatsumoto/miru/blob/main/docs/reading-spec.md)にまとめています。
 
 <a id="offline-diagrams"></a>
 
