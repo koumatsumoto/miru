@@ -33,7 +33,7 @@
     "format:check": "vp fmt --check",
     "test": "vp test run",
     "test:pack": "node scripts/pack-smoke.mjs",
-    "test:browser": "python -m unittest discover -s tests -p \"test_*.py\" && python tests/browser.py",
+    "test:browser": "playwright test",
     "check": "npm run typecheck && npm run lint && npm run format:check && npm test && npm run build",
     "prepack": "node scripts/build.mjs --package"
   },
@@ -43,6 +43,7 @@
     "@koumatsumoto/miru-highlight": "0.0.0",
     "@koumatsumoto/miru-highlight-markdown": "0.0.0",
     "@koumatsumoto/miru-markdown": "0.0.0",
+    "@playwright/test": "1.62.0",
     "@types/node": "24.12.0",
     "typescript": "7.0.2",
     "vite": "npm:@voidzero-dev/vite-plus-core@1.5.1",

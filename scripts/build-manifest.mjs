@@ -3,8 +3,9 @@ import {
   builtViewerHtmlByteLimit,
   hasBuiltJavaScriptEntry,
   isReadingWorkerAsset,
-  assertPortableBuildAssets,
+  isWebAssetPath,
 } from "../src/server/web-asset-path.ts";
+import { isWindowsFileName } from "../src/server/windows-file-name.ts";
 import { lstat, readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -46,7 +47,28 @@ for (const entry of await readdir(path.join(root, assets), {
   webAssets.push(file);
 }
 webAssets.sort();
-assertPortableBuildAssets(webAssets);
+const assetPaths = new Map();
+for (const file of webAssets) {
+  const relative = file.slice(assets.length);
+  if (!isWebAssetPath(relative))
+    throw new Error(
+      "Bundled asset cannot be served; use ASCII letters, digits, dot, dash or underscore: " + file,
+    );
+  // Two differently cased directory names can collide even if their files differ.
+  let prefix = assets.slice(0, -1);
+  for (const part of relative.split("/")) {
+    if (!isWindowsFileName(part))
+      throw new Error("Bundled asset name is not portable to Windows: " + file);
+    prefix += "/" + part;
+    const key = prefix.toLowerCase();
+    const previous = assetPaths.get(key);
+    if (previous !== undefined && previous !== prefix)
+      throw new Error(
+        `Bundled assets would collide on case-insensitive filesystems: ${previous}, ${prefix}`,
+      );
+    assetPaths.set(key, prefix);
+  }
+}
 if (webAssets.includes(assets + "mermaid.tiny.js"))
   throw new Error("The build contains the obsolete Mermaid Tiny bundle.");
 const workers = webAssets.filter(isReadingWorkerAsset);

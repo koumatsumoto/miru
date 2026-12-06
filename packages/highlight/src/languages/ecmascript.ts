@@ -1,5 +1,5 @@
 import type { Language, ScanContext, TokenKind } from "../index.ts";
-import { commentEnd, lineCommentEnd, lineTerminator, skipTrivia } from "./ecmascript-trivia.ts";
+import { lineTerminator, skipTrivia } from "./ecmascript-trivia.ts";
 import { jsxOpening, scanJsx } from "./jsx.ts";
 
 const words = (text: string, extra?: ReadonlySet<string>) =>
@@ -46,6 +46,10 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
   const number =
     /(?:0[xX][\da-fA-F](?:_?[\da-fA-F])*n?|0[bB][01](?:_?[01])*n?|0[oO][0-7](?:_?[0-7])*n?|(?:\d(?:_?\d)*(?:\.(?:\d(?:_?\d)*)?)?|\.\d(?:_?\d)*)(?:[eE][+-]?\d(?:_?\d)*)?n?)/y;
   const operators = new RegExp(operator);
+  function lineEnd(at: number) {
+    while (at < source.length && !lineTerminator.test(source.charAt(at))) at++;
+    return at;
+  }
   function quoted(at: number, quote: string) {
     let i = at + 1;
     // LS and PS can occur literally in a quoted string, unlike bare CR and LF.
@@ -121,16 +125,15 @@ function scan(ctx: ScanContext, typed: boolean, jsx: boolean, inTypeArguments = 
         lineBreak ||= lineTerminator.test(char);
         continue;
       }
-      const comment =
-        char === "/"
-          ? commentEnd(source, at)
-          : at === 0 && char === "#" && next === "!"
-            ? lineCommentEnd(source, i + 1)
-            : undefined;
-      if (comment !== undefined) {
-        i = comment;
-        // Line comments end before the terminator; only a block can consume one.
-        if (next === "*") lineBreak ||= lineTerminator.test(source.slice(at, i));
+      if ((at === 0 && char === "#" && next === "!") || (char === "/" && next === "/")) {
+        i = lineEnd(i + 1);
+        emit(at, i, "comment");
+        continue;
+      }
+      if (char === "/" && next === "*") {
+        const end = source.indexOf("*/", i + 1);
+        i = end < 0 ? source.length : end + 2;
+        lineBreak ||= lineTerminator.test(source.slice(at, i));
         emit(at, i, "comment");
         continue;
       }

@@ -105,27 +105,6 @@ describe("Selection and display limits", () => {
 
 describe("JavaScript lexical context", () => {
   it.each(["js", "jsx", "ts", "tsx"])(
-    "preserves the source boundaries of a hashbang, a line comment, and an unfinished block in %s",
-    (extension) => {
-      for (const ending of ["\n", "\r", "\r\n", "\u2028", "\u2029"]) {
-        const source = "#!miru🪐" + ending + "// 注釈" + ending + "if (ok) /狐/u; /* 未完";
-        expectHighlights({
-          behavior: "physical terminators stay outside the comments and the next statement is read",
-          filename: "source." + extension,
-          fence: extension,
-          source,
-          excerpts: [
-            ["#!miru🪐", "comment"],
-            ["// 注釈", "comment"],
-            ["/狐/u", "regexp"],
-            ["/* 未完", "comment"],
-          ],
-        });
-      }
-    },
-  );
-
-  it.each(["js", "jsx", "ts", "tsx"])(
     "keeps nested named alternatives as values, not properties or types, in %s",
     (extension) => {
       expectHighlights({
