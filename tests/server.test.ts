@@ -1836,14 +1836,20 @@ it("serves a public resident shell, exchanges a one-use launch grant and restore
   cleanup.push(() => service.close());
   const url = service.url;
   expect(new URL(url).hostname).toBe("127.0.0.1");
-  const headers = { Origin: url, "X-EV-Session": grant, "Content-Type": "application/json" };
+  // Restore browser state on the same URL, not a pooled socket from the old process.
+  const headers = {
+    Origin: url,
+    "X-EV-Session": grant,
+    "Content-Type": "application/json",
+    Connection: "close",
+  };
   const post = (body: Record<string, unknown>, extra: Record<string, string> = {}) =>
     fetch(url + "/api", {
       method: "POST",
       headers: { ...headers, ...extra },
       body: JSON.stringify(body),
     });
-  const shell = await (await fetch(url)).text();
+  const shell = await (await fetch(url, { headers: { Connection: "close" } })).text();
   expect(shell).toContain('name="ev-session" content=""');
   for (const privateData of [grant, locationGrant, secret, target, root])
     expect(shell).not.toContain(privateData);

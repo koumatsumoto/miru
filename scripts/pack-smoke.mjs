@@ -13,14 +13,13 @@ import {
 } from "../src/server/web-asset-path.ts";
 const checkout = fileURLToPath(new URL("../", import.meta.url));
 const windows = process.platform === "win32";
-const npmCli = windows ? process.env.npm_execpath : undefined;
-if (windows && (!npmCli || !path.isAbsolute(npmCli))) {
-  throw new Error("Run npm run test:pack to use npm's JavaScript entry point on Windows.");
-}
+// npm run supplies its own JS entry on both platforms, including a switched Node version in CI.
+const npmCli = process.env.npm_execpath ?? "";
 function runNpm(args, options) {
-  return npmCli
-    ? execFileSync(process.execPath, [npmCli, ...args], options)
-    : execFileSync("npm", args, options);
+  if (path.isAbsolute(npmCli)) return execFileSync(process.execPath, [npmCli, ...args], options);
+  if (windows)
+    throw new Error("Run npm run test:pack to use npm's JavaScript entry point on Windows.");
+  return execFileSync("npm", args, options); // Standalone POSIX invocation.
 }
 
 const releaseEntries = {

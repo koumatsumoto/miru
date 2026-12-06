@@ -98,18 +98,20 @@ export interface Entry extends SelectedFile {
 
 export type TreeGitStatus = "pending" | "ready" | "unavailable" | "error";
 export type TreeListOptions = TreeFilters & { phase?: "plain" };
-export interface TreeListing<E extends Entry = Entry> {
-  entries: E[];
+export interface TreeStatus {
   filters: TreeFilterState;
   git?: TreeGitStatus;
   gitMessage?: string;
   selected?: SelectedFile | null;
 }
+export interface TreeListing<E extends Entry = Entry> extends TreeStatus {
+  entries: E[];
+}
 export const viewerRequestByteLimit = 16 * 1024;
 export const treeBatchLimit = 32;
 export const expansionRowLimit = 4000;
 export type FolderListing = { entries: Entry[] } | { error: string } | { limited: true };
-export interface TreeBatch extends Omit<TreeListing, "entries"> {
+export interface TreeBatch extends TreeStatus {
   folders: Record<string, FolderListing>;
 }
 export type DeletedTreeEntry = Pick<Entry, "id" | "name" | "directory">;
@@ -117,7 +119,7 @@ export type TreeGitFolder =
   | { changedIds: string[]; deleted: DeletedTreeEntry[]; ignoredIds?: string[] }
   | { error: string }
   | { limited: true };
-export interface TreeGit extends Omit<TreeListing, "entries" | "git"> {
+export interface TreeGit extends TreeStatus {
   git: Exclude<TreeGitStatus, "pending">;
   folders: Record<string, TreeGitFolder>;
 }

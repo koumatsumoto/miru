@@ -6,7 +6,9 @@ import { lstat, open } from "node:fs/promises";
 import path from "node:path";
 import type { LineLocation } from "../shared/viewer-api.js";
 
-const socketNamePattern = /^d-[a-f0-9]{16}\.sock$/u;
+export const daemonSocketName = /^d-[a-f0-9]{16}\.sock$/u;
+// Leave room for the terminating NUL on platforms with a 104-byte sockaddr_un path.
+export const maxDaemonSocketPathBytes = 103;
 export const daemonActiveFile = "active";
 export const daemonControlPath = "/control";
 export const daemonControlLimit = 32 * 1024;
@@ -101,7 +103,7 @@ export async function readPublishedDaemon(directory: string): Promise<string | u
     }
     const buffer = await readFilePrefix(handle, 33);
     const filename = buffer.toString("utf8").trimEnd();
-    if (!socketNamePattern.test(filename) || buffer.length === 33) {
+    if (!daemonSocketName.test(filename) || buffer.length === 33) {
       throw new Error(
         "The active-server record is invalid. Use miru --foreground <path> to open a viewer without the resident server.",
       );

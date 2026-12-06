@@ -1,5 +1,5 @@
 import { readFilePrefix } from "./bounded-read.js";
-import { missingPath, nodeErrorCode } from "./node-errors.js";
+import { missingPath, missingPathComponent, nodeErrorCode } from "./node-errors.js";
 import { isTheme, type Theme } from "../shared/theme.js";
 import { randomBytes } from "node:crypto";
 import { constants, type Stats } from "node:fs";
@@ -69,8 +69,7 @@ async function inSettings<T>(
   task: (directory: string, recheck: () => Promise<void>) => Promise<T>,
 ): Promise<T | undefined> {
   const canonicalHome = await realpath(home).catch((error: unknown) => {
-    const code = nodeErrorCode(error);
-    if (code === "ENOENT" || code === "ENOTDIR") throw unavailableHome();
+    if (missingPathComponent(error)) throw unavailableHome();
     throw error;
   });
   const root = await pinDirectory(canonicalHome, canonicalHome, false);

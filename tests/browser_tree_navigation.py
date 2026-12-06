@@ -14,6 +14,7 @@ def check_tree_navigation(browser, url, home, env):
     check_changed_folder_after_revert(browser, url, home, env)
     check_late_git_notice_after_search(browser, url, home, env)
     check_splitter_gesture_completion(browser, url)
+    check_hidden_splitter_returns_focus_to_explorer(browser, url)
     check_filter_panel_after_scroll(browser, url, home)
     check_folder_focus_after_file_mutation(browser, url, home)
     check_alias_children_controls(browser, url, home, env)
@@ -614,6 +615,38 @@ def check_splitter_gesture_completion(browser, url):
         expect(splitter).to_have_attribute("aria-valuenow", str(before + 38))
         page.reload()
         expect(splitter).to_have_attribute("aria-valuenow", str(before + 38))
+
+
+def check_hidden_splitter_returns_focus_to_explorer(browser, url):
+    """A viewport change never leaves focus on the body or steals it from another control."""
+    with browser.new_context(viewport={"width": 1010, "height": 730}) as context:
+        page = context.new_page()
+        page.goto(url)
+        expect(page.locator("body")).to_have_attribute("aria-busy", "false")
+        splitter = page.get_by_role("separator", name="サイドナビの幅")
+        folder = page.locator("#folder-name")
+        settings = page.locator("#settings-panel")
+        for pane in ("file", "settings"):
+            if pane == "settings":
+                page.locator("#settings-toggle").click()
+                expect(settings).to_be_visible()
+            splitter.focus()
+            page.set_viewport_size({"width": 890, "height": 730})
+            expect(splitter).to_be_focused()
+            page.set_viewport_size({"width": 700, "height": 730})
+            expect(splitter).to_be_hidden()
+            expect(folder).to_be_focused()
+            assert settings.is_visible() == (pane == "settings")
+            page.keyboard.press("Tab")
+            expect(page.locator("#tree-filter-toggle")).to_be_focused()
+            page.set_viewport_size({"width": 1010, "height": 730})
+            expect(splitter).to_be_visible()
+            expect(page.locator("#tree-filter-toggle")).to_be_focused()
+        query = page.get_by_role("searchbox", name="ファイルを検索")
+        query.focus()
+        page.set_viewport_size({"width": 700, "height": 730})
+        expect(splitter).to_be_hidden()
+        expect(query).to_be_focused()
 
 
 def check_late_git_filter_focus(browser, url, root):

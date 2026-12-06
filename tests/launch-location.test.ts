@@ -68,6 +68,7 @@ it("rejects malformed ranges and ranges on a missing target or a diff launch bef
       diff: false,
       location: { from: 4, to: 3 },
     },
+    { token: "a".repeat(64), target: "/project/test.ts", diff: false, location: null },
     { token: "a".repeat(64), target: "/project/test.ts", diff: true, location: { from: 1, to: 1 } },
     { token: "a".repeat(64), diff: false, location: { from: 1, to: 1 } },
   ]) {

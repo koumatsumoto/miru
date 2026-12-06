@@ -7,6 +7,12 @@ export function nodeErrorCode(reason: unknown): string | number | undefined {
 
 export const missingPath = (reason: unknown) => nodeErrorCode(reason) === "ENOENT";
 
+/** The named entry no longer resolves if a parent is missing or is now a file. */
+export function missingPathComponent(error: unknown) {
+  const code = nodeErrorCode(error);
+  return code === "ENOENT" || code === "ENOTDIR";
+}
+
 /** Only a native Error with a named errno permits the daemon's existing recovery paths. */
 export function exceptionErrno(reason: unknown): string | undefined {
   if (!(reason instanceof Error)) return undefined;

@@ -37,7 +37,7 @@ jobs:
         with:
           node-version: 24.11.0
           package-manager-cache: false
-      - run: node scripts/pack-smoke.mjs
+      - run: npm --offline --no-update-notifier --ignore-scripts run test:pack
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: always()
         with:
@@ -62,7 +62,7 @@ jobs:
       - run: npm ci --include=dev --include=optional --ignore-scripts
       - run: npm run build
       - name: Start and read a fixture through the installed foreground CLI
-        run: npm run test:pack
+        run: npm --offline --no-update-notifier --ignore-scripts run test:pack
       - name: Test Git diffs and search with native Windows paths
         run: npm test -- tests/git-checkout.test.ts tests/search-checkout.test.ts
       - name: Test native Explorer filesystem operations

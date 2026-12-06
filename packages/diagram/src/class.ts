@@ -1,5 +1,5 @@
 import { diagramLimits } from "./limits.ts";
-import { diagramComment, edgeBudget, remember } from "./syntax.ts";
+import { diagramComment, edgeBudget, rejectAt, remember, row, type Row } from "./syntax.ts";
 
 export type ClassVisibility = "+" | "-" | "#" | "~";
 
@@ -41,13 +41,9 @@ const reserved =
 const leftAggregation = /o(?=[ \t]*(?:--|\.\.))/y;
 const rightAggregation = /o(?=$|[ \t:"\x60]|%%)/y;
 
-function invalid(line: number): never {
-  throw new Error("対応していないMermaid構文です（" + line + "行目）。");
-}
-
 function visibleText(value: string, line: number) {
   if (!value.trim() || /<\/?[A-Za-z][^<>]*>|^\s*\x60[\s\S]*\x60\s*$/u.test(value))
-    return invalid(line);
+    return rejectAt(line);
   return value;
 }
 
@@ -61,61 +57,27 @@ function withoutComment(source: string, line: number) {
       if (char === quote) quote = undefined;
     } else if (char === '"' || char === "\x60") quote = char;
     else if (diagramComment(source, i, line)) return source.slice(0, i);
-    else if (char === ";") return invalid(line);
+    else if (char === ";") return rejectAt(line);
   }
-  if (quote) return invalid(line);
+  if (quote) return rejectAt(line);
   return source;
 }
 
-function classRow(source: string, number: number) {
-  let at = 0;
-  function peek() {
-    while (source[at] === " " || source[at] === "\t") at++;
-    return source[at];
-  }
-  function take(value: string) {
-    peek();
-    if (!source.startsWith(value, at)) return false;
-    at += value.length;
-    return true;
-  }
-  function match(pattern: RegExp) {
-    peek();
-    pattern.lastIndex = at;
-    const token = pattern.exec(source);
-    if (!token) return;
-    at = pattern.lastIndex;
-    return token[0];
-  }
-  function quoted(delimiter = '"') {
-    if (!take(delimiter)) return invalid(number);
-    const end = source.indexOf(delimiter, at);
-    if (end === -1) return invalid(number);
-    const value = visibleText(source.slice(at, end), number);
-    at = end + 1;
-    return value;
-  }
-  function rest() {
-    peek();
-    const value = source.slice(at).trimEnd();
-    at = source.length;
-    return value;
-  }
-  return { peek, take, match, quoted, rest };
+function quoted(input: Row, delimiter = '"') {
+  return visibleText(input.literal(delimiter), input.number);
 }
 
-type ClassRow = ReturnType<typeof classRow>;
-
-function identifier(input: ClassRow, number: number) {
-  if (input.peek() === "\x60") return input.quoted("\x60");
-  const id = input.match(idWord);
-  return !id || reserved.test(id) ? invalid(number) : id;
+function identifier(input: Row) {
+  if (input.peek() === "\x60") return quoted(input, "\x60");
+  const id = input.optionalName(idWord);
+  return !id || reserved.test(id) ? input.invalid() : id;
 }
 
-function marker(input: ClassRow, side: "left" | "right"): ClassMarker | undefined {
+function marker(input: Row, side: "left" | "right"): ClassMarker | undefined {
   if (input.take(side === "left" ? "<|" : "|>")) return "triangle";
   if (input.take("*")) return "composition";
-  if (input.match(side === "left" ? leftAggregation : rightAggregation)) return "aggregation";
+  if (input.optionalName(side === "left" ? leftAggregation : rightAggregation))
+    return "aggregation";
   if (input.take(side === "left" ? "<" : ">")) return "arrow";
   return undefined;
 }
@@ -127,7 +89,7 @@ function member(source: string, line: number): { value: ClassMember; operation: 
     prefix === "+" || prefix === "-" || prefix === "#" || prefix === "~" ? prefix : undefined;
   const content = visibility ? text.slice(1).trimStart() : text;
   // An annotation is not a member. Do not make a stereotype look like a field.
-  if (!/^[\p{L}\p{N}_\x60]/u.test(content)) return invalid(line);
+  if (!/^[\p{L}\p{N}_\x60]/u.test(content)) return rejectAt(line);
   let parentheses = 0;
   let operation = false;
   let quote: string | undefined;
@@ -135,16 +97,16 @@ function member(source: string, line: number): { value: ClassMember; operation: 
     if (quote) {
       if (char === quote) quote = undefined;
     } else if (char === '"' || char === "\x60") quote = char;
-    else if (char === "{" || char === "}") return invalid(line);
+    else if (char === "{" || char === "}") return rejectAt(line);
     else if (char === "(") {
       parentheses++;
       operation = true;
     } else if (char === ")") {
-      if (!parentheses) return invalid(line);
+      if (!parentheses) return rejectAt(line);
       parentheses--;
     }
   }
-  if (parentheses) return invalid(line);
+  if (parentheses) return rejectAt(line);
   return { value: { text, ...(visibility === undefined ? {} : { visibility }) }, operation };
 }
 
@@ -186,48 +148,48 @@ export function classBody() {
     if (!text.trim()) return;
     if (block) return members(block, text, number);
 
-    const input = classRow(text, number);
+    const input = row(text, number);
     const literal = input.peek() === "\x60";
-    const first = literal ? input.quoted("\x60") : input.match(idWord);
-    if (!first) return invalid(number);
+    const first = literal ? quoted(input, "\x60") : input.optionalName(idWord);
+    if (!first) return rejectAt(number);
     if (!literal && first === "direction") {
-      const next = input.match(idWord)?.toUpperCase();
+      const next = input.optionalName(idWord)?.toUpperCase();
       if ((next !== "TB" && next !== "BT" && next !== "LR" && next !== "RL") || input.peek())
-        return invalid(number);
+        return rejectAt(number);
       direction = next;
       return;
     }
 
     if (!literal && first === "class") {
-      const node = record(identifier(input, number), number);
+      const node = record(identifier(input), number);
       if (input.take("[")) {
-        node.label = input.quoted();
-        if (!input.take("]")) return invalid(number);
+        node.label = quoted(input);
+        if (!input.take("]")) return rejectAt(number);
       }
       if (input.take("{")) {
         block = { node, line: number };
         return members(block, input.rest(), number);
       }
-      if (input.peek()) return invalid(number);
+      if (input.peek()) return rejectAt(number);
       return;
     }
 
-    if (!literal && reserved.test(first)) return invalid(number);
+    if (!literal && reserved.test(first)) return rejectAt(number);
     if (input.take(":")) return append(record(first, number), input.rest(), number);
-    const fromMultiplicity = input.peek() === '"' ? input.quoted() : undefined;
+    const fromMultiplicity = input.peek() === '"' ? quoted(input) : undefined;
     const fromMarker = marker(input, "left");
     const stroke = input.take("--") ? "solid" : input.take("..") ? "dashed" : undefined;
-    if (!stroke) return invalid(number);
+    if (!stroke) return rejectAt(number);
     edgeBudget(relationships.length + 1, number);
     const toMarker = marker(input, "right");
-    const toMultiplicity = input.peek() === '"' ? input.quoted() : undefined;
-    const to = identifier(input, number);
+    const toMultiplicity = input.peek() === '"' ? quoted(input) : undefined;
+    const to = identifier(input);
     const label = input.take(":")
       ? input.peek() === '"'
-        ? input.quoted()
+        ? quoted(input)
         : visibleText(input.rest(), number)
       : undefined;
-    if (input.peek()) return invalid(number);
+    if (input.peek()) return rejectAt(number);
     record(first, number);
     record(to, number);
     relationships.push({
@@ -243,7 +205,7 @@ export function classBody() {
   }
 
   function diagram(): ClassDiagram | undefined {
-    if (block) return invalid(block.line);
+    if (block) return rejectAt(block.line);
     if (!classes.size) return;
     return { kind: "class", direction, classes: [...classes.values()], relationships };
   }

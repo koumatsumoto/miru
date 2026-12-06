@@ -1,4 +1,4 @@
-import { missingPath, nodeErrorCode } from "./node-errors.js";
+import { missingPath, missingPathComponent, nodeErrorCode } from "./node-errors.js";
 import { isRasterMime, type DiffStages, type GitDiff, type Stage } from "../shared/viewer-api.js";
 import { execFile } from "node:child_process";
 import path from "node:path";
@@ -775,7 +775,7 @@ export async function readDiff(
       if (!replacedByDirectory) after = await readRegular(file, LIMIT, root, false, signal);
     } catch (error) {
       // A regular file replacing an ancestor also leaves no working-tree side.
-      if (!missingPath(error) && nodeErrorCode(error) !== "ENOTDIR") throw error;
+      if (!missingPathComponent(error)) throw error;
       // An absent working side is a deletion only when Git recorded it. This also
       // covers sparse checkouts and a newly created file vanishing after status.
       if (!deleted) {

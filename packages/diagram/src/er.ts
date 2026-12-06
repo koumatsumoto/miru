@@ -1,5 +1,5 @@
 import { diagramLimits } from "./limits.ts";
-import { diagramComment, edgeBudget, remember } from "./syntax.ts";
+import { edgeBudget, rejectAt, remember, row, type Row } from "./syntax.ts";
 
 export type ErCardinality = "one" | "zero-or-one" | "one-or-many" | "zero-or-many";
 export type ErKey = "PK" | "FK" | "UK";
@@ -54,86 +54,47 @@ const rightMarks: ReadonlyArray<readonly [string, ErCardinality]> = [
   ["o{", "zero-or-many"],
 ];
 
-function invalid(line: number): never {
-  throw new Error("対応していないMermaid構文です（" + line + "行目）。");
+function quoted(input: Row) {
+  const value = input.literal();
+  // Rich label syntax is outside the ER subset. Values that remain are text.
+  if (/<\/?[A-Za-z][^<>]*>|^\s*\x60[\s\S]*\x60\s*$/u.test(value)) return input.invalid();
+  return value;
 }
 
-// Unlike the flowchart cursor, ER uses braces both in attributes and in
-// cardinality markers. Consume them in the current grammar context.
-function erRow(text: string, line: number) {
-  let at = 0;
-  function peek() {
-    while (text[at] === " " || text[at] === "\t") at++;
-    return text[at];
-  }
-  function take(value: string) {
-    peek();
-    if (!text.startsWith(value, at)) return false;
-    at += value.length;
-    return true;
-  }
-  function match(pattern: RegExp) {
-    peek();
-    pattern.lastIndex = at;
-    const token = pattern.exec(text);
-    if (!token) return;
-    at = pattern.lastIndex;
-    return token[0];
-  }
-  function word(pattern: RegExp) {
-    return match(pattern) ?? invalid(line);
-  }
-  function end() {
-    return !peek() || diagramComment(text, at, line);
-  }
-  function quoted() {
-    if (!take('"')) return invalid(line);
-    const closing = text.indexOf('"', at);
-    if (closing === -1) return invalid(line);
-    const value = text.slice(at, closing);
-    at = closing + 1;
-    // Rich label syntax is outside the ER subset. Values that remain are text.
-    if (/<\/?[A-Za-z][^<>]*>|^\s*\x60[\s\S]*\x60\s*$/u.test(value)) return invalid(line);
-    return value;
-  }
-  function label() {
-    const value = peek() === '"' ? quoted() : word(nameWord);
-    return value.trim() ? value : invalid(line);
-  }
-  return { peek, take, match, word, end, quoted, label };
+function label(input: Row) {
+  const value = input.peek() === '"' ? quoted(input) : input.name(nameWord);
+  return value.trim() ? value : input.invalid();
 }
 
-type ErRow = ReturnType<typeof erRow>;
-
-function entityId(input: ErRow, line: number) {
-  const quoted = input.peek() === '"';
-  const id = input.label();
-  return !quoted && reserved.test(id) ? invalid(line) : id;
+function entityId(input: Row) {
+  const isQuoted = input.peek() === '"';
+  const id = label(input);
+  return !isQuoted && reserved.test(id) ? input.invalid() : id;
 }
 
-function cardinality(input: ErRow, options: ReadonlyArray<readonly [string, ErCardinality]>) {
+function cardinality(input: Row, options: ReadonlyArray<readonly [string, ErCardinality]>) {
   return options.find(
     ([token]) => input.take(token) || (token.includes("o") && input.take(token.toUpperCase())),
   )?.[1];
 }
 
-function attribute(input: ErRow, line: number): ErAttribute {
-  const type = input.word(attributeWord) + (input.take("?") ? "?" : "");
+function attribute(input: Row): ErAttribute {
+  const type = input.name(attributeWord) + (input.take("?") ? "?" : "");
   const primary = input.take("*");
-  const name = input.word(attributeWord);
+  const name = input.name(attributeWord);
   const keys: ErKey[] = [];
-  let key = input.match(keyWord);
+  let key = input.optionalName(keyWord);
   if (key !== undefined) {
     for (;;) {
       const upper = key.toUpperCase();
-      if (upper !== "PK" && upper !== "FK" && upper !== "UK") return invalid(line);
+      if (upper !== "PK" && upper !== "FK" && upper !== "UK") return input.invalid();
       keys.push(upper);
       if (!input.take(",")) break;
-      key = input.word(keyWord);
+      key = input.name(keyWord);
     }
   }
   if (primary && !keys.includes("PK")) keys.unshift("PK");
-  const comment = input.peek() === '"' ? input.quoted() : undefined;
+  const comment = input.peek() === '"' ? quoted(input) : undefined;
   return { type, name, keys, ...(comment === undefined ? {} : { comment }) };
 }
 
@@ -157,69 +118,69 @@ export function erBody() {
     return value;
   }
 
-  function attributes(input: ErRow, number: number) {
+  function attributes(input: Row, number: number) {
     while (!input.end()) {
       if (input.take("}")) {
         block = undefined;
-        if (!input.end()) return invalid(number);
+        if (!input.end()) return rejectAt(number);
         return;
       }
       if (attributeCount >= diagramLimits.sourceLines)
         throw new Error("Mermaidの属性は200件までです（" + number + "行目）。");
-      if (!block) return invalid(number);
-      block.entity.attributes.push(attribute(input, number));
+      if (!block) return rejectAt(number);
+      block.entity.attributes.push(attribute(input));
       attributeCount++;
     }
   }
 
   function line(text: string, number: number) {
-    const input = erRow(text, number);
+    const input = row(text, number);
     if (input.end()) return;
     if (block) return attributes(input, number);
 
-    const quoted = input.peek() === '"';
-    const from = input.label();
-    if (!quoted && from.toLowerCase() === "direction") {
-      const next = input.word(nameWord).toUpperCase();
+    const isQuoted = input.peek() === '"';
+    const from = label(input);
+    if (!isQuoted && from.toLowerCase() === "direction") {
+      const next = input.name(nameWord).toUpperCase();
       if ((next !== "TB" && next !== "BT" && next !== "LR" && next !== "RL") || !input.end())
-        return invalid(number);
+        return rejectAt(number);
       direction = next;
       return;
     }
-    if (!quoted && reserved.test(from)) return invalid(number);
+    if (!isQuoted && reserved.test(from)) return rejectAt(number);
 
     const fromCardinality = cardinality(input, leftMarks);
     if (fromCardinality) {
       edgeBudget(relationships.length + 1, number);
       const identifying = input.take("--");
-      if (!identifying && !input.take("..")) return invalid(number);
+      if (!identifying && !input.take("..")) return rejectAt(number);
       const toCardinality = cardinality(input, rightMarks);
-      if (!toCardinality) return invalid(number);
-      const to = entityId(input, number);
-      if (!input.take(":")) return invalid(number);
-      const label = input.label();
-      if (!input.end()) return invalid(number);
+      if (!toCardinality) return rejectAt(number);
+      const to = entityId(input);
+      if (!input.take(":")) return rejectAt(number);
+      const role = label(input);
+      if (!input.end()) return rejectAt(number);
       entity(from, number);
       entity(to, number);
-      relationships.push({ from, to, fromCardinality, toCardinality, identifying, label });
+      relationships.push({ from, to, fromCardinality, toCardinality, identifying, label: role });
       return;
     }
 
     let alias: string | undefined;
     if (input.take("[")) {
-      alias = input.label();
-      if (!input.take("]")) return invalid(number);
+      alias = label(input);
+      if (!input.take("]")) return rejectAt(number);
     }
     if (input.take("{")) {
       block = { entity: entity(from, number, alias), line: number };
       return attributes(input, number);
     }
-    if (!input.end()) return invalid(number);
+    if (!input.end()) return rejectAt(number);
     entity(from, number, alias);
   }
 
   function diagram(): Er | undefined {
-    if (block) return invalid(block.line);
+    if (block) return rejectAt(block.line);
     if (!entities.size) return;
     return {
       kind: "er",

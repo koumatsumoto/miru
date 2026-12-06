@@ -1,5 +1,5 @@
 import { compareTreeEntries } from "../shared/tree-order.js";
-import { missingPath, nodeErrorCode } from "./node-errors.js";
+import { missingPath, missingPathComponent, nodeErrorCode } from "./node-errors.js";
 import {
   treeBatchLimit,
   expansionRowLimit,
@@ -130,7 +130,7 @@ async function treeSnapshot(root: string, signal?: AbortSignal): Promise<Snapsho
       if (!info.isDirectory()) throw changed();
       return info;
     } catch (error) {
-      if (missingPath(error) || nodeErrorCode(error) === "ENOTDIR") throw changed();
+      if (missingPathComponent(error)) throw changed();
       throw error;
     }
   }

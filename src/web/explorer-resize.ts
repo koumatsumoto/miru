@@ -1,6 +1,6 @@
 const preference = "miru.explorer-width";
 
-export function bindExplorerResize(handle: HTMLElement) {
+export function bindExplorerResize(handle: HTMLElement, focusFallback: HTMLElement) {
   const layout = handle.parentElement!;
   const styles = getComputedStyle(layout);
   const minimum = Number.parseInt(styles.getPropertyValue("--explorer-min"), 10);
@@ -38,6 +38,19 @@ export function bindExplorerResize(handle: HTMLElement) {
   }
   window.addEventListener("resize", () => display(drag?.requested ?? preferred));
   display(preferred);
+  handle.addEventListener("focusout", (event) => {
+    if (event.relatedTarget) return;
+    // A narrow viewport can hide a focused separator before the resize event.
+    // Only return to the Explorer if the browser did not focus another control.
+    queueMicrotask(() => {
+      if (
+        document.activeElement === document.body &&
+        document.hasFocus() &&
+        !handle.getClientRects().length
+      )
+        focusFallback.focus({ preventScroll: true });
+    });
+  });
   handle.addEventListener("pointerdown", (event) => {
     if (!event.isPrimary || event.button !== 0 || drag) return;
     event.preventDefault();

@@ -1,8 +1,9 @@
-import { chmod, lstat, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { residentStatus, stopResident } from "../src/server/daemon-client";
+import { serveDaemon } from "../src/server/daemon";
 import { residentPort } from "../src/server/daemon-protocol";
 
 afterEach(() => vi.unstubAllEnvs());
@@ -36,17 +37,36 @@ it("keeps the running fixed port unless an explicit setting is invalid or reques
   expect(() => residentPort(19100)).toThrow("1024〜65535");
 });
 
-it.skipIf(process.getuid === undefined)(
-  "explains an overlong runtime directory without creating it or opening a control socket",
-  async () => {
-    const parent = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-runtime-config-")));
-    const directory = path.join(parent, "日本語の一時ディレクトリ".repeat(4));
+it.skipIf(process.getuid === undefined).each(["a", "日"])(
+  "accepts a 103-byte socket path but rejects 104 bytes for both startup and status (%s)",
+  async (character) => {
+    const parent = await realpath(await mkdtemp(path.join(os.tmpdir(), "ms-")));
+    const socketName = "d-0000000000000000.sock";
+    const remaining = 103 - Buffer.byteLength(path.join(parent, "x", socketName)) + 1;
+    const bytesPerCharacter = Buffer.byteLength(character);
+    const name =
+      character.repeat(Math.floor(remaining / bytesPerCharacter)) +
+      "x".repeat(remaining % bytesPerCharacter);
+    const directory = path.join(parent, name);
+    const socket = path.join(directory, socketName);
+    const overlong = directory + "x";
     try {
+      expect(Buffer.byteLength(socket)).toBe(103);
       vi.stubEnv("MIRU_RUNTIME_DIR", directory);
+      // Status may inspect a not-yet-created runtime; startup requires it to exist.
+      await expect(residentStatus()).resolves.toBeUndefined();
+      await expect(serveDaemon(socket, process.argv[0])).rejects.toMatchObject({ code: "ENOENT" });
+
+      const overlongSocket = path.join(overlong, socketName);
+      expect(Buffer.byteLength(overlongSocket)).toBe(104);
+      vi.stubEnv("MIRU_RUNTIME_DIR", overlong);
       await expect(residentStatus()).rejects.toThrow(
         "MIRU_RUNTIME_DIR is too long for a Unix socket; choose a shorter path.",
       );
-      await expect(lstat(directory)).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(serveDaemon(overlongSocket, process.argv[0])).rejects.toThrow(
+        "Miru の常駐ソケットの場所が不正です。",
+      );
+      expect(await readdir(parent)).toEqual([]);
     } finally {
       await rm(parent, { recursive: true, force: true });
     }

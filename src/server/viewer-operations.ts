@@ -3,7 +3,7 @@ import { EventEmitter, once } from "node:events";
 import { lstat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
-import { nodeErrorCode } from "./node-errors.js";
+import { missingPathComponent, nodeErrorCode } from "./node-errors.js";
 import { absolutePath, explicitTargetError, Workspace, UserError } from "./workspace.js";
 import {
   readContent,
@@ -253,11 +253,10 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
         const relativePath = path.relative(workspace.root!, workspace.entryPath(body.id));
         return { ...file, relativePath: relativePath.split(path.sep).join("/") };
       } catch (error) {
-        const code = nodeErrorCode(error);
         // An editor can move the file after scope resolution but before opening it.
-        if (code === "ENOENT" || code === "ENOTDIR")
+        if (missingPathComponent(error))
           throw new UserError("この項目は見つかりません。ページを再読み込みしてください。");
-        if (code === "EIO")
+        if (nodeErrorCode(error) === "EIO")
           throw new UserError(
             "ファイルの読み取り中にストレージエラーが発生しました。接続や保存先を確認し、再度選んでください。",
           );

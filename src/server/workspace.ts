@@ -1,4 +1,4 @@
-import { missingPath, nodeErrorCode } from "./node-errors.js";
+import { missingPath, missingPathComponent, nodeErrorCode } from "./node-errors.js";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { lstat, realpath, stat } from "node:fs/promises";
 import path from "node:path";
@@ -94,8 +94,7 @@ export class Workspace {
   async open(target: string, boundary?: string, kind?: "directory"): Promise<void> {
     const changed = () => new UserError("フォルダが変わりました。ページを再読み込みしてください。");
     const stillPresent = (error: unknown): never => {
-      if (kind === "directory" && (missingPath(error) || nodeErrorCode(error) === "ENOTDIR"))
-        throw changed();
+      if (kind === "directory" && missingPathComponent(error)) throw changed();
       throw error;
     };
     const resolved = await realpath(target).catch(stillPresent);
@@ -123,7 +122,7 @@ export class Workspace {
         throw changed();
       this.root = actual;
     } catch (error) {
-      if (missingPath(error) || nodeErrorCode(error) === "ENOTDIR") throw changed();
+      if (missingPathComponent(error)) throw changed();
       if (nodeErrorCode(error) === "ELOOP") throw new UserError(unresolvedLinkMessage);
       throw error;
     }
@@ -187,7 +186,7 @@ export class Workspace {
         }
         return target;
       }
-      if (missingPath(error) || nodeErrorCode(error) === "ENOTDIR") throw stale();
+      if (missingPathComponent(error)) throw stale();
       throw error;
     }
   }

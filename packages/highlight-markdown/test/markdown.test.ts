@@ -1,5 +1,7 @@
 import { expect, it } from "vite-plus/test";
 import {
+  type Language,
+  type TokenKind,
   createRegistry,
   displayIntervals,
   tokenize,
@@ -16,6 +18,19 @@ import {
   yaml,
 } from "@koumatsumoto/miru-highlight/languages";
 import { markdownLanguage } from "../src/index.ts";
+
+function markdownTokens(source: string, maxTokens: number, ...embedded: Language[]) {
+  const registry = createRegistry([markdownLanguage, ...embedded]);
+  const result = tokenize(registry, markdownLanguage, source, { maxTokens, maxEmbeddedDepth: 1 });
+  if (result.status !== "ok") throw new Error(result.reason);
+  const tokens = result.tokens;
+  return {
+    tokens,
+    text: (kind: TokenKind) =>
+      tokens.filter((token) => token.kind === kind).map(({ from, to }) => source.slice(from, to)),
+  };
+}
+
 it("maps tokens in a quoted code fence back across CRLF to the original source", () => {
   const source = "# Hello **world**\r\n\r\n> \x60\x60\x60ts\r\n> const g = '🐈'\r\n> \x60\x60\x60";
   const registry = createRegistry([typescript, markdownLanguage]);
@@ -41,19 +56,10 @@ it("maps plain YAML folding inside a quoted fence without coloring the quote mar
     "> ready: true",
     "> " + fence,
   ].join("\r\n");
-  const registry = createRegistry([yaml, markdownLanguage]);
-  const result = tokenize(registry, markdownLanguage, source, {
-    maxTokens: 200,
-    maxEmbeddedDepth: 1,
-  });
-  if (result.status !== "ok") throw new Error(result.reason);
-  const spans = (kind: string) =>
-    result.tokens
-      .filter((token) => token.kind === kind)
-      .map(({ from, to }) => source.slice(from, to));
-  expect(spans("literal")).toEqual(["true"]);
-  expect(spans("string").join("")).toBe("false\r\n\r\n  published 🐈");
-  expect(spans("marker").filter((text) => text === ">")).toHaveLength(6);
+  const view = markdownTokens(source, 200, yaml);
+  expect(view.text("literal")).toEqual(["true"]);
+  expect(view.text("string").join("")).toBe("false\r\n\r\n  published 🐈");
+  expect(view.text("marker").filter((text) => text === ">")).toHaveLength(6);
 });
 
 it.each(["\n", "\r", "\r\n"])(
@@ -73,25 +79,17 @@ it.each(["\n", "\r", "\r\n"])(
       "",
       "# 結果",
     ].join(eol);
-    const result = tokenize(createRegistry([yaml, markdownLanguage]), markdownLanguage, source, {
-      maxTokens: 200,
-      maxEmbeddedDepth: 1,
-    });
-    if (result.status !== "ok") throw new Error(result.reason);
-    expect(validTokens(source, result.tokens)).toBe(true);
-    const text = (kind: string) =>
-      result.tokens
-        .filter((token) => token.kind === kind)
-        .map(({ from, to }) => source.slice(from, to));
+    const view = markdownTokens(source, 200, yaml);
+    expect(validTokens(source, view.tokens)).toBe(true);
 
-    expect(text("property")).toEqual(["message", "block", "ready"]);
-    expect(text("string")).toEqual(['"予定🐈' + eol, eol, quotedTail, blockText]);
-    expect(text("comment")).toEqual(["# outside"]);
-    expect(text("literal")).toEqual(["true"]);
-    expect(text("marker").filter((token) => token === ">")).toHaveLength(8);
-    expect(text("heading")).toEqual([" 結果"]);
+    expect(view.text("property")).toEqual(["message", "block", "ready"]);
+    expect(view.text("string")).toEqual(['"予定🐈' + eol, eol, quotedTail, blockText]);
+    expect(view.text("comment")).toEqual(["# outside"]);
+    expect(view.text("literal")).toEqual(["true"]);
+    expect(view.text("marker").filter((token) => token === ">")).toHaveLength(8);
+    expect(view.text("heading")).toEqual([" 結果"]);
     const from = source.indexOf(quotedTail);
-    expect(result.tokens).toContainEqual({ from, to: from + quotedTail.length, kind: "string" });
+    expect(view.tokens).toContainEqual({ from, to: from + quotedTail.length, kind: "string" });
   },
 );
 
@@ -115,63 +113,40 @@ it.each(["\n", "\r", "\r\n"])(
       "",
       "# 結果",
     ].join(eol);
-    const registry = createRegistry([json, jsonc, markdownLanguage]);
-    const result = tokenize(registry, markdownLanguage, source, {
-      maxTokens: 200,
-      maxEmbeddedDepth: 1,
-    });
-    if (result.status !== "ok") throw new Error(result.reason);
-    expect(validTokens(source, result.tokens)).toBe(true);
-    const text = (kind: string) =>
-      result.tokens
-        .filter((token) => token.kind === kind)
-        .map(({ from, to }) => source.slice(from, to));
-    expect(text("comment")).toEqual(comment.map((line) => line + eol));
-    expect(text("property")).toEqual([property, '"enabled"']);
-    expect(text("string")).toEqual([value]);
-    expect(text("literal")).toEqual(["true"]);
-    expect(text("code")).toContain(object + eol);
-    expect(text("heading")).toEqual([" 結果"]);
+    const view = markdownTokens(source, 200, json, jsonc);
+    expect(validTokens(source, view.tokens)).toBe(true);
+    expect(view.text("comment")).toEqual(comment.map((line) => line + eol));
+    expect(view.text("property")).toEqual([property, '"enabled"']);
+    expect(view.text("string")).toEqual([value]);
+    expect(view.text("literal")).toEqual(["true"]);
+    expect(view.text("code")).toContain(object + eol);
+    expect(view.text("heading")).toEqual([" 結果"]);
     const from = source.lastIndexOf(property);
-    expect(result.tokens).toContainEqual({ from, to: from + property.length, kind: "property" });
+    expect(view.tokens).toContainEqual({ from, to: from + property.length, kind: "property" });
   },
 );
 
 it("uses SQLite's original newline semantics when mapping fenced SQL onto Markdown", () => {
   const source = "> ~~~sql\r\n> -- note 🐈\r> SELECT 4;\n> SELECT 7;\r\n> ~~~";
-  const registry = createRegistry([sql, markdownLanguage]);
-  const result = tokenize(registry, markdownLanguage, source, {
-    maxTokens: 200,
-    maxEmbeddedDepth: 1,
-  });
-  if (result.status !== "ok") throw new Error(result.reason);
-  const spans = (kind: string) =>
-    result.tokens
-      .filter((token) => token.kind === kind)
-      .map(({ from, to }) => source.slice(from, to));
-  expect(spans("comment")).toEqual(["-- note 🐈\r", "SELECT 4;"]);
-  expect(spans("keyword")).toEqual(["SELECT"]);
-  expect(spans("number")).toEqual(["7"]);
-  expect(spans("marker").filter((text) => text === ">")).toHaveLength(5);
+  const view = markdownTokens(source, 200, sql);
+  expect(view.text("comment")).toEqual(["-- note 🐈\r", "SELECT 4;"]);
+  expect(view.text("keyword")).toEqual(["SELECT"]);
+  expect(view.text("number")).toEqual(["7"]);
+  expect(view.text("marker").filter((text) => text === ">")).toHaveLength(5);
 });
 
 it("colors a fence after a UTF-8 signature at its original source positions", () => {
   const source = "\uFEFF~~~CSS\r\n.x { color: #acf }\r\n~~~";
-  const registry = createRegistry([css, markdownLanguage]);
-  const result = tokenize(registry, markdownLanguage, source, {
-    maxTokens: 200,
-    maxEmbeddedDepth: 1,
-  });
-  if (result.status !== "ok") throw new Error(result.reason);
-  expect(result.tokens[0]).toMatchObject({ from: 1 });
-  const property = result.tokens.find((t) => t.kind === "property");
+  const view = markdownTokens(source, 200, css);
+  expect(view.tokens[0]).toMatchObject({ from: 1 });
+  const property = view.tokens.find((t) => t.kind === "property");
   expect(property).toEqual({
     kind: "property",
     from: source.indexOf("color"),
     to: source.indexOf(":"),
   });
   expect(
-    result.tokens.filter((t) => t.kind === "literal").map((t) => source.slice(t.from, t.to)),
+    view.tokens.filter((t) => t.kind === "literal").map((t) => source.slice(t.from, t.to)),
   ).toEqual(["#acf"]);
 });
 
@@ -182,12 +157,8 @@ it.each([
   "colors only the original HTML fragments of a list item's %s, not its indentation",
   (_name, lines, expected) => {
     const source = "- 本文\r\n\r\n" + lines.join("\r\n");
-    const result = tokenize(createRegistry([markdownLanguage]), markdownLanguage, source, {
-      maxTokens: 100,
-      maxEmbeddedDepth: 1,
-    });
-    if (result.status !== "ok") throw new Error(result.reason);
-    const tags = result.tokens.filter((token) => token.kind === "tag");
+    const view = markdownTokens(source, 100);
+    const tags = view.tokens.filter((token) => token.kind === "tag");
     expect(tags.map(({ from, to }) => source.slice(from, to)).join("")).toBe(expected);
   },
 );
@@ -206,13 +177,9 @@ it.each([
     ["> - ", ">   "],
   ]) {
     const source = first + open + "最初🐈\r\n" + next + "次の行" + close;
-    const result = tokenize(createRegistry([markdownLanguage]), markdownLanguage, source, {
-      maxTokens: 100,
-      maxEmbeddedDepth: 1,
-    });
-    if (result.status !== "ok") throw new Error(result.reason);
+    const view = markdownTokens(source, 100);
     expect(
-      result.tokens
+      view.tokens
         .filter((token) => token.kind === kind)
         .map(({ from, to }) => source.slice(from, to)),
     ).toEqual(["最初🐈\r\n", "次の行", ...(kind === "link" ? [close.slice(1)] : [])]);
@@ -230,25 +197,12 @@ it.each(["\n", "\r", "\r\n"])(
       ">   \t  注記 */",
       ">    const 値 = 42;",
     ].join(eol);
-    const result = tokenize(
-      createRegistry([markdownLanguage, typescript]),
-      markdownLanguage,
-      source,
-      {
-        maxTokens: 100,
-        maxEmbeddedDepth: 1,
-      },
-    );
-    if (result.status !== "ok") throw new Error(result.reason);
-    const spans = (kind: string) =>
-      result.tokens
-        .filter((token) => token.kind === kind)
-        .map(({ from, to }) => source.slice(from, to));
-    expect(spans("comment")).toEqual(["/* 猫🐈" + eol, "\t  注記 */"]);
-    expect(spans("keyword")).toEqual(["const"]);
-    expect(spans("number")).toEqual(["42"]);
-    expect(spans("marker")).toEqual([">", "-", ">", ">", "~~~ts", ">", ">", ">"]);
-    expect(result.tokens.at(-1)?.to).toBe(source.length);
+    const view = markdownTokens(source, 100, typescript);
+    expect(view.text("comment")).toEqual(["/* 猫🐈" + eol, "\t  注記 */"]);
+    expect(view.text("keyword")).toEqual(["const"]);
+    expect(view.text("number")).toEqual(["42"]);
+    expect(view.text("marker")).toEqual([">", "-", ">", ">", "~~~ts", ">", ">", ">"]);
+    expect(view.tokens.at(-1)?.to).toBe(source.length);
   },
 );
 
@@ -265,12 +219,8 @@ it("projects the regexp after an interface in a nested TSX fence through mixed l
     secondComment +
     ` interface ${name} /* 名前 */ { key: string } /* 後 */ ${pattern}.test(title);\n` +
     '>    const element = <Label text="値𐐨" />;\r>    ~~~~~\r\n# 次𐐨';
-  const result = tokenize(createRegistry([markdownLanguage, tsx]), markdownLanguage, source, {
-    maxTokens: 150,
-    maxEmbeddedDepth: 1,
-  });
-  if (result.status !== "ok") throw new Error(result.reason);
-  expect(validTokens(source, result.tokens)).toBe(true);
+  const view = markdownTokens(source, 150, tsx);
+  expect(validTokens(source, view.tokens)).toBe(true);
   for (const [snippet, kind] of [
     [firstComment, "comment"],
     [secondComment, "comment"],
@@ -281,14 +231,10 @@ it("projects the regexp after an interface in a nested TSX fence through mixed l
     [" 次𐐨", "heading"],
   ] as const) {
     const from = source.indexOf(snippet);
-    expect(result.tokens).toContainEqual({ from, to: from + snippet.length, kind });
+    expect(view.tokens).toContainEqual({ from, to: from + snippet.length, kind });
   }
-  const spans = (kind: string) =>
-    result.tokens
-      .filter((token) => token.kind === kind)
-      .map(({ from, to }) => source.slice(from, to));
-  expect(spans("regexp")).toEqual([pattern]);
-  expect(spans("marker")).toEqual([
+  expect(view.text("regexp")).toEqual([pattern]);
+  expect(view.text("marker")).toEqual([
     ">",
     "-",
     ">",
@@ -368,11 +314,7 @@ it("colors the task at its own source position without promoting checkbox-shaped
     ">   | --- | --- |",
     ">   | [X] | ~~暫定~~ |",
   ].join("\r\n");
-  const result = tokenize(createRegistry([markdownLanguage]), markdownLanguage, source, {
-    maxTokens: 100,
-    maxEmbeddedDepth: 1,
-  });
-  if (result.status !== "ok") throw new Error(result.reason);
+  const view = markdownTokens(source, 100);
   for (const [fragment, kind] of [
     ["[ ]", "marker"],
     ["見積🐈", "strong"],
@@ -380,10 +322,10 @@ it("colors the task at its own source position without promoting checkbox-shaped
     ["暫定", "strike"],
   ] as const) {
     const from = source.indexOf(fragment);
-    expect(result.tokens).toContainEqual({ from, to: from + fragment.length, kind });
+    expect(view.tokens).toContainEqual({ from, to: from + fragment.length, kind });
   }
   const literal = source.indexOf("[X]");
-  expect(result.tokens.some(({ from, to }) => from < literal + 3 && to > literal)).toBe(false);
+  expect(view.tokens.some(({ from, to }) => from < literal + 3 && to > literal)).toBe(false);
 });
 
 it("leaves GFM URL suffix punctuation and an explicit link's quote prefix outside link color", () => {
@@ -393,12 +335,8 @@ it("leaves GFM URL suffix punctuation and an explicit link's quote prefix outsid
   const source = ["﻿> 参照 (" + automatic + suffix, "> [日程\\]](" + literal, '>  "予定" )'].join(
     "\r\n",
   );
-  const result = tokenize(createRegistry([markdownLanguage]), markdownLanguage, source, {
-    maxTokens: 100,
-    maxEmbeddedDepth: 1,
-  });
-  if (result.status !== "ok") throw new Error(result.reason);
-  expect(result.tokens.map(({ kind, from, to }) => [kind, source.slice(from, to)])).toEqual([
+  const view = markdownTokens(source, 100);
+  expect(view.tokens.map(({ kind, from, to }) => [kind, source.slice(from, to)])).toEqual([
     ["marker", ">"],
     ["link", automatic],
     ["marker", ">"],
@@ -425,31 +363,22 @@ it("keeps pasted brackets and entity text separate from two real fences and thei
     ">   const raw = '[]';",
     ">   ```",
   ].join("\r\n");
-  const registry = createRegistry([markdownLanguage, json, typescript]);
-  const result = tokenize(registry, markdownLanguage, source, {
-    maxTokens: 200,
-    maxEmbeddedDepth: 1,
-  });
-  if (result.status !== "ok") throw new Error(result.reason);
-  const authored = (kind: string) =>
-    result.tokens
-      .filter((token) => token.kind === kind)
-      .map(({ from, to }) => source.slice(from, to));
-  expect(validTokens(source, result.tokens)).toBe(true);
-  expect(authored("link")).toEqual(["記録&#93;", "(guide.md)"]);
-  expect(authored("property")).toEqual(['"steps"']);
-  expect(authored("string")).toEqual(['"&lbrack;"', '"[]"', '"𠮷"', "'[]'"]);
-  expect(authored("keyword")).toEqual(["const"]);
-  expect(authored("marker").filter((text) => text.length > 1)).toEqual([
+  const view = markdownTokens(source, 200, json, typescript);
+  expect(validTokens(source, view.tokens)).toBe(true);
+  expect(view.text("link")).toEqual(["記録&#93;", "(guide.md)"]);
+  expect(view.text("property")).toEqual(['"steps"']);
+  expect(view.text("string")).toEqual(['"&lbrack;"', '"[]"', '"𠮷"', "'[]'"]);
+  expect(view.text("keyword")).toEqual(["const"]);
+  expect(view.text("marker").filter((text) => text.length > 1)).toEqual([
     "~~~&#x6a;son snapshot",
     "~~~~~",
     "```ts",
     "```",
   ]);
-  expect(authored("marker").filter((text) => text === ">")).toHaveLength(9);
+  expect(view.text("marker").filter((text) => text === ">")).toHaveLength(9);
   for (const prose of [literal, continuation]) {
     const from = source.indexOf(prose);
-    expect(result.tokens.some((token) => token.from < from + prose.length && token.to > from)).toBe(
+    expect(view.tokens.some((token) => token.from < from + prose.length && token.to > from)).toBe(
       false,
     );
   }
@@ -464,22 +393,10 @@ it.each([
   (first, next) => {
     for (const eol of ["\n", "\r\n", "\r"]) {
       const source = [first + "最初🐈", next + "次の行𐐨", next + "===   "].join(eol);
-      const result = tokenize(createRegistry([markdownLanguage]), markdownLanguage, source, {
-        maxTokens: 100,
-        maxEmbeddedDepth: 1,
-      });
-      if (result.status !== "ok") throw new Error(result.reason);
-      expect(validTokens(source, result.tokens)).toBe(true);
-      expect(
-        result.tokens
-          .filter(({ kind }) => kind === "heading")
-          .map(({ from, to }) => source.slice(from, to)),
-      ).toEqual(["最初🐈" + eol, "次の行𐐨" + eol]);
-      expect(
-        result.tokens
-          .filter(({ kind }) => kind === "marker")
-          .map(({ from, to }) => source.slice(from, to)),
-      ).toContain("===");
+      const view = markdownTokens(source, 100);
+      expect(validTokens(source, view.tokens)).toBe(true);
+      expect(view.text("heading")).toEqual(["最初🐈" + eol, "次の行𐐨" + eol]);
+      expect(view.text("marker")).toContain("===");
     }
   },
 );
@@ -487,12 +404,8 @@ it.each([
 it("keeps a contiguous Setext heading in a single range, excluding the underline padding", () => {
   const text = "最初🐈\r\n次の行𐐨\r\n";
   const source = text + "  --- \r\n";
-  const result = tokenize(createRegistry([markdownLanguage]), markdownLanguage, source, {
-    maxTokens: 100,
-    maxEmbeddedDepth: 1,
-  });
-  if (result.status !== "ok") throw new Error(result.reason);
-  expect(result.tokens).toEqual([
+  const view = markdownTokens(source, 100);
+  expect(view.tokens).toEqual([
     { kind: "heading", from: 0, to: text.length },
     { kind: "marker", from: text.length + 2, to: text.length + 5 },
   ]);

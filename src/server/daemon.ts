@@ -11,8 +11,10 @@ import {
   assertPrivateDaemonSocket,
   daemonControlLimit,
   daemonControlPath,
+  daemonSocketName,
   entryGeneration,
   launchGrantTtlMs,
+  maxDaemonSocketPathBytes,
   readPublishedDaemon,
   residentHost,
   residentPort,
@@ -156,8 +158,8 @@ export async function serveDaemon(
   if (
     !path.isAbsolute(socketPath) ||
     socketPath !== path.resolve(socketPath) ||
-    !/^d-[a-f0-9]{16}\.sock$/u.test(path.basename(socketPath)) ||
-    Buffer.byteLength(socketPath) > 103
+    !daemonSocketName.test(path.basename(socketPath)) ||
+    Buffer.byteLength(socketPath) > maxDaemonSocketPathBytes
   )
     throw new Error("Miru の常駐ソケットの場所が不正です。");
   const directory = path.dirname(socketPath);

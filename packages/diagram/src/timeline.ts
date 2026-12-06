@@ -1,5 +1,4 @@
-import { diagramLimits } from "./limits.ts";
-import { diagramComment, unsupportedConfiguration } from "./syntax.ts";
+import { diagramComment, itemBudget, unsupportedConfiguration } from "./syntax.ts";
 
 type Period = { label: string; events: string[] };
 type Section = { label: string | null; periods: Period[] };
@@ -32,7 +31,7 @@ function eventSeparator(line: string, from: number): number {
 // The package entry point bounds the source and supplies original line numbers.
 export function parseTimeline(
   direction: Timeline["direction"],
-  lines: readonly { text: string; number: number }[],
+  lines: Iterable<readonly [number, string]>,
 ): Timeline {
   const sections: Section[] = [];
   let section: Section | undefined;
@@ -41,13 +40,8 @@ export function parseTimeline(
   let items = 0;
   let periods = 0;
 
-  function takeItem(number: number) {
-    if (items >= diagramLimits.sourceLines)
-      throw new Error("Mermaidの項目は200件までです（" + number + "行目）。");
-    items++;
-  }
-
-  for (const { text, number } of lines) {
+  for (const [index, text] of lines) {
+    const number = index + 1;
     let line = text.trim();
     if (line === "---") unsupportedConfiguration(number);
     if (!line || diagramComment(line, 0, number)) continue;
@@ -62,7 +56,7 @@ export function parseTimeline(
         if (title !== null) invalid();
         title = label;
       } else {
-        takeItem(number);
+        itemBudget(++items, number);
         section = { label, periods: [] };
         sections.push(section);
         period = undefined;
@@ -91,7 +85,7 @@ export function parseTimeline(
       )
         invalid();
       const label = line.slice(0, separator === -1 ? undefined : separator).trim() || invalid();
-      takeItem(number);
+      itemBudget(++items, number);
       if (!section) {
         section = { label: null, periods: [] };
         sections.push(section);
@@ -105,7 +99,7 @@ export function parseTimeline(
     for (let start = separator; start !== -1;) {
       const next = eventSeparator(line, start + 1);
       const label = line.slice(start + 1, next === -1 ? undefined : next).trim() || invalid();
-      takeItem(number);
+      itemBudget(++items, number);
       current.events.push(label);
       start = next;
     }

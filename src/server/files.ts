@@ -1,4 +1,4 @@
-import { missingPath, nodeErrorCode } from "./node-errors.js";
+import { missingPath, missingPathComponent, nodeErrorCode } from "./node-errors.js";
 import {
   hasTwoSearchCharacters,
   isRasterMime,
@@ -60,8 +60,7 @@ export async function inspectSelection(
       if (!(await lstat(target)).isFile()) return null;
       return { file: { ...selection, externalKind: externalKind(target) } };
     } catch (error) {
-      if (missingPath(error) || nodeErrorCode(error) === "ENOTDIR")
-        return { ...selection, missing: target };
+      if (missingPathComponent(error)) return { ...selection, missing: target };
       throw error;
     }
   } catch (error) {
@@ -95,7 +94,7 @@ export async function readRegular(
     if (!info.isFile()) throw new UserError("通常のファイルではありません。");
     const changed = () => new UserError("ファイルが変わりました。更新して再度選んでください。");
     const changedIfMissing = (error: unknown): never => {
-      if (missingPath(error) || nodeErrorCode(error) === "ENOTDIR") throw changed();
+      if (missingPathComponent(error)) throw changed();
       throw error;
     };
     async function verifyName() {
@@ -372,8 +371,7 @@ export async function searchInRoot(
       }
     } catch (error) {
       // A vanished child no longer has results; a folder we could not inspect might.
-      if (directory === root || (!missingPath(error) && nodeErrorCode(error) !== "ENOTDIR"))
-        interrupted = true;
+      if (directory === root || !missingPathComponent(error)) interrupted = true;
     }
   }
   return {
@@ -402,8 +400,7 @@ export async function openSearchResult(workspace: Workspace, id: unknown, textLi
       throw changed();
     await workspace.open(actual, root);
   } catch (error) {
-    const code = nodeErrorCode(error);
-    if (code === "ENOENT" || code === "ENOTDIR") throw changed();
+    if (missingPathComponent(error)) throw changed();
     throw error;
   }
 }
