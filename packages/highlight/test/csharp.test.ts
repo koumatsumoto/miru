@@ -305,6 +305,37 @@ describe("C# names and expressions", () => {
     },
   );
 
+  it("recognizes file-local enums, delegates and modified types without coloring names called file", () => {
+    const source = [
+      "file /* 描画 🐈 */ enum Shade { Grey, Blue }",
+      "file delegate bool Matches(Shade value);",
+      "file static partial class Palette { }",
+      "file readonly record struct Item(Shade Color);",
+      "class Reader { int file; int Get() => this.file; }",
+    ].join("\r\n");
+    expectSpans(source, [
+      ["file", "keyword"],
+      ["/* 描画 🐈 */", "comment"],
+      ["enum", "keyword"],
+      ["file", "keyword"],
+      ["delegate", "keyword"],
+      ["file", "keyword"],
+      ["static", "keyword"],
+      ["partial", "keyword"],
+      ["class", "keyword"],
+      ["file", "keyword"],
+      ["readonly", "keyword"],
+      ["record", "keyword"],
+      ["struct", "keyword"],
+      ["file", "plain"],
+      ["file", "plain"],
+    ]);
+    expectSpans("class C { int @file; void Read() { var file = 1; } }", [
+      ["@file", "plain"],
+      ["file", "plain"],
+    ]);
+  });
+
   it("colors an explicit generic constraint after a type or parameter list", () => {
     expectSpans(
       "interface Box<T> where T : class { T Copy<U>(U item) " +

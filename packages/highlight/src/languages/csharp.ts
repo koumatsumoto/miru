@@ -14,6 +14,16 @@ const types = new Set(
     " ",
   ),
 );
+const typeHeads = new Set(["class", "struct", "interface", "record"]);
+const fileTypeModifiers = new Set([
+  "abstract",
+  "partial",
+  "readonly",
+  "ref",
+  "sealed",
+  "static",
+  "unsafe",
+]);
 const directives = new Set(
   "define undef if elif else endif line error warning region endregion pragma nullable load r".split(
     " ",
@@ -145,8 +155,17 @@ function contextual(
   if (word === "yield") return next === "return" || next === "break";
   if (word === "await") return next === "using" || next === "foreach";
   if (word === "global") return next === "using";
-  if (word === "partial" || word === "file")
-    return ["class", "struct", "interface", "record"].includes(next);
+  if (word === "partial") return typeHeads.has(next);
+  if (word === "file") {
+    let head = next;
+    let end = nextEnd;
+    while (fileTypeModifiers.has(head)) {
+      const start = afterCodeTrivia(source, end);
+      end = identifierEnd(source, start);
+      head = source.slice(start, end);
+    }
+    return typeHeads.has(head) || head === "enum" || head === "delegate";
+  }
   const tail = afterPadding(source, nextEnd);
   if (word === "record") {
     // Only the explicit record forms may cross trivia. Keep the heuristic for
