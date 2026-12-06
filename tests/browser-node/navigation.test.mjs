@@ -188,3 +188,44 @@ test("desktop divider and a long filename leave source, preview and actual Git c
     },
   );
 });
+
+test("reads the selected original while the Git comparison metadata is still loading", async ({
+  browser,
+}) => {
+  const original = "今編集中の原文\r\n";
+  await withViewer(
+    {
+      browser,
+      async prepare({ root, git }) {
+        const file = path.join(root, "notes.txt");
+        await git("init", "-q");
+        await writeFile(file, "前の原文\r\n");
+        await git("add", "--", "notes.txt");
+        await git("commit", "-qm", "before editing");
+        await writeFile(file, original);
+      },
+    },
+    async ({ page }) => {
+      const pending = Promise.withResolvers();
+      const ready = Promise.withResolvers();
+      await page.route("**/api", async (route) => {
+        if (route.request().postDataJSON()?.op === "diff-stages") {
+          pending.resolve();
+          await ready.promise;
+        }
+        await route.fallback();
+      });
+      try {
+        await page.getByRole("button", { name: /^notes\.txt/ }).click();
+        await pending.promise;
+        const diff = page.getByRole("button", { name: "差分", exact: true });
+        await expect(diff).toBeDisabled();
+        await expect(page.locator("#content pre.code")).toHaveJSProperty("textContent", original);
+        ready.resolve();
+        await expect(diff).toBeEnabled();
+      } finally {
+        ready.resolve();
+      }
+    },
+  );
+});
