@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
-import { assertEventually, withViewer } from "./fixtures.mjs";
+import { withViewer } from "./fixtures.mjs";
 
 test("browse a folder, copy a file path, search within the top, and return to the parent", async ({
   browser,
@@ -21,15 +21,13 @@ test("browse a folder, copy a file path, search within the top, and return to th
       assert.equal(await page.title(), "Miru");
       const tabIcon = await page.locator('link[rel~="icon" i]').evaluate((link) => link.href);
       const headerImages = page.getByRole("banner").locator("img:visible");
-      await assertEventually(async () => {
-        const sources = await headerImages.evaluateAll((images) =>
-          images.filter((image) => image.naturalWidth > 0).map((image) => image.currentSrc),
-        );
-        assert.ok(
-          sources.includes(tabIcon),
-          "The header must display the same mark as the browser tab.",
-        );
-      });
+      await expect
+        .poll(() =>
+          headerImages.evaluateAll((images) =>
+            images.filter((image) => image.naturalWidth > 0).map((image) => image.currentSrc),
+          ),
+        )
+        .toContain(tabIcon);
       const tree = page.getByRole("navigation", { name: "ファイルツリー" });
       const folder = tree.getByRole("button", { name: "資料", exact: true });
       const inside = tree.getByRole("button", { name: "notes.txt", exact: true });
@@ -53,9 +51,7 @@ test("browse a folder, copy a file path, search within the top, and return to th
         ).toBeFocused();
       }
       await page.keyboard.press("Enter");
-      await assertEventually(async () =>
-        assert.equal(await page.locator("#folder-name").textContent(), "資料"),
-      );
+      await expect(page.locator("#folder-name")).toHaveText("資料");
       await inside.press("Shift+F10");
       const menu = page.getByRole("menu", { name: "ファイルの操作" });
       await expect(
@@ -68,12 +64,9 @@ test("browse a folder, copy a file path, search within the top, and return to th
       assert.ok(await inside.evaluate((el) => el.matches(":focus")));
       await inside.click({ button: "right" });
       await menu.getByRole("menuitem", { name: "パスをコピー", exact: true }).click();
-      await assertEventually(async () =>
-        assert.equal(
-          await page.evaluate(() => navigator.clipboard.readText()),
-          path.join(root, "資料", "notes.txt"),
-        ),
-      );
+      await expect
+        .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+        .toBe(path.join(root, "資料", "notes.txt"));
 
       const q = page.getByRole("searchbox", { name: "ファイルを検索" });
       await q.fill("notes");
@@ -84,9 +77,7 @@ test("browse a folder, copy a file path, search within the top, and return to th
       await q.press("ArrowDown");
       assert.ok(await hit.evaluate((el) => el.matches(":focus")));
       await page.keyboard.press("Enter");
-      await assertEventually(async () =>
-        assert.equal(await page.locator("#content .code").textContent(), "読めた\n"),
-      );
+      await expect(page.locator("#content .code")).toHaveJSProperty("textContent", "読めた\n");
       await page.getByRole("button", { name: "親を一段表示" }).press("Enter");
       await tree.getByRole("button", { name: "outside.txt", exact: true }).waitFor();
     },
@@ -114,21 +105,19 @@ test("save a theme, return keyboard focus, and keep the reader preference on rel
         await panel.getByRole("heading", { name: "設定" }).evaluate((el) => el.matches(":focus")),
       );
       await panel.getByRole("radio", { name: "ダーク" }).check();
-      await assertEventually(async () => {
-        assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
-        assert.equal(
-          JSON.parse(await readFile(path.join(home, ".miru", "settings.json"), "utf8")).theme,
-          "dark",
+      await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+      await expect(async () => {
+        const settings = JSON.parse(
+          await readFile(path.join(home, ".miru", "settings.json"), "utf8"),
         );
-      });
+        expect(settings.theme).toBe("dark");
+      }).toPass({ timeout: 5000 });
       await page.keyboard.press("Escape");
       assert.ok(await toggle.evaluate((el) => el.matches(":focus")));
       await heading.waitFor();
       await page.reload();
       await heading.waitFor();
-      await assertEventually(async () =>
-        assert.equal(await page.locator("html").getAttribute("data-theme"), "dark"),
-      );
+      await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
     },
   );
 });
@@ -182,19 +171,15 @@ test("desktop divider and a long filename leave source, preview and actual Git c
       const modes = page.getByRole("group", { name: "ファイルの表示方式" });
       await modes.getByRole("button", { name: "コード" }).press("Enter");
       const code = page.locator("#content .code");
-      await assertEventually(async () => assert.ok((await code.textContent()).includes("段落99")));
+      await expect(code).toContainText("段落99");
       const content = page.locator("#content");
       // Check that the actual scroll owner moves; scrollbar decoration alone is not a reading behavior.
       await content.focus();
       await page.keyboard.press("PageDown");
-      await assertEventually(async () =>
-        assert.ok(await content.evaluate((el) => el.scrollTop > 0)),
-      );
+      await expect.poll(() => content.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
       await modes.getByRole("button", { name: "差分" }).press("Enter");
-      await assertEventually(async () => {
-        const text = await content.textContent();
-        assert.ok(text.includes("Before") && text.includes("After"));
-      });
+      await expect(content.locator(".diff-side").first()).toContainText("Before");
+      await expect(content.locator(".diff-side").last()).toContainText("After");
       await modes.getByRole("button", { name: "プレビュー" }).press("Enter");
       await page
         .frameLocator(".document-preview")

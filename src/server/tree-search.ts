@@ -33,6 +33,7 @@ interface SearchEntry {
 
 interface Folder {
   target: string;
+  prefix: string;
   repo: string | null;
 }
 
@@ -100,9 +101,11 @@ export async function searchTree(
   const root = workspace.root;
   if (!root) throw new UserError("先にフォルダを開いてください。");
   const format = (target: string) => slash(path.relative(root, target));
-  const matches = (target: string) => {
-    const value = foldSearchText(format(target));
-    return value.includes(portableNeedle) || value.includes(needle);
+  const matches = (displayPath: string) => {
+    const folded = foldSearchText(displayPath);
+    return (
+      folded.includes(needle) || (portableNeedle !== needle && folded.includes(portableNeedle))
+    );
   };
   function insideDependency(target: string) {
     for (
@@ -140,7 +143,7 @@ export async function searchTree(
     }
     return false;
   }
-  function add(target: string, deleted: boolean) {
+  function add(target: string, displayPath: string, deleted: boolean) {
     if (seen.has(target)) return;
     if (entries.length >= resultLimit) {
       truncated = true;
@@ -151,7 +154,7 @@ export async function searchTree(
       id: workspace.id(target),
       name: path.basename(target),
       path: target,
-      displayPath: format(target),
+      displayPath,
       directory: false,
       deleted,
       symlink: false,
@@ -168,7 +171,8 @@ export async function searchTree(
     if (index > 0 && index % changesPerTurn === 0) await yieldToIo();
     if (stopAtLimit(index >= entryLimit)) break;
     if (!inside(root, change.path) || samePath(root, change.path)) continue;
-    if (options.excludeGit && format(change.path).split("/").includes(".git")) continue;
+    const gitPath = options.excludeGit ? format(change.path) : undefined;
+    if (gitPath?.split("/").includes(".git")) continue;
     const key = pathKey(change.path);
     changes.add(key);
     if (!options.changedOnly && options.excludeIgnored) {
@@ -186,16 +190,17 @@ export async function searchTree(
     }
     // The ordinary walk matches live names on disk; only missing Git entries supplement it.
     if (!options.changedOnly && !isGitDeletion(change)) continue;
-    if (!matches(change.path) || (!options.changedOnly && insideDependency(change.path))) continue;
+    const displayPath = gitPath ?? format(change.path);
+    if (!matches(displayPath) || (!options.changedOnly && insideDependency(change.path))) continue;
     const kind = await checkChange(root, change, signal);
     if (stopAtLimit()) break;
     if (kind === "unavailable") truncated = true;
     else if (kind === "deleted" || (options.changedOnly && kind === "file"))
-      add(change.path, kind === "deleted");
+      add(change.path, displayPath, kind === "deleted");
   }
 
   const repo = options.excludeIgnored && options.repo ? path.resolve(options.repo) : null;
-  const queue: Folder[] = [{ target: root, repo }];
+  const queue: Folder[] = [{ target: root, prefix: "", repo }];
   // Group checks across nearby folders to avoid a Git process per folder or
   // per file. Prune an ignored directory before traversing its children.
   for (let cursor = 0; !options.changedOnly && cursor < queue.length;) {
@@ -237,12 +242,14 @@ export async function searchTree(
             continue;
           }
           if (options.excludeGit && name === ".git") continue;
+          // Form absolute paths only for folders and matching files.
+          const displayPath = folder.prefix + name;
+          if (!directory && !matches(displayPath)) continue;
           const target = path.join(folder.target, name);
           if (directory && dependencyFolderKind(target)) continue;
-          if (!directory && !matches(target)) continue;
           const include = () => {
-            if (directory) queue.push({ target, repo: owner });
-            else add(target, false);
+            if (directory) queue.push({ target, prefix: displayPath + "/", repo: owner });
+            else add(target, displayPath, false);
           };
           if (!owner || (directory ? changedParents : changes).has(pathKey(target))) {
             include();

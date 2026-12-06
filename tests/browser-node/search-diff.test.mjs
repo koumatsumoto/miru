@@ -202,7 +202,13 @@ test("managed folders open on demand; Git-ignored folders filter out without hid
         if (body.op === "list-batch") requests.push(...body.ids);
       });
       // Observe the full reload from before its first listing.
+      const firstListing = page.waitForResponse((response) => {
+        const request = response.request();
+        return request.url().endsWith("/api") && request.postDataJSON()?.op === "list";
+      });
       await page.reload();
+      const { entries } = await (await firstListing).json();
+      const id = entries.find((entry) => entry.name === "node_modules").id;
       const tree = page.locator("#tree");
       const managed = tree.getByRole("button", { name: /node_modules.*Node\.js の依存フォルダ/ });
       const ignored = tree.getByRole("button", { name: /output.*Gitで無視/ });
@@ -210,7 +216,11 @@ test("managed folders open on demand; Git-ignored folders filter out without hid
       await managed.locator(".tree-package-badge").waitFor();
       await ignored.waitFor();
       assert.doesNotMatch((await retained.getAttribute("aria-label")) ?? "", /Gitで無視/);
-      const id = (await managed.getAttribute("aria-controls")).slice("children-".length);
+      const controls = await managed.getAttribute("aria-controls");
+      assert.ok(controls);
+      const children = tree.locator(`[id=${JSON.stringify(controls)}]`);
+      await expect(children).toBeAttached();
+      await expect(children).toBeHidden();
       assert.ok(requests.length > 0 && !requests.includes(id));
       await page.locator("#query").fill("note.txt");
       const results = page.locator("#results");
@@ -218,7 +228,8 @@ test("managed folders open on demand; Git-ignored folders filter out without hid
       assert.equal(await results.getByRole("button", { name: /node_modules/ }).count(), 0);
       await page.locator("#query").press("Escape");
       await managed.press("Enter");
-      await tree.getByRole("button", { name: /^note\.txt/ }).click();
+      await expect(children).toBeVisible();
+      await children.getByRole("button", { name: /^note\.txt/ }).click();
       await page.locator("#content pre.code").filter({ hasText: "member: node_modules" }).waitFor();
       assert.equal(requests.filter((item) => item === id).length, 1);
       await page.getByRole("button", { name: "絞り込み", exact: true }).click();

@@ -18,4 +18,10 @@
 - **Mermaid を表示する：** [図の共通契約](../packages/diagram/test/diagram-behavior.test.ts)、[図種ごとの構文・配置・描画](../packages/diagram/test/)。
 - **変更を確認する：** [原文と改行を残す行比較](../packages/diff/test/line-comparison.test.ts)、[Git からの取得](../tests/git.test.ts)、[差分の表示](../tests/diff-view.test.ts)。画面での差分への切り替えは上の検索と同じブラウザーテストで確認できます。
 
+## 起動・隔離・配布を確かめる
+
+- **起動・復元・終了：** [CLI の行指定とモード](../tests/cli-arguments.test.ts)、[ブラウザーの復元と終了](../tests/browser-node/runtime.test.mjs)、[終了時の書き込み](../tests/foreground-file-change-shutdown.test.ts)、[常駐とタブの継続](../scripts/daemon-smoke.mjs)。
+- **読み取りの境界：** [HTTP・認証・タブ間分離・原文の扱い](../tests/server.test.ts)、[読み取り中の保存と上限](../tests/bounded-read.test.ts)、[プレビューの資源と隔離](../tests/browser-node/preview.test.mjs)。
+- **配布・更新：** [配布物のオフライン導入と削除](../scripts/pack-smoke.mjs)、[世代の切り替えと復旧](../tests/local-update.test.ts)、[上流からの更新](../tests/upstream-update.test.ts)。
+
 テストを追加するときは、仕様番号や実装手順ではなく、利用者が確認できる結果を名前と期待値に書きます。実行は [README の検証手順](../README.md#development-and-verification)を参照してください。

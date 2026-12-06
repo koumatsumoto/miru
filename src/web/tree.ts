@@ -76,7 +76,6 @@ export function createTree(
   const explorer = element("explorer");
   const heading = element("folder-name");
   const menu = bindExplorerMenu({ explorer, heading, fileAction, mutateEntry, retry });
-  let folderOccurrence = 0;
   let generation = 0;
   let renderReads: AbortController | undefined;
   let searchRequest: AbortController | undefined;
@@ -186,6 +185,7 @@ export function createTree(
     currentRows = active;
     const plain = !query.trim() && !filters.changedOnly && !filters.excludeIgnored;
     const phase = plain ? { phase: "plain" as const } : {};
+    let folderOccurrence = 0;
     let selectedId = pendingId ? null : view.selected;
     let selectedButton: HTMLButtonElement | undefined;
     let pendingButton: HTMLButtonElement | undefined;
@@ -401,11 +401,8 @@ export function createTree(
           const nested = document.createElement("div");
           nested.className = "tree-children";
           if (dependency) nested.setAttribute("data-defer-restore", "");
-          // A real folder and a shortcut can list the same server entry in two places.
-          const nestedId = `children-${entry.id}`;
-          nested.id = document.getElementById(nestedId)
-            ? `tree-folder-occurrence-${++folderOccurrence}`
-            : nestedId;
+          // A real folder and a shortcut can each render the same server entry.
+          nested.id = `tree-folder-occurrence-${++folderOccurrence}`;
           nested.style.setProperty("--tree-depth", String(depth));
           nested.hidden = true;
           folderIdentities.set(nested, entry.id);
@@ -564,8 +561,9 @@ export function createTree(
         const isIgnored = row.entry.directory && !row.entry.symlink && ignored.has(row.entry.id);
         const retained = deleted.get(row.entry.id);
         const isDeleted = Boolean(retained);
+        const isChanged = isDeleted || changed.has(row.entry.id);
         if (
-          row.entry.changed === (changed.has(row.entry.id) || isDeleted) &&
+          row.entry.changed === isChanged &&
           row.entry.deleted === isDeleted &&
           Boolean(row.entry.ignored) === isIgnored
         )
@@ -588,7 +586,7 @@ export function createTree(
           continue;
         }
         const deletionChanged = row.entry.deleted !== isDeleted;
-        row.entry.changed = changed.has(row.entry.id) || isDeleted;
+        row.entry.changed = isChanged;
         row.entry.deleted = isDeleted;
         row.entry.ignored = isIgnored;
         if (isDeleted) row.entry.externalKind = null;

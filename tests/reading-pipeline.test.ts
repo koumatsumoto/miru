@@ -75,24 +75,7 @@ describe("the reading pipeline", () => {
     expect(validTokens(source, result.tokens)).toBe(true);
   });
 
-  it("reports original UTF-16 intervals in YAML with an astral string and CRLF", () => {
-    const source = 'begin: "🐳"\r\nprogress: false\r\n kind';
-    const result = tokenize(registry, yaml, source, budget);
-    expect(result.status).toBe("ok");
-    if (result.status !== "ok") throw new Error(result.reason);
-    expect(validTokens(source, result.tokens)).toBe(true);
-    const quoted = result.tokens.find((token) => source.slice(token.from, token.to) === '"🐳"');
-    expect(quoted?.to).toBe((quoted?.from ?? 0) + 4);
-    let cursor = 0;
-    let recovered = "";
-    for (const { from, to } of result.tokens) {
-      recovered += source.slice(cursor, from) + source.slice(from, to);
-      cursor = to;
-    }
-    expect(recovered + source.slice(cursor)).toBe(source);
-  });
-
-  it("colors only YAML keys, separators, and values, leaving CRLF and spaces untouched", () => {
+  it("colors only YAML keys, separators, and values at original UTF-16 offsets", () => {
     const source = 'fish: "🐟"\r\nready: false\r\n';
     expect(tokenize(registry, yaml, source, budget)).toEqual({
       status: "ok",

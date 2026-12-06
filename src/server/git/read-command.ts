@@ -40,6 +40,7 @@ export async function readGitOutput(
       "git",
       [
         "--no-optional-locks",
+        "--no-pager",
         // check-ignore rejects even plain names under --literal-pathspecs.
         // Its caller passes ./-prefixed, NUL-delimited names via stdin instead.
         ...(checkIgnore || bounds?.explicitPathspecs ? [] : ["--literal-pathspecs"]),
@@ -53,8 +54,6 @@ export async function readGitOutput(
         "core.hooksPath=/dev/null",
         "-c",
         "diff.external=",
-        "-c",
-        "core.pager=cat",
         "-C",
         repo,
         ...args,
@@ -68,12 +67,10 @@ export async function readGitOutput(
         env: {
           ...checkoutEnvironment(),
           ...(discovering || bounds?.timeout !== undefined ? { LC_ALL: "C", LANG: "C" } : {}),
-          GIT_OPTIONAL_LOCKS: "0",
           GIT_NO_LAZY_FETCH: "1",
           // Defense in depth for Git versions/configuration that still attempt a fetch.
           GIT_ALLOW_PROTOCOL: "",
           GIT_TERMINAL_PROMPT: "0",
-          GIT_PAGER: "cat",
           GIT_EXTERNAL_DIFF: "",
           GIT_CONFIG_COUNT: "0",
           GIT_LITERAL_PATHSPECS: "0",

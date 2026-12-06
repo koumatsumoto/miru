@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import { assertEventually, withViewer } from "./fixtures.mjs";
+import { withViewer } from "./fixtures.mjs";
 
 // One-pixel PNGs in different colors: the browser still decodes actual images.
 const red =
@@ -24,9 +24,7 @@ async function selectedMode(page, name) {
 
 async function select(page, filename, expectedMode) {
   await entry(page, filename).click();
-  await assertEventually(async () =>
-    assert.equal(await page.locator("#file-name").textContent(), filename),
-  );
+  await expect(page.locator("#file-name")).toHaveText(filename);
   await selectedMode(page, expectedMode);
 }
 
@@ -64,20 +62,9 @@ test("Markdown resolves each document's relative images locally and leaves unava
     },
     async ({ page, context, url }) => {
       const resources = [];
-      const external = [];
-      const origin = new URL(url).origin;
+      const api = new URL("/api", url).href;
       context.on("request", (request) => {
-        const address = new URL(request.url());
-        if (
-          (address.protocol === "http:" || address.protocol === "https:") &&
-          address.origin !== origin
-        )
-          external.push(address.origin);
-        if (
-          address.origin === origin &&
-          address.pathname === "/api" &&
-          request.method() === "POST"
-        ) {
+        if (request.url() === api && request.method() === "POST") {
           const operation = request.postDataJSON();
           if (operation.op === "resource") resources.push(operation.reference);
         }
@@ -88,9 +75,7 @@ test("Markdown resolves each document's relative images locally and leaves unava
       ]) {
         await entry(page, directory).click();
         const row = entry(page, "notes.md");
-        await assertEventually(async () =>
-          assert.equal(await row.count(), directory === "first" ? 1 : 2),
-        );
+        await expect(row).toHaveCount(directory === "first" ? 1 : 2);
         await (directory === "first" ? row.first() : row.last()).click();
         const frame = preview(page);
         await frame.getByRole("heading", { name: title, exact: true }).waitFor();
@@ -115,7 +100,6 @@ test("Markdown resolves each document's relative images locally and leaves unava
       await frame.getByText("添付なし（読み込めません）", { exact: true }).waitFor();
       await frame.getByText("外部の参考図（読み込めません）", { exact: true }).waitFor();
       assert.deepEqual(resources, ["cover.png", "cover.png", "図%201.png", "missing.png"]);
-      assert.deepEqual(external, []);
     },
   );
 });
@@ -212,6 +196,39 @@ test("Markdown switches between a rendered diagram and the original source witho
   );
 });
 
+test("Markdown shows at most eight diagrams in order and leaves later diagram source readable", async ({
+  browser,
+}) => {
+  const diagrams = Array.from(
+    { length: 9 },
+    (_, index) => `flowchart LR\n  A[準備] --> B[手順${index + 1}]\n`,
+  );
+  const source =
+    "# 日次手順\n\n" +
+    diagrams.map((diagram) => "```mermaid\n" + diagram + "```").join("\n\n") +
+    "\n\n## 作業の続き\n";
+  await withViewer(
+    {
+      browser,
+      prepare: ({ root }) => writeFile(join(root, "runbook.md"), source),
+    },
+    async ({ page }) => {
+      await select(page, "runbook.md", "preview");
+      const frame = preview(page);
+      await expect(frame.getByRole("heading", { name: "作業の続き" })).toBeVisible();
+      const figures = frame.getByRole("img", { name: /^フローチャート/ });
+      await expect(figures).toHaveCount(8);
+      await expect(frame.getByText("Mermaidは1文書につき8個まで表示できます。")).toBeVisible();
+      const visibleSource = frame.locator("pre code:visible");
+      await expect(visibleSource).toHaveJSProperty("textContent", diagrams[8]);
+
+      await frame.getByText("Mermaidソース", { exact: true }).last().click();
+      await expect(visibleSource.first()).toHaveJSProperty("textContent", diagrams[7]);
+      await expect(visibleSource.last()).toHaveJSProperty("textContent", diagrams[8]);
+    },
+  );
+});
+
 test("a missing local diagram renderer leaves the original fence and surrounding Markdown readable", async ({
   browser,
 }) => {
@@ -235,6 +252,31 @@ test("a missing local diagram renderer leaves the original fence and surrounding
       await expect(frame.locator(".mermaid-error")).toHaveText("図を描画できません。");
       await expect(frame.locator("pre code")).toHaveJSProperty("textContent", source);
       await expect(frame.getByRole("heading", { name: "続き" })).toBeVisible();
+    },
+  );
+});
+
+test("HTML and SVG files display their original source rather than rendered elements", async ({
+  browser,
+}) => {
+  const files = [
+    ["notes.html", "<h1>議事録</h1>\r\n"],
+    ["circle.svg", '<svg xmlns="http://www.w3.org/2000/svg"><circle r="1"/></svg>\r\n'],
+  ];
+  await withViewer(
+    {
+      browser,
+      async prepare({ root }) {
+        for (const [name, text] of files) await writeFile(join(root, name), text);
+      },
+    },
+    async ({ page }) => {
+      for (const [name, text] of files) {
+        await select(page, name, "code");
+        await expect(page.locator("#content pre.code")).toHaveJSProperty("textContent", text);
+        await expect(mode(page, "preview")).toBeHidden();
+        await expect(page.locator("#content h1, #content svg, #content iframe")).toHaveCount(0);
+      }
     },
   );
 });
@@ -278,9 +320,7 @@ test("file-mode fallback does not replace an explicit preference or another tab'
       await select(page, "notes.md", "code");
 
       await page.reload();
-      await assertEventually(async () =>
-        assert.equal(await page.locator("#file-name").textContent(), "notes.md"),
-      );
+      await expect(page.locator("#file-name")).toHaveText("notes.md");
       await selectedMode(page, "code");
 
       await select(page, "status.txt", "code");

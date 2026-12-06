@@ -31,7 +31,9 @@ bindExplorerResize(element("explorer-resize"), element("folder-name"));
 const stage = element<HTMLSelectElement>("stage");
 // Preferences are independent of the current top and remain keyboard-accessible
 // while local file navigation temporarily disables workspace commands.
-const workspaceControls = ["explorer", "explorer-resize", "diff-options", "content"];
+const workspaceControls = ["explorer", "explorer-resize", "diff-options", "content"].map((id) =>
+  element(id),
+);
 let selecting = false;
 
 function updateFileControls() {
@@ -159,7 +161,7 @@ function setBusy(value: boolean, selectingFile = false) {
   selecting = selectingFile;
   document.body.setAttribute("aria-busy", String(value));
   headerSearch.setBusy(value);
-  for (const id of workspaceControls) element(id).inert = value;
+  for (const control of workspaceControls) control.inert = value;
   updateFileControls();
   filters.update(tab.current()?.filters);
   if (!value) filters.resumePendingQuery();
