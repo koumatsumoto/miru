@@ -17,14 +17,14 @@ export function bindSettings({
   const themeFields = element<HTMLFieldSetElement>("theme");
   const themeMessage = element("theme-message");
   let pendingTheme: symbol | "save" | undefined;
-  let savedTheme: Theme | "retry" | undefined;
+  let savedTheme: Theme | undefined;
 
   function setSettings(open: boolean, focus = false) {
     settingsPanel.hidden = !open;
     element("file-pane").hidden = open;
     settingsToggle.setAttribute("aria-expanded", String(open));
     if (focus) (open ? settingsTitle : settingsToggle).focus();
-    if (open && savedTheme === "retry" && pendingTheme === undefined) void loadTheme();
+    if (open && pendingTheme === undefined) void loadTheme();
   }
   settingsToggle.onclick = () => setSettings(settingsPanel.hasAttribute("hidden"), true);
   element("settings-close").onclick = () => setSettings(false, true);
@@ -59,7 +59,7 @@ export function bindSettings({
       themeMessage.textContent = "";
     } catch (error) {
       if (pendingTheme === read) {
-        savedTheme = "retry";
+        savedTheme = undefined;
         themeMessage.textContent = errorMessage(error);
       }
     } finally {
@@ -96,7 +96,7 @@ export function bindSettings({
       savedTheme = prefs.theme;
       themeMessage.textContent = "";
     } catch (error) {
-      savedTheme = "retry";
+      savedTheme = undefined;
       themeMessage.textContent = errorMessage(error);
     } finally {
       pendingTheme = undefined;

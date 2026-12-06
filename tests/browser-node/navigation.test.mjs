@@ -259,3 +259,30 @@ for (const activation of ["click", "Space"]) {
     });
   });
 }
+
+test("reopening Settings reads the theme saved by another tab before choosing a new one", async ({
+  browser,
+}) => {
+  await withViewer({ browser }, async ({ page, context, url }) => {
+    const toggle = (tab) => tab.getByRole("button", { name: "設定", exact: true });
+    const theme = (tab, name) => tab.getByRole("radio", { name, exact: true });
+    await toggle(page).click();
+    await theme(page, "ダーク").check();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await toggle(page).click();
+
+    const other = await context.newPage();
+    await other.goto(url);
+    await expect(other.locator("html")).toHaveAttribute("data-theme", "dark");
+    await toggle(other).click();
+    await theme(other, "ライト").check();
+    await expect(other.locator("html")).toHaveAttribute("data-theme", "light");
+
+    await toggle(page).click();
+    await expect(theme(page, "ライト")).toBeChecked();
+    await theme(page, "ダーク").check();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await other.reload();
+    await expect(other.locator("html")).toHaveAttribute("data-theme", "dark");
+  });
+});
