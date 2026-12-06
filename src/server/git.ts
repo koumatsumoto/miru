@@ -15,7 +15,7 @@ import {
   excludedContentDirectory,
   excludedContentName,
 } from "./content-search-scope.js";
-import { isTextContent, mediaType, readRegular } from "./files.js";
+import { isTextContent, mediaType, readRegular } from "./file/read.js";
 import { inside, UserError } from "./workspace.js";
 export interface GitChange {
   path: string;
@@ -23,6 +23,8 @@ export interface GitChange {
   indexStatus: string;
   worktreeStatus: string;
 }
+export const isGitDeletion = (change: GitChange) =>
+  change.indexStatus === "D" || change.worktreeStatus === "D";
 const LIMIT = 2 * 1024 * 1024;
 const GIT_TIMEOUT_MS = 6000;
 export const incompleteGitStatus =

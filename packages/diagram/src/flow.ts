@@ -1,9 +1,10 @@
+import type { Direction, Shape } from "./drawing-types.ts";
 import { edgeBudget, itemBudget, type Row } from "./syntax.ts";
 
 export type FlowNode = {
   id: string;
   label: string;
-  shape: "box" | "round" | "decision" | "cylinder" | "subroutine" | "stadium" | "circle";
+  shape: Shape;
   group?: string;
 };
 
@@ -17,7 +18,7 @@ export type FlowEdge = {
   stroke?: EdgeStroke;
 };
 
-export type FlowDirection = "LR" | "RL" | "TB" | "BT";
+export type FlowDirection = Direction;
 export type FlowGroup = { id: string; label: string; parent?: string; direction?: FlowDirection };
 
 export type Flow = {

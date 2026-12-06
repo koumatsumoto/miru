@@ -1,4 +1,4 @@
-import { arrangeBoard, type BoardBox } from "./flow-layout.ts";
+import { arrangeBoard, type BoardBox } from "./board-layout.ts";
 import { boxFor, wrapLabel, type GroupFrame, type Layout, type Measure } from "./geometry.ts";
 import type { State, StateEdge, StateNode } from "./state.ts";
 
@@ -72,7 +72,7 @@ export function layoutState(diagram: State, measure: Measure): Layout {
       } satisfies BoardBox;
     });
     const connections = links.get(parent) ?? [];
-    const routes = connections.map(({ edge }) => ({ ...edge, style: "arrow" as const }));
+    const routes = connections.map(({ edge }) => ({ ...edge, arrow: true, dashed: false }));
     const arranged =
       arrangeBoard(boards, routes, "TB", measure, false) ??
       arrangeBoard(boards, routes, "TB", measure, true);

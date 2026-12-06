@@ -6,7 +6,7 @@ import { dependencyFolderKind } from "../shared/dependency-folders.js";
 import { sourceLineBreaks } from "../shared/source-line-breaks.js";
 import { hasTwoSearchCharacters, isRasterMime, type ContentSearch } from "../shared/viewer-api.js";
 import { excludedContentDirectory, excludedContentName } from "./content-search-scope.js";
-import { FileReadLimitExceeded, isTextContent, mediaType, readRegular } from "./files.js";
+import { FileReadLimitExceeded, isTextContent, mediaType, readRegular } from "./file/read.js";
 import { GitDiscoveryUnavailable, searchWorktreePaths } from "./git.js";
 import { missingPathComponent } from "./node-errors.js";
 import { foldSearchText } from "../shared/search-case.js";

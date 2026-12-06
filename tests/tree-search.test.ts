@@ -20,7 +20,8 @@ import path from "node:path";
 import { listBatch, listTree, treeGit } from "../src/server/tree-operations.js";
 import { parseTreeQuery, searchTree as preparedSearchTree } from "../src/server/tree-search.js";
 import { createViewerOperation } from "../src/server/viewer-operations.js";
-import { readRegular, searchInRoot } from "../src/server/files.js";
+import { readRegular } from "../src/server/file/read.js";
+import { searchInRoot } from "../src/server/search/paths.js";
 import { Workspace } from "../src/server/workspace.js";
 import { startServer } from "../src/server/server.js";
 import type {

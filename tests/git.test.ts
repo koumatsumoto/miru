@@ -26,7 +26,8 @@ import {
 } from "../src/server/git";
 import { checkoutEnvironment } from "../src/server/git-environment";
 import { searchContents } from "../src/server/content-search";
-import { changedChildren, listDirectory, readContent } from "../src/server/files";
+import { changedChildren, listDirectory } from "../src/server/tree/directory";
+import { readContent } from "../src/server/file/read";
 import { listTree } from "../src/server/tree-operations";
 import { Workspace } from "../src/server/workspace";
 import { createViewerOperation } from "../src/server/viewer-operations";

@@ -13,7 +13,7 @@ import { createServer, Server } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { expect, it, vi } from "vite-plus/test";
-import * as files from "../src/server/files";
+import * as files from "../src/server/file/read";
 import * as inventory from "../src/server/git";
 import { Workspace } from "../src/server/workspace";
 import { isNavigationState, type LineLocation } from "../src/shared/viewer-api";

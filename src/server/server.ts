@@ -1,9 +1,4 @@
-import {
-  isRecord,
-  viewerRequestByteLimit,
-  type LineLocation,
-  type ViewerOutput,
-} from "../shared/viewer-api.js";
+import { isRecord, viewerRequestByteLimit, type ViewerOutput } from "../shared/viewer-api.js";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFile, readdir, realpath } from "node:fs/promises";
@@ -19,16 +14,22 @@ export interface WebAssets {
   readonly assets: ReadonlyMap<string, Buffer>;
 }
 
-export interface ServerOptions extends ViewerOptions {
-  port?: number;
+type LaunchSelection = Pick<ViewerOptions, "target" | "diff" | "location">;
+
+type ResidentHost = {
   // Daemon-private persistent secret; only a domain-separated bearer leaves the server.
-  authToken?: string;
-  redeemGrant?: (
-    grant: string,
-  ) => { target?: string; diff: boolean; location?: LineLocation } | undefined;
+  secret: string;
+  redeemGrant: (grant: string) => (LaunchSelection & { diff: boolean }) | undefined;
+};
+
+export type ServerOptions = Omit<ViewerOptions, keyof LaunchSelection> & {
+  port?: number;
   webRoot?: string;
   loadedAssets?: WebAssets;
-}
+} & (
+    | (LaunchSelection & { resident?: never })
+    | ({ resident: ResidentHost } & { [K in keyof LaunchSelection]?: never })
+  );
 
 const incompleteBundleNotice =
   "表示用ファイルが不完全です。ソース版は再ビルドし、配布版は再インストールしてください。";
@@ -69,7 +70,8 @@ export async function loadWebAssets(webRoot?: string): Promise<WebAssets> {
 }
 
 export async function startServer(options: ServerOptions = {}) {
-  const secret = options.authToken ?? randomBytes(32).toString("hex");
+  const { resident } = options;
+  const secret = resident?.secret ?? randomBytes(32).toString("hex");
   if (!/^[a-f0-9]{64}$/u.test(secret)) throw new Error("Invalid Miru session credential.");
   const derive = (purpose: string) =>
     createHmac("sha256", Buffer.from(secret, "hex")).update(purpose).digest();
@@ -81,12 +83,11 @@ export async function startServer(options: ServerOptions = {}) {
   // The public, fixed-origin resident shell never contains a launch path, grant
   // or API credential. The temporary, loopback-only foreground viewer retains
   // its own independent bootstrap for direct invocation and testing.
-  const index = template.replace("__EV_SESSION__", options.authToken === undefined ? token : "");
+  const index = template.replace("__EV_SESSION__", resident ? "" : token);
   let origin = "";
   let pending = 0;
   let draining = false;
-  const foregroundWrites =
-    options.authToken === undefined ? new Set<Promise<unknown>>() : undefined;
+  const foregroundWrites = resident ? undefined : new Set<Promise<unknown>>();
   const server = createServer((request, response) => {
     const headers = {
       "Cache-Control": "no-store",
@@ -126,7 +127,7 @@ export async function startServer(options: ServerOptions = {}) {
       )
         return reject(403);
       const authenticated = timingSafeEqual(Buffer.from(supplied, "hex"), apiKey);
-      if (!authenticated && !options.redeemGrant) return reject(403);
+      if (!authenticated && !resident) return reject(403);
       if (pending >= 32) return reject(429);
       pending++;
       // Scopes and selections are request-local. A slow search in one tab
@@ -137,7 +138,7 @@ export async function startServer(options: ServerOptions = {}) {
           if (draining) return;
           const { op } = body;
           if (op === "connect") {
-            const launch = options.authToken && options.redeemGrant?.(supplied);
+            const launch = resident?.redeemGrant(supplied);
             if (!launch) return reject(403);
             const result: ViewerOutput<"connect"> = {
               token,
@@ -211,7 +212,7 @@ export async function startServer(options: ServerOptions = {}) {
   });
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("Could not bind loopback.");
-  origin = `http://${options.authToken === undefined ? "localhost" : "127.0.0.1"}:${address.port}`;
+  origin = `http://${resident ? "127.0.0.1" : "localhost"}:${address.port}`;
   return {
     url: origin,
     close: async (shutdown?: { writeGraceMs: number }) => {

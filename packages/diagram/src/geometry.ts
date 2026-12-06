@@ -1,6 +1,6 @@
 import type { ClassMarker } from "./class.ts";
+import type { Direction, Shape } from "./drawing-types.ts";
 import type { ErCardinality } from "./er.ts";
-import type { FlowNode } from "./flow.ts";
 
 export type Measure = (text: string) => number;
 export type Point = { x: number; y: number };
@@ -10,7 +10,7 @@ export type Box = Point & {
   width: number;
   height: number;
   label: Label;
-  shape: FlowNode["shape"];
+  shape: Shape;
   symbol?: "initial" | "final";
   sections?: readonly (readonly Label[])[];
   behindCaptions?: true;
@@ -188,7 +188,7 @@ type Extent = Pick<Box, "width" | "height">;
 
 // ER and class routers allocate different ports and labels, but measure the
 // same reading axis and place cards from the same leading edge.
-export function cardAxes(direction: "LR" | "RL" | "TB" | "BT") {
+export function cardAxes(direction: Direction) {
   const horizontal = direction === "LR" || direction === "RL";
   return {
     horizontal,

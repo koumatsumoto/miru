@@ -1,4 +1,4 @@
-import { renderDiagramPng } from "@koumatsumoto/miru-diagram/browser";
+import type { renderDiagramPng } from "@koumatsumoto/miru-diagram/browser";
 import type { Theme } from "../../shared/theme";
 import { isRasterMime, type Content } from "../../shared/viewer-api";
 import { palette, themeVariables } from "../colors";
@@ -78,21 +78,44 @@ function previewFallback(source: string) {
 const maxDiagramsPerDocument = 8;
 const diagramTimeBudgetMs = 5_000;
 
-async function diagrams(nodes: HTMLPreElement[], theme: Theme, active: () => boolean) {
+function loadDiagramRenderer(signal: AbortSignal) {
+  return new Promise<typeof renderDiagramPng | undefined>((resolve) => {
+    const timeout = setTimeout(stop, diagramTimeBudgetMs);
+    signal.addEventListener("abort", stop, { once: true });
+    function stop() {
+      finish();
+    }
+    function finish(renderer?: typeof renderDiagramPng) {
+      clearTimeout(timeout);
+      signal.removeEventListener("abort", stop);
+      resolve(renderer);
+    }
+    // The bundled module is local. Loading it cannot be aborted, but a viewer can stop waiting.
+    void import("@koumatsumoto/miru-diagram/browser").then(
+      ({ renderDiagramPng }) => finish(renderDiagramPng),
+      stop,
+    );
+  });
+}
+
+async function diagrams(nodes: HTMLPreElement[], theme: Theme, signal: AbortSignal) {
+  if (!nodes.length || signal.aborted) return;
   const deadline = performance.now() + diagramTimeBudgetMs;
+  const render = await loadDiagramRenderer(signal);
   const { bg, canvas, fg, muted, accent, selected } = palette[theme];
   const colors = { bg, canvas, fg, muted, accent, selected };
   for (const [index, pre] of nodes.entries()) {
-    if (!active()) return;
+    if (signal.aborted) return;
     const doc = pre.ownerDocument;
     try {
       if (index >= maxDiagramsPerDocument)
         throw new Error(`Mermaidは1文書につき${maxDiagramsPerDocument}個まで表示できます。`);
       // Yield between diagrams so a new file or theme can supersede this preview.
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
-      if (!active()) return;
+      if (signal.aborted) return;
       if (performance.now() >= deadline) throw new Error("図を描画できる時間を超えました。");
-      const { kind, png } = renderDiagramPng(pre.textContent ?? "", colors);
+      if (!render) throw new Error("図を描画できません。");
+      const { kind, png } = render(pre.textContent ?? "", colors);
       const figure = doc.createElement("figure");
       figure.className = "mermaid-figure";
       const image = doc.createElement("img");
@@ -114,7 +137,7 @@ async function diagrams(nodes: HTMLPreElement[], theme: Theme, active: () => boo
       figure.append(image, details);
       pre.replaceWith(figure);
     } catch (error) {
-      if (!active()) return;
+      if (signal.aborted) return;
       const message = doc.createElement("p");
       message.className = "mermaid-error";
       message.textContent = error instanceof Error ? error.message : "図を描画できません。";
@@ -146,7 +169,7 @@ async function markdown(source: string, theme: Theme, resource: ReadResource) {
     await Promise.all([
       color(),
       resolveImages(dom.images, resource, active),
-      diagrams(dom.diagrams, theme, active),
+      diagrams(dom.diagrams, theme, signal),
     ]);
     if (!active()) return;
     checkDocumentLimits(dom.root);

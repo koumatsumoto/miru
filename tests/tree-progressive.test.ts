@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import * as files from "../src/server/files";
+import * as files from "../src/server/tree/directory";
 import { repositoryState } from "../src/server/git";
 import { Workspace } from "../src/server/workspace";
 import { startServer } from "../src/server/server";

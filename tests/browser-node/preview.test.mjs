@@ -16,6 +16,7 @@ const entry = (page, name) => tree(page).getByText(name, { exact: true });
 const pane = (page) => page.getByRole("region", { name: "ファイルの内容" });
 const preview = (page) => page.frameLocator("iframe.document-preview");
 const mode = (page, name) => page.locator(`[data-mode=${name}]`);
+const diagramChunk = /\/assets\/browser-[\w-]+\.js$/u;
 
 async function selectedMode(page, name) {
   await mode(page, name).and(page.locator('[aria-pressed="true"]')).waitFor();
@@ -131,11 +132,38 @@ test("Markdown switches between a rendered diagram and the original source witho
       async prepare({ root }) {
         await writeFile(join(root, "diagram.md"), document);
         await writeFile(join(root, "empty.md"), "");
+        await writeFile(
+          join(root, "ordinary.md"),
+          "# 図のない文書\n\n```ts\nconst value = 1;\n```\n",
+        );
       },
     },
     async ({ page }) => {
-      await select(page, "diagram.md", "preview");
       const frame = preview(page);
+      const ordinary = frame.getByRole("heading", { name: "図のない文書", exact: true });
+      const started = Promise.withResolvers();
+      const resume = Promise.withResolvers();
+      let loads = 0;
+      await page.route(diagramChunk, async (route) => {
+        loads++;
+        started.resolve();
+        await resume.promise;
+        await route.fallback();
+      });
+      try {
+        await select(page, "ordinary.md", "preview");
+        await expect(ordinary).toBeVisible();
+        await expect(frame.locator("pre code")).toContainText("const value = 1;");
+        assert.equal(loads, 0);
+        await select(page, "diagram.md", "preview");
+        await started.promise;
+        await select(page, "ordinary.md", "preview");
+        await expect(ordinary).toBeVisible();
+      } finally {
+        resume.resolve();
+      }
+
+      await select(page, "diagram.md", "preview");
       const figure = frame.locator(".mermaid-figure img");
       await figure.waitFor();
       assert.ok(
@@ -144,6 +172,7 @@ test("Markdown switches between a rendered diagram and the original source witho
           return image.naturalWidth > 0 && image.naturalHeight > 0;
         }),
       );
+      assert.equal(loads, 1);
       await frame.getByRole("heading", { name: "続き", exact: true }).waitFor();
 
       await mode(page, "code").click();
@@ -179,6 +208,33 @@ test("Markdown switches between a rendered diagram and the original source witho
       await select(page, "empty.md", "preview");
       await pane(page).getByText("このMarkdownファイルは空です。", { exact: true }).waitFor();
       assert.equal(await page.locator("iframe.document-preview").count(), 0);
+    },
+  );
+});
+
+test("a missing local diagram renderer leaves the original fence and surrounding Markdown readable", async ({
+  browser,
+}) => {
+  const source = "flowchart LR\n  A[準備] --> B[完了]\n";
+  await withViewer(
+    {
+      browser,
+      prepare: ({ root }) =>
+        writeFile(join(root, "diagram.md"), "# 配置\n\n```mermaid\n" + source + "```\n\n## 続き\n"),
+    },
+    async ({ page }) => {
+      const requested = Promise.withResolvers();
+      await page.route(diagramChunk, async (route) => {
+        requested.resolve();
+        await route.abort();
+      });
+      await select(page, "diagram.md", "preview");
+      await requested.promise;
+      const frame = preview(page);
+      await expect(frame.getByRole("heading", { name: "配置" })).toBeVisible();
+      await expect(frame.locator(".mermaid-error")).toHaveText("図を描画できません。");
+      await expect(frame.locator("pre code")).toHaveJSProperty("textContent", source);
+      await expect(frame.getByRole("heading", { name: "続き" })).toBeVisible();
     },
   );
 });
