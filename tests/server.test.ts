@@ -641,7 +641,8 @@ it("serves scoped Markdown raster bytes and opens HTML only on explicit request"
   const { root, api, opened } = await fixture();
   const raster = Buffer.from("raster bytes");
   await symlink(path.join(root, "other"), path.join(root, "files", "escape"));
-  await writeFile(path.join(root, "files", "page.html"), "<h1>Page</h1>");
+  const htmlSource = "<h1>週報</h1>\r\n";
+  await writeFile(path.join(root, "files", "page.html"), htmlSource);
   await writeFile(path.join(root, "files", "cover.png"), raster);
   const state = await (await api("state")).json();
   const list = await (await api("list", { id: state.root.id })).json();
@@ -652,6 +653,19 @@ it("serves scoped Markdown raster bytes and opens HTML only on explicit request"
   expect(await image.json()).toEqual({ mime: "image/png", data: raster.toString("base64") });
   expect((await api("resource", { id: markdown.id, reference: "escape/secret" })).status).toBe(400);
   expect((await api("external", { id: markdown.id })).status).toBe(400);
+  expect((await (await api("openEntry", { id: html.id })).json()).selected).toMatchObject({
+    id: html.id,
+    externalKind: "html",
+  });
+  const htmlRead = await api("read", { id: html.id });
+  expect(htmlRead.status).toBe(200);
+  expect(await htmlRead.json()).toEqual({
+    mime: "text/html",
+    binary: false,
+    text: htmlSource,
+    data: "",
+    relativePath: "page.html",
+  });
   expect(opened).toEqual([]);
   expect((await api("external", { id: html.id, expectedKind: null })).status).toBe(400);
   expect((await api("external", { id: html.id })).status).toBe(200);
@@ -1033,28 +1047,44 @@ it("reads UTF-8 SVG source and reports unsupported SVG encodings as binary", asy
   });
 });
 
-it("selects and explicitly opens a large PDF without returning document bytes", async () => {
-  const { root, api, opened } = await fixture();
-  const file = path.join(root, "files", "資料 #%.PDF");
-  await writeFile(file, Buffer.alloc(3 * 1024 * 1024));
-  const state = await (await api("state")).json();
-  const list = await (await api("list", { id: state.root.id })).json();
-  const row = list.entries.find((entry: { name: string }) => entry.name === "資料 #%.PDF");
-  expect(row.externalKind).toBe("pdf");
-  expect((await (await api("openEntry", { id: row.id })).json()).selected.externalKind).toBe("pdf");
-  expect(await (await api("read", { id: row.id })).json()).toEqual({
-    mime: "application/pdf",
-    binary: true,
-    text: "",
-    data: "",
-  });
-  for (const expectedKind of [undefined, "html", "unknown", ""]) {
-    expect((await api("external", { id: row.id, expectedKind })).status).toBe(400);
-  }
-  expect(opened).toEqual([]);
-  expect((await api("external", { id: row.id, expectedKind: "pdf" })).status).toBe(200);
-  expect(opened).toEqual([file]);
-});
+it.each(["small", "over the text limit"] as const)(
+  "selects a PDF (%s) without reading its contents and opens it only on request",
+  async (size) => {
+    const { root, api, opened } = await fixture();
+    const file = path.join(root, "files", "資料 #%.PDF");
+    await writeFile(file, size === "small" ? "%PDF-1.7\n" : Buffer.alloc(3 * 1024 * 1024));
+    const state = await (await api("state")).json();
+    const list = await (await api("list", { id: state.root.id })).json();
+    const row = list.entries.find((entry: { name: string }) => entry.name === "資料 #%.PDF");
+    expect(row.externalKind).toBe("pdf");
+    const openedByReader: string[] = [];
+    fileOpen.afterOpen = async (target) => {
+      if (target === file) openedByReader.push(target);
+    };
+    try {
+      expect((await (await api("openEntry", { id: row.id })).json()).selected.externalKind).toBe(
+        "pdf",
+      );
+      const result = await api("read", { id: row.id });
+      expect(result.status).toBe(200);
+      expect(await result.json()).toEqual({
+        mime: "application/pdf",
+        binary: true,
+        text: "",
+        data: "",
+      });
+      expect(openedByReader).toEqual([]);
+    } finally {
+      fileOpen.afterOpen = undefined;
+    }
+    for (const expectedKind of [undefined, "html", "unknown", ""]) {
+      expect((await api("external", { id: row.id, expectedKind })).status).toBe(400);
+    }
+    expect(opened).toEqual([]);
+    expect((await api("external", { id: row.id, expectedKind: "pdf" })).status).toBe(200);
+    expect(opened).toEqual([file]);
+  },
+);
 
 it("does not open a directory merely because its name has an HTML extension", async () => {
   const { root, api, opened } = await fixture();
