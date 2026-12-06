@@ -257,6 +257,10 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
         // An editor can move the file after scope resolution but before opening it.
         if (code === "ENOENT" || code === "ENOTDIR")
           throw new UserError("この項目は見つかりません。ページを再読み込みしてください。");
+        if (code === "EIO")
+          throw new UserError(
+            "ファイルの読み取り中にストレージエラーが発生しました。接続や保存先を確認し、再度選んでください。",
+          );
         throw error;
       }
     },

@@ -407,6 +407,54 @@ it("abandons one file preview without interrupting another workspace's in-progre
   });
 });
 
+it("reports a storage read failure without returning partial text or affecting another top", async () => {
+  await withViewer(async (home, send) => {
+    const otherFolder = path.join(home, "independent");
+    const otherFile = path.join(otherFolder, "notes.txt");
+    const otherText = "Unrelated notes";
+    await mkdir(otherFolder);
+    await writeFile(otherFile, otherText);
+    const first = await readSelected(send);
+    const other = await readSelected(send, otherFile);
+
+    const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    const failing = pauseAfterFirstChunk();
+    vi.mocked(open).mockImplementationOnce(async (...args) => {
+      const handle = await fs.open(...args);
+      failing.hold(handle);
+      vi.mocked(handle.read).mockRejectedValueOnce(
+        Object.assign(new Error("Native error detail"), { code: "EIO" }),
+      );
+      return handle;
+    });
+    const attempted = first();
+    try {
+      const handle = await failing.started.reached;
+      expect(handle.fd).toBeGreaterThanOrEqual(0);
+      const available = await other();
+      expect(available.status).toBe(200);
+      expect(await available.json()).toMatchObject({ text: otherText, relativePath: "notes.txt" });
+
+      failing.resume.release();
+      const failed = await attempted;
+      expect(await failed.json()).toEqual({
+        error:
+          "ファイルの読み取り中にストレージエラーが発生しました。接続や保存先を確認し、再度選んでください。",
+      });
+      expect(failed.status).toBe(400);
+      expect(handle.fd).toBe(-1);
+      expect(handle.read).toHaveBeenCalledTimes(2);
+
+      const retry = await first();
+      expect(retry.status).toBe(200);
+      expect(await retry.json()).toMatchObject({ text: original, relativePath: name });
+    } finally {
+      failing.resume.release();
+      await attempted;
+    }
+  });
+});
+
 it("releases an in-progress Markdown image read after its HTTP request closes without canceling another tab", async () => {
   await withViewer(async (home, send, nextResponseClosed) => {
     const image = path.join(home, "表紙.png");
