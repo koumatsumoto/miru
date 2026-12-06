@@ -954,3 +954,50 @@ it("reports a folder replaced by a file instead of weakening a batch ignore filt
     Buffer.from("replacement file"),
   );
 });
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "marks exclusion results partial until the selected folder's Git ignore rules are readable",
+  async () => {
+    const { home, root } = await setup();
+    const folder = path.join(root, "work");
+    const rules = path.join(folder, ".gitignore");
+    await put(root, "work/.gitignore", "/generated-note.txt\n");
+    await put(root, "work/tracked-note.txt", "source");
+    await put(root, "work/generated-note.txt", "local output");
+    git(root, "init", "-q");
+    git(root, "add", "--", "work/.gitignore", "work/tracked-note.txt");
+
+    const api = createViewerOperation({ home }, Buffer.alloc(32, 18));
+    const context: ViewContext = { root: folder, selected: null, diffMode: false };
+    const search = async (excludeIgnored: boolean) =>
+      (await api({
+        op: "tree-search",
+        query: "note",
+        excludeIgnored,
+        excludeGit: true,
+        changedOnly: false,
+        context,
+      })) as ViewerOutput<"tree-search">;
+    const complete = async () => {
+      expect(await search(true)).toMatchObject({
+        entries: [{ displayPath: "tracked-note.txt" }],
+        truncated: false,
+      });
+    };
+    await complete();
+    await chmod(rules, 0);
+    try {
+      const partial = await search(true);
+      expect(partial.gitMessage).toContain("アクセス権");
+      expect(partial.filters.applied.excludeIgnored).toBe(true);
+      expect(partial.entries).toEqual(
+        expect.arrayContaining([expect.objectContaining({ displayPath: "tracked-note.txt" })]),
+      );
+      expect(partial.truncated).toBe(true);
+      expect((await search(false)).truncated).toBe(false);
+    } finally {
+      await chmod(rules, 0o644);
+    }
+    await complete();
+  },
+);
