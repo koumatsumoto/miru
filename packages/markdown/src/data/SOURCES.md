@@ -11,6 +11,6 @@
 To regenerate, save the sources as `entities.json` and `CaseFolding.txt`. Put
 these and the two [conformance inputs](https://github.com/koumatsumoto/miru/blob/main/packages/markdown/test/spec/SOURCES.md)
 in one directory.
-Check all four SHA-256 hashes before running
-`python3 scripts/generate-markdown-data.py <source-directory>`: it updates
+The generator verifies all four SHA-256 hashes when you run
+`node scripts/generate-markdown-data.ts <source-directory>`: it updates
 both the runtime and conformance JSON files.
