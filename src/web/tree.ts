@@ -292,7 +292,7 @@ export function createTree(
   let expansion = 0;
   let currentRows = () => false;
   let folderRestoration = Promise.resolve();
-  const folderControls = new WeakMap<HTMLButtonElement, string>();
+  const folderIdentities = new WeakMap<Element, string>();
   const fileSelections = new WeakMap<
     HTMLButtonElement,
     { id: string; select: (keepDiff?: boolean) => void }
@@ -336,8 +336,9 @@ export function createTree(
       row.scrollIntoView({ block: "nearest", inline: "nearest" });
     },
   };
-  function retainFolderFocus(trigger: Element | null) {
-    const id = trigger instanceof HTMLButtonElement ? folderControls.get(trigger) : undefined;
+  function retainFolderFocus(trigger: Element | null, scope: "folder" | "parent") {
+    const target = scope === "parent" ? trigger?.closest(".tree-children") : trigger;
+    const id = target ? folderIdentities.get(target) : undefined;
     if (id === undefined) return undefined;
     return () => {
       // The heading is a temporary fallback; a newer action owns any later focus.
@@ -353,7 +354,9 @@ export function createTree(
         if (!canRestore || !ownsHeadingFocus || generation !== currentGeneration) return;
         const matches = Array.from(
           tree.querySelectorAll<HTMLButtonElement>(".tree-entry[aria-expanded]"),
-        ).filter((row) => folderControls.get(row) === id && !row.closest(".tree-children[hidden]"));
+        ).filter(
+          (row) => folderIdentities.get(row) === id && !row.closest(".tree-children[hidden]"),
+        );
         // Two visible aliases are not a uniquely recoverable keyboard target.
         if (matches.length === 1) matches[0]?.focus();
       };
@@ -686,6 +689,7 @@ export function createTree(
             : nestedId;
           nested.style.setProperty("--tree-depth", String(depth));
           nested.hidden = true;
+          folderIdentities.set(nested, entry.id);
           button.setAttribute("aria-controls", nested.id);
           group.append(nested);
           let listed: Folder[] | undefined;
@@ -746,8 +750,8 @@ export function createTree(
         const folder = entry.directory ? createFolder() : undefined;
         listing?.rows.set(entry.id, { entry, group, button, ...(folder && { folder }), decorate });
         if (folder) {
-          folderControls.set(button, entry.id);
-          if (topButton) folderControls.set(topButton, entry.id);
+          folderIdentities.set(button, entry.id);
+          if (topButton) folderIdentities.set(topButton, entry.id);
           folders.push(folder);
           const recursive = () => (folder.recursive ? () => expandAll([folder]) : undefined);
           bindRowMenu(button, entry, recursive);

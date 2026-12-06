@@ -15,7 +15,7 @@ def check_tree_navigation(browser, url, home, env):
     check_late_git_notice_after_search(browser, url, home, env)
     check_splitter_gesture_completion(browser, url)
     check_filter_panel_after_scroll(browser, url, home)
-    check_folder_focus_after_adding_file(browser, url, home)
+    check_folder_focus_after_file_mutation(browser, url, home)
     check_alias_children_controls(browser, url, home, env)
     endpoint = url + "/api"
     with tempfile.TemporaryDirectory(prefix="tree-navigation-", dir=home) as fixture:
@@ -347,13 +347,14 @@ def check_filter_panel_after_scroll(browser, url, home):
             expect(query).to_have_value("work-note")
 
 
-def check_folder_focus_after_adding_file(browser, url, home):
-    """A keyboard creation keeps the initiating folder usable after rebuilding the path."""
+def check_folder_focus_after_file_mutation(browser, url, home):
+    """Keyboard file actions keep the containing folder usable after rebuilding the path."""
     with tempfile.TemporaryDirectory(prefix="edit-rebuild-focus-", dir=home) as fixture:
         root = Path(fixture)
         target = root / "notes" / "drafts"
         target.mkdir(parents=True)
         (root / "already-reading.txt").write_text("original display", encoding="utf-8")
+        (target / "remaining-draft.txt").write_text("keep this draft", encoding="utf-8")
         for index in range(50):
             (root / f"a-filler-{index:02}.txt").touch()
 
@@ -420,6 +421,27 @@ def check_folder_focus_after_adding_file(browser, url, home):
                     expect(drafts).to_be_in_viewport()
                     page.keyboard.press("Shift+F10")
                     expect(page.get_by_role("menuitem", name="ファイルを追加")).to_be_visible()
+                    page.keyboard.press("Escape")
+
+                    made = tree.get_by_role("button", name=filename, exact=True)
+                    made.press("Shift+F10")
+                    page.once("dialog", lambda confirm: confirm.dismiss())
+                    page.get_by_role("menuitem", name="ファイルを削除", exact=True).press("Enter")
+                    expect(made).to_be_focused()
+                    assert (target / filename).is_file()
+
+                    made.press("Shift+F10")
+                    page.once("dialog", lambda confirm: confirm.accept())
+                    page.get_by_role("menuitem", name="ファイルを削除", exact=True).press("Enter")
+                    expect(page.locator("body")).to_have_attribute("aria-busy", "false")
+                    expect(tree.get_by_role("button", name="remaining-draft.txt", exact=True)).to_be_visible()
+                    expect(made).to_have_count(0)
+                    assert not (target / filename).exists()
+                    expect(drafts).to_be_focused(timeout=1400)
+                    expect(drafts).to_be_in_viewport()
+                    expect(heading).to_have_attribute("title", str(root))
+                    expect(original).to_have_attribute("aria-current", "true")
+                    expect(page.locator("#content pre.code")).to_have_text("original display")
                 else:
                     expect(page.locator("#settings-title")).to_be_focused()
 

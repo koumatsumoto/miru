@@ -394,7 +394,7 @@ element("parent").onclick = () => {
 async function mutateEntry(entry: Entry, change: { name: string; directory: boolean } | null) {
   if (busy || !currentState) return;
   const trigger = document.activeElement;
-  const restoreFolderFocus = change ? tree.retainFolderFocus(trigger) : undefined;
+  const restoreFolderFocus = tree.retainFolderFocus(trigger, change ? "folder" : "parent");
   let refreshed = false;
   const context = tab.current()?.context;
   setBusy(true, true);
