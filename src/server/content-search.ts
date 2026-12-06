@@ -159,6 +159,11 @@ function excerpt(line: string, lowered: string, foldedStart: number, foldedEnd: 
 
 async function* matchingLines(source: string, needle: string, signal: AbortSignal) {
   const breaks = sourceLineBreaks();
+  const firstBreak = breaks.exec(source);
+  // A search term cannot contain a line break. Skip line-by-line work for a
+  // bounded file with no match. A single line needs no preliminary fold.
+  if (firstBreak && breaks.lastIndex < source.length && !foldSearchText(source).includes(needle))
+    return;
   for (let offset = 0, n = 1; offset < source.length; n++) {
     if (n % linesPerTurn === 0) {
       // A small file can still contain hundreds of thousands of nonmatching lines.
@@ -166,7 +171,7 @@ async function* matchingLines(source: string, needle: string, signal: AbortSigna
       await yieldToIo();
       if (signal.aborted) return;
     }
-    const ending = breaks.exec(source);
+    const ending = n === 1 ? firstBreak : breaks.exec(source);
     const line = source.slice(offset, ending?.index ?? source.length);
     const lowered = foldSearchText(line);
     const match = lowered.indexOf(needle);
