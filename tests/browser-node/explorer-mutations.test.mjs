@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
 import { withViewer } from "./fixtures.mjs";
 
-test("the Explorer creates a file on disk, keeps it on cancel, and deletes only the confirmed file", async ({
+test("the Explorer creates files and folders on disk, keeps a file on cancel, and deletes only the confirmed file", async ({
   browser,
 }) => {
   const name = "注文メモ.txt";
@@ -17,12 +17,23 @@ test("the Explorer creates a file on disk, keeps it on cancel, and deletes only 
       const menuItem = (label) => page.getByRole("menuitem", { name: label, exact: true });
 
       await expect(tree.getByRole("button", { name: "existing.txt", exact: true })).toBeVisible();
-      await page.locator("#folder-name").press("Shift+F10");
-      await Promise.all([
-        page.waitForEvent("dialog").then((dialog) => dialog.accept(name)),
-        menuItem("ファイルを追加").press("Enter"),
-      ]);
-      await expect(row).toBeVisible();
+      async function add(name, label) {
+        await page.locator("#folder-name").press("Shift+F10");
+        await Promise.all([
+          page.waitForEvent("dialog").then((dialog) => dialog.accept(name)),
+          menuItem(label).press("Enter"),
+        ]);
+        await expect(tree.getByRole("button", { name, exact: true })).toBeVisible();
+      }
+
+      const folder = "資料";
+      await add(folder, "フォルダを追加");
+      assert.equal(
+        (await stat(path.join(root, folder))).isDirectory(),
+        true,
+        "Folder action creates a directory",
+      );
+      await add(name, "ファイルを追加");
       assert.equal(await readFile(entry, "utf8"), "");
 
       for (const confirm of [false, true]) {
