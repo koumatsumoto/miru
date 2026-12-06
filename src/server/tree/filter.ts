@@ -1,15 +1,15 @@
-import { compareTreeNames } from "../shared/tree-order.js";
-import { missingPath, nodeErrorCode } from "./node-errors.js";
-import { directoryName, openDirectory } from "./directory-names.js";
+import { compareTreeNames } from "../../shared/tree-order.js";
+import { missingPath, nodeErrorCode } from "../node-errors.js";
+import { directoryName, openDirectory } from "../directory-names.js";
 import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
 import { setImmediate as yieldToIo } from "node:timers/promises";
-import { detectRepository, ignoredNames, isGitDeletion, type GitChange } from "./git/worktree.js";
-import { externalKind } from "./file/read.js";
-import { dependencyFolderKind } from "../shared/dependency-folders.js";
-import type { ExternalKind } from "../shared/viewer-api.js";
-import { foldSearchText } from "../shared/search-case.js";
-import { inside, UserError, type Workspace } from "./workspace.js";
+import { detectRepository, ignoredNames, isGitDeletion, type GitChange } from "../git/worktree.js";
+import { externalKind } from "../file/read.js";
+import { dependencyFolderKind } from "../../shared/dependency-folders.js";
+import type { ExternalKind } from "../../shared/viewer-api.js";
+import { foldSearchText } from "../../shared/search-case.js";
+import { inside, UserError, type Workspace } from "../workspace.js";
 
 interface SearchOptions {
   repo: string | null;

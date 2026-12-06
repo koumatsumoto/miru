@@ -17,8 +17,8 @@ import {
 } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { listBatch, listTree, treeGit } from "../src/server/tree-operations.js";
-import { parseTreeQuery, searchTree as preparedSearchTree } from "../src/server/tree-search.js";
+import { listBatch, listTree, treeGit } from "../src/server/tree/operations.js";
+import { parseTreeQuery, searchTree as preparedSearchTree } from "../src/server/tree/filter.js";
 import { createViewerOperation } from "../src/server/viewer-operations.js";
 import { readRegular } from "../src/server/file/read.js";
 import { searchInRoot } from "../src/server/search/paths.js";

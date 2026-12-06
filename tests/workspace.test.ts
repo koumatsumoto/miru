@@ -17,7 +17,7 @@ import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { Workspace } from "../src/server/workspace";
-import { listBatch, listTree } from "../src/server/tree-operations";
+import { listBatch, listTree } from "../src/server/tree/operations";
 import { listDirectory } from "../src/server/tree/directory";
 import { openSearchResult, searchInRoot } from "../src/server/search/paths";
 import { readRegular } from "../src/server/file/read";

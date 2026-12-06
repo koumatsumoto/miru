@@ -1,5 +1,5 @@
-import { compareTreeEntries } from "../shared/tree-order.js";
-import { missingPath, missingPathComponent, nodeErrorCode } from "./node-errors.js";
+import { compareTreeEntries } from "../../shared/tree-order.js";
+import { missingPath, missingPathComponent, nodeErrorCode } from "../node-errors.js";
 import {
   treeBatchLimit,
   expansionRowLimit,
@@ -14,21 +14,21 @@ import {
   type TreeListing,
   type TreeSearch,
   type TreeStatus,
-} from "../shared/viewer-api.js";
-import { directoryName, openDirectory } from "./directory-names.js";
+} from "../../shared/viewer-api.js";
+import { directoryName, openDirectory } from "../directory-names.js";
 import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
-import { inspectSelection } from "./file/read.js";
-import { changedChildren, listDirectory, type DirectoryEntry } from "./tree/directory.js";
+import { inspectSelection } from "../file/read.js";
+import { changedChildren, listDirectory, type DirectoryEntry } from "./directory.js";
 import {
   type GitChange,
   ignoredNames,
   incompleteGitStatus,
   isGitDeletion,
   repositoryState,
-} from "./git/worktree.js";
-import { parseTreeQuery, searchTree } from "./tree-search.js";
-import { UserError, type Workspace } from "./workspace.js";
+} from "../git/worktree.js";
+import { parseTreeQuery, searchTree } from "./filter.js";
+import { UserError, type Workspace } from "../workspace.js";
 
 function requestedFilters(
   body: { [K in keyof TreeFilters]?: unknown },

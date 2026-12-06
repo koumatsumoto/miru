@@ -2,20 +2,13 @@ import type { renderDiagramPng } from "@koumatsumoto/miru-diagram/browser";
 import type { Theme } from "../../shared/theme";
 import { palette, themeVariables } from "../colors";
 import documentCss from "../document.css?inline";
-import type { CodeSource, PreviewSource } from "../file-modes";
+import type { PreviewSource } from "../file-modes";
 import syntaxCss from "../reading/syntax.css?inline";
-import { cancelReading, highlightBlocks, parseDocument } from "../reading/worker-client";
-import { isHighlightable } from "../reading/limits";
+import { highlightBlocks, parseDocument } from "../reading/worker-client";
 import { applyTokens, codeDisplayText, plainCode } from "../reading/token-dom";
 import { checkDocumentLimits, markdownDom } from "./markdown-dom";
 import { resolveImages, type ReadResource } from "./images";
 
-let lifetime = new AbortController();
-export function disposePreview() {
-  lifetime.abort();
-  lifetime = new AbortController();
-  cancelReading();
-}
 const csp =
   "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'none'; connect-src 'none'; media-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'";
 const voidTags = new Set(["img", "br", "hr"]);
@@ -144,8 +137,7 @@ async function diagrams(nodes: HTMLPreElement[], theme: Theme, signal: AbortSign
     }
   }
 }
-async function markdown(source: string, theme: Theme, resource: ReadResource) {
-  const { signal } = lifetime;
+async function markdown(source: string, theme: Theme, resource: ReadResource, signal: AbortSignal) {
   const active = () => !signal.aborted;
   const parsed = await parseDocument(source);
   if (!active()) return;
@@ -177,47 +169,6 @@ async function markdown(source: string, theme: Theme, resource: ReadResource) {
     return active() ? previewFallback(source) : undefined;
   }
 }
-export interface SourceView {
-  element: HTMLPreElement;
-  source: string;
-}
-
-type FileView = { element: HTMLElement; source?: never } | SourceView;
-
-function renderCode(source: string, filename: string): SourceView {
-  const display = codeDisplayText(source);
-  const element = plainCode(display);
-  const { signal } = lifetime;
-  if (isHighlightable(source))
-    void highlightBlocks([{ source, hint: { filename } }]).then(([result]) => {
-      if (signal.aborted || result?.status !== "ok") return;
-      const doc = element.ownerDocument;
-      function paint() {
-        if (signal.aborted) return;
-        // Between pressing the mouse and moving it the selection is still collapsed.
-        // Leave its anchor in place until the browser finishes the drag.
-        if (element.matches(":active")) {
-          const waiting = new AbortController();
-          const options = { capture: true, signal: AbortSignal.any([signal, waiting.signal]) };
-          const released = () => {
-            waiting.abort();
-            requestAnimationFrame(paint);
-          };
-          doc.addEventListener("pointerup", released, options);
-          doc.addEventListener("pointercancel", released, options);
-          doc.defaultView?.addEventListener("blur", released, options);
-          return;
-        }
-        const selection = doc.getSelection();
-        if (selection && !selection.isCollapsed && selection.containsNode(element, true))
-          doc.addEventListener("selectionchange", paint, { once: true, signal });
-        else applyTokens(element, display, result);
-      }
-      paint();
-    });
-  return { element, source };
-}
-
 function contentNotice(text: string) {
   const element = document.createElement("p");
   element.className = "message";
@@ -225,28 +176,20 @@ function contentNotice(text: string) {
   return element;
 }
 
-export async function renderSource(source: CodeSource, filename: string): Promise<FileView> {
-  if (source.kind === "unavailable") return { element: plainCode(source.text) };
-  if (source.kind === "svg") {
-    // SVG is still delivered as image bytes; only the selected file's source is displayed.
-    const binary = atob(source.data);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-    return renderCode(new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes), filename);
-  }
-  return renderCode(source.text, filename);
-}
-
-export async function renderPreview(source: PreviewSource, theme: Theme, resource: ReadResource) {
+export async function renderPreview(
+  source: PreviewSource,
+  theme: Theme,
+  resource: ReadResource,
+  signal: AbortSignal,
+) {
   if (source.kind === "markdown") {
     if (source.text === "") return contentNotice("このMarkdownファイルは空です。");
-    return markdown(source.text, theme, resource);
+    return markdown(source.text, theme, resource, signal);
   }
   const wrapper = document.createElement("div");
   wrapper.className = "image-preview";
   const image = document.createElement("img");
   image.alt = "選択した画像";
-  const { signal } = lifetime;
   image.addEventListener(
     "error",
     () => {

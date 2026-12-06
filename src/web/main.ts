@@ -6,17 +6,17 @@ import {
   type State,
   type TreeFilters,
 } from "../shared/viewer-api";
-import { openBrowserTab } from "./tab-session";
+import { bindDiffNavigation } from "./diff-navigation";
 import { element, errorMessage, notify, notifyOnCompletion } from "./dom";
-import { createTree, type NavigateArgs } from "./tree";
+import { bindTreeFilterControls } from "./explorer/filter-controls";
+import { bindExplorerResize } from "./explorer/resize";
+import { createTree, type NavigateArgs } from "./explorer/tree";
 import { createModePreference, externalKind } from "./file-modes";
 import { createFilePane, type FilePaneAction, type ReadingLocation } from "./file-pane";
-import { createTabView, diffStage, readMode } from "./tab-view";
-import { bindTreeFilterControls } from "./tree-filter-controls";
-import { bindSettings } from "./settings";
-import { bindExplorerResize } from "./explorer-resize";
 import { bindHeaderSearch, type SearchDestination } from "./header-search";
-import { bindDiffNavigation } from "./diff-navigation";
+import { bindSettings } from "./settings";
+import { openBrowserTab } from "./tab-session";
+import { createTabView, diffStage, readMode } from "./tab-view";
 
 const browserTab = openBrowserTab();
 const { api, initialState } = browserTab;
@@ -46,14 +46,14 @@ function show(action: FilePaneAction, location?: ReadingLocation) {
 }
 
 let clearGitWarning: (() => void) | undefined;
-const tree = createTree(
+const tree = createTree({
   api,
-  () => {
+  beginSelect() {
     if (busy || !opened) return false;
     settings.setOpen(false);
     return true;
   },
-  (entry: Entry, keepDiff) => {
+  select(entry, keepDiff) {
     const view = tab.current();
     if (busy || !opened || !view) return false;
     // The tree updates its row in place when Git reports a deletion; keep the opened snapshot.
@@ -67,12 +67,12 @@ const tree = createTree(
     return true;
   },
   navigate,
-  openFileAction,
+  fileAction: openFileAction,
   mutateEntry,
-  () => (!opened ? retryStartup : retryListing ? retryTree : undefined),
-  (restoreExpanded) => renderTree(undefined, undefined, { restoreExpanded }),
-  tab.rememberFolder,
-  (result, publishNotice) => {
+  retry: () => (!opened ? retryStartup : retryListing ? retryTree : undefined),
+  refreshTree: (restoreExpanded) => renderTree(undefined, undefined, { restoreExpanded }),
+  expansionChanged: tab.rememberFolder,
+  presentStatus(result, publishNotice) {
     filters.update(tab.current()?.filters, result.filters);
     if (result.gitMessage) clearGitWarning = publishNotice(result.gitMessage);
     else {
@@ -99,7 +99,7 @@ const tree = createTree(
     if (restored) show("select");
     return id;
   },
-  (wasDeleted) => {
+  presentSelectedDeletion(wasDeleted) {
     const file = opened?.file;
     const view = tab.current();
     if (!opened || !file || file.deleted || !view || !wasDeleted(file)) return;
@@ -107,8 +107,8 @@ const tree = createTree(
     filePane.observeDeletion(opened.file, view);
     updateFileControls();
   },
-  (error) => notify(errorMessage(error)),
-);
+  report: (error) => notify(errorMessage(error)),
+});
 const filters = bindTreeFilterControls(() => busy, renderTree, changeFilter, tree.cancelSearch);
 bindDiffNavigation(element("diff-options"), element("content"), element("tree"), tree.changedFiles);
 
@@ -121,17 +121,16 @@ async function renderTree(
   if (!opened || !view?.filters) return;
   retryListing = undefined;
   try {
-    await tree.render(
-      opened.root,
-      view.context,
-      tab.expanded(),
-      view.filters,
+    await tree.render({
+      root: opened.root,
+      view: view.context,
+      expandedFolders: tab.expanded(),
+      filters: view.filters,
       query,
-      current,
-      opened.file ? null : view.context.selected,
-      options.restoreExpanded ?? true,
-      options.revealFolder,
-    );
+      currentQuery: current,
+      pendingId: opened.file ? null : view.context.selected,
+      ...options,
+    });
   } catch (error) {
     if (current()) retryListing = () => renderTree(undefined, undefined, options);
     throw error;

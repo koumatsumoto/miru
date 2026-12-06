@@ -1,24 +1,25 @@
-import { directoryName, openDirectory } from "./directory-names.js";
+import { EventEmitter, once } from "node:events";
+import { directoryName, openDirectory } from "../directory-names.js";
 import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
 import { setImmediate as yieldToIo } from "node:timers/promises";
-import { dependencyFolderKind } from "../shared/dependency-folders.js";
-import { sourceLineBreaks } from "../shared/source-line-breaks.js";
-import { hasTwoSearchCharacters, type ContentSearch } from "../shared/viewer-api.js";
-import { excludedContentDirectory, excludedContentName } from "./content-search-scope.js";
+import { dependencyFolderKind } from "../../shared/dependency-folders.js";
+import { sourceLineBreaks } from "../../shared/source-line-breaks.js";
+import { hasTwoSearchCharacters, type ContentSearch } from "../../shared/viewer-api.js";
+import { excludedContentDirectory, excludedContentName } from "./content-scope.js";
 import {
   FileReadLimitExceeded,
   isBinaryMediaPath,
   isTextContent,
   readRegular,
-} from "./file/read.js";
-import { GitDiscoveryUnavailable } from "./git/read-command.js";
-import { missingPathComponent } from "./node-errors.js";
-import { searchWorktreePaths } from "./search/git-inventory.js";
-import { foldSearchText } from "../shared/search-case.js";
-import { inside, UserError, type Workspace } from "./workspace.js";
+} from "../file/read.js";
+import { GitDiscoveryUnavailable } from "../git/read-command.js";
+import { missingPathComponent } from "../node-errors.js";
+import { searchWorktreePaths } from "./git-inventory.js";
+import { foldSearchText } from "../../shared/search-case.js";
+import { inside, UserError, type Workspace } from "../workspace.js";
 
-export const contentSearchTimeoutMs = 2_000;
+const contentSearchTimeoutMs = 2_000;
 const fileLimit = 512 * 1024;
 const totalLimit = 64 * 1024 * 1024;
 const resultLimit = 150;
@@ -307,4 +308,44 @@ export async function searchContents(
   }
   if (gitUnavailableAtRoot && !signal.aborted && !results.length) throw gitUnavailableAtRoot;
   return { results, truncated: truncated || signal.aborted };
+}
+
+const busySearch = () => new UserError("別の全文検索が処理中です。少し待って再実行してください。");
+
+async function waitForSearchDrain(running: EventEmitter, signal: AbortSignal | undefined) {
+  const deadline = AbortSignal.timeout(contentSearchTimeoutMs);
+  const until = signal ? AbortSignal.any([signal, deadline]) : deadline;
+  try {
+    await once(running, "drained", { signal: until });
+  } catch (error) {
+    if (deadline.aborted && !signal?.aborted) throw busySearch();
+    throw error;
+  }
+}
+
+/** One active reader and at most one successor per server. */
+export function createContentSearch() {
+  let accepted: { signal: AbortSignal | undefined } | undefined;
+  let reading: EventEmitter | undefined;
+  return async function request(workspace: Workspace, query: unknown, signal?: AbortSignal) {
+    if (accepted && !accepted.signal?.aborted) throw busySearch();
+    const current = { signal };
+    accepted = current;
+    try {
+      // The browser can submit a replacement before an abandoned inventory or read releases
+      // its resources. Reserve one cancellable successor, without running two searches.
+      if (reading) await waitForSearchDrain(reading, signal);
+      signal?.throwIfAborted();
+      const running = new EventEmitter();
+      reading = running;
+      try {
+        return await searchContents(workspace, query, signal);
+      } finally {
+        reading = undefined;
+        running.emit("drained");
+      }
+    } finally {
+      if (accepted === current) accepted = undefined;
+    }
+  };
 }

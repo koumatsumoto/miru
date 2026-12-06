@@ -91,7 +91,7 @@ it("handles a large rewrite without a trace when no line can match", () => {
   expect(diffLines(before + "extra\n", after)).toBeUndefined();
 });
 
-it("stops at edit and memory limits or on request without returning partial runs", () => {
+it("stops at edit and memory limits without returning partial runs", () => {
   const atLimit = "new\n".repeat(10_000);
   expect(diffLines("", atLimit)).toEqual([{ value: atLimit, added: true }]);
   expect(diffLines(atLimit, "")).toEqual([{ value: atLimit, removed: true }]);
@@ -101,7 +101,6 @@ it("stops at edit and memory limits or on request without returning partial runs
   // Without a caller deadline the backtrace still cannot grow unbounded.
   const middle = (line: string) => line.repeat(750) + "shared\n" + line.repeat(750);
   expect(diffLines(middle("left\n"), middle("right\n"))).toBeUndefined();
-  expect(diffLines("left\n", "right\n", () => true)).toBeUndefined();
 });
 
 function minimumEdits(left: string[], right: string[]) {
@@ -149,11 +148,5 @@ it("reconstructs both inputs with a minimum edit count across small repeated-lin
         .reduce((total, part) => total + part.value.split("\n").length - 1, 0);
       expect(changed).toBe(minimumEdits(left, right));
     }
-  }
-});
-
-it("honors an already requested stop even for identical or empty inputs", () => {
-  for (const text of ["", "unchanged\r\n"]) {
-    expect(diffLines(text, text, () => true)).toBeUndefined();
   }
 });

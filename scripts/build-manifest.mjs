@@ -1,8 +1,8 @@
 import {
-  builtHtmlAssetReferences,
   builtViewerEntries,
   builtViewerHtmlByteLimit,
-  hasBuiltJavaScriptEntry,
+  hasBuiltViewerSessionMarker,
+  inspectBuiltViewerHtml,
   isReadingWorkerAsset,
   isWebAssetPath,
 } from "../src/server/web-asset-path.ts";
@@ -78,15 +78,15 @@ for (const file of [...Object.values(builtViewerEntries), ...webAssets]) {
 const htmlBytes = await readFile(path.join(root, builtViewerEntries.index));
 checkHtmlSize(htmlBytes.byteLength);
 const html = htmlBytes.toString("utf8");
-if (html.split("__EV_SESSION__").length !== 2)
+if (!hasBuiltViewerSessionMarker(html))
   throw new Error("Built HTML must contain exactly one session marker.");
+const { assetReferences, hasJavaScriptEntry } = inspectBuiltViewerHtml(html);
 const listed = new Set(webAssets);
-for (const reference of builtHtmlAssetReferences(html)) {
+for (const reference of assetReferences) {
   if (!listed.has("web" + reference))
     throw new Error("Built HTML refers to an asset not in the package: " + reference);
 }
-if (!hasBuiltJavaScriptEntry(html))
-  throw new Error("Built HTML does not reference a JavaScript entry.");
+if (!hasJavaScriptEntry) throw new Error("Built HTML does not reference a JavaScript entry.");
 await writeFile(
   path.join(root, "build-manifest.json"),
   JSON.stringify({ format: 3, entries: { ...builtViewerEntries, worker: workers[0] }, webAssets }) +

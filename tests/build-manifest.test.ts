@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 import { expect, it } from "vite-plus/test";
 
 const buildManifest = fileURLToPath(new URL("../scripts/build-manifest.mjs", import.meta.url));
-const packSmoke = fileURLToPath(new URL("../scripts/pack-smoke.mjs", import.meta.url));
+const packSmoke = fileURLToPath(new URL("acceptance/pack-smoke.mjs", import.meta.url));
 const outputs = [
   "cli.mjs",
   "web/index.html",

@@ -4,13 +4,13 @@ import os from "node:os";
 import path from "node:path";
 import { expect, it } from "vite-plus/test";
 import { dependencyFolderKind } from "../src/shared/dependency-folders";
-import { searchContents } from "../src/server/content-search";
+import { searchContents } from "../src/server/search/content";
 import { readContent } from "../src/server/file/read";
 import { checkoutEnvironment } from "../src/server/git-environment";
 import { listDirectory } from "../src/server/tree/directory";
 import { searchWorktreePaths } from "../src/server/search/git-inventory";
 import { searchInRoot } from "../src/server/search/paths";
-import { parseTreeQuery, searchTree } from "../src/server/tree-search";
+import { parseTreeQuery, searchTree } from "../src/server/tree/filter";
 import { Workspace } from "../src/server/workspace";
 
 it("recognizes conventional install locations without claiming source or build folders", () => {

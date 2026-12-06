@@ -46,7 +46,7 @@ node .\dist\cli.mjs --foreground 'C:\Projects\My notes\README.md'
 
 `miru` はホーム、`miru .` は現在のフォルダを開きます。ツリーでファイルを選ぶだけでは、閲覧範囲の起点（以下、トップ）は変わりません。フォルダの行末ボタンでトップを移動し、↑で親へ戻れます。左の絞り込みはツリーの表示だけを変えます。既定では `.git` を隠し、`node_modules` は表示します。
 
-ヘッダー検索は現在のトップから探します。2文字以上入力し、↓で候補へ移動、Escapeで検索語を消します。フォルダの候補はそのフォルダを、ファイルの候補はその親をトップにして開きます。
+ヘッダー検索は現在のトップから探します。2文字以上入力し、↓で候補へ移動、Escape で検索語を消します。フォルダの候補はそのフォルダを、ファイルの候補はその親をトップにして開きます。
 
 - **ファイル名**：入力中に名前・相対パスを検索します。本文は読みません。シンボリックリンクと `.git` は対象外です。親からは依存フォルダの中を探さず、そのフォルダをトップにすれば名前検索できます。
 - **全文**：選んだときだけ本文を読み、候補から該当行を開きます。検索語を変えると **ファイル名** に戻ります。通常のフォルダでは Git は不要ですが、Git 作業ツリーの全文検索には必要です。無視設定で除外された未追跡ファイル、依存フォルダ、シンボリックリンク、バイナリ、`.env`・`.dev.vars` 系は検索しません。
@@ -68,7 +68,7 @@ miru 'notes/meeting memo.txt:42-48'
 
 コピーされるパスは **閲覧トップからの相対パス** です。たとえば `miru src` の画面で `example.ts:42` をコピーしたら、`src` を作業ディレクトリにして開きます。別の人や AI に渡すときもトップを添えると、同名ファイルを取り違えません。1文字の名前は `./a:42` としてコピーします。POSIX で `name:42` という実ファイルを開くなら `miru -- 'name:42'` とします。
 
-Markdown プレビューは表やタスク一覧に対応します。リンクは無効で、生の HTML は `details`・`summary`・`br`・`kbd` とトップ内のラスター画像に限定します。画像は同じものの再掲も含め、1文書40箇所まで表示します。プレビューできないときも、読み込めた原文は **コード** で確認できます。構文ごとの対応と退避動作は[テストの案内](https://github.com/koumatsumoto/miru/blob/main/docs/reading-spec.md)にまとめています。
+Markdown プレビューは表やタスク一覧に対応します。リンクは無効で、生の HTML は `details`・`summary`・`br`・`kbd` とトップ内のラスター画像に限定します。画像は同じものの再掲も含め、1文書40箇所まで表示します。プレビューできないときも、読み込めた原文は **コード** で確認できます。構文ごとの対応は[閲覧テストの索引](https://github.com/koumatsumoto/miru/blob/main/docs/reading-spec.md)にまとめています。
 
 <a id="offline-diagrams"></a>
 
@@ -85,17 +85,17 @@ flowchart LR
 
 <a id="review-changes"></a>
 
-### 差分を確認する
+## 差分を確認する
 
-`miru diff` は現在のフォルダ以下の変更だけを開きます。Windows のビルド済みチェックアウトでは `node .\dist\cli.mjs --foreground diff` を使えます。
+`miru diff` は現在のフォルダ以下の変更だけを開きます。Windows のビルド済みソースでは `node .\dist\cli.mjs --foreground diff` を使えます。
 
-**unstaged** はインデックスから作業ツリー、**staged** は HEAD からインデックスの比較です。削除されたファイルも Git の差分で読めます。通常の一覧を優先し、Git の状態が取得できない場合でもファイルは読めます。選んだステージを読めなければ、読める別のステージを使います。未追跡のファイルやトップの外から移動したファイルは追加として表示し、トップ外の原文は読みません。Miru はステージ・コミットを行わず、元の改行も書き換えません。
+**unstaged** はインデックスから作業ツリー、**staged** は HEAD からインデックスの比較です。削除されたファイルも Git の差分で読めます。Git の情報を取得できなくても、通常の一覧からファイルは読めます。ファイルを選ぶと、その時点で読めるステージが表示されます。外部で保存したあとに差分のサイズ上限が表示されたら、ファイルを選び直してください。未追跡のファイルやトップの外から移動したファイルは追加として表示し、トップ外の原文は読みません。Miru はステージ・コミットを行わず、元の改行も書き換えません。
 
 差分から原文へ戻ると、外部で保存された変更も読み直します。同じファイルのコードに戻ると元の位置・選択範囲が復元されます。読み直せないときは、読める差分と理由を表示します。
 
 <a id="file-actions-and-settings"></a>
 
-### ファイル操作と設定
+## ファイル操作と設定
 
 ツリーや見出しを右クリックするか、Shift+F10 でメニューを開きます。パスのコピー、ファイルマネージャーで表示、作成・削除ができます。フォルダの削除は確認が必要です。対象はフォルダ自体を含め最大10万項目とし、内部のシンボリックリンクはたどりません。トップや Git の管理情報を含むフォルダは保護されます。
 
@@ -168,25 +168,11 @@ fi
 </details>
 
 <a id="development-and-verification"></a>
+<a id="manual-wslwindows-acceptance-still-required"></a>
 
 ## 開発と検証
 
-設計は[アーキテクチャ](https://github.com/koumatsumoto/miru/blob/main/docs/architecture.md)、画面は[デザイン](https://github.com/koumatsumoto/miru/blob/main/docs/design-system.md)、振る舞いは[テスト](https://github.com/koumatsumoto/miru/blob/main/docs/reading-spec.md)、変更時の手順は[開発ガイド](https://github.com/koumatsumoto/miru/blob/main/AGENTS.md)を参照します。
-
-```sh
-npm run dev                       # 変更時にビルド。Miru自体は起動しない
-npm run check                     # 型、Lint、整形、単体テスト、ビルド
-npm run test:pack                 # オフライン導入、起動、アンインストール
-npm audit --include=dev --audit-level=low  # 開発依存の監査（閲覧とは別）
-npx playwright install chromium  # 初回のみ。既存Chromiumは CHROMIUM_PATH で指定可
-npm run build && npm run test:browser
-```
-
-常駐サーバーの検証は、WSL・Linux・macOS で `npm run build && node scripts/daemon-smoke.mjs` を実行します。Playwright は開発専用です。CI は Linux で Chromium と常駐、ネイティブ Windows でローカル API・Git・Explorer、Node 24.11.0 で配布ファイルを検証します。実機のウィンドウ起動を代替するものではありません。
-
-<a id="manual-wslwindows-acceptance-still-required"></a>
-
-WSL 実機では日本語のファイル名と本文、Windows ブラウザーの起動、ターミナルを閉じたあとの再読み込み、更新後も個別のタブを確かめます。ネイティブ Windows 実機では空白を含むパスに `:2-3` を付けて開き、該当行を確認します。どちらも Explorer と HTML／PDF の外部起動は別途確認します。
+変更を加えるときは[開発ガイド](https://github.com/koumatsumoto/miru/blob/main/AGENTS.md)から始めてください。[検証コマンド](https://github.com/koumatsumoto/miru/blob/main/AGENTS.md#検証する)と[実機で確かめる操作](https://github.com/koumatsumoto/miru/blob/main/AGENTS.md#実機で確かめること)もそこにまとめています。
 
 <a id="license"></a>
 

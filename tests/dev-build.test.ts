@@ -6,11 +6,11 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, it } from "vite-plus/test";
 
-it("rebuilds for CLI, build-script and workspace changes but not standalone smoke checks", async () => {
+it("rebuilds for CLI, build scripts, and workspace changes but not tests", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "miru-dev-"));
   const staged = path.join(root, "src", "開発 output");
   try {
-    for (const directory of ["scripts", "src/cli", "packages/reader/src"]) {
+    for (const directory of ["scripts", "src/cli", "packages/reader/src", "tests/acceptance"]) {
       await mkdir(path.join(root, directory), { recursive: true });
     }
     await copyFile(
@@ -58,12 +58,11 @@ writeFileSync(path.join(output, "result"), [cli, readFileSync("packages/reader/s
       await produced("result").toBe("first/reader/valid");
       // The untracked probe is outside the build inputs. A rebuild would copy its new value.
       await writeFile(path.join(root, "notice"), "updated");
-      for (const name of ["daemon", "foreground", "pack", "upstream", "windows-reveal"])
-        await replace(path.join(root, "scripts", name + "-smoke.mjs"), "export {};");
+      await replace(path.join(root, "tests/acceptance/pack-smoke.mjs"), "export {};");
       await delay(500);
       expect(await readFile(path.join(staged, "notice"), "utf8")).toBe("initial");
-      // A new helper is a build input until its role is known, even with a similar name.
-      await writeFile(path.join(root, "scripts/other-smoke.mjs"), "export {};");
+      // The directory determines the role, not the basename.
+      await writeFile(path.join(root, "scripts/pack-smoke.mjs"), "export {};");
       await produced("notice").toBe("updated");
       await writeFile(path.join(root, "notice"), "licenses changed");
       await replace(path.join(root, "scripts/licenses.mjs"), "export {};");

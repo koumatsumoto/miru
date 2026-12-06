@@ -1,5 +1,5 @@
-import { treeFilterKeys, type TreeFilters, type TreeFilterState } from "../shared/viewer-api";
-import { element, errorMessage, notify } from "./dom";
+import { treeFilterKeys, type TreeFilters, type TreeFilterState } from "../../shared/viewer-api";
+import { element, errorMessage, notify } from "../dom";
 
 export function bindTreeFilterControls(
   isBusy: () => boolean,

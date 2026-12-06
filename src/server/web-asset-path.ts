@@ -7,6 +7,11 @@ export const builtViewerEntries = Object.freeze({
 
 // Producers and staged updates agree on the maximum generated viewer page size.
 export const builtViewerHtmlByteLimit = 512 * 1024;
+export const builtViewerSessionMarker = "__EV_SESSION__";
+
+export function hasBuiltViewerSessionMarker(html: string): boolean {
+  return html.split(builtViewerSessionMarker).length === 2;
+}
 
 // Bundled resources use literal, portable URL paths; workspace filenames are unrelated.
 export function isWebAssetPath(relative: string): boolean {
@@ -66,16 +71,33 @@ function viewerScriptSource(fields: ReadonlyMap<string, string>) {
     : undefined;
 }
 
-// These are the resource-bearing elements in Miru's own generated shell. Ordinary
-// links, data attributes and uninstantiated templates are not startup dependencies.
-export function* builtHtmlAssetReferences(html: string): Generator<string> {
+// Inspect Miru's generated shell once for its startup entry and required resources.
+// Ordinary links, data attributes and uninstantiated templates are not dependencies.
+export function inspectBuiltViewerHtml(html: string): {
+  readonly assetReferences: readonly string[];
+  readonly hasJavaScriptEntry: boolean;
+} {
+  const assetReferences: string[] = [];
+  let candidate = false;
+  let hasJavaScriptEntry = false;
   for (const { tag, closing, attrs } of viewerTags(html)) {
-    if (closing || (tag !== "img" && tag !== "script" && tag !== "link")) continue;
+    if (closing) {
+      if (tag === "script" && candidate) hasJavaScriptEntry = true;
+      continue;
+    }
+    if (tag !== "img" && tag !== "script" && tag !== "link") continue;
     const fields = attributes(attrs);
     let source: string | undefined;
     if (tag === "img") source = fields.get("src");
-    else if (tag === "script") source = viewerScriptSource(fields);
-    else if (
+    else if (tag === "script") {
+      source = viewerScriptSource(fields);
+      // A preload or an inert script can name a file without starting the viewer.
+      candidate =
+        source !== undefined &&
+        source.startsWith("/assets/") &&
+        source.endsWith(".js") &&
+        isWebAssetPath(source.slice("/assets/".length));
+    } else if (
       fields
         .get("rel")
         ?.toLowerCase()
@@ -83,25 +105,7 @@ export function* builtHtmlAssetReferences(html: string): Generator<string> {
         .some((rel) => ["stylesheet", "icon", "preload", "modulepreload"].includes(rel))
     )
       source = fields.get("href");
-    if (source) yield source;
+    if (source) assetReferences.push(source);
   }
-}
-
-// A preload or an inert script can name the same file without starting the viewer.
-export function hasBuiltJavaScriptEntry(html: string): boolean {
-  let candidate = false;
-  for (const { tag, closing, attrs } of viewerTags(html)) {
-    if (tag !== "script") continue;
-    if (closing) {
-      if (candidate) return true;
-      continue;
-    }
-    const source = viewerScriptSource(attributes(attrs));
-    candidate =
-      source !== undefined &&
-      source.startsWith("/assets/") &&
-      source.endsWith(".js") &&
-      isWebAssetPath(source.slice("/assets/".length));
-  }
-  return false;
+  return { assetReferences, hasJavaScriptEntry };
 }

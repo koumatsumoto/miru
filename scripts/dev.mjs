@@ -5,15 +5,6 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const output = path.resolve(root, process.env.MIRU_BUILD_DIR ?? "dist");
-// These checks consume the build rather than producing it. All other scripts
-// stay watched, including newly introduced build helpers.
-const standaloneChecks = new Set([
-  "daemon-smoke.mjs",
-  "foreground-smoke.mjs",
-  "pack-smoke.mjs",
-  "upstream-smoke.mjs",
-  "windows-reveal-smoke.mjs",
-]);
 const sourceDirectories = new Set(["src", "packages", "scripts"]);
 const watchers = new Map();
 let timer;
@@ -67,12 +58,6 @@ function onChange(directory, event, filename) {
     directory === "" &&
     relative &&
     !/^(?:package\.json|vite\.config\.ts|tsconfig\.json)$/u.test(relative)
-  )
-    return;
-  if (
-    directory === "scripts" &&
-    relative &&
-    standaloneChecks.has(relative.replace(/(?:~|\.(?:save|tmp))$/u, ""))
   )
     return;
   if (

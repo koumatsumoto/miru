@@ -10,6 +10,7 @@ import { ApiError, reconnect, type ViewerClient } from "../src/web/api";
 import type { CodeSource, PreviewSource } from "../src/web/file-modes";
 import { renderPreview } from "../src/web/preview/document";
 import { createCodeRangeGutter } from "../src/web/reading/code-range-gutter";
+import { renderSource } from "../src/web/reading/source-view";
 import { createFilePane } from "../src/web/file-pane";
 import { notify } from "../src/web/dom";
 import type { TabView } from "../src/web/tab-view";
@@ -18,12 +19,15 @@ vi.mock("../src/web/diff", () => ({
   renderDiff: async (_before: string, after: string) => rendered(after).element,
 }));
 
-vi.mock("../src/web/preview/document", () => ({
-  disposePreview: () => {},
-  renderSource: async (source: CodeSource) =>
+vi.mock("../src/web/reading/source-view", () => ({
+  renderSource: vi.fn((source: CodeSource) =>
     source.kind === "text"
       ? { ...rendered(source.text), source: source.text }
       : rendered(source.kind === "svg" ? source.data : source.text),
+  ),
+}));
+
+vi.mock("../src/web/preview/document", () => ({
   renderPreview: vi.fn(
     async (
       source: PreviewSource,
@@ -230,6 +234,32 @@ it("aborts an obsolete Markdown image when the selection changes", async () => {
   expect(image.signal?.aborted).toBe(true);
   expect(fresh.signal?.aborted).toBe(false);
   expect(content.textContent).toBe("latest pane");
+});
+
+it("retires the last rendered view on a mode change without throwing away the file read", async () => {
+  const { pane, next, content } = fixture();
+  const file = entry("notes.md");
+  const code = pane.show(file, view("code"));
+  const source = await next("read");
+  source.respond(text("notes", "text/markdown"));
+  await code;
+  const codeSignal = vi.mocked(renderSource).mock.lastCall?.[2];
+  expect(codeSignal?.aborted).toBe(false);
+
+  const display = pane.show(file, view("preview"), "redisplay");
+  const image = await next("resource");
+  const previewSignal = vi.mocked(renderPreview).mock.lastCall?.[3];
+  expect(codeSignal?.aborted).toBe(true);
+  expect(source.signal?.aborted).toBe(false);
+  expect(image.signal).toBe(previewSignal);
+  image.respond({ mime: "image/png", data: "example" });
+  await display;
+  expect(content.textContent).toBe("notes");
+  expect(previewSignal?.aborted).toBe(false);
+
+  await pane.show(null, view());
+  expect(previewSignal?.aborted).toBe(true);
+  expect(source.signal?.aborted).toBe(true);
 });
 
 it("shows a single encoding notice for unreadable Markdown without attempting preview or resources", async () => {

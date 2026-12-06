@@ -32,7 +32,7 @@
     "format": "vp fmt",
     "format:check": "vp fmt --check",
     "test": "vp test run",
-    "test:pack": "node scripts/pack-smoke.mjs",
+    "test:pack": "node tests/acceptance/pack-smoke.mjs",
     "test:browser": "playwright test",
     "check": "npm run typecheck && npm run lint && npm run format:check && npm test && npm run build",
     "prepack": "node scripts/build.mjs --package"

@@ -6,8 +6,9 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import {
-  builtHtmlAssetReferences,
-  hasBuiltJavaScriptEntry,
+  builtViewerSessionMarker,
+  hasBuiltViewerSessionMarker,
+  inspectBuiltViewerHtml,
   isWebAssetPath,
 } from "./web-asset-path.js";
 import { missingPath } from "./node-errors.js";
@@ -56,8 +57,9 @@ export async function loadWebAssets(webRoot?: string): Promise<WebAssets> {
   const index = await readFile(path.join(root, "index.html"), "utf8").catch(
     reportMissingBundleFile,
   );
-  if (index.split("__EV_SESSION__").length !== 2 || !hasBuiltJavaScriptEntry(index))
-    throw new Error(incompleteBundleNotice);
+  if (!hasBuiltViewerSessionMarker(index)) throw new Error(incompleteBundleNotice);
+  const { assetReferences, hasJavaScriptEntry } = inspectBuiltViewerHtml(index);
+  if (!hasJavaScriptEntry) throw new Error(incompleteBundleNotice);
   async function walk(directory: string, prefix: string): Promise<void> {
     for (const entry of await readdir(directory, { withFileTypes: true })) {
       if (!isWebAssetPath(entry.name)) continue;
@@ -68,7 +70,7 @@ export async function loadWebAssets(webRoot?: string): Promise<WebAssets> {
     }
   }
   await walk(path.join(root, "assets"), "/assets").catch(reportMissingBundleFile);
-  for (const reference of builtHtmlAssetReferences(index)) {
+  for (const reference of assetReferences) {
     if (!assets.get(reference)?.length) throw new Error(incompleteBundleNotice);
   }
   return { index, assets };
@@ -88,7 +90,7 @@ export async function startServer(options: ServerOptions = {}) {
   // The public, fixed-origin resident shell never contains a launch path, grant
   // or API credential. The temporary, loopback-only foreground viewer retains
   // its own independent bootstrap for direct invocation and testing.
-  const index = template.replace("__EV_SESSION__", resident ? "" : token);
+  const index = template.replace(builtViewerSessionMarker, resident ? "" : token);
   let origin = "";
   let pending = 0;
   let draining = false;
