@@ -103,6 +103,10 @@ function diffChange(file: string, stage: Stage, changes: GitChange[]) {
   return { change, status, changed: hasChange(status) };
 }
 
+function changesForFile(file: string, changes: GitChange[]) {
+  return changes.filter((item) => item.path === file || item.originalPath === file);
+}
+
 function stageCandidates(file: string, changes: GitChange[]) {
   return diffStages.filter((stage) => diffChange(file, stage, changes).changed);
 }
@@ -121,7 +125,7 @@ export async function readDiffStages(
   const { repo, changes, gitMessage, incomplete } = await repositoryState(root, signal, file);
   if (gitMessage) return { stages: [], message: gitMessage };
   if (!repo) return { stages: [] };
-  const relevant = changes.filter((item) => item.path === file || item.originalPath === file);
+  const relevant = changesForFile(file, changes);
   const stages: Stage[] = [];
   let message: string | undefined;
   const candidates = stageCandidates(file, relevant);
@@ -155,14 +159,15 @@ export async function readSelectedDiff(
   const { repo, changes, gitMessage, incomplete } = await repositoryState(root, signal, file);
   if (!repo || gitMessage)
     return unavailableDiff(gitMessage ?? "表示中のフォルダはGit管理外です。");
+  const relevant = changesForFile(file, changes);
   // An incomplete inventory may prove a recorded change, but not the absence of one.
-  if (incomplete && !diffChange(file, stage, changes).changed)
+  if (incomplete && !diffChange(file, stage, relevant).changed)
     return unavailableDiff(incompleteGitStatus);
-  const result = await readDiff(repo, file, stage, changes, root, signal);
+  const result = await readDiff(repo, file, stage, relevant, root, signal);
   if (
     !incomplete &&
     knownCandidates &&
-    stageCandidates(file, changes).join() !== knownCandidates.join()
+    stageCandidates(file, relevant).join() !== knownCandidates.join()
   )
     return { ...result, recheckStages: true };
   return result;
