@@ -169,8 +169,10 @@ if (process.env.MIRU_SMOKE_BUILD === "bad") {
     // An interrupted local state file can stop the child before it advertises readiness.
     const incomplete = path.join(runtime, "browser.key");
     await writeFile(incomplete, "incomplete fixture", { flag: "wx", mode: 0o600 });
-    await assert.rejects(command(["server"]), (error) =>
-      /常駐サーバーが起動時に終了しました（1）。.*miru --foreground \./u.test(error.stderr),
+    await assert.rejects(command([firstFile + ":1"]), (error) =>
+      /常駐サーバーが起動時に終了しました（1）。.*miru --foreground <path>（行指定も可）/u.test(
+        error.stderr,
+      ),
     );
     assert.equal(await readFile(incomplete, "utf8"), "incomplete fixture");
     await rm(incomplete);

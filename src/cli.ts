@@ -39,7 +39,9 @@ async function show(url: string) {
   const manual = () => {
     console.log(`Miru: ${url}`);
     if (new URL(url).hash)
-      console.error("起動リンクは2分間・1回限りです。開けなければ miru を実行し直してください。");
+      console.error(
+        "起動リンクは2分間・1回限りです。開けないときは、同じコマンドを実行してリンクを作り直してください。",
+      );
   };
   if (process.env["MIRU_NO_OPEN"] === "1" || process.env["EV_NO_OPEN"] === "1") {
     manual();
