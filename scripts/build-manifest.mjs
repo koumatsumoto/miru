@@ -82,8 +82,8 @@ if (html.split("__EV_SESSION__").length !== 2)
   throw new Error("Built HTML must contain exactly one session marker.");
 const listed = new Set(webAssets);
 for (const reference of builtHtmlAssetReferences(html)) {
-  const file = "web" + reference;
-  if (!listed.has(file)) throw new Error("Built HTML refers to a missing artifact: " + file);
+  if (!listed.has("web" + reference))
+    throw new Error("Built HTML refers to an asset not in the package: " + reference);
 }
 if (!hasBuiltJavaScriptEntry(html))
   throw new Error("Built HTML does not reference a JavaScript entry.");

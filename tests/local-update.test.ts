@@ -77,7 +77,13 @@ it.each([
   },
 );
 
-it("uses the linked launcher when the saved build cannot start the viewer, then repairs it with a local update", async () => {
+it.each([
+  ["has no entry script", preload],
+  [
+    "requires an unpackaged stylesheet",
+    script + '<link rel="stylesheet" href="https://example.invalid/theme.css">',
+  ],
+])("falls back and rebuilds when the saved viewer %s", async (_reason, markup) => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-cached-viewer-")));
   try {
     await writeUpdateSources(root, 3);
@@ -90,7 +96,7 @@ it("uses the linked launcher when the saved build cannot start the viewer, then 
     await rebuild();
     const broken = await preferredEntry(launcher);
     expect(broken).not.toBe(launcher);
-    await writeFile(path.join(path.dirname(broken), "web/index.html"), "__EV_SESSION__" + preload);
+    await writeFile(path.join(path.dirname(broken), "web/index.html"), "__EV_SESSION__" + markup);
     expect(await preferredEntry(launcher)).toBe(launcher);
     expect(await preferredEntry(launcher, true)).toBe(launcher);
     await rebuild();

@@ -239,7 +239,7 @@ it.each(["web/assets/chunks/reader.js", "web/assets/z-reader.css"])(
   (missing) => {
     const result = generate({ missing, previous: "last build" });
     expect(result.status).not.toBe(0);
-    expect(result.error).toContain(missing);
+    expect(result.error).toContain(missing.slice("web".length));
     expect(result.manifest).toBe("last build");
   },
 );
@@ -341,18 +341,22 @@ it("keeps inert examples out of the packaged viewer's required asset list", () =
 });
 
 it.each([
-  '<img src="/assets/missing.svg">',
-  '<link rel="icon" href="/assets/missing.svg">',
-  '<link rel="preload" as="image" href="/assets/missing.svg">',
-])("still requires each live viewer image or resource link: %s", (tag) => {
+  ['<img src="/assets/missing.svg">', "/assets/missing.svg"],
+  ['<link rel="icon" href="/assets/missing.svg">', "/assets/missing.svg"],
+  ['<link rel="preload" as="image" href="/assets/missing.svg">', "/assets/missing.svg"],
+  [
+    '<link rel="stylesheet" href="https://example.invalid/theme.css">',
+    "https://example.invalid/theme.css",
+  ],
+])("requires each resource named by the viewer to be in the package: %s", (tag, reference) => {
   const result = generate({ html: builtHtml + tag, previous: "previous manifest" });
   expect(result.status).not.toBe(0);
-  expect(result.error).toContain("web/assets/missing.svg");
+  expect(result.error).toContain(reference);
   expect(result.manifest).toBe("previous manifest");
 });
 
 it("checks the actual first href of a generated link regardless of quoting or case", () => {
-  const missing = "web/assets/missing.css";
+  const missing = "/assets/missing.css";
   const result = generate({
     html:
       builtHtml +
