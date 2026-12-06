@@ -162,11 +162,11 @@ export function createFilePane(api: ViewerClient) {
     // sync supersedes the replacement read before a new gutter can render.
     // Keep the one-shot reference until the first replacement gutter can actually paint it.
     if (keepContent) location ??= pendingRead?.location ?? unreadLocation;
-    // Comparing the same file does not discard the place where the reader left its source.
+    // Switching views of the same file does not discard the place where the reader left its source.
     if (
       !keepContent &&
       !location &&
-      view.mode === "diff" &&
+      view.mode !== "code" &&
       rangeGutter &&
       data &&
       data.entry === entry

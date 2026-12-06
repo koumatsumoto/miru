@@ -259,8 +259,48 @@ def check_code_location(browser, build, home, env):
 
         with foreground(build, env, source_dir, ".") as origin:
             check_code_menu_across_tabs(browser, origin, filename, alternate)
+        _check_markdown_source_position(browser, build, root, env)
         if os.name == "posix":
             check_posix_location_with_colons(browser, build, root, env)
+
+
+def _check_markdown_source_position(browser, build, root, env):
+    note = root / "ノート.md"
+    alternate = root / "本文.txt"
+    alternate.write_text("別のファイル", encoding="utf-8")
+    note.write_text(
+        "# 調査ノート\n" + "".join(f"{i} 行 " + "本文 " * 120 + "\n" for i in range(2, 90)),
+        encoding="utf-8",
+    )
+    with foreground(build, env, root, f"{note.name}:47-49") as origin:
+        context = browser.new_context(viewport={"width": 1050, "height": 760})
+        page = context.new_page()
+        try:
+            page.goto(origin)
+            region = page.locator("#content")
+            selection = region.locator(".code-range-status")
+            code, preview = (page.locator(f"[data-mode={mode}]") for mode in ("code", "preview"))
+            expect(selection).to_have_text("47〜49行を選択")
+            position = region.evaluate("el => { el.scrollLeft = 110; return [el.scrollLeft, el.scrollTop]; }")
+            assert min(position) > 0
+            preview.press("Enter")
+            expect(page.frame_locator("iframe.document-preview").locator("h1")).to_have_text("調査ノート")
+            code.press("Enter")
+            expect(selection).to_have_text("47〜49行を選択")
+            assert region.evaluate("el => [el.scrollLeft, el.scrollTop]") == position
+            # The restored active end continues a reverse selection correctly.
+            region.locator(".code-range-gutter").press("Shift+ArrowDown")
+            expect(selection).to_have_text("48〜49行を選択")
+
+            # A different file read while the source is parked starts at its own beginning.
+            preview.press("Enter")
+            expect(page.frame_locator("iframe.document-preview").locator("h1")).to_have_text("調査ノート")
+            page.locator("#tree").get_by_role("button", name=alternate.name, exact=True).press("Enter")
+            expect(region.locator("pre.code")).to_have_text("別のファイル")
+            expect(selection).to_be_empty()
+            assert region.evaluate("el => [el.scrollLeft, el.scrollTop]") == [0, 0]
+        finally:
+            context.close()
 
 
 def check_posix_location_with_colons(browser, build, root, env):
