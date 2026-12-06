@@ -4,7 +4,9 @@ import path from "node:path";
 import { test } from "@playwright/test";
 import { assertEventually, withViewer } from "./fixtures.mjs";
 
-test("browse a folder, copy a file path, search within the top, and return to the parent", async ({ browser }) => {
+test("browse a folder, copy a file path, search within the top, and return to the parent", async ({
+  browser,
+}) => {
   await withViewer(
     {
       browser,
@@ -63,7 +65,9 @@ test("browse a folder, copy a file path, search within the top, and return to th
   );
 });
 
-test("save a theme, return keyboard focus, and keep the reader preference on reload", async ({ browser }) => {
+test("save a theme, return keyboard focus, and keep the reader preference on reload", async ({
+  browser,
+}) => {
   await withViewer(
     {
       browser,
@@ -101,7 +105,9 @@ test("save a theme, return keyboard focus, and keep the reader preference on rel
   );
 });
 
-test("desktop divider and a long filename leave source, preview and actual Git comparison accessible", async ({ browser }) => {
+test("desktop divider and a long filename leave source, preview and actual Git comparison accessible", async ({
+  browser,
+}) => {
   const name = "長い名前".repeat(14) + " 資料.md";
   const long = Array.from({ length: 100 }, (_, i) => "段落" + i).join("\n\n");
   await withViewer(
