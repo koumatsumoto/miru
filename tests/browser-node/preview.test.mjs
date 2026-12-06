@@ -29,9 +29,10 @@ async function select(page, filename, expectedMode) {
   await selectedMode(page, expectedMode);
 }
 
-test("Markdown resolves each document's relative images locally and leaves unavailable images readable", async () => {
+test("Markdown resolves each document's relative images locally and leaves unavailable images readable", async ({ browser }) => {
   await withViewer(
     {
+      browser,
       async prepare({ root }) {
         for (const [directory, name, color] of [
           ["first", "最初のノート", red],
@@ -116,11 +117,12 @@ test("Markdown resolves each document's relative images locally and leaves unava
   );
 });
 
-test("Markdown can switch between a rendered diagram and the original source", async () => {
+test("Markdown can switch between a rendered diagram and the original source", async ({ browser }) => {
   const document =
     "# 配置の確認\n\n```mermaid\nflowchart LR\n  A[準備] --> B[完了]\n```\n\n## 続き\n";
   await withViewer(
     {
+      browser,
       async prepare({ root }) {
         await writeFile(join(root, "diagram.md"), document);
         await writeFile(join(root, "empty.md"), "");
@@ -156,9 +158,10 @@ test("Markdown can switch between a rendered diagram and the original source", a
   );
 });
 
-test("file-mode fallback does not replace an explicit preference or another tab's current view", async () => {
+test("file-mode fallback does not replace an explicit preference or another tab's current view", async ({ browser }) => {
   await withViewer(
     {
+      browser,
       async prepare({ root, git }) {
         await writeFile(join(root, "readme.md"), "# はじめに\n");
         await writeFile(join(root, "notes.md"), "# ノート\n");
