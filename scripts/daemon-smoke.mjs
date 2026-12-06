@@ -195,7 +195,15 @@ if (process.env.MIRU_SMOKE_BUILD === "bad") {
       "first scope text\n",
     );
 
-    const b = await view(urlOf(await command([secondFile])));
+    const differentPort = String(port === 65_535 ? port - 1 : port + 1);
+    for (const args of [["server"], [secondFile]]) {
+      await assert.rejects(
+        command(args, { MIRU_PORT: differentPort }),
+        (error) => error.code === 1 && error.stdout === "" && error.stderr.includes("miru stop"),
+      );
+    }
+    assert.deepEqual(await resident("status"), readyA);
+    const b = await view(urlOf(await command([secondFile], { MIRU_PORT: undefined })));
     const readyB = await resident("server");
     assert.deepEqual(readyB, readyA, "the same daemon and port serve all launches");
     assert.equal(a.url.origin, b.url.origin);

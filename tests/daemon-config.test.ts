@@ -25,6 +25,17 @@ it.each(["", "0", "1023", "65536", "01024", " 1024", "1024\n", "+1024", "1e4", "
   },
 );
 
+it("keeps the running fixed port unless an explicit setting is invalid or requests another port", () => {
+  vi.stubEnv("MIRU_PORT", undefined);
+  expect(residentPort(19100)).toBe(19100);
+  vi.stubEnv("MIRU_PORT", "19100");
+  expect(residentPort(19100)).toBe(19100);
+  vi.stubEnv("MIRU_PORT", "19101");
+  expect(() => residentPort(19100)).toThrow("miru stop");
+  vi.stubEnv("MIRU_PORT", "0");
+  expect(() => residentPort(19100)).toThrow("1024〜65535");
+});
+
 it.skipIf(process.getuid === undefined)(
   "explains an overlong runtime directory without creating it or opening a control socket",
   async () => {

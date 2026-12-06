@@ -75,8 +75,8 @@ miru update          # fetch official main, build and switch to it
 On Linux, WSL, and macOS, the first `miru <path>` starts the resident server if needed. Browser tabs use
 the same address (`http://127.0.0.1:41783/` by default) but retain their own folder
 and selection. If the port is occupied, Miru reports an error rather than silently
-changing addresses. Use `MIRU_PORT` with a fixed value from 1024 to 65535 to choose
-a different port; stop Miru before changing it. The resident process keeps running
+changing addresses. With `MIRU_PORT` unset, another terminal reuses the running port.
+To choose a different fixed port (1024–65535), run `miru stop` first. The resident process keeps running
 after the terminal closes but does not start at login or survive a WSL shutdown.
 To open a literal file or folder named like a command, put `--` before the name,
 for example `miru -- update` or `miru --foreground -- diff`. The `ev` alias is unchanged.

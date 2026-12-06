@@ -14,13 +14,17 @@ export const residentHost = "127.0.0.1";
 export const defaultResidentPort = 41783;
 export const launchGrantTtlMs = 120_000;
 
-export function residentPort() {
+export function residentPort(runningPort?: number) {
   const input = process.env["MIRU_PORT"];
-  if (input === undefined) return defaultResidentPort;
+  if (input === undefined) return runningPort ?? defaultResidentPort;
   const port = Number(input);
   if (!/^[1-9][0-9]{3,4}$/u.test(input) || port < 1024 || port > 65_535) {
     throw new Error("MIRU_PORT は 1024〜65535 の固定ポートを指定してください。");
   }
+  if (runningPort !== undefined && port !== runningPort)
+    throw new Error(
+      "MIRU_PORT が現在の固定ポートと異なります。変更するには miru stop を実行してから再試行してください。",
+    );
   return port;
 }
 

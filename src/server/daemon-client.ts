@@ -318,6 +318,7 @@ async function currentOrStart(directory: string, entryPath: string): Promise<Dae
   if (socketPath) {
     const status = await existing(socketPath);
     if (status) {
+      if (status.port !== undefined) residentPort(status.port);
       // Recover a known daemon that was paused by an interrupted update.
       const current = { socketPath, status };
       return status.port !== undefined && !status.listening
@@ -404,19 +405,11 @@ export async function replaceResident(
   return locked(directory, async () => {
     const old = await readPublishedDaemon(directory);
     const status = old ? await existing(old) : undefined;
+    const port = residentPort(status?.port);
     if (old && status?.port && status.generation === entryGeneration(entryPath)) {
       const running = status.listening ? status : await bind({ socketPath: old, status });
       await commit(async () => {});
       return { ...running, unchanged: true };
-    }
-    const port =
-      process.env["MIRU_PORT"] === undefined && status?.port !== undefined
-        ? status.port
-        : residentPort();
-    if (status?.port !== undefined && status.port !== port) {
-      throw new Error(
-        "MIRU_PORT が現在の固定ポートと異なります。変更するには miru stop を実行してから再試行してください。",
-      );
     }
     const current = await boot(directory, entryPath, port);
     let running: DaemonStatus | undefined;

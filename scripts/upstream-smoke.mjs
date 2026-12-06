@@ -196,6 +196,12 @@ esac
     "the current upstream build serves reopened views",
   );
   const withView = await resident("status");
+  const differentPort = String(withView.port === 65_535 ? withView.port - 1 : withView.port + 1);
+  await assert.rejects(
+    command(["update"], { ...fixture, MIRU_PORT: differentPort }),
+    (error) => error.code === 1 && error.stderr.includes("miru stop"),
+  );
+  assert.deepEqual(await resident("status"), withView);
   assert.match(await command(["update"], { ...fixture, MIRU_SMOKE_BUILD: "fail" }), /すでに最新版/);
   assert.deepEqual(await resident("status"), withView);
   assert.equal(await readFile(env.MIRU_SMOKE_INVOKED, "utf8"), "upstream-ready");
