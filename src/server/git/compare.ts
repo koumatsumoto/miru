@@ -1,7 +1,12 @@
 import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
 import { diffStages, type DiffStages, type GitDiff, type Stage } from "../../shared/viewer-api.js";
-import { isBinaryMediaPath, isTextContent, readRegular } from "../file/read.js";
+import {
+  FileReadLimitExceeded,
+  isBinaryMediaPath,
+  isTextContent,
+  readRegular,
+} from "../file/read.js";
 import { missingPathComponent, nodeErrorCode } from "../node-errors.js";
 import { inside, UserError } from "../workspace.js";
 import { gitOutputByteLimit, readGit, type GitBounds } from "./read-command.js";
@@ -163,7 +168,20 @@ export async function readSelectedDiff(
   // An incomplete inventory may prove a recorded change, but not the absence of one.
   if (incomplete && !diffChange(file, stage, relevant).changed)
     return unavailableDiff(incompleteGitStatus);
-  const result = await readDiff(repo, file, stage, relevant, root, signal);
+  let result: GitDiff;
+  try {
+    result = await readDiff(repo, file, stage, relevant, root, signal);
+  } catch (error) {
+    if (incomplete || knownCandidates === undefined || !(error instanceof FileReadLimitExceeded))
+      throw error;
+    // A save can make this side too large without changing its porcelain status.
+    signal?.throwIfAborted();
+    return {
+      ...unavailableDiff(error.message),
+      notice: `未ステージの差分：${error.message}`,
+      recheckStages: true,
+    };
+  }
   if (
     !incomplete &&
     knownCandidates &&

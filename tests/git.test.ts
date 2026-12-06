@@ -16,7 +16,7 @@ import {
 } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { readDiff, readDiffStages } from "../src/server/git/compare";
+import { readDiff, readDiffStages, readSelectedDiff } from "../src/server/git/compare";
 import {
   detectRepository,
   getStatus,
@@ -97,6 +97,48 @@ it("reports only usable comparisons for the selected worktree path", async () =>
   await expect(stages("new-binary")).resolves.toMatchObject({
     stages: [],
     message: expect.stringContaining("バイナリ"),
+  });
+});
+it("rechecks the selected stage only when a new working copy exceeds the comparison limit", async () => {
+  const root = await repo();
+  const target = path.join(root, "build.log");
+  await writeFile(target, "previous build\n");
+  git(root, "add", "build.log");
+  git(root, "commit", "-qm", "previous build");
+  await writeFile(target, "staged build\n");
+  git(root, "add", "build.log");
+  await writeFile(target, "working build\n");
+  const index = path.join(root, ".git", "index");
+  const originalIndex = await readFile(index);
+  const candidates = ["unstaged", "staged"] as const;
+  await expect(
+    readSelectedDiff(root, target, "unstaged", undefined, [...candidates]),
+  ).resolves.toEqual({
+    before: "staged build\n",
+    after: "working build\n",
+    binary: false,
+  });
+
+  // Saving the new log keeps both Git change flags, but one comparison is no longer readable.
+  await writeFile(target, Buffer.alloc(2 * 1024 * 1024 + 1, 97));
+  await expect(
+    readSelectedDiff(root, target, "unstaged", undefined, [...candidates]),
+  ).resolves.toEqual({
+    before: "",
+    after: "",
+    binary: false,
+    message: expect.stringContaining("上限 2 MiB"),
+    notice: expect.stringContaining("未ステージの差分"),
+    recheckStages: true,
+  });
+  await expect(readSelectedDiff(root, target, "unstaged")).rejects.toThrow("上限 2 MiB");
+  await expect(readDiffStages(root, target)).resolves.toEqual({ stages: ["staged"], candidates });
+  expect(await readFile(index)).toEqual(originalIndex);
+
+  git(root, "reset", "--", "build.log");
+  await expect(readDiffStages(root, target)).resolves.toEqual({
+    stages: [],
+    message: expect.stringContaining("上限 2 MiB"),
   });
 });
 it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
