@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import test from "node:test";
+import { test } from "@playwright/test";
 import { assertEventually, withViewer } from "./fixtures.mjs";
 
-test("browse a folder, copy a file path, search within the top, and return to the parent", async () => {
+test("browse a folder, copy a file path, search within the top, and return to the parent", async ({ browser }) => {
   await withViewer(
     {
+      browser,
       async prepare({ root }) {
         await mkdir(path.join(root, "資料"));
         await writeFile(path.join(root, "資料", "notes.txt"), "読めた\n");
@@ -62,9 +63,10 @@ test("browse a folder, copy a file path, search within the top, and return to th
   );
 });
 
-test("save a theme, return keyboard focus, and keep the reader preference on reload", async () => {
+test("save a theme, return keyboard focus, and keep the reader preference on reload", async ({ browser }) => {
   await withViewer(
     {
+      browser,
       target: "hello.md",
       prepare: ({ root }) => writeFile(path.join(root, "hello.md"), "# Hello\n"),
     },
@@ -99,11 +101,12 @@ test("save a theme, return keyboard focus, and keep the reader preference on rel
   );
 });
 
-test("desktop divider and a long filename leave source, preview and actual Git comparison accessible", async () => {
+test("desktop divider and a long filename leave source, preview and actual Git comparison accessible", async ({ browser }) => {
   const name = "長い名前".repeat(14) + " 資料.md";
   const long = Array.from({ length: 100 }, (_, i) => "段落" + i).join("\n\n");
   await withViewer(
     {
+      browser,
       target: name,
       viewport: { width: 1200, height: 720 },
       async prepare({ root, git }) {

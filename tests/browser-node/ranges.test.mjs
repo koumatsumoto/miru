@@ -1,15 +1,16 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import test from "node:test";
+import { test } from "@playwright/test";
 import { assertEventually, withViewer } from "./fixtures.mjs";
 
-test("a dragged source range copies its path or contents and the same CLI reference opens it", async () => {
+test("a dragged source range copies its path or contents and the same CLI reference opens it", async ({ browser }) => {
   const filename = "日本 語.ts";
   const source =
     Array.from({ length: 90 }, (_, i) => `const value${i + 1} = "🐈";`).join("\r\n") + "\r\n";
   await withViewer(
     {
+      browser,
       async prepare({ root }) {
         await mkdir(path.join(root, "src"));
         await writeFile(path.join(root, "src", filename), source);
