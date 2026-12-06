@@ -9,6 +9,7 @@ const output = path.resolve(root, process.env.MIRU_BUILD_DIR ?? "dist");
 // stay watched, including newly introduced build helpers.
 const standaloneChecks = new Set([
   "daemon-smoke.mjs",
+  "foreground-smoke.mjs",
   "pack-smoke.mjs",
   "upstream-smoke.mjs",
   "windows-reveal-smoke.mjs",

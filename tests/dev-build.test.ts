@@ -58,7 +58,7 @@ writeFileSync(path.join(output, "result"), [cli, readFileSync("packages/reader/s
       await produced("result").toBe("first/reader/valid");
       // The untracked probe is outside the build inputs. A rebuild would copy its new value.
       await writeFile(path.join(root, "notice"), "updated");
-      for (const name of ["daemon", "pack", "upstream", "windows-reveal"])
+      for (const name of ["daemon", "foreground", "pack", "upstream", "windows-reveal"])
         await replace(path.join(root, "scripts", name + "-smoke.mjs"), "export {};");
       await delay(500);
       expect(await readFile(path.join(staged, "notice"), "utf8")).toBe("initial");
