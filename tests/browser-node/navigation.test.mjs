@@ -84,9 +84,7 @@ test("browse a folder, copy a file path, search within the top, and return to th
   );
 });
 
-test("truncated Explorer labels expose the full name without changing selection", async ({
-  browser,
-}) => {
+test("truncated Explorer labels do not show a tooltip on hover", async ({ browser }) => {
   const prefix = "2026年12月_運用設計レビュー_リリース前の最終確認_";
   const names = [prefix + "営業.txt", prefix + "経理.txt"];
   await withViewer(
@@ -104,7 +102,10 @@ test("truncated Explorer labels expose the full name without changing selection"
         const label = row.locator(".tree-label");
         await label.hover();
         assert.ok(await label.evaluate((node) => node.scrollWidth > node.clientWidth));
-        await expect(label).toHaveAttribute("title", name);
+        assert.equal(
+          await label.evaluate((node) => node.closest("[title]")?.getAttribute("title") ?? null),
+          null,
+        );
         await row.click();
         await expect(page.locator("#content .code")).toHaveText(`部署${index + 1}`);
       }
