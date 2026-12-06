@@ -7,6 +7,13 @@ function parseState(body: string) {
   return result;
 }
 
+it("keeps the same state and transition model for the original Mermaid header", () => {
+  const source =
+    "Ready --> Review; Review --> [*]\n" +
+    'state "確認" as Review {\n[*] --> Check; Check --> [*]\n}';
+  expect(parseDiagram("stateDiagram\n" + source)).toEqual(parseState(source));
+});
+
 it("keeps implicit state identities when aliases and descriptions are defined later", () => {
   const diagram = parseState(
     "Draft --> Check: 申請\r\n" +

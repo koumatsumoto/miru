@@ -35,7 +35,7 @@ export function parseDiagram(source: string): Diagram {
           body = flowBody(flowDirection(input));
         } else if (kind === "sequenceDiagram") body = sequenceBody();
         else if (kind === "pie") return parsePie(line, index + 1, rows);
-        else if (kind === "stateDiagram-v2") body = stateBody();
+        else if (kind === "stateDiagram" || kind === "stateDiagram-v2") body = stateBody();
         else if (kind === "timeline") {
           const direction = input.end() ? "LR" : input.name().toUpperCase();
           if ((direction !== "LR" && direction !== "TD") || !input.end()) return input.invalid();
