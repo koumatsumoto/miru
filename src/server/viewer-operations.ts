@@ -81,7 +81,7 @@ async function editablePath(workspace: Workspace, id: unknown): Promise<string> 
   const mime = mediaType(target);
   if (mime === "application/pdf" || (mime.startsWith("image/") && mime !== "image/svg+xml"))
     throw textOnly();
-  const bytes = await readRegular(target, undefined, workspace.root!).catch((error: unknown) => {
+  const bytes = await readRegular(target, workspace.root!).catch((error: unknown) => {
     if (error instanceof UserError) throw error;
     throw new UserError(
       "ファイルを読めません。アクセス権を確認し、ページを再読み込みしてください。",

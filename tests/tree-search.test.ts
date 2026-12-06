@@ -98,7 +98,7 @@ it.skipIf(process.platform !== "linux").each(["list", "header", "filter"] as con
           phase: "plain",
         });
         expect(rows.map(({ name, directory }) => [name, directory])).toEqual([[name, false]]);
-        expect(await readRegular(await workspace.resolve(rows[0].id))).toEqual(
+        expect(await readRegular(await workspace.resolve(rows[0].id), root)).toEqual(
           Buffer.from("readable note"),
         );
       } else if (view === "header") {
@@ -902,7 +902,7 @@ it.each([false, true])(
         });
         if (!result || !("entries" in result)) throw new Error("Expected an ordinary listing.");
         expect(result.entries[0].ignored).toBeUndefined();
-        expect(await readRegular(await workspace.resolve(result.entries[2].id))).toEqual(
+        expect(await readRegular(await workspace.resolve(result.entries[2].id), root)).toEqual(
           Buffer.from("unchanged text"),
         );
       }
@@ -950,5 +950,7 @@ it("reports a folder replaced by a file instead of weakening a batch ignore filt
     clock.mockRestore();
     resolving.mockRestore();
   }
-  expect(await readRegular(await workspace.resolve(id))).toEqual(Buffer.from("replacement file"));
+  expect(await readRegular(await workspace.resolve(id), workspace.root!)).toEqual(
+    Buffer.from("replacement file"),
+  );
 });

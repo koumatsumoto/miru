@@ -91,16 +91,16 @@ describe("explicit scope and bounded files", () => {
   });
   it("limits reads and rejects directories/symlinks outside scope", async () => {
     const { root, ws } = await fixture();
-    await expect(readRegular(root)).rejects.toThrow();
-    await expect(readRegular(path.join(root, "visible", "file.md"), 2)).rejects.toThrow();
+    await expect(readRegular(ws.root!, ws.root!)).rejects.toThrow();
+    await expect(readRegular(path.join(root, "visible", "file.md"), ws.root!, 2)).rejects.toThrow();
     await symlink(path.join(root, "outside", "secret"), path.join(root, "visible", "leak"));
-    await expect(readRegular(path.join(root, "visible", "leak"), 100, ws.root!)).rejects.toThrow();
+    await expect(readRegular(path.join(root, "visible", "leak"), ws.root!, 100)).rejects.toThrow();
     expect(await readFile(path.join(root, "outside", "secret"), "utf8")).toBe("private");
   });
   it("does not keep the whole read limit allocated for a small file", async () => {
     const { ws } = await fixture();
     const target = path.join(ws.root!, "file.md");
-    const data = await readRegular(target, undefined, ws.root!);
+    const data = await readRegular(target, ws.root!);
     expect(data.toString("utf8")).toBe("hello");
     expect(data.buffer.byteLength).toBeLessThan(16 * 1024);
   });

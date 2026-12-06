@@ -220,7 +220,7 @@ export async function readDiff(
         (await lstat(file)).isDirectory() &&
         path.relative(file, await realpath(file)) === "";
       if (!replacedByDirectory)
-        after = await readRegular(file, gitOutputByteLimit, root, false, signal);
+        after = await readRegular(file, boundary, gitOutputByteLimit, false, signal);
     } catch (error) {
       // A regular file replacing an ancestor also leaves no working-tree side.
       if (!missingPathComponent(error)) throw error;
