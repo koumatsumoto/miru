@@ -115,6 +115,13 @@ function groupEnd(source: string, at: number, close: Group, pending?: HereDoc[])
       continue;
     }
 
+    if (step === "process") {
+      if (stack.length >= maxGroupDepth) return source.length;
+      at = afterLineJoins(source, at + 1) + 1;
+      stack.push(frame(")", []));
+      continue;
+    }
+
     const top = state.close;
     if (c === (top === "ansi" ? "'" : top)) {
       stack.pop();
@@ -287,6 +294,7 @@ class CommandScope {
   private redirect: "target" | "word" | undefined;
   private functionName = false;
   private loopHeader: "subject" | "delimiter" | undefined;
+  private conditionDepth: number | undefined;
 
   constructor(pending: HereDoc[]) {
     this.pending = pending;
@@ -350,6 +358,44 @@ class CommandScope {
 
     const phase = this.cases[this.cases.length - 1];
     const inCommands = phase === undefined || phase === "body";
+    const condition = this.conditionDepth;
+    if (
+      this.wordStart &&
+      ((condition === undefined &&
+        c === "[" &&
+        inCommands &&
+        this.commandStart() &&
+        this.redirect === undefined) ||
+        (condition === 0 && c === "]"))
+    ) {
+      const second = afterLineJoins(source, start + 1);
+      if (source[second] === c && isBoundary(source[second + 1])) {
+        this.conditionDepth = c === "[" ? 0 : undefined;
+        this.position = "argument";
+        this.wordStart = false;
+        emit?.(start, second + 1, "keyword");
+        return second + 1;
+      }
+    }
+    if (condition !== undefined) {
+      // A conditional has operands, not commands. Group delimiters (including
+      // regex parentheses) must not open subshells or end a surrounding $(...).
+      if ((c === "<" || c === ">") && source[afterLineJoins(source, start + 1)] === "(") {
+        this.wordStart = false;
+        return "process";
+      }
+      if ("|&;()<>!".includes(c)) {
+        const [, end] = operatorAt(source, start);
+        if (c === "(") this.conditionDepth = condition + 1;
+        else if (c === ")" && condition > 0) this.conditionDepth = condition - 1;
+        this.wordStart = true;
+        emit?.(start, end, "operator");
+        return end;
+      }
+      this.wordStart = false;
+      plainWord.lastIndex = start;
+      return plainWord.test(source) ? plainWord.lastIndex : start + 1;
+    }
     if (
       this.wordStart &&
       inCommands &&
@@ -503,7 +549,10 @@ export const shell: Language = {
       const step = command.step(source, at, emit);
       if (typeof step === "number") at = step;
       else if (step === "group" || step === "close") at++;
-      else if (step === "arithmetic") {
+      else if (step === "process") {
+        at = groupEnd(source, afterLineJoins(source, at + 1) + 1, ")", []);
+        emit(start, at, "string");
+      } else if (step === "arithmetic") {
         const second = afterLineJoins(source, at + 1);
         at = groupEnd(source, second, ")");
         emit(start, second + 1, "operator");

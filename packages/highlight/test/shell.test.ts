@@ -496,19 +496,70 @@ it("marks case keywords only in their own phase, including the last arm without 
   ).toEqual(["case", "in", "case", "in", "esac", "esac"]);
 });
 
-it.each(["[[ ok && case == x ]]", "[[ ok && case ]]"])(
-  "does not let a case-like operand in %s capture subsequent commands",
-  (condition) => {
-    const source = condition + "; if check; then echo; fi";
-    const result = scan(source);
-    if (result.status !== "ok") throw new Error(result.reason);
-    expect(
-      result.tokens
-        .filter(({ kind, from }) => kind === "keyword" && from >= condition.length)
-        .map(({ from, to }) => source.slice(from, to)),
-    ).toEqual(["if", "then", "fi"]);
-  },
-);
+it.each([
+  "[[ ok && case == x ]]",
+  "[[ ok && case ]]",
+  "[[ (then || elif) && done ]]",
+  '[[ (else || if) && fi != "]]" ]]',
+  "[[ item =~ ^(then|do)$ && while ]]",
+  "[[ item =~ ^(]])$ && while ]]",
+])("treats shell keywords in %s as conditional operands", (condition) => {
+  expect(
+    ranges(condition + "; if check; then echo; fi")
+      .filter(([kind]) => kind === "keyword")
+      .map(([, word]) => word),
+  ).toEqual(["[[", "]]", "if", "then", "fi"]);
+});
+
+it("does not mistake quoted or continued bracket text for a different conditional boundary", () => {
+  const open = "[" + "\\" + "\r\n[";
+  const close = "]" + "\\" + "\r\n]";
+  const source = [
+    'printf "%s" "[[" [[ ]];',
+    open + ' "$file" != "]]" && # words inside the test\r\n case ' + close,
+    "if ready; then :; fi",
+  ].join("\r\n");
+  const marks = ranges(source);
+  expect(marks.filter(([kind]) => kind === "keyword")).toEqual([
+    ["keyword", open],
+    ["keyword", close],
+    ["keyword", "if"],
+    ["keyword", "then"],
+    ["keyword", "fi"],
+  ]);
+  expect(marks).toContainEqual(["property", "$file"]);
+  expect(marks).toContainEqual(["comment", "# words inside the test"]);
+});
+
+it("keeps conditional groups and regexp operands inside their command substitution", () => {
+  const substitution =
+    '$(if [[ $item =~ ^(then|do)$ && (if || case) ]]; then printf "%s" "$item"; fi)';
+  const source = "value=" + substitution + '; printf "%s" "$value"';
+  const marks = ranges(source);
+  expect(marks).toContainEqual(["string", substitution]);
+  expect(marks).toContainEqual(["property", "$value"]);
+  expect(marks.filter(([kind]) => kind === "keyword")).toEqual([]);
+});
+
+it("keeps process substitution and its here-document inside a conditional", () => {
+  const process = ["<(cat <<'DOC'", ") $body ]]", "DOC", ")"].join("\n");
+  const test = "[[ -f " + process + " && case ]]";
+  const nested = "$(if " + test + "; then printf yes; fi)";
+  expect(ranges(test + ' && printf "%s" "$outside"')).toEqual([
+    ["keyword", "[["],
+    ["string", process],
+    ["operator", "&&"],
+    ["keyword", "]]"],
+    ["operator", "&&"],
+    ["string", '"%s"'],
+    ["string", '"'],
+    ["property", "$outside"],
+    ["string", '"'],
+  ]);
+  const marks = ranges("value=" + nested + '; echo "$value"');
+  expect(marks).toContainEqual(["string", nested]);
+  expect(marks).toContainEqual(["property", "$value"]);
+});
 
 it.each(["\n", "\r\n", "\r"])(
   "locates shell expansions across escaped physical lines without changing their original ranges (%j)",
