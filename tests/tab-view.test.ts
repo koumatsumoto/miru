@@ -83,23 +83,28 @@ it("restores the existing miru.tab.v1 record, including a legacy filter preferen
 
 it("keeps extra expanded folders live and only restores the bounded saved subset", () => {
   let saved: string | null = null;
-  const storage = () => ({
-    getItem: () => saved,
-    setItem: (_key: string, value: string) => {
-      saved = value;
-    },
+  const setItem = vi.fn((_key: string, value: string) => {
+    saved = value;
   });
+  const storage = () => ({ getItem: () => saved, setItem });
   const session = createTabSession(undefined, token, storage);
   const tab = createTabView(session.restoredView, session.rememberView);
   tab.apply(state, false);
+  setItem.mockClear();
   const folders = Array.from({ length: 33 }, (_, index) => `folder-${index}`);
   for (const folder of folders) tab.rememberFolder(folder, true);
   const restored = () => createTabSession(undefined, token, storage).restoredView?.expanded;
   expect([...tab.expanded()]).toEqual(folders);
+  expect(setItem).toHaveBeenCalledTimes(32);
+  tab.rememberFolder("folder-32", false);
+  expect(tab.expanded().has("folder-32")).toBe(false);
+  tab.rememberFolder("folder-32", true);
+  expect(setItem).toHaveBeenCalledTimes(32);
   expect(JSON.parse(saved ?? "null")).toMatchObject({ view: { expanded: folders.slice(0, 32) } });
   expect(restored()).toEqual(folders.slice(0, 32));
   tab.rememberFolder("folder-0", false);
   expect(restored()).toEqual(folders.slice(1));
+  expect(setItem).toHaveBeenCalledTimes(33);
 });
 
 it("connects and renders in memory when the browser denies tab storage", async () => {

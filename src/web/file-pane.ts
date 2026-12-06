@@ -43,7 +43,6 @@ export function createFilePane(api: ViewerClient) {
   const content = element("content");
   const fileName = element("file-name");
   const fileBar = element("file-bar");
-  const external = element("external");
   const modeButtons = document.querySelectorAll<HTMLButtonElement>("[data-mode]");
   const diffOptions = element("diff-options");
   const stageControl = element<HTMLSelectElement>("stage");
@@ -80,7 +79,6 @@ export function createFilePane(api: ViewerClient) {
   }
   function renderControls() {
     fileBar.hidden = !selected;
-    external.hidden = !externalKind(selected);
     const choices = available();
     for (const button of modeButtons) {
       const choice = readMode(button.dataset["mode"]);

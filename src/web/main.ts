@@ -38,7 +38,7 @@ let selecting = false;
 
 function updateFileControls() {
   filePane.updateControls(opened?.file ?? null, busy);
-  setExternalBusy();
+  updateExternalControl();
 }
 function show(action: FilePaneAction, location?: ReadingLocation) {
   const view = tab.current();
@@ -363,8 +363,9 @@ function externalSelection() {
     key: JSON.stringify([context.root, entry.id, expectedKind]),
   };
 }
-function setExternalBusy() {
+function updateExternalControl() {
   const selection = externalSelection();
+  externalButton.hidden = !selection;
   externalButton.disabled = selecting || (!!selection && openingExternals.has(selection.key));
 }
 externalButton.onclick = async () => {
@@ -374,7 +375,7 @@ externalButton.onclick = async () => {
   const isCurrent = () => !selecting && opened?.file === entry && externalSelection()?.key === key;
   const finish = notifyOnCompletion();
   openingExternals.add(key);
-  setExternalBusy();
+  updateExternalControl();
   try {
     await api("external", { id: entry.id, expectedKind }, context);
     if (isCurrent()) finish("既定のアプリに開くよう依頼しました。");
@@ -382,7 +383,7 @@ externalButton.onclick = async () => {
     if (isCurrent()) finish(errorMessage(error));
   } finally {
     openingExternals.delete(key);
-    setExternalBusy();
+    updateExternalControl();
     if (isCurrent() && document.activeElement === document.body && !externalButton.disabled)
       externalButton.focus();
   }
