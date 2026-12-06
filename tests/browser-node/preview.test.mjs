@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { assertEventually, withViewer } from "./fixtures.mjs";
 
 // One-pixel PNGs in different colors: the browser still decodes actual images.
@@ -119,11 +119,12 @@ test("Markdown resolves each document's relative images locally and leaves unava
   );
 });
 
-test("Markdown can switch between a rendered diagram and the original source", async ({
+test("Markdown switches between a rendered diagram and the original source without losing the reading position", async ({
   browser,
 }) => {
   const document =
-    "# 配置の確認\n\n```mermaid\nflowchart LR\n  A[準備] --> B[完了]\n```\n\n## 続き\n";
+    "# 配置の確認\n\n```mermaid\nflowchart LR\n  A[準備] --> B[完了]\n```\n\n## 続き\n\n" +
+    Array.from({ length: 64 }, (_, i) => `- 作業${i + 1}: ${"確認事項 ".repeat(28)}`).join("\n");
   await withViewer(
     {
       browser,
@@ -152,9 +153,29 @@ test("Markdown can switch between a rendered diagram and the original source", a
       assert.equal(await source.textContent(), document);
       assert.equal(await page.locator("iframe.document-preview").count(), 0);
 
+      const gutter = page.getByRole("group", { name: "コードの行番号" });
+      const status = gutter.locator(".code-range-status");
+      await gutter.press("End");
+      await gutter.press("Shift+ArrowUp");
+      const lastLine = document.split("\n").length;
+      const selectedLines = `${lastLine - 1}〜${lastLine}行を選択`;
+      await expect(status).toHaveText(selectedLines);
+      const content = page.locator("#content");
+      const position = () =>
+        content.evaluate(({ scrollLeft, scrollTop }) => [scrollLeft, scrollTop]);
+      await expect.poll(async () => (await position())[1]).toBeGreaterThan(0);
+      await content.evaluate((element) => (element.scrollLeft = 110));
+      const saved = await position();
+      assert.ok(saved[0] > 0);
+
       await mode(page, "preview").click();
       await figure.waitFor();
       await frame.getByRole("heading", { name: "配置の確認", exact: true }).waitFor();
+      await mode(page, "code").click();
+      await expect(status).toHaveText(selectedLines);
+      await expect.poll(position).toEqual(saved);
+
+      await mode(page, "preview").click();
       await select(page, "empty.md", "preview");
       await pane(page).getByText("このMarkdownファイルは空です。", { exact: true }).waitFor();
       assert.equal(await page.locator("iframe.document-preview").count(), 0);

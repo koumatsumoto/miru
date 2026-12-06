@@ -259,3 +259,58 @@ test("changing the top folder limits the next full-text search to that subtree",
     },
   );
 });
+
+test("reopening a comparison finds text staged outside Miru without reselecting the file", async ({
+  browser,
+}) => {
+  await withViewer(
+    {
+      browser,
+      async prepare({ root, git }) {
+        await git("init", "-q");
+        await writeFile(path.join(root, "notes.txt"), "before\n");
+        await git("add", "--", "notes.txt");
+        await git("commit", "-qm", "before");
+        await writeFile(path.join(root, "notes.txt"), "working copy\n");
+      },
+    },
+    async ({ root, page, git }) => {
+      await page
+        .locator("#tree")
+        .getByRole("button", { name: /^notes\.txt/ })
+        .click();
+      const diff = page.getByRole("button", { name: "差分", exact: true });
+      const code = page.getByRole("button", { name: "コード", exact: true });
+      const stage = page.getByRole("combobox", { name: "比較対象" });
+      const sides = page.locator("#content .diff-side");
+      await expect(diff).toBeEnabled();
+      const reads = [];
+      page.on("request", (request) => {
+        if (!request.url().endsWith("/api")) return;
+        const { op, stage } = request.postDataJSON();
+        if (op === "diff" || op === "diff-stages") reads.push(stage ?? op);
+      });
+      await diff.click();
+      await expect(stage).toHaveValue("unstaged");
+      await expect(sides.nth(0)).toContainText("before");
+      await expect(sides.nth(1)).toContainText("working copy");
+      assert.deepEqual(reads, ["unstaged"]);
+
+      await code.click();
+      await expect(page.locator("#content pre.code")).toHaveJSProperty(
+        "textContent",
+        "working copy\n",
+      );
+      await writeFile(path.join(root, "notes.txt"), "now staged\n");
+      await git("add", "--", "notes.txt");
+      const index = await git("ls-files", "--stage");
+
+      await diff.click();
+      await expect(stage).toHaveValue("staged");
+      await expect(sides.nth(0)).toContainText("before");
+      await expect(sides.nth(1)).toContainText("now staged");
+      assert.deepEqual(reads, ["unstaged", "unstaged", "diff-stages", "staged"]);
+      assert.equal(await git("ls-files", "--stage"), index);
+    },
+  );
+});
