@@ -310,16 +310,14 @@ try {
   const html = await response.text();
   if (!hasBuiltJavaScriptEntry(html))
     throw new Error("Packaged HTML does not reference a JavaScript entry.");
-  const favicon = /<link rel="icon" type="image\/svg\+xml" href="([^"]+)"/u.exec(html)?.[1];
-  const brandIcon = /class="brand">\s*<img src="([^"]+)"/u.exec(html)?.[1];
-  if (!(html.includes("<title>Miru</title>") && favicon && favicon === brandIcon))
-    throw new Error("The Miru header and browser tab must share the brand icon.");
   const assets = new Set(layout.webAssets);
-  for (const reference of builtHtmlAssetReferences(html)) {
+  const references = new Set(builtHtmlAssetReferences(html));
+  for (const reference of references) {
     if (!assets.has("web" + reference))
       throw new Error("Packaged HTML refers to an unlisted asset: " + reference);
   }
-  if (!assets.has("web" + favicon)) throw new Error("Packaged icon is not listed.");
+  const iconSource = await readFile(new URL("../src/web/miru.svg", import.meta.url));
+  let servesMiruIcon = false;
   for (const asset of assets) {
     const resource = asset.slice("web".length);
     const received = await get(resource);
@@ -328,12 +326,14 @@ try {
     if (!bytes.equals(await readFile(path.join(root, "dist", asset))))
       throw new Error("Served asset differs from the installed file: " + asset);
     if (
-      resource === favicon &&
-      (received.headers.get("content-type") !== "image/svg+xml" ||
-        !bytes.equals(await readFile(new URL("../src/web/miru.svg", import.meta.url))))
+      references.has(resource) &&
+      received.headers.get("content-type") === "image/svg+xml" &&
+      bytes.equals(iconSource)
     )
-      throw new Error("The packaged Miru icon did not match its source.");
+      servesMiruIcon = true;
   }
+  if (!servesMiruIcon)
+    throw new Error("Packaged HTML must reference the original Miru SVG served as image/svg+xml.");
   const token = /<meta name="ev-session" content="([a-f0-9]{64})"/u.exec(html)?.[1];
   if (!token) throw new Error("Packaged foreground session unavailable.");
   async function api(body) {

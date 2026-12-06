@@ -17,6 +17,18 @@ test("browse a folder, copy a file path, search within the top, and return to th
       },
     },
     async ({ page, root }) => {
+      assert.equal(await page.title(), "Miru");
+      const tabIcon = await page.locator('link[rel~="icon" i]').evaluate((link) => link.href);
+      const headerImages = page.getByRole("banner").locator("img:visible");
+      await assertEventually(async () => {
+        const sources = await headerImages.evaluateAll((images) =>
+          images.filter((image) => image.naturalWidth > 0).map((image) => image.currentSrc),
+        );
+        assert.ok(
+          sources.includes(tabIcon),
+          "The header must display the same mark as the browser tab.",
+        );
+      });
       const tree = page.getByRole("navigation", { name: "ファイルツリー" });
       const folder = tree.getByRole("button", { name: "資料", exact: true });
       const inside = tree.getByRole("button", { name: "notes.txt", exact: true });
