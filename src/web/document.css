@@ -34,6 +34,7 @@ img[height]:not([width]) {
 }
 pre,
 pre.syntax-highlighted {
+  tab-size: 4;
   overflow: auto;
   padding: 10px 14px;
   background: var(--canvas);
