@@ -105,6 +105,20 @@ def check_content_search(browser, build, home, env):
                 expect(results.locator(".result")).to_have_text(f"· {name}")
                 expect(paths).to_have_attribute("aria-pressed", "true")
                 assert sum(r["op"] == "content-search" for r in observed) == 1
+                # Modified Down is still the editor's shortcut, not a result-selection command.
+                page.evaluate("""() => {
+                  document.addEventListener("keydown", event => {
+                    if (event.target.id === "query" && event.key === "ArrowDown")
+                      document.body.dataset.searchArrowDefault = String(event.defaultPrevented);
+                  });
+                }""")
+                for modifier in ("Shift", "Control", "Alt", "Meta"):
+                    query.press(f"{modifier}+ArrowDown")
+                    expect(query).to_be_focused(timeout=1200)
+                    expect(page.locator("body")).to_have_attribute("data-search-arrow-default", "false")
+                    expect(results.locator(".result")).to_have_text(f"· {name}")
+                query.press("ArrowDown")
+                expect(results.locator(".result")).to_be_focused()
                 query.fill(marker)
                 expect(page.locator("#status")).to_have_text("0件")
                 expect(button).to_have_attribute("aria-pressed", "false")

@@ -243,7 +243,14 @@ export function bindHeaderSearch({
       event.preventDefault();
       clear();
       query.focus();
-    } else if (event.key === "ArrowDown" && event.target === query) {
+    } else if (
+      event.key === "ArrowDown" &&
+      event.target === query &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey
+    ) {
       // Opening a vanished result preserves the query but discards its stale candidates.
       if (panel.hidden && hasTwoSearchCharacters(query.value.trim())) queueSearch("path", 0);
       if (panel.hidden) return;
