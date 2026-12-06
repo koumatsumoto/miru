@@ -15,6 +15,7 @@ def check_tree_navigation(browser, url, home, env):
     check_late_git_notice_after_search(browser, url, home, env)
     check_splitter_gesture_completion(browser, url)
     check_filter_panel_after_scroll(browser, url, home)
+    check_alias_children_controls(browser, url, home)
     endpoint = url + "/api"
     with tempfile.TemporaryDirectory(prefix="tree-navigation-", dir=home) as fixture:
         old_top = Path(fixture)
@@ -343,6 +344,59 @@ def check_filter_panel_after_scroll(browser, url, home):
             expect(panel).to_be_in_viewport()
             expect(query).to_be_focused()
             expect(query).to_have_value("work-note")
+
+
+def check_alias_children_controls(browser, url, home):
+    """Each visible occurrence of a directory controls its own children."""
+    with tempfile.TemporaryDirectory(prefix="tree-alias-controls-", dir=home) as fixture:
+        root = Path(fixture)
+        target = root / "projects" / "docs"
+        target.mkdir(parents=True)
+        (target / "notes.txt").write_text("Project notes", encoding="utf-8")
+        try:
+            (root / "quick-notes").symlink_to("projects", target_is_directory=True)
+        except OSError as error:
+            if os.name == "nt" and getattr(error, "winerror", None) == 1314:
+                return
+            raise
+
+        direct = "projects"
+        alias = "quick-notes · シンボリックリンク"
+        for first, second in ((direct, alias), (alias, direct)):
+            with browser.new_context() as context:
+                page = context.new_page()
+                page.goto(url)
+                tree = page.locator("#tree")
+                folder_top_button(tree.get_by_role("button", name=root.name, exact=True)).press("Enter")
+                expect(page.locator("#folder-name")).to_have_attribute("title", str(root))
+                expect(page.locator("body")).to_have_attribute("aria-busy", "false")
+
+                def expand(name):
+                    row = tree.get_by_role("button", name=name, exact=True)
+                    row.press("Enter")
+                    group = tree.locator(f'[id="{row.get_attribute("aria-controls")}"]')
+                    docs = group.get_by_role("button", name="docs", exact=True)
+                    expect(docs).to_be_visible()
+                    return row, group, docs
+
+                first_row, first_group, first_docs = expand(first)
+                _, second_group, second_docs = expand(second)
+                ids = [docs.get_attribute("aria-controls") for docs in (first_docs, second_docs)]
+                assert ids[0] != ids[1]
+                for docs in (first_docs, second_docs):
+                    docs.press("Enter")
+                    expect(docs).to_have_attribute("aria-expanded", "true")
+                for group, id_ in zip((first_group, second_group), ids):
+                    expect(page.locator(f'[id="{id_}"]')).to_have_count(1)
+                    expect(group.locator(f'[id="{id_}"]').get_by_role("button", name="notes.txt")).to_be_visible()
+
+                first_row.press("Enter")
+                expect(first_group).to_be_hidden()
+                second_note = second_group.locator(f'[id="{ids[1]}"]').get_by_role("button", name="notes.txt")
+                expect(second_note).to_be_visible()
+                second_note.press("Enter")
+                expect(second_note).to_have_attribute("aria-current", "true")
+                expect(page.locator("#content pre.code")).to_have_text("Project notes")
 
 
 def check_splitter_gesture_completion(browser, url):

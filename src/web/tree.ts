@@ -124,6 +124,7 @@ export function createTree(
   const context = element("context-menu");
   const menuPosition = createMenuPosition(context, 0);
   let rootPrefix = "";
+  let folderOccurrence = 0;
   let menuTrigger: {
     element: HTMLElement;
     entry: Entry | null;
@@ -637,7 +638,11 @@ export function createTree(
           const nested = document.createElement("div");
           nested.className = "tree-children";
           if (dependency) nested.setAttribute("data-defer-restore", "");
-          nested.id = `children-${entry.id}`;
+          // A real folder and a shortcut can list the same server entry in two places.
+          const nestedId = `children-${entry.id}`;
+          nested.id = document.getElementById(nestedId)
+            ? `tree-folder-occurrence-${++folderOccurrence}`
+            : nestedId;
           nested.style.setProperty("--tree-depth", String(depth));
           nested.hidden = true;
           button.setAttribute("aria-controls", nested.id);
