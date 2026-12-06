@@ -282,7 +282,7 @@ it.each([
     expect(await preferredEntry(entry, true)).toBe(entry);
     if (process.platform !== "win32") {
       // With --preserve-symlinks-main Node reports the global npm command path.
-      const alias = path.join(root, "ev");
+      const alias = path.join(root, "miru");
       await symlink(entry, alias);
       expect(await preferredEntry(alias)).toBe(legacy);
       expect(await preferredEntry(alias, true)).toBe(alias);

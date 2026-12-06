@@ -28,7 +28,6 @@ const releaseEntries = {
   index: "web/index.html",
   licenses: "THIRD_PARTY_LICENSES.txt",
 };
-const commands = ["miru", "ev"];
 const requiredFiles = [
   "LICENSE",
   "README.md",
@@ -51,7 +50,7 @@ function archivePaths(archive) {
   return files;
 }
 
-const directory = await mkdtemp(path.join(os.tmpdir(), "ev-package-"));
+const directory = await mkdtemp(path.join(os.tmpdir(), "miru-package-"));
 const npmCache = path.join(directory, "npm-cache");
 let child;
 try {
@@ -102,10 +101,10 @@ try {
   }
   if (
     !manifest.bin ||
-    Object.keys(manifest.bin).length !== commands.length ||
-    commands.some((name) => manifest.bin[name] !== "dist/" + releaseEntries.cli)
+    Object.keys(manifest.bin).length !== 1 ||
+    manifest.bin.miru !== "dist/" + releaseEntries.cli
   )
-    throw new Error("The installed package must declare exactly miru and ev for its CLI.");
+    throw new Error("The installed package must declare only miru for its CLI.");
   const projectLicense = await readFile(new URL("../LICENSE", import.meta.url), "utf8");
   if (
     manifest.license !== "0BSD" ||
@@ -114,18 +113,20 @@ try {
   )
     throw new Error("Packed 0BSD license is missing or does not match the project license.");
   const bin = windows ? prefix : path.join(prefix, "bin");
-  for (const name of commands) {
-    // Exercise npm's actual shims. The Windows command receives only fixed alias names and flags.
-    const help = windows
-      ? spawnSync("cmd.exe", ["/d", "/c", `.\\${name}.cmd`, "--help"], {
-          cwd: bin,
-          encoding: "utf8",
-          timeout: 5000,
-        })
-      : spawnSync(path.join(bin, name), ["--help"], { encoding: "utf8", timeout: 5000 });
-    if (help.status !== 0 || !help.stdout.startsWith("Miru (browser viewer)"))
-      throw new Error(`Installed ${name} command did not show the Miru help banner.`);
+  const extensions = windows ? ["", ".cmd", ".ps1"] : [""];
+  for (const ext of extensions) {
+    if (lstatSync(path.join(bin, "ev" + ext), { throwIfNoEntry: false }))
+      throw new Error("The isolated installation must not provide the retired ev command.");
   }
+  const help = windows
+    ? spawnSync("cmd.exe", ["/d", "/c", ".\\miru.cmd", "--help"], {
+        cwd: bin,
+        encoding: "utf8",
+        timeout: 5000,
+      })
+    : spawnSync(path.join(bin, "miru"), ["--help"], { encoding: "utf8", timeout: 5000 });
+  if (help.status !== 0 || !help.stdout.startsWith("Miru (browser viewer)"))
+    throw new Error("Installed miru command did not show the Miru help banner.");
   // Keep direct ownership of the long-running foreground Node process on Windows.
   const launcher = windows ? process.execPath : path.join(bin, "miru");
   const launcherArgs = windows ? [path.join(root, "dist", "cli.mjs")] : [];
@@ -288,10 +289,9 @@ try {
     // Keep the parent component intact so the filesystem sees it after following the link.
     viewTarget = `${alias}/../${path.basename(fixture)}`;
   }
-  // The actual POSIX npm alias is a symlink; a user's Node options can preserve that
+  // The actual POSIX npm launcher is a symlink; a user's Node options can preserve that
   // path instead of the physical package entry path exposed by the default loader.
-  const viewLauncher = windows ? launcher : path.join(bin, "ev");
-  child = spawn(viewLauncher, [...launcherArgs, "--foreground", viewTarget + ":1-2"], {
+  child = spawn(launcher, [...launcherArgs, "--foreground", viewTarget + ":1-2"], {
     cwd: viewRoot,
     env: {
       ...process.env,
@@ -380,11 +380,7 @@ try {
       `Packaged CLI did not exit cleanly on SIGINT: ${child.signalCode ?? child.exitCode}.`,
     );
   runNpm(["uninstall", ...globalArgs, "@koumatsumoto/miru"], { cwd: directory, stdio: "pipe" });
-  const extensions = windows ? ["", ".cmd", ".ps1"] : [""];
-  for (const filename of [
-    root,
-    ...commands.flatMap((alias) => extensions.map((ext) => path.join(bin, alias + ext))),
-  ]) {
+  for (const filename of [root, ...extensions.map((ext) => path.join(bin, "miru" + ext))]) {
     // Check the link itself; a dangling shim must not look like a successful uninstall.
     if (lstatSync(filename, { throwIfNoEntry: false }))
       throw new Error("Uninstall left part of the installed package in the isolated prefix.");
@@ -395,7 +391,7 @@ try {
   )
     throw new Error("Uninstall changed the saved theme or the file being viewed.");
   console.log(
-    "PASS: offline global install opens the requested range and serves verified assets; uninstall removes both commands and retains settings and source.",
+    "PASS: offline global install opens the requested range and serves verified assets; uninstall removes the miru command and retains settings and source.",
   );
 } finally {
   try {

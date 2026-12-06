@@ -57,7 +57,7 @@ The foreground viewer runs until Ctrl+C.
 The resident commands below are for WSL, Linux, and macOS.
 
 On WSL, Linux, and macOS, run `npm link` from the built Miru checkout to register
-the `miru` and `ev` commands. It links that checkout without installing a system
+the `miru` command. It links that checkout without installing a system
 service. Without a link, run `node /path/to/miru/dist/cli.mjs` instead of `miru`,
 using the actual path to your build.
 
@@ -79,7 +79,7 @@ changing addresses. With `MIRU_PORT` unset, another terminal reuses the running 
 To choose a different fixed port (1024–65535), run `miru stop` first. The resident process keeps running
 after the terminal closes but does not start at login or survive a WSL shutdown.
 To open a literal file or folder named like a command, put `--` before the name,
-for example `miru -- update` or `miru --foreground -- diff`. The `ev` alias is unchanged.
+for example `miru -- update` or `miru --foreground -- diff`.
 
 **Updating on WSL/Linux/macOS:** run **`miru update`** from any directory. It
 fetches only the official `koumatsumoto/miru` main branch, installs that commit's
@@ -466,6 +466,18 @@ view; `miru update` is only for a linked source checkout.
 To remove the installation or global npm link, run
 `npm uninstall --global @koumatsumoto/miru` after stopping the viewer.
 This does not remove your source checkout or saved preferences.
+
+**Upgrading an old npm link:** If your checkout registered the retired `ev`
+command, stop Miru and uninstall the global link **before updating that checkout**.
+After updating, rebuild and run `npm link`. If you already updated, npm may leave
+its old POSIX link behind. Remove it only if it still points to Miru:
+
+```sh
+old="$(npm prefix --global)/bin/ev"
+if [ -L "$old" ] && [ "$(readlink "$old")" = "../lib/node_modules/@koumatsumoto/miru/dist/cli.mjs" ]; then
+  unlink "$old"
+fi
+```
 
 The npm tarball contains `dist/cli.mjs`, a versioned asset manifest, the web
 viewer and its reading worker, and notices for retained data assets. The five
