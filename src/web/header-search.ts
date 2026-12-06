@@ -6,6 +6,10 @@ import {
 } from "../shared/viewer-api";
 import { createLoadingSkeleton, skeletonDelay } from "./loading-skeleton";
 
+export type SearchDestination =
+  | { id: string; directory: boolean; line?: never }
+  | { id: string; directory: false; line: number };
+
 interface HeaderSearchOptions {
   form: HTMLFormElement;
   query: HTMLInputElement;
@@ -18,7 +22,7 @@ interface HeaderSearchOptions {
   isBusy: () => boolean;
   search: (value: string, signal: AbortSignal) => Promise<HeaderSearch>;
   searchContents: (value: string, signal: AbortSignal) => Promise<ContentSearch>;
-  open: (id: string, line?: number) => Promise<void>;
+  open: (destination: SearchDestination) => Promise<void>;
   notify: (message: string) => () => void;
 }
 type Search = { value: string; generation: number; mode: "path" | "content" };
@@ -105,7 +109,7 @@ export function bindHeaderSearch({
     }, delay);
   }
 
-  function resultButton(label: string, id: string, line?: number, excerpt?: string) {
+  function resultButton(label: string, destination: SearchDestination, excerpt?: string) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "result";
@@ -116,7 +120,7 @@ export function bindHeaderSearch({
       snippet.textContent = excerpt;
       button.append(snippet);
     }
-    button.onclick = () => void open(id, line);
+    button.onclick = () => void open(destination);
     results.append(button);
   }
 
@@ -149,7 +153,11 @@ export function bindHeaderSearch({
           return;
         }
         for (const item of result.results)
-          resultButton(`${item.displayPath}:${item.line}`, item.id, item.line, item.snippet);
+          resultButton(
+            `${item.displayPath}:${item.line}`,
+            { id: item.id, directory: false, line: item.line },
+            item.snippet,
+          );
         summary.textContent = `${result.results.length}行${result.truncated ? " · 途中まで" : ""}`;
         announce(
           result.truncated
@@ -160,7 +168,10 @@ export function bindHeaderSearch({
         const result = await search(value, activeRequest.signal);
         if (current !== generation) return;
         for (const item of result.results)
-          resultButton(`${item.directory ? "▸" : "·"} ${item.displayPath}`, item.id);
+          resultButton(`${item.directory ? "▸" : "·"} ${item.displayPath}`, {
+            id: item.id,
+            directory: item.directory,
+          });
         summary.textContent = `${result.results.length}件${result.truncated ? " · 途中まで" : ""}`;
         announce(
           result.truncated

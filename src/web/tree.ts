@@ -1,6 +1,5 @@
 import { createMenuPosition, moveMenuFocus } from "./navigation-menu";
 import { compareTreeEntries } from "../shared/tree-order.js";
-import type { LineLocation } from "../shared/viewer-api";
 import { dependencyFolderKind } from "../shared/dependency-folders.js";
 import {
   treeFilterKeys,
@@ -22,7 +21,7 @@ import {
 import type { ViewerClient } from "./api";
 import { element, errorMessage, notify, notifyIfUnchanged, notifyOnCompletion } from "./dom";
 
-export type NavigateArgs = ["parent"] | ["top", string] | ["openSearch", string, LineLocation?];
+export type NavigateArgs = ["parent"] | ["top", string];
 const dependencyLabels = {
   node: "Node.js の依存フォルダ",
   python: "Python の仮想環境",

@@ -300,6 +300,7 @@ def check_content_search(browser, build, home, env):
     check_content_search_dismissed_by_file_selection(browser, build, home, env)
     check_empty_full_text_keyboard(browser, build, home, env)
     check_changed_match_before_open(browser, build, home, env)
+    check_changed_filename_kind_before_open(browser, build, home, env)
 
 
 
@@ -833,3 +834,59 @@ def check_changed_match_before_open(browser, build, home, env):
                     assert page.evaluate("""q => [localStorage, sessionStorage].every(storage =>
                       Object.values(storage).every(value => !value.includes(q)))""", term)
                     assert target.read_bytes() == replacement.encode()
+
+def check_changed_filename_kind_before_open(browser, build, home, env):
+    """Opening a filename hit cannot silently switch a file action into folder navigation or back."""
+    with TemporaryDirectory(prefix="replaced-search-kind-", dir=home) as folder:
+        for was_folder in (False, True):
+            root = Path(folder) / ("folder-first" if was_folder else "file-first")
+            root.mkdir()
+            candidate = root / "same-name.txt"
+            if was_folder:
+                candidate.mkdir()
+            else:
+                candidate.write_text("old candidate", encoding="utf-8")
+            (root / "reference.txt").write_text("current source", encoding="utf-8")
+
+            with foreground(build, env, target=str(root)) as origin, browser.new_context() as context:
+                page = context.new_page()
+                page.goto(origin)
+                query = page.get_by_role("searchbox", name="ファイルを検索")
+                results = page.locator("#results")
+                heading = page.locator("#folder-name")
+                content = page.get_by_role("region", name="ファイルの内容")
+                page.get_by_role("button", name="reference.txt", exact=True).press("Enter")
+                expect(content.locator("pre.code")).to_have_text("current source")
+                query.fill("same-name")
+                sign = "▸" if was_folder else "·"
+                old = results.get_by_role("button", name=f"{sign} {candidate.name}", exact=True)
+                expect(old).to_be_visible()
+                if was_folder:
+                    candidate.rmdir()
+                    candidate.write_text("replacement source", encoding="utf-8")
+                else:
+                    candidate.unlink()
+                    candidate.mkdir()
+                    (candidate / "inside.txt").write_text("replacement folder", encoding="utf-8")
+                old.press("Enter")
+                expect(page.locator("#status")).to_contain_text("もう一度検索してください", timeout=1200)
+                expect(heading).to_have_attribute("title", str(root))
+                expect(content.locator("pre.code")).to_have_text("current source")
+                expect(query).to_have_value("same-name")
+                expect(query).to_be_focused()
+                expect(results).to_be_hidden()
+
+                query.press("ArrowDown")
+                sign = "·" if was_folder else "▸"
+                refreshed = results.get_by_role("button", name=f"{sign} {candidate.name}", exact=True)
+                expect(refreshed).to_be_focused()
+                page.keyboard.press("Enter")
+                if was_folder:
+                    expect(heading).to_have_attribute("title", str(root))
+                    expect(content.locator("pre.code")).to_have_text("replacement source")
+                    expect(content).to_be_focused()
+                else:
+                    expect(heading).to_have_attribute("title", str(candidate))
+                    expect(content).to_be_empty()
+                    expect(heading).to_be_focused()
+                    expect(page.get_by_role("button", name="inside.txt", exact=True)).to_be_visible()

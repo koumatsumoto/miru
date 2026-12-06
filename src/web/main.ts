@@ -16,7 +16,7 @@ import { createTabView, diffStage, readMode } from "./tab-view";
 import { bindTreeFilterControls } from "./tree-filter-controls";
 import { currentTheme, setTheme } from "./theme";
 import { bindExplorerResize } from "./explorer-resize";
-import { bindHeaderSearch } from "./header-search";
+import { bindHeaderSearch, type SearchDestination } from "./header-search";
 import { bindDiffNavigation } from "./diff-navigation";
 
 const browserTab = openBrowserTab();
@@ -218,10 +218,13 @@ async function retryTree() {
   }
 }
 
-async function navigate(...[op, id, location]: NavigateArgs) {
+async function navigate(...[op, target]: NavigateArgs | ["openSearch", SearchDestination]) {
   if (busy) return;
   const trigger = document.activeElement;
-  const searchInput = op === "openSearch" ? element<HTMLInputElement>("query") : undefined;
+  const destination = op === "openSearch" ? target : undefined;
+  const line = destination?.line;
+  const location = line === undefined ? undefined : { from: line, to: line };
+  const searchInput = destination ? element<HTMLInputElement>("query") : undefined;
   const searchValue = searchInput?.value;
   setSettings(false);
   setBusy(true, true);
@@ -233,8 +236,10 @@ async function navigate(...[op, id, location]: NavigateArgs) {
     const state = await (op === "parent"
       ? api(op, {}, context)
       : op === "openSearch"
-        ? api(op, { id, ...(location && { location }) }, context)
-        : api(op, { id }, context));
+        ? api(op, { id: target.id, ...(location && { location }) }, context)
+        : api(op, { id: target }, context));
+    if (destination && (!state.root || (state.selected === null) !== destination.directory))
+      throw new Error("検索結果の種類が変わりました。もう一度検索してください。");
     // The new top is already selected even if loading its ordinary listing fails.
     applied = true;
     await apply(state, location && searchValue ? { searchTerm: searchValue.trim() } : {});
@@ -481,10 +486,7 @@ const headerSearch = bindHeaderSearch({
   search: (query, signal) => api("search", { query }, tab.current()?.context, signal),
   searchContents: (query, signal) =>
     api("content-search", { query }, tab.current()?.context, signal),
-  open: (id, line) =>
-    line === undefined
-      ? navigate("openSearch", id)
-      : navigate("openSearch", id, { from: line, to: line }),
+  open: (destination) => navigate("openSearch", destination),
   notify,
 });
 element("tree").addEventListener("tree-error", (event) =>
