@@ -276,9 +276,9 @@ export async function listDirectory(
     )
       throw changed();
   } catch (error) {
-    if (openedDirectory && (missingPath(error) || nodeErrorCode(error) === "ENOTDIR"))
-      throw changed();
-    if (!allowMissing || !missingPath(error)) throw error;
+    if (nodeErrorCode(error) === "ENOTDIR") throw changed();
+    if (!missingPath(error)) throw error;
+    if (!allowMissing || openedDirectory) throw changed();
     missingDirectory = true;
   }
   signal?.throwIfAborted();

@@ -148,6 +148,37 @@ it("makes the ordinary path operable while the one delayed Git snapshot is unres
   });
 });
 
+it("distinguishes a folder moved just before listing from a permissions failure", async () => {
+  const { home, root, state, context, api } = await setup();
+  const top = state.root!.id;
+  const target = path.join(root, "folder");
+  const moved = path.join(home, "temporarily-moved");
+  const plain = await api("list", { id: top, ...filters, phase: "plain" }, context);
+  const folder = plain.entries.find(({ name }) => name === "folder")!.id;
+  const listDirectory = files.listDirectory;
+  const listing = vi.spyOn(files, "listDirectory").mockImplementationOnce(async (...args) => {
+    expect(args[1]).toBe(target);
+    await rename(target, moved);
+    return listDirectory(...args);
+  });
+  try {
+    const response = await api(
+      "list-batch",
+      { ids: [folder, top], ...filters, phase: "plain" },
+      context,
+    );
+    expect(response.folders[folder]).toEqual({
+      error: "フォルダが変わりました。ページを再読み込みしてください。",
+    });
+    expect(response.folders[top]).toMatchObject({ entries: [{ name: "note.txt" }] });
+    await rename(moved, target);
+    const again = await api("list", { id: folder, ...filters, phase: "plain" }, context);
+    expect(again.entries).toMatchObject([{ name: "moved.txt" }]);
+  } finally {
+    listing.mockRestore();
+  }
+});
+
 it.each(["list-batch", "tree-git"] as const)(
   "uses elapsed rather than calendar time to limit %s",
   async (operation) => {
