@@ -291,26 +291,35 @@ export function createTree(
   const cancelSearch = () => searchRequest?.abort();
   let expansion = 0;
   let currentRows = () => false;
-  const fileSelections = new WeakMap<HTMLButtonElement, (keepDiff?: boolean) => void>();
+  const fileSelections = new WeakMap<
+    HTMLButtonElement,
+    { id: string; select: (keepDiff?: boolean) => void }
+  >();
 
   function changedNeighbours() {
-    let previous: HTMLButtonElement | undefined;
     if (!currentRows()) return {};
+    const selected = tree.querySelector<HTMLButtonElement>(".tree-file[aria-current]");
+    const currentFile = selected && fileSelections.get(selected);
+    if (!currentFile) return {};
+    const seen = new Set([currentFile.id]);
+    let previous: HTMLButtonElement | undefined;
     let afterSelection = false;
     for (const row of tree.querySelectorAll<HTMLButtonElement>(
-      ".tree-entry[aria-current], .tree-entry.changed:not([aria-expanded])",
+      ".tree-file[aria-current], .tree-file.changed",
     )) {
-      if (!fileSelections.has(row)) continue;
       // A collapsed selection still anchors the diff, but hidden rows are never targets.
-      if (row.hasAttribute("aria-current")) {
+      if (row === selected) {
         afterSelection = true;
         continue;
       }
-      if (row.closest(".tree-children[hidden]")) continue;
+      const file = fileSelections.get(row);
+      if (!file || seen.has(file.id) || row.closest(".tree-children[hidden]")) continue;
+      // A shortcut supplies another view of a change, not another changed file.
+      seen.add(file.id);
       if (afterSelection) return { previous, next: row };
       previous = row;
     }
-    return afterSelection ? { previous } : {};
+    return { previous };
   }
 
   const changedFiles = {
@@ -321,7 +330,7 @@ export function createTree(
     move(direction: "previous" | "next") {
       const row = changedNeighbours()[direction];
       if (!row) return;
-      fileSelections.get(row)?.(true);
+      fileSelections.get(row)?.select(true);
       row.scrollIntoView({ block: "nearest", inline: "nearest" });
     },
   };
@@ -719,7 +728,7 @@ export function createTree(
           markSelected(button);
           select(entry, keepDiff);
         }
-        if (!folder) fileSelections.set(button, selectFile);
+        if (!folder) fileSelections.set(button, { id: entry.id, select: selectFile });
 
         let opening = false;
         button.onclick = async () => {

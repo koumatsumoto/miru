@@ -414,12 +414,19 @@ def check_alias_children_controls(browser, url, home, env):
                 expect(second_note).to_have_attribute("aria-current", "true")
                 expect(page.locator("#content pre.code")).to_have_text("Project notes")
 
+        neighbor = target / "second-reader.txt"
+        unrelated = root / "zz-unrelated.txt"
+        neighbor.write_text("Second text", encoding="utf-8")
+        unrelated.write_text("Unrelated text", encoding="utf-8")
+
         # The same plain listing arriving through both paths must receive one
         # physical Git delta in both places, even while its response is delayed.
-        for args in (("init", "-q"), ("add", "--", "projects", "quick-notes"),
+        for args in (("init", "-q"), ("add", "--", "projects", "quick-notes", unrelated.name),
                      ("-c", "user.name=Miru", "-c", "user.email=fixture@localhost", "commit", "-qm", "base")):
             subprocess.run(["git", "-C", str(root), *args], env=env, check=True)
         (target / "notes.txt").write_text("Project changed notes", encoding="utf-8")
+        neighbor.write_text("Second changed text", encoding="utf-8")
+        unrelated.write_text("Unrelated changed text", encoding="utf-8")
         with browser.new_context() as context:
             page = context.new_page()
             tree = enter_workspace(page)
@@ -456,6 +463,27 @@ def check_alias_children_controls(browser, url, home, env):
             expect(second_docs).to_be_focused()
             second_group.get_by_role("button", name="notes.txt · Gitの変更あり", exact=True).press("Enter")
             expect(page.locator("#content pre.code")).to_have_text("Project changed notes")
+
+            # Navigation visits visible changed files, not their duplicate rows.
+            first_group.get_by_role("button", name="notes.txt · Gitの変更あり", exact=True).press("Enter")
+            diff = page.get_by_role("button", name="差分", exact=True)
+            expect(diff).to_be_enabled()
+            diff.press("Enter")
+            content = page.locator("#content")
+            expect(content.locator(".diff-side").last).to_contain_text("Project changed notes")
+            following = page.get_by_role("button", name="次の変更ファイル", exact=True)
+            previous = page.get_by_role("button", name="前の変更ファイル", exact=True)
+            expect(previous).to_be_disabled()
+            following.press("Enter")
+            expect(content.locator(".diff-side").last).to_contain_text("Second changed text")
+            following.press("Enter")
+            expect(content.locator(".diff-side").last).to_contain_text("Unrelated changed text", timeout=1400)
+            expect(following).to_be_disabled()
+            previous.press("Enter")
+            expect(content.locator(".diff-side").last).to_contain_text("Second changed text")
+            previous.press("Enter")
+            expect(content.locator(".diff-side").last).to_contain_text("Project changed notes")
+            expect(previous).to_be_disabled()
 
 
 def check_splitter_gesture_completion(browser, url):
