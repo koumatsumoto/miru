@@ -2695,7 +2695,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
                     lambda r: r.url == url + "/api" and r.request.post_data_json.get("op") == "reveal"
                 ) as completed:
                     delayed_reveals.pop().fulfill(status=http_status, content_type="application/json", body=payload)
-                completed.value.finished()
+                assert completed.value.body() == payload.encode("utf-8")
                 page.evaluate("() => new Promise(requestAnimationFrame)")
                 expect(page.locator("#status")).to_have_text("パスをコピーしました。")
             page.unroute(url + "/api", capture_file_action)
