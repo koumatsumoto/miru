@@ -1,16 +1,15 @@
-.viewer {
+.viewer,
+.viewer-pane {
   display: flex;
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
+}
+.viewer {
   background: var(--bg);
 }
 .viewer-pane {
-  display: flex;
   flex: 1;
-  min-height: 0;
-  flex-direction: column;
-  overflow: hidden;
 }
 .settings-content {
   flex: 1;
@@ -43,10 +42,6 @@
   align-items: center;
   gap: var(--space-compact);
   margin: 0 12px 6px 0;
-}
-#theme input {
-  margin: 0;
-  accent-color: var(--accent);
 }
 #theme-message {
   margin: 8px 0 0;
@@ -283,15 +278,15 @@
   font-size: var(--text-caption);
 }
 @media (max-width: 700px) {
-  .viewer-bar {
+  .viewer-bar,
+  .settings-content {
     padding-inline: 10px;
+  }
+  .viewer-bar {
     flex-wrap: wrap;
   }
   #file-name {
     flex-basis: auto;
-  }
-  .settings-content {
-    padding-inline: 10px;
   }
 }
 .diff-notice {
