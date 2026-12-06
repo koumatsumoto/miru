@@ -115,17 +115,13 @@ export function createFilePane(api: ViewerClient) {
     }
     renderControls();
   }
-  function loadData(entry: SelectedFile, context: ViewContext): FileData {
-    const controller = new AbortController();
-    const { signal } = controller;
-    const current: FileData = { entry, controller, stages: [] };
-    if (!entry.deleted && externalKind(entry) !== "pdf")
-      current.sourceReady = readSource(current, context, signal);
-    current.stagesReady = api("diff-stages", { id: entry.id }, context, signal).then(
+  function readStages(current: FileData, context: ViewContext, signal: AbortSignal) {
+    return api("diff-stages", { id: current.entry.id }, context, signal).then(
       (result) => {
         if (signal.aborted) return;
         current.stages = result.stages;
-        if (result.message !== undefined) current.gitError = result.message;
+        if (result.message === undefined) delete current.gitError;
+        else current.gitError = result.message;
         renderControls();
       },
       (error: unknown) => {
@@ -136,6 +132,14 @@ export function createFilePane(api: ViewerClient) {
               : "差分を取得できませんでした。ファイルを選び直して再試行してください。";
       },
     );
+  }
+  function loadData(entry: SelectedFile, context: ViewContext): FileData {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const current: FileData = { entry, controller, stages: [] };
+    if (!entry.deleted && externalKind(entry) !== "pdf")
+      current.sourceReady = readSource(current, context, signal);
+    current.stagesReady = readStages(current, context, signal);
     return current;
   }
   // A Git update can change which modes are available without displaying a different mode.
@@ -293,9 +297,24 @@ export function createFilePane(api: ViewerClient) {
       const sourceFallback =
         view.mode !== "diff" && resolved.mode === "diff" ? current.sourceError : undefined;
       if (resolved.mode === "diff") {
-        stageControl.value = resolved.stage;
-        const result = await api("diff", { id: entry.id, stage: resolved.stage }, context, signal);
+        const compare = (stage: Stage) => api("diff", { id: entry.id, stage }, context, signal);
+        let stage = resolved.stage;
+        stageControl.value = stage;
+        let result = await compare(stage);
         if (signal.aborted) return;
+        // A previously available comparison can disappear after the editor or
+        // Git updates the file. Recheck only when Git returned equal sides.
+        if (!result.message && !result.notice && !result.binary && result.before === result.after) {
+          await readStages(current, context, signal);
+          if (signal.aborted) return;
+          const [alternate] = current.stages;
+          if (alternate && !current.stages.includes(stage)) {
+            stage = alternate;
+            stageControl.value = stage;
+            result = await compare(stage);
+            if (signal.aborted) return;
+          }
+        }
         if (result.message) {
           message(result.message);
           return;
