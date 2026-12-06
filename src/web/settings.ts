@@ -17,14 +17,14 @@ export function bindSettings({
   const themeFields = element<HTMLFieldSetElement>("theme");
   const themeMessage = element("theme-message");
   let pendingTheme: symbol | "save" | undefined;
-  let themeNeedsRetry = false;
+  let savedTheme: Theme | "retry" | undefined;
 
   function setSettings(open: boolean, focus = false) {
     settingsPanel.hidden = !open;
     element("file-pane").hidden = open;
     settingsToggle.setAttribute("aria-expanded", String(open));
     if (focus) (open ? settingsTitle : settingsToggle).focus();
-    if (open && themeNeedsRetry && pendingTheme === undefined) void loadTheme();
+    if (open && savedTheme === "retry" && pendingTheme === undefined) void loadTheme();
   }
   settingsToggle.onclick = () => setSettings(settingsPanel.hasAttribute("hidden"), true);
   element("settings-close").onclick = () => setSettings(false, true);
@@ -55,11 +55,11 @@ export function bindSettings({
       const prefs = await readTheme();
       if (pendingTheme !== read) return;
       if (prefs.theme !== undefined) applyTheme(prefs.theme);
-      themeNeedsRetry = false;
+      savedTheme = prefs.theme;
       themeMessage.textContent = "";
     } catch (error) {
       if (pendingTheme === read) {
-        themeNeedsRetry = true;
+        savedTheme = "retry";
         themeMessage.textContent = errorMessage(error);
       }
     } finally {
@@ -75,7 +75,7 @@ export function bindSettings({
       !(control instanceof HTMLInputElement) ||
       !control.checked ||
       pendingTheme === "save" ||
-      (pendingTheme === undefined && !themeNeedsRetry && control.value === currentTheme()) ||
+      (pendingTheme === undefined && control.value === savedTheme) ||
       !isTheme(control.value)
     )
       return;
@@ -93,10 +93,10 @@ export function bindSettings({
     try {
       const prefs = await writeTheme(control.value);
       applyTheme(prefs.theme);
-      themeNeedsRetry = false;
+      savedTheme = prefs.theme;
       themeMessage.textContent = "";
     } catch (error) {
-      themeNeedsRetry = true;
+      savedTheme = "retry";
       themeMessage.textContent = errorMessage(error);
     } finally {
       pendingTheme = undefined;
@@ -106,9 +106,16 @@ export function bindSettings({
       if (returnFocus && document.activeElement === settingsTitle) control.focus();
     }
   }
-  // An explicit click also confirms an already-selected fallback while its saved value is unknown.
+  // Click also commits the selected browser default when no preference has been saved.
   themeFields.addEventListener("click", (event) => void chooseTheme(event));
   themeFields.addEventListener("change", (event) => void chooseTheme(event));
+  // Browsers need not emit a click for Space on a radio that is already checked.
+  themeFields.addEventListener("keydown", (event) => {
+    if (event.key !== " " || !(event.target instanceof HTMLInputElement) || !event.target.checked)
+      return;
+    event.preventDefault();
+    if (!event.repeat) void chooseTheme(event);
+  });
   showSelectedTheme();
   return { setOpen: setSettings, refresh: loadTheme };
 }

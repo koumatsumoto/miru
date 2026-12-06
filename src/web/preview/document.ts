@@ -33,14 +33,13 @@ function serialize(node: Node): string {
   if (node.nodeType === Node.TEXT_NODE) return escape(node.nodeValue ?? "");
   const element = node as HTMLElement;
   const name = element.localName;
-  const attributes = Array.from(
-    element.attributes,
-    (value) => " " + value.name + '="' + escape(value.value) + '"',
-  ).join("");
-  const start = "<" + name + attributes + ">";
-  return voidTags.has(name)
-    ? start
-    : start + Array.from(element.childNodes, serialize).join("") + "</" + name + ">";
+  let html = "<" + name;
+  for (const attribute of element.attributes)
+    html += " " + attribute.name + '="' + escape(attribute.value) + '"';
+  html += ">";
+  if (voidTags.has(name)) return html;
+  for (let child = element.firstChild; child; child = child.nextSibling) html += serialize(child);
+  return html + "</" + name + ">";
 }
 function frame(root: HTMLElement, theme: Theme) {
   const iframe = document.createElement("iframe");

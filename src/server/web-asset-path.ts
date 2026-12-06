@@ -83,7 +83,7 @@ export function* builtHtmlAssetReferences(html: string): Generator<string> {
         .some((rel) => ["stylesheet", "icon", "preload", "modulepreload"].includes(rel))
     )
       source = fields.get("href");
-    if (source?.startsWith("/assets/")) yield source;
+    if (source) yield source;
   }
 }
 
