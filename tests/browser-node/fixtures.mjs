@@ -8,7 +8,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { chromium } from "playwright-core";
+import { chromium } from "@playwright/test";
 
 const exec = promisify(execFile);
 const cli = fileURLToPath(new URL("../../dist/cli.mjs", import.meta.url));
@@ -117,7 +117,13 @@ export async function startForeground(entry, args, options, { timeout = 10000 } 
 
 // prepare runs before either browser or CLI; startCli lets a test open a copied reference unchanged.
 export async function withViewer(
-  { prepare, target, mode = "foreground", viewport = { width: 1440, height: 1000 } },
+  {
+    browser: runnerBrowser,
+    prepare,
+    target,
+    mode = "foreground",
+    viewport = { width: 1440, height: 1000 },
+  },
   run,
 ) {
   const directory = await realpath(
@@ -129,7 +135,8 @@ export async function withViewer(
   const opts = { cwd: root, env, timeout: 10000, maxBuffer: 2 * 1024 * 1024, windowsHide: true };
   const git = (...args) => exec("git", args, opts).then((r) => r.stdout);
   const children = [];
-  let browser;
+  let ownedBrowser;
+  let context;
   let resident = false;
   try {
     await mkdir(root, { recursive: true });
@@ -149,10 +156,13 @@ export async function withViewer(
       return match[1];
     };
     const url = await startCli(target ?? root);
-    browser = await chromium.launch({
-      executablePath: process.env.GITHUB_ACTIONS === "true" ? undefined : process.env.CHROMIUM_PATH,
-    });
-    const context = await browser.newContext({ viewport, colorScheme: "light" });
+    const browser =
+      runnerBrowser ??
+      (ownedBrowser = await chromium.launch({
+        executablePath:
+          process.env.GITHUB_ACTIONS === "true" ? undefined : process.env.CHROMIUM_PATH,
+      }));
+    context = await browser.newContext({ viewport, colorScheme: "light" });
     context.setDefaultTimeout(6000);
     await context.grantPermissions(["clipboard-read", "clipboard-write"], {
       origin: new URL(url).origin,
@@ -211,7 +221,11 @@ export async function withViewer(
     }
   } finally {
     try {
-      await browser?.close();
+      try {
+        await context?.close();
+      } finally {
+        await ownedBrowser?.close();
+      }
     } finally {
       try {
         await Promise.all(children.map((child) => child.stop()));
