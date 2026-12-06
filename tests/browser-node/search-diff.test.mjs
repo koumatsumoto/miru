@@ -370,7 +370,7 @@ for (const [name, change, firstOpen] of [
           await expect(stage).toHaveValue("unstaged");
           await expect(sides.nth(0)).toContainText("now staged");
           await expect(sides.nth(1)).toContainText("later edit");
-          await expect(stage.locator('option[value="staged"]')).toBeEnabled();
+          await expect(stage.locator('option[value="staged"]')).toHaveJSProperty("disabled", false);
           await stage.selectOption("staged");
         }
         await expect(stage).toHaveValue("staged");
@@ -419,7 +419,10 @@ test("a stable partial stage does not recheck or enable a comparison with a bina
       await diff.click();
       await expect(page.locator("#content .diff-side").nth(0)).toContainText("converted");
       await expect(page.locator("#content .diff-side").nth(1)).toContainText("corrected");
-      await expect(page.locator('#stage option[value="staged"]')).toBeDisabled();
+      await expect(page.locator('#stage option[value="staged"]')).toHaveJSProperty(
+        "disabled",
+        true,
+      );
       assert.deepEqual(
         operations.filter((op) => op === "diff" || op === "diff-stages"),
         ["diff"],
