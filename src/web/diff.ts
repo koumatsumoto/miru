@@ -1,4 +1,5 @@
 import { diffPartRows, exceedsDiffLineLimit, type DiffPart } from "@koumatsumoto/miru-diff";
+import { contentNotice } from "./dom";
 import { compareLines } from "./reading/worker-client";
 
 type InlineLines = NonNullable<DiffPart["inline"]>;
@@ -51,24 +52,18 @@ export async function renderDiff(
     pane.append(line);
     return code;
   }
-  if (exceedsDiffLineLimit(before, after)) {
-    const message = document.createElement("p");
-    message.className = "message";
-    message.textContent =
-      "行数が多すぎます（前後の合計3万行まで）。専用の差分ツールを使ってください。";
-    return message;
-  }
+  if (exceedsDiffLineLimit(before, after))
+    return contentNotice(
+      "行数が多すぎます（前後の合計3万行まで）。専用の差分ツールを使ってください。",
+    );
   const comparison = await compare(before, after);
   // A worker failure is retryable, not a completed view like a documented limit.
   if (comparison.status === "unavailable")
     throw new Error("差分を計算できませんでした。「差分」を選び直してください。");
-  if (comparison.status === "limit") {
-    const message = document.createElement("p");
-    message.className = "message";
-    message.textContent =
-      "この差分は複雑すぎるため表示できません。専用の差分ツールを使ってください。";
-    return message;
-  }
+  if (comparison.status === "limit")
+    return contentNotice(
+      "この差分は複雑すぎるため表示できません。専用の差分ツールを使ってください。",
+    );
   let hunk = 0;
   function changedBlock(
     pane: HTMLElement,
