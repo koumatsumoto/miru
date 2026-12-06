@@ -503,37 +503,97 @@ it("releases an in-progress Markdown image read after its HTTP request closes wi
   });
 });
 
-it("asks to refresh rather than retry blindly when closing an already created file fails", async () => {
-  await withViewer(async (_home, send) => {
-    const state: unknown = await (await send({ op: "state" })).json();
-    if (!isNavigationState(state) || !state.root) throw new Error("Missing fixture root");
-    const id = state.root.id;
-    const context = { root: state.root.displayPath, selected: null, diffMode: false };
-    const request = { op: "create-entry", context, id, name: "draft.txt", directory: false };
-    const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
-    vi.mocked(open).mockImplementation(async (...args) => {
-      const handle = await fs.open(...args);
-      if (args[1] === "wx") {
-        const close = handle.close.bind(handle);
-        vi.spyOn(handle, "close").mockImplementationOnce(async () => {
-          await close();
-          throw Object.assign(new Error("Close result unavailable"), { code: "EIO" });
-        });
-      }
-      return handle;
+it.each([
+  [
+    "ENOSPC",
+    "項目を作成できません。保存先の空き容量または使用量の上限を確認し、もう一度お試しください。",
+  ],
+  [
+    "EDQUOT",
+    "項目を作成できません。保存先の空き容量または使用量の上限を確認し、もう一度お試しください。",
+  ],
+  [
+    "EROFS",
+    "保存先が読み取り専用のため、項目を作成できません。書き込めるフォルダを選んでください。",
+  ],
+])(
+  "explains an unsuccessful creation with %s and leaves the same name available to retry",
+  async (code, error) => {
+    await withViewer(async (home, send) => {
+      const state: unknown = await (await send({ op: "state" })).json();
+      if (!isNavigationState(state) || !state.root || !state.selected)
+        throw new Error("Missing fixture root and ordinary file");
+      const id = state.root.id;
+      const context = {
+        root: state.root.displayPath,
+        selected: state.selected.id,
+        diffMode: false,
+      };
+      const filename = "会議の下書き.txt";
+      const request = { op: "create-entry", context, id, name: filename, directory: false };
+
+      const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+      let refused = false;
+      vi.mocked(open).mockImplementation(async (...args) => {
+        if (!refused && args[1] === "wx") {
+          refused = true;
+          throw Object.assign(new Error("Native volume detail"), { code });
+        }
+        return fs.open(...args);
+      });
+      const failed = await send(request);
+      expect(refused).toBe(true);
+      expect(failed.status).toBe(400);
+      expect(await failed.json()).toEqual({ error });
+      expect(await readdir(home)).toEqual([name]);
+      expect(
+        await (await send({ op: "read", context, id: context.selected })).json(),
+      ).toMatchObject({
+        text: original,
+      });
+
+      const retried = await send(request);
+      expect(retried.status).toBe(200);
+      expect(await retried.json()).toEqual({ ok: true });
+      expect(await fs.readFile(path.join(context.root, filename), "utf8")).toBe("");
     });
-    const response = await send(request);
-    expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({
-      error: "項目の作成後に処理が中断されました。再読み込みして結果を確認してください。",
+  },
+);
+
+it.each(["EIO", "ENOSPC"])(
+  "asks to refresh rather than retry blindly when closing an already created file fails with %s",
+  async (code) => {
+    await withViewer(async (_home, send) => {
+      const state: unknown = await (await send({ op: "state" })).json();
+      if (!isNavigationState(state) || !state.root) throw new Error("Missing fixture root");
+      const id = state.root.id;
+      const context = { root: state.root.displayPath, selected: null, diffMode: false };
+      const request = { op: "create-entry", context, id, name: "draft.txt", directory: false };
+      const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+      vi.mocked(open).mockImplementation(async (...args) => {
+        const handle = await fs.open(...args);
+        if (args[1] === "wx") {
+          const close = handle.close.bind(handle);
+          vi.spyOn(handle, "close").mockImplementationOnce(async () => {
+            await close();
+            throw Object.assign(new Error("Close result unavailable"), { code });
+          });
+        }
+        return handle;
+      });
+      const response = await send(request);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({
+        error: "項目の作成後に処理が中断されました。再読み込みして結果を確認してください。",
+      });
+      expect(await fs.readFile(path.join(context.root, request.name), "utf8")).toBe("");
+      const listing = await send({ op: "list", context, id, phase: "plain" });
+      expect(await listing.json()).toMatchObject({
+        entries: expect.arrayContaining([expect.objectContaining({ name: request.name })]),
+      });
+      const duplicate = await send(request);
+      expect(duplicate.status).toBe(400);
+      expect(await duplicate.json()).toEqual({ error: "同じ名前の項目がすでにあります。" });
     });
-    expect(await fs.readFile(path.join(context.root, request.name), "utf8")).toBe("");
-    const listing = await send({ op: "list", context, id, phase: "plain" });
-    expect(await listing.json()).toMatchObject({
-      entries: expect.arrayContaining([expect.objectContaining({ name: request.name })]),
-    });
-    const duplicate = await send(request);
-    expect(duplicate.status).toBe(400);
-    expect(await duplicate.json()).toEqual({ error: "同じ名前の項目がすでにあります。" });
-  });
-});
+  },
+);

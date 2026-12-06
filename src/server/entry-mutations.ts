@@ -126,7 +126,16 @@ export async function createEntry(
       throw new UserError(
         "項目の作成後に処理が中断されました。再読み込みして結果を確認してください。",
       );
-    if (nodeErrorCode(error) === "ENAMETOOLONG") throw new UserError(pathTooLongMessage);
+    const code = nodeErrorCode(error);
+    if (code === "ENAMETOOLONG") throw new UserError(pathTooLongMessage);
+    if (code === "ENOSPC" || code === "EDQUOT")
+      throw new UserError(
+        "項目を作成できません。保存先の空き容量または使用量の上限を確認し、もう一度お試しください。",
+      );
+    if (code === "EROFS")
+      throw new UserError(
+        "保存先が読み取り専用のため、項目を作成できません。書き込めるフォルダを選んでください。",
+      );
     mutationError(error, "項目を作成できません。名前とアクセス権を確認してください。");
   }
   return { ok: true };
