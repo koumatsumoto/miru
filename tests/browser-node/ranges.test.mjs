@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
 import { withViewer } from "./fixtures.mjs";
@@ -71,6 +71,62 @@ test("a dragged source range copies its path or contents and the same CLI refere
       await expect(second.locator(".code-range-status")).toHaveText("3〜6行を選択");
       await expect(second.locator("#content .code")).toHaveJSProperty("textContent", source);
       await second.close();
+    },
+  );
+});
+
+test("choosing the same file after an external save refreshes its text and Git modes without losing the current range", async ({
+  browser,
+}) => {
+  const filename = "notes.md";
+  const source = (note) =>
+    Array.from({ length: 180 }, (_, i) => (i === 87 ? note : `# 議事録 ${i + 1}`)).join("\n") +
+    "\n";
+  await withViewer(
+    {
+      browser,
+      target: `${filename}:88-91`,
+      async prepare({ root, git }) {
+        await writeFile(path.join(root, filename), source("変更前"));
+        await git("init", "-q");
+        await git("add", "--", filename);
+        await git("commit", "-qm", "Original");
+      },
+    },
+    async ({ page, root }) => {
+      const reader = page.getByRole("region", { name: "ファイルの内容" });
+      const gutter = reader.getByRole("group", { name: "コードの行番号" });
+      const selection = gutter.locator(".code-range-status");
+      const modes = page.getByRole("group", { name: "ファイルの表示方式" });
+      const code = modes.getByRole("button", { name: "コード", exact: true });
+      const diff = modes.getByRole("button", { name: "差分", exact: true });
+      const row = page
+        .getByRole("navigation", { name: "ファイルツリー" })
+        .getByRole("button", { name: filename, exact: true });
+      const scrollTop = () => reader.evaluate((el) => el.scrollTop);
+
+      await expect(selection).toHaveText("88〜91行を選択");
+      await expect(diff).toBeDisabled();
+      await expect.poll(scrollTop).toBeGreaterThan(1000);
+      const originalTop = await scrollTop();
+
+      const temporary = path.join(root, "notes.edit");
+      await writeFile(temporary, source("編集後"));
+      await rename(temporary, path.join(root, filename));
+      await row.press("Enter");
+
+      await expect(reader.locator(".code")).toContainText("編集後");
+      await expect(code).toHaveAttribute("aria-pressed", "true");
+      await expect(selection).toHaveText("88〜91行を選択");
+      await expect.poll(scrollTop).toBe(originalTop);
+      await expect(diff).toBeEnabled();
+      await expect(row).toBeFocused();
+
+      await gutter.press("Shift+F10");
+      await page.getByRole("menuitem", { name: "行のパスをコピー", exact: true }).press("Enter");
+      await expect
+        .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+        .toBe(`${filename}:88-91`);
     },
   );
 });

@@ -56,14 +56,18 @@ const tree = createTree({
   select(entry, keepDiff) {
     const view = tab.current();
     if (busy || !opened || !view) return false;
+    // Reselecting the live file refreshes its text and Git state without changing how it is read.
+    const refreshSameFile =
+      !keepDiff && opened.file?.id === entry.id && !opened.file.deleted && !entry.deleted;
     // The tree updates its row in place when Git reports a deletion; keep the opened snapshot.
     opened.file = { ...entry };
-    tab.update({
-      context: { ...view.context, selected: entry.id },
-      mode: keepDiff || view.context.diffMode ? "diff" : modePreference.read(),
-    });
+    if (!refreshSameFile)
+      tab.update({
+        context: { ...view.context, selected: entry.id },
+        mode: keepDiff || view.context.diffMode ? "diff" : modePreference.read(),
+      });
     updateFileControls();
-    show("select");
+    show(refreshSameFile ? "sync" : "select");
     return true;
   },
   navigate,
