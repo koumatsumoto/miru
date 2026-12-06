@@ -94,16 +94,21 @@ export class Workspace {
   searchPath(root: string, id: unknown): string {
     return this.#decode("search", root, id);
   }
-  async open(target: string, boundary?: string, kind?: "directory"): Promise<void> {
+  async open(
+    target: string,
+    boundary?: string,
+    kind?: "directory" | "canonical-directory",
+  ): Promise<void> {
     const changed = () => new UserError("フォルダが変わりました。ページを再読み込みしてください。");
     const stillPresent = (error: unknown): never => {
-      if (kind === "directory" && missingPathComponent(error)) throw changed();
+      if (kind && missingPathComponent(error)) throw changed();
       throw error;
     };
     const resolved = await realpath(target).catch(stillPresent);
+    if (kind === "canonical-directory" && path.resolve(resolved) !== target) throw changed();
     if (boundary && !inside(boundary, resolved)) throw new UserError("表示範囲外のパスです。");
     const info = await stat(resolved).catch(stillPresent);
-    if (kind === "directory" && !info.isDirectory()) throw changed();
+    if (kind && !info.isDirectory()) throw changed();
     if (!info.isDirectory() && !info.isFile())
       throw new UserError("通常のファイル・フォルダだけを開けます。");
     this.root = info.isDirectory() ? resolved : path.dirname(resolved);
@@ -115,9 +120,10 @@ export class Workspace {
   // The UI sends back a *canonical* root, not a new launch target. Don't
   // silently rebase a tab if its former root was replaced with a symlink.
   async restoreRoot(root: string): Promise<void> {
-    const changed = () =>
+    const changed = (cause?: unknown) =>
       new UserError(
         "表示中のフォルダが変わりました。ターミナルから miru <path> で開き直してください。",
+        { cause },
       );
     try {
       const actual = await realpath(absolutePath(root));
@@ -125,7 +131,7 @@ export class Workspace {
         throw changed();
       this.root = actual;
     } catch (error) {
-      if (missingPathComponent(error)) throw changed();
+      if (missingPathComponent(error)) throw changed(error);
       if (nodeErrorCode(error) === "ELOOP") throw new UserError(unresolvedLinkMessage);
       throw error;
     }
@@ -193,8 +199,17 @@ export class Workspace {
       throw error;
     }
   }
-  async parent(): Promise<void> {
-    await this.open(path.dirname(this.#openedRoot()), undefined, "directory");
+  async parent(from = this.#openedRoot()): Promise<void> {
+    let top = absolutePath(from);
+    try {
+      await this.restoreRoot(top);
+      // Keep the canonical spelling when the folder still exists, including on Windows.
+      top = this.#openedRoot();
+    } catch (error) {
+      if (!(error instanceof UserError) || !missingPath(error.cause)) throw error;
+      // Only a vanished folder may fall back to its saved path’s direct parent.
+    }
+    await this.open(path.dirname(top), undefined, "canonical-directory");
   }
   async top(id: unknown): Promise<void> {
     await this.open(await this.resolve(id), this.#openedRoot(), "directory");

@@ -246,7 +246,9 @@ test("filename search resumes after clearing Japanese composition with the keybo
     async ({ context, page }) => {
       const cdp = await context.newCDPSession(page);
       const query = page.locator("#query");
+      await expect(query).toBeEnabled();
       await query.focus();
+      await expect(query).toBeFocused();
       const text = "ぎじろく";
       await cdp.send("Input.imeSetComposition", {
         text,

@@ -151,6 +151,12 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
   const independent = {
     preferences: () => readPreferences(home),
     "set-theme": ({ body }) => setThemePreference(home, body.theme),
+    parent: async ({ workspace, context, diffMode }) => {
+      if (!context?.root) throw new UserError("先にフォルダを開いてください。");
+      // Explicit navigation is to the former top’s parent, not through the former top.
+      await workspace.parent(context.root);
+      return state(workspace, diffMode);
+    },
     home: async ({ workspace }) => {
       await workspace.openHome();
       return state(workspace, false);
@@ -204,10 +210,6 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
       treeGit(workspace, body, context?.selected, signal),
     "tree-search": ({ workspace, body, context, signal }) =>
       filterTree(workspace, body, context?.selected, signal),
-    parent: async ({ workspace, diffMode }) => {
-      await workspace.parent();
-      return state(workspace, diffMode);
-    },
     top: async ({ workspace, body, diffMode }) => {
       await workspace.top(body.id);
       return state(workspace, diffMode);
