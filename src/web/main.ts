@@ -6,6 +6,7 @@ import {
   type State,
   type TreeFilters,
 } from "../shared/viewer-api";
+import { ApiError } from "./api";
 import { bindDiffNavigation } from "./diff-navigation";
 import { element, errorMessage, notify, notifyOnCompletion } from "./dom";
 import { bindTreeFilterControls } from "./explorer/filter-controls";
@@ -420,6 +421,8 @@ async function initialize() {
     void settings.refresh();
     await apply(await state, { keepMode: true });
   } catch (error) {
+    if (!opened && tab.current()?.context.root && error instanceof ApiError && error.status === 400)
+      element<HTMLButtonElement>("parent").disabled = false;
     notify(errorMessage(error));
   } finally {
     setBusy(false);
