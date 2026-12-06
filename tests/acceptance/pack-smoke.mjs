@@ -1,6 +1,15 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { lstatSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { once } from "node:events";
@@ -346,6 +355,26 @@ try {
   });
   if (content.mime !== "text/plain" || content.binary !== false || content.text !== expectedText)
     throw new Error("Packaged CLI did not return the original UTF-8 text from the requested path.");
+
+  if (windows) {
+    // Typical Windows directories retain their new spelling after an external case-only rename.
+    const original = path.join(viewRoot, "Notes");
+    const renamed = path.join(viewRoot, "NOTES");
+    const temporary = path.join(viewRoot, "notes-transition");
+    const nested = path.join(original, "Child");
+    await mkdir(nested, { recursive: true });
+    const tab = await api({ op: "state", target: nested });
+    await rename(original, temporary);
+    await rename(temporary, renamed);
+    const parent = await api({
+      op: "parent",
+      context: { root: tab.root.displayPath, selected: null, diffMode: tab.diffMode },
+    });
+    if (parent.root?.displayPath !== (await realpath(renamed)) || parent.selected !== null)
+      throw new Error(
+        "The packaged CLI could not open the canonical parent after its spelling changed.",
+      );
+  }
 
   const renderer = await get(url + "/renderer/mermaid");
   if (renderer.status !== 404) throw new Error("Obsolete Mermaid renderer route is still served.");

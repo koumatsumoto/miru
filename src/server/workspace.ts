@@ -120,9 +120,10 @@ export class Workspace {
   // The UI sends back a *canonical* root, not a new launch target. Don't
   // silently rebase a tab if its former root was replaced with a symlink.
   async restoreRoot(root: string): Promise<void> {
-    const changed = () =>
+    const changed = (cause?: unknown) =>
       new UserError(
         "表示中のフォルダが変わりました。ターミナルから miru <path> で開き直してください。",
+        { cause },
       );
     try {
       const actual = await realpath(absolutePath(root));
@@ -130,7 +131,7 @@ export class Workspace {
         throw changed();
       this.root = actual;
     } catch (error) {
-      if (missingPathComponent(error)) throw changed();
+      if (missingPathComponent(error)) throw changed(error);
       if (nodeErrorCode(error) === "ELOOP") throw new UserError(unresolvedLinkMessage);
       throw error;
     }
@@ -199,7 +200,16 @@ export class Workspace {
     }
   }
   async parent(from = this.#openedRoot()): Promise<void> {
-    await this.open(path.dirname(absolutePath(from)), undefined, "canonical-directory");
+    let top = absolutePath(from);
+    try {
+      await this.restoreRoot(top);
+      // Keep the canonical spelling when the folder still exists, including on Windows.
+      top = this.#openedRoot();
+    } catch (error) {
+      if (!(error instanceof UserError) || !missingPath(error.cause)) throw error;
+      // Only a vanished folder may fall back to its saved path’s direct parent.
+    }
+    await this.open(path.dirname(top), undefined, "canonical-directory");
   }
   async top(id: unknown): Promise<void> {
     await this.open(await this.resolve(id), this.#openedRoot(), "directory");
