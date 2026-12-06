@@ -1,4 +1,10 @@
-import { countDiffLines, diffLines, maxDiffLines, type DiffPart } from "@koumatsumoto/miru-diff";
+import {
+  countDiffLines,
+  diffLines,
+  diffPartRows,
+  maxDiffLines,
+  type DiffPart,
+} from "@koumatsumoto/miru-diff";
 import { describe, expect, it } from "vite-plus/test";
 
 type LineComparison = {
@@ -40,6 +46,16 @@ function expectComparison({ before, after, rows, parts }: LineComparison) {
 }
 
 describe("diffLines", () => {
+  it("keeps real blank rows without counting line endings as part of inline changes", () => {
+    expect(diffPartRows(" const 名前 = '猫';\r\n\r\nexport { 名前 };\n")).toEqual([
+      " const 名前 = '猫';",
+      "",
+      "export { 名前 };",
+    ]);
+    expect(diffPartRows("")).toEqual([]);
+    expect(diffPartRows("\n")).toEqual([""]);
+  });
+
   describe("raw line identity", () => {
     const equalText = "\uFEFF港\r\n\n配置";
     const separatorText = "A\u2028猫\u2029B\r";

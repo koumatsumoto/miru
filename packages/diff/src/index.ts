@@ -1,6 +1,7 @@
 import { annotateInlineChanges, type InlineChange } from "./intraline.ts";
 
 export type { InlineChange } from "./intraline.ts";
+export { diffPartRows } from "./rows.ts";
 
 export interface DiffPart {
   value: string;

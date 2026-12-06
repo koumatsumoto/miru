@@ -147,11 +147,17 @@ it("reports an unavailable Linux browser opener without trying a second command"
   expect(run).not.toHaveBeenCalled();
 });
 
-it("passes a localhost URL to macOS open as one argument", async () => {
+it("uses macOS open for both the local viewing URL and the selected file", async () => {
   const run = vi.fn(async (_command: string, _args: string[]) => "");
+  const environment = { platform: "darwin" as const, release: "generic", run };
   const url = "http://localhost:12345";
-  await openBrowser(url, { platform: "darwin", release: "generic", run });
-  expect(run).toHaveBeenCalledExactlyOnceWith("open", [url]);
+  const file = "/Users/reader/資料 report.pdf";
+  await expect(openBrowser(url, environment)).resolves.toBe("accepted");
+  await openDefaultFile(file, environment);
+  expect(run.mock.calls).toEqual([
+    ["open", [url]],
+    ["open", [file]],
+  ]);
 });
 
 it("reveals a WSL file by sending its converted UNC path as data to the fixed Windows selection API", async () => {

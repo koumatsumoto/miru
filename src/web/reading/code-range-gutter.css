@@ -71,9 +71,6 @@
   overflow: hidden;
   clip-path: inset(50%);
 }
-.code-range-menu {
-  position: fixed;
-}
 @media (forced-colors: active) {
   .code-range-highlight,
   .code-range-view > .code-range-highlight,

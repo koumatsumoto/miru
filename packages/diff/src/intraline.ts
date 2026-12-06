@@ -1,4 +1,5 @@
 import type { DiffPart } from "./index.ts";
+import { diffPartRows } from "./rows.ts";
 
 interface ChangeRange {
   from: number;
@@ -24,12 +25,6 @@ const maxCharacterCells = 32_768;
 const maxWork = 1_000_000;
 const maxOutput = 2_000;
 const exactSimilarity = 1_000;
-
-function splitLines(source: string) {
-  const rows = source.split(/\r?\n/u);
-  if (source.endsWith("\n")) rows.pop();
-  return rows;
-}
 
 function segmentLines(rows: string[], segmenter: Intl.Segmenter) {
   return rows.map((row): Line | undefined =>
@@ -122,8 +117,8 @@ export function annotateInlineChanges(parts: DiffPart[], shouldStop: () => boole
     const length = removed.value.length + added.value.length;
     if (length > maxBlockLength) continue;
     if (!spend(length)) return;
-    const oldRows = splitLines(removed.value);
-    const newRows = splitLines(added.value);
+    const oldRows = diffPartRows(removed.value);
+    const newRows = diffPartRows(added.value);
     if (oldRows.length * newRows.length > maxLinePairs) continue;
     const before = segmentLines(oldRows, segmenter);
     const after = segmentLines(newRows, segmenter);

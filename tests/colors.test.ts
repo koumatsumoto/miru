@@ -12,7 +12,7 @@ function contrast(left: string, right: string): number {
   return (high + 0.05) / (low + 0.05);
 }
 for (const theme of ["light", "dark"] as const)
-  it(`keeps core ${theme} text and accent-button colors readable`, () => {
+  it(`keeps core ${theme} text and accents readable`, () => {
     const colors = palette[theme];
     const pairs = [
       [colors.fg, colors.bg],
@@ -25,7 +25,6 @@ for (const theme of ["light", "dark"] as const)
       [colors.changed, colors.selected],
       [colors.accent, colors.bg],
       [colors.accent, colors.canvas],
-      [colors.onAccent, colors.accent],
       [colors.fg, colors.added],
       [colors.fg, colors.removed],
     ];

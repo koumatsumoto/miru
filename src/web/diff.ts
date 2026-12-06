@@ -1,14 +1,7 @@
-import { exceedsDiffLineLimit } from "@koumatsumoto/miru-diff";
-import type { DiffPart } from "@koumatsumoto/miru-diff";
+import { diffPartRows, exceedsDiffLineLimit, type DiffPart } from "@koumatsumoto/miru-diff";
 import { compareLines } from "./reading/worker-client";
 
 type InlineLines = NonNullable<DiffPart["inline"]>;
-
-function sourceLines(value: string) {
-  const lines = value.split(/\r?\n/u);
-  if (lines.at(-1) === "") lines.pop();
-  return lines;
-}
 
 export async function renderDiff(
   before: string,
@@ -112,8 +105,8 @@ export async function renderDiff(
   }
   function changedRun(removed?: DiffPart, added?: DiffPart) {
     hunk++;
-    const old = sourceLines(removed?.value ?? "");
-    const next = sourceLines(added?.value ?? "");
+    const old = diffPartRows(removed?.value ?? "");
+    const next = diffPartRows(added?.value ?? "");
     const oldInline = removed?.inline ?? [];
     const newInline = added?.inline ?? [];
     let oldStart = 0;
@@ -154,7 +147,7 @@ export async function renderDiff(
     } else if (part.added) {
       changedRun(undefined, part);
     } else {
-      const lines = sourceLines(part.value);
+      const lines = diffPartRows(part.value);
       if (!lines.length) continue;
       const text = lines.join("\n");
       block(left, text, lines.map(() => String(oldLine++)).join("\n"), "");

@@ -32,16 +32,19 @@ type GitBounds = { timeout?: number; signal?: AbortSignal };
 type GitOptions = GitBounds & { explicitPathspecs?: true };
 
 class NoGitWorktree extends Error {}
+class OutsideGitWorktree extends NoGitWorktree {}
 class GitStatusTooLarge extends Error {}
 
-function noWorktreeDiagnostic(stderr: string) {
+function worktreeDiagnostic(stderr: string) {
   const line = stderr.split(/\r?\n/u, 1)[0] ?? "";
-  return (
+  if (line === "fatal: this operation must be run in a work tree") return new OutsideGitWorktree();
+  if (
     line === "fatal: not a git repository" ||
-    line === "fatal: this operation must be run in a work tree" ||
     line.startsWith("fatal: not a git repository (or any of the parent directories): ") ||
     line.startsWith("fatal: not a git repository (or any parent up to mount point ")
-  );
+  )
+    return new NoGitWorktree();
+  return;
 }
 
 async function gitOutput(
@@ -53,9 +56,9 @@ async function gitOutput(
 ): Promise<{ stdout: Buffer; incomplete: boolean }> {
   bounds?.signal?.throwIfAborted();
   const checkIgnore = args[0] === "check-ignore";
-  const findingRoot = args[0] === "rev-parse" && args[1] === "--show-toplevel";
   const discovering =
-    findingRoot || (args[0] === "rev-parse" && args[1] === "--is-inside-work-tree");
+    (args[0] === "rev-parse" && args[1] === "--show-toplevel") ||
+    (args[0] === "ls-files" && overflow === "keep-complete-paths");
   return new Promise((resolve, reject) => {
     const child = execFile(
       "git",
@@ -106,6 +109,7 @@ async function gitOutput(
       (error, stdout, stderr) => {
         const discoveryMessage =
           discovering && error?.code === 128 ? stderr?.toString("utf8") : undefined;
+        const noWorktree = discoveryMessage && worktreeDiagnostic(discoveryMessage);
         if (!error || (checkIgnore && error.code === 1)) {
           resolve({ stdout, incomplete: (stderr?.length ?? 0) > 0 });
         } else if (
@@ -116,8 +120,8 @@ async function gitOutput(
         ) {
           // A reported gitdir path is not Git's ordinary "no repository in parent directories".
           reject(new GitDiscoveryUnavailable("metadata"));
-        } else if (findingRoot && discoveryMessage && noWorktreeDiagnostic(discoveryMessage)) {
-          reject(new NoGitWorktree());
+        } else if (noWorktree) {
+          reject(noWorktree);
         } else if (
           overflow &&
           error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" &&
@@ -181,40 +185,6 @@ export async function searchWorktreePaths(
   signal: AbortSignal,
 ): Promise<{ paths: Iterable<string>; incomplete: boolean } | null> {
   const bounds = { timeout: 750, signal };
-  try {
-    const insideWorktree = await git(
-      top,
-      ["rev-parse", "--is-inside-work-tree"],
-      undefined,
-      bounds,
-    );
-    if (insideWorktree.toString("utf8").trim() !== "true") return { paths: [], incomplete: false };
-  } catch (error) {
-    // A non-repository or unavailable Git permits a normal filesystem browse,
-    // but don't treat timing out or cancelling Git as permission to scan its ignored files.
-    if (signal.aborted || typeof error !== "object" || error === null) throw error;
-    const code = nodeErrorCode(error);
-    if (("killed" in error && error.killed) || code === "ABORT_ERR") throw error;
-    if (
-      Number(code) === 128 &&
-      "message" in error &&
-      typeof error.message === "string" &&
-      /not a git repository/iu.test(error.message)
-    )
-      return null;
-    if (code === "ENOENT") {
-      // No Git binary: only a genuinely ordinary folder may skip Git ignore rules.
-      for (let parent = top; !signal.aborted; parent = path.dirname(parent)) {
-        const metadata = await lstat(path.join(parent, ".git")).catch((problem: unknown) => {
-          if (!missingPath(problem)) throw problem;
-          return null;
-        });
-        if (metadata) throw new GitDiscoveryUnavailable("executable");
-        if (parent === path.dirname(parent)) return null;
-      }
-    }
-    throw error;
-  }
   const inventory = (sparse: boolean) =>
     gitOutput(
       top,
@@ -237,17 +207,37 @@ export async function searchWorktreePaths(
       bounds,
       "keep-complete-paths",
     );
-  // Keep absent sparse directories as single entries instead of spending the search budget
-  // expanding their tracked files. Older Git does not know this ls-files option.
-  const { stdout, incomplete } = await inventory(true).catch((error: unknown) => {
-    if (
-      signal.aborted ||
-      nodeErrorCode(error) !== 129 ||
-      !(error instanceof Error && /^error: unknown option [`']sparse'$/mu.test(error.message))
-    )
-      throw error;
-    return inventory(false);
-  });
+  let result: Awaited<ReturnType<typeof inventory>>;
+  try {
+    // Listing untracked paths already requires a worktree. The inventory is the
+    // discovery check; only older Git needs a second command for sparse support.
+    result = await inventory(true).catch((error: unknown) => {
+      if (
+        signal.aborted ||
+        nodeErrorCode(error) !== 129 ||
+        !(error instanceof Error && /^error: unknown option [`']sparse'$/mu.test(error.message))
+      )
+        throw error;
+      return inventory(false);
+    });
+  } catch (error) {
+    if (signal.aborted) throw error;
+    if (error instanceof OutsideGitWorktree) return { paths: [], incomplete: false };
+    if (error instanceof NoGitWorktree) return null;
+    if (nodeErrorCode(error) === "ENOENT") {
+      // No Git binary: only a genuinely ordinary folder may skip Git ignore rules.
+      for (let parent = top; !signal.aborted; parent = path.dirname(parent)) {
+        const metadata = await lstat(path.join(parent, ".git")).catch((problem: unknown) => {
+          if (!missingPath(problem)) throw problem;
+          return null;
+        });
+        if (metadata) throw new GitDiscoveryUnavailable("executable");
+        if (parent === path.dirname(parent)) return null;
+      }
+    }
+    throw error;
+  }
+  const { stdout, incomplete } = result;
   // Validate the bounded byte inventory even if a hit limit stops iteration early.
   // Decode a filename only as the search consumes it, not every name in a large index.
   const valid = isUtf8(stdout);

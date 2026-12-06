@@ -24,10 +24,9 @@ const { api, initialState } = browserTab;
 const tab = createTabView(browserTab.restoredView, browserTab.rememberView);
 const filePane = createFilePane(api);
 const modePreference = createModePreference(() => localStorage);
-let selected: State["selected"] = null;
 let busy = true;
-let currentState: State | null = null;
-let startupFailed = false;
+// Keep the opened root and the file we can actually show, not the old navigation response.
+let opened: { root: State["root"]; file: State["selected"] } | undefined;
 let retryListing: (() => Promise<void>) | undefined;
 bindExplorerResize(element("explorer-resize"), element("folder-name"));
 const stage = element<HTMLSelectElement>("stage");
@@ -37,13 +36,12 @@ const workspaceControls = ["explorer", "explorer-resize", "diff-options", "conte
 let selecting = false;
 
 function updateFileControls() {
-  filePane.updateControls(selected, busy);
+  filePane.updateControls(opened?.file ?? null, busy);
   setExternalBusy();
 }
 function show(keepContent = false, location?: ReadingLocation) {
   const view = tab.current();
-  if (!view) return;
-  return filePane.show(selected, view, keepContent, location);
+  if (opened && view) void filePane.show(opened.file, view, keepContent, location);
 }
 
 let clearGitWarning: (() => void) | undefined;
@@ -51,20 +49,20 @@ const tree = createTree(
   api,
   (entry: Entry, keepDiff) => {
     const view = tab.current();
-    if (busy || !view) return;
+    if (busy || !opened || !view) return;
     setSettings(false);
-    selected = { ...entry };
+    opened.file = { ...entry };
     tab.update({
       context: { ...view.context, selected: entry.id },
       mode: keepDiff || view.context.diffMode ? "diff" : modePreference.read(),
     });
     updateFileControls();
-    void show();
+    show();
   },
   navigate,
   openFileAction,
   mutateEntry,
-  () => (startupFailed ? retryStartup : retryListing ? retryTree : undefined),
+  () => (!opened ? retryStartup : retryListing ? retryTree : undefined),
   (restoreExpanded) => renderTree(undefined, undefined, { restoreExpanded }),
   tab.rememberFolder,
   (result, publishNotice) => {
@@ -75,31 +73,31 @@ const tree = createTree(
       clearGitWarning = undefined;
     }
     const view = tab.current();
-    const pending = currentState?.pendingSelection;
+    const pending = view?.context.selected;
     const restored = result.selected;
     if (
-      selected ||
-      !pending ||
+      !opened ||
+      opened.file ||
       !view ||
-      view.context.selected !== pending ||
+      !pending ||
       restored === undefined ||
       (restored && restored.id !== pending) ||
       ((!restored || restored.deleted) && result.git !== "ready")
     )
       return;
-    selected = restored;
+    opened.file = restored;
     const id = restored?.id ?? null;
     tab.update({ context: { ...view.context, selected: id } });
     updateFileControls();
-    if (restored) void show();
+    if (restored) show();
     return id;
   },
   (wasDeleted) => {
-    const file = selected;
+    const file = opened?.file;
     const view = tab.current();
-    if (!file || file.deleted || !view || !wasDeleted(file)) return;
-    selected = { ...file, deleted: true, externalKind: null };
-    filePane.observeDeletion(selected, view);
+    if (!opened || !file || file.deleted || !view || !wasDeleted(file)) return;
+    opened.file = { ...file, deleted: true, externalKind: null };
+    filePane.observeDeletion(opened.file, view);
     updateFileControls();
   },
   (error) => notify(errorMessage(error)),
@@ -113,18 +111,17 @@ async function renderTree(
   options: { revealFolder?: string; restoreExpanded?: boolean } = {},
 ) {
   const view = tab.current();
-  const pending = currentState?.pendingSelection;
-  if (!currentState || !view?.filters) return;
+  if (!opened || !view?.filters) return;
   retryListing = undefined;
   try {
     await tree.render(
-      currentState,
+      opened.root,
       view.context,
       tab.expanded(),
       view.filters,
       query,
       current,
-      !selected && pending === view.context.selected ? pending : null,
+      opened.file ? null : view.context.selected,
       options.restoreExpanded ?? true,
       options.revealFolder,
     );
@@ -143,17 +140,15 @@ async function apply(
   }: { keepMode?: boolean; revealFolder?: string; searchTerm?: string } = {},
 ) {
   const { sameFolder, keepContent } = tab.apply(state, keepMode, modePreference.read);
-  const { location: launchLocation, ...openedState } = state;
-  currentState = openedState;
-  selected = state.selected;
-  const location = selected ? readLineLocation(launchLocation) : undefined;
+  opened = { root: state.root, file: state.selected };
+  const location = state.selected ? readLineLocation(state.location) : undefined;
   if (location) tab.update({ mode: "code" });
   selecting = false;
   updateFileControls();
   filters.reset(sameFolder, revealFolder !== undefined);
   notify("");
   // The reader owns its own pending state. A slow preview cannot disable the tree.
-  void show(keepContent, location && searchTerm ? { ...location, searchTerm } : location);
+  show(keepContent, location && searchTerm ? { ...location, searchTerm } : location);
   await renderTree(undefined, undefined, revealFolder ? { revealFolder } : {});
 }
 function setBusy(value: boolean, selectingFile = false) {
@@ -198,7 +193,7 @@ function restoreWorkspaceFocus(trigger: Element | null) {
 }
 
 async function retryStartup() {
-  if (busy || !startupFailed) return;
+  if (busy || opened) return;
   const trigger = document.activeElement;
   await initialize();
   restoreWorkspaceFocus(trigger);
@@ -254,7 +249,7 @@ async function navigate(...[op, target]: NavigateArgs | ["openSearch", SearchDes
     // Do not take focus back from another control while navigation was pending.
     const focused = document.activeElement;
     if (focused === document.body || focused === trigger) {
-      if (op === "openSearch" && selected) element("content").focus({ preventScroll: true });
+      if (op === "openSearch" && opened?.file) element("content").focus({ preventScroll: true });
       else element("folder-name").focus();
     }
   } else if (searchInput && searchValue !== undefined) {
@@ -266,15 +261,15 @@ async function navigate(...[op, target]: NavigateArgs | ["openSearch", SearchDes
 const pendingFileActions = new Set<string>();
 async function openFileAction(op: FileAction, id: string) {
   const context = tab.current()?.context;
-  if (busy || !currentState || !context) return;
+  if (busy || !opened || !context) return;
   const key = JSON.stringify([context.root, id, op]);
   if (pendingFileActions.has(key)) return;
   pendingFileActions.add(key);
-  const state = currentState;
+  const workspace = opened;
   const finish = notifyOnCompletion();
   try {
     await api(op, { id }, context);
-    if (state === currentState)
+    if (workspace === opened)
       finish(
         {
           edit: "テキストエディターで開きました。",
@@ -283,7 +278,7 @@ async function openFileAction(op: FileAction, id: string) {
         }[op],
       );
   } catch (error) {
-    if (state === currentState) finish(errorMessage(error));
+    if (workspace === opened) finish(errorMessage(error));
   } finally {
     pendingFileActions.delete(key);
   }
@@ -322,7 +317,7 @@ function showSelectedTheme() {
 function applyTheme(theme: Theme) {
   if (theme === currentTheme()) return;
   setTheme(theme);
-  if (!selected?.deleted && filePane.needsThemeRefresh()) void show();
+  if (!opened?.file?.deleted && filePane.needsThemeRefresh()) show();
 }
 async function loadTheme() {
   // Folder recovery can start before an earlier read or a user save has settled.
@@ -392,7 +387,7 @@ element("parent").onclick = () => {
   void navigate("parent");
 };
 async function mutateEntry(entry: Entry, change: { name: string; directory: boolean } | null) {
-  if (busy || !currentState) return;
+  if (busy || !opened) return;
   const trigger = document.activeElement;
   const restoreFolderFocus = tree.retainFolderFocus(trigger, change ? "folder" : "parent");
   let refreshed = false;
@@ -426,7 +421,7 @@ async function mutateEntry(entry: Entry, change: { name: string; directory: bool
 }
 for (const button of document.querySelectorAll<HTMLButtonElement>("[data-mode]"))
   button.onclick = () => {
-    if (busy || !selected || !currentState) return;
+    if (busy || !opened?.file) return;
     const mode = readMode(button.dataset["mode"]);
     if (!mode || !filePane.supports(mode)) return;
     modePreference.write(mode);
@@ -434,17 +429,17 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("[data-mode]")
     // Don't abandon a pending source location by restarting the same render.
     if (filePane.isShowing(mode)) return;
     updateFileControls();
-    void show();
+    show();
   };
 stage.onchange = () => {
-  if (busy || !selected || !currentState) return;
+  if (busy || !opened?.file) return;
   tab.update({ stage: diffStage(stage.value) });
-  void show();
+  show();
 };
 const openingExternals = new Set<string>();
 const externalButton = element<HTMLButtonElement>("external");
 function externalSelection() {
-  const entry = selected;
+  const entry = opened?.file ?? null;
   const context = tab.current()?.context;
   const expectedKind = externalKind(entry);
   if (!entry || !context || !expectedKind) return;
@@ -463,7 +458,7 @@ externalButton.onclick = async () => {
   const selection = externalSelection();
   if (!selection || selecting || openingExternals.has(selection.key)) return;
   const { entry, context, expectedKind, key } = selection;
-  const isCurrent = () => !selecting && selected === entry && externalSelection()?.key === key;
+  const isCurrent = () => !selecting && opened?.file === entry && externalSelection()?.key === key;
   const finish = notifyOnCompletion();
   openingExternals.add(key);
   setExternalBusy();
@@ -497,14 +492,12 @@ const headerSearch = bindHeaderSearch({
 });
 async function initialize() {
   setBusy(true, true);
-  startupFailed = false;
   try {
     const state = initialState();
     // Preferences may arrive after the first file. Its pane already observes theme changes.
     void loadTheme();
     await apply(await state, { keepMode: true });
   } catch (error) {
-    startupFailed = currentState === null;
     notify(errorMessage(error));
   } finally {
     setBusy(false);

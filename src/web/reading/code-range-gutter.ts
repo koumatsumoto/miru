@@ -69,7 +69,7 @@ export function createCodeRangeGutter(pre: HTMLPreElement, options: Options) {
   element.append(gutter, highlight(), pre);
 
   const menu = doc.createElement("div");
-  menu.className = "popover-surface navigation-popover code-range-menu";
+  menu.className = "popover-surface navigation-popover";
   menu.setAttribute("role", "menu");
   menu.setAttribute("aria-label", "行の操作");
   menu.hidden = true;

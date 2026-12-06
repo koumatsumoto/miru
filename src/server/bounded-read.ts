@@ -1,18 +1,17 @@
 import type { FileHandle } from "node:fs/promises";
 
 // The caller owns the handle and its file identity checks. Include any overflow
-// sentinel in capacity: a short positive read is not EOF.
+// sentinel in capacity: a short positive read is not EOF. Read from byte zero
+// without relying on the handle's current position.
 export async function readFilePrefix(
   file: FileHandle,
   capacity: number,
   observedSize = capacity,
   {
     signal,
-    position = "start",
     onRead,
   }: {
     signal?: AbortSignal | undefined;
-    position?: "start" | "current";
     onRead?: ((bytes: number) => void) | undefined;
   } = {},
 ): Promise<Buffer> {
@@ -28,12 +27,7 @@ export async function readFilePrefix(
       buffer.copy(grown);
       buffer = grown;
     }
-    const { bytesRead } = await file.read(
-      buffer,
-      offset,
-      buffer.length - offset,
-      position === "start" ? offset : null,
-    );
+    const { bytesRead } = await file.read(buffer, offset, buffer.length - offset, offset);
     onRead?.(bytesRead);
     signal?.throwIfAborted();
     if (bytesRead === 0) break;
