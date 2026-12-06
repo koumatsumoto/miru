@@ -164,10 +164,10 @@ aside {
 .tree-top-button .tree-icon {
   margin-inline-end: 0;
 }
-.tree-entry.selected {
+.tree-entry[aria-current="true"] {
   background: var(--tree-inactive-selection);
 }
-#tree:focus-within .tree-entry.selected {
+#tree:focus-within .tree-entry[aria-current="true"] {
   background: var(--tree-active-selection);
 }
 .tree-entry:focus-visible {
@@ -175,7 +175,7 @@ aside {
   outline-offset: -1px;
 }
 @media (forced-colors: active) {
-  .tree-entry.selected:not(:focus-visible) {
+  .tree-entry[aria-current="true"]:not(:focus-visible) {
     outline: 1px dashed Highlight;
     outline-offset: -1px;
   }

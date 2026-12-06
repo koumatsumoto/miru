@@ -215,7 +215,7 @@ export async function searchContents(
       const file = await lstat(target);
       if (signal.aborted || !file.isFile() || file.size > fileLimit) return null;
       if (file.size > remaining) return "budget";
-      const body = await readRegular(target, remaining, root, true, signal, {
+      const body = await readRegular(target, root, remaining, true, signal, {
         allowance,
         onRead: account,
       });

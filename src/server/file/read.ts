@@ -78,8 +78,8 @@ export class FileReadLimitExceeded extends UserError {}
 
 export async function readRegular(
   target: string,
+  root: string,
   limit = MAX_BYTES,
-  root?: string,
   exactPath = false,
   signal?: AbortSignal,
   budget?: { allowance: number; onRead: (bytes: number) => void },
@@ -103,15 +103,13 @@ export async function readRegular(
       if (current.ino !== info.ino || current.dev !== info.dev) throw changed();
       return current;
     }
-    if (root) {
-      const actual = await realpath(
-        process.platform === "linux" ? `/proc/self/fd/${handle.fd}` : target,
-      ).catch(changedIfMissing);
-      // A save or folder move can keep the opened inode alive at another path.
-      await verifyName();
-      if (!inside(root, actual) || (exactPath && path.relative(target, actual) !== ""))
-        throw new UserError("ファイルが表示範囲外です。");
-    }
+    const actual = await realpath(
+      process.platform === "linux" ? `/proc/self/fd/${handle.fd}` : target,
+    ).catch(changedIfMissing);
+    // A save or folder move can keep the opened inode alive at another path.
+    await verifyName();
+    if (!inside(root, actual) || (exactPath && path.relative(target, actual) !== ""))
+      throw new UserError("ファイルが表示範囲外です。");
     if (info.size > limit)
       throw new FileReadLimitExceeded(
         `大きすぎるため表示できません（上限 ${Math.round(limit / 1024 / 1024)} MiB）。`,
@@ -127,11 +125,11 @@ export async function readRegular(
       bytes.length > limit ||
       (capacity === limit && bytes.length === limit && (await handle.stat()).size > limit);
     // An atomic replacement is never the version associated with the open handle.
-    const current = root ? await verifyName() : undefined;
+    const current = await verifyName();
     const exceeds = () =>
       new FileReadLimitExceeded("読み込み中にファイルが上限サイズを超えました。");
-    if (oversized || (current && current.size > limit)) throw exceeds();
-    if (current && (current.size !== info.size || current.mtimeMs !== info.mtimeMs)) {
+    if (oversized || current.size > limit) throw exceeds();
+    if (current.size !== info.size || current.mtimeMs !== info.mtimeMs) {
       // A larger save is not necessarily an append. Take one fresh bounded snapshot
       // so even a short-read prefix is from the new version. Never exceed a batch reservation.
       if (current.size <= info.size || (budget && bytes.length + current.size > budget.allowance))
@@ -161,18 +159,18 @@ export function isTextContent(bytes: Buffer): boolean {
 
 export async function readContent(
   target: string,
-  root?: string,
+  root: string,
   signal?: AbortSignal,
 ): Promise<Content> {
   signal?.throwIfAborted();
   const mime = mediaType(target);
   if (mime === "application/pdf") {
     const [info, actual] = await Promise.all([lstat(target), realpath(target)]);
-    if (!info.isFile() || path.relative(target, actual) !== "" || (root && !inside(root, actual)))
+    if (!info.isFile() || path.relative(target, actual) !== "" || !inside(root, actual))
       throw new UserError("通常のファイルを選んでください。");
     return { mime, binary: true, text: "", data: "" };
   }
-  const bytes = await readRegular(target, MAX_BYTES, root, false, signal);
+  const bytes = await readRegular(target, root, MAX_BYTES, false, signal);
   signal?.throwIfAborted();
   const raster = isRasterMime(mime);
   const image = raster || mime === "image/svg+xml";

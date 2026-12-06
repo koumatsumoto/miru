@@ -1,24 +1,22 @@
 import {
+  captionPadding,
   cardHeaderHeight,
   cardInset,
   cardRowHeight,
   cardSectionHeight,
   cornerRadius,
   cylinderCap,
+  lineHeight,
   point,
   subroutineInset,
   type Box,
+  type Caption,
   type Path,
   type Point,
 } from "./geometry.ts";
-import {
-  captionPadding,
-  diagramBitmapSize,
-  layoutDiagram,
-  lineHeight,
-  type Caption,
-} from "./layout.ts";
-import { diagramLimits, parseDiagram, type Diagram } from "./model.ts";
+import { diagramBitmapSize, layoutDiagram } from "./layout.ts";
+import { diagramLimits } from "./limits.ts";
+import { parseDiagram, type Diagram } from "./model.ts";
 import type { PieDrawing } from "./pie-layout.ts";
 
 export type DiagramColors = Readonly<{

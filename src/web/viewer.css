@@ -91,13 +91,13 @@
   line-height: 1.25;
   padding: 5px 11px;
 }
-.modes .active {
+.modes [aria-pressed="true"] {
   background: var(--bg);
   box-shadow: 0 1px 4px #0001;
   color: var(--accent);
 }
 @media (forced-colors: active) {
-  .modes .active:not(:focus-visible) {
+  .modes [aria-pressed="true"]:not(:focus-visible) {
     outline: 1px solid Highlight;
     outline-offset: -1px;
   }

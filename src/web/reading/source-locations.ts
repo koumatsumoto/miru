@@ -1,6 +1,5 @@
 import { sourceLineBreaks } from "../../shared/source-line-breaks";
 import type { LineLocation } from "../../shared/viewer-api";
-export type { LineLocation } from "../../shared/viewer-api";
 
 // A final line break starts a last empty line, even when there is no other content.
 export function countSourceLines(source: string) {

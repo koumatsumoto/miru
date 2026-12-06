@@ -198,7 +198,7 @@ it("reads the newly saved text, not the previous prefix, after a longer in-place
   await withDraft("並行メモ.md", "old draft", async (root, file) => {
     const saved = "new version with 日本語\r\n";
     afterFirstRead(file, () => writeFile(file, saved));
-    expect((await readRegular(file, undefined, root)).toString()).toBe(saved);
+    expect((await readRegular(file, root)).toString()).toBe(saved);
   });
 });
 
@@ -219,7 +219,7 @@ it.each(["short", "x".repeat(33)])(
           await writeFile(file, latest);
         }
       };
-      const reading = readRegular(file, 32, root);
+      const reading = readRegular(file, root, 32);
       if (latest.length > 32) await expect(reading).rejects.toBeInstanceOf(FileReadLimitExceeded);
       else await expect(reading).rejects.toThrow("ファイルが変わりました");
       expect(phase).toBe("done");
@@ -236,7 +236,7 @@ it.each([
     await withDraft("note.log", "log", async (root, file) => {
       const reads: number[] = [];
       afterFirstRead(file, () => appendFile(file, " row"));
-      const result = readRegular(file, 9, root, true, undefined, {
+      const result = readRegular(file, root, 9, true, undefined, {
         allowance,
         onRead: (size) => {
           reads.push(size);
@@ -275,7 +275,7 @@ it("retains a small buffer when a file grows slightly during a preview read", as
       readObserver.afterRead = undefined;
       await appendFile(target, "b".repeat(64));
     };
-    const bytes = await readRegular(target, undefined, root);
+    const bytes = await readRegular(target, root);
     expect(bytes.toString()).toBe("a" + "b".repeat(64));
     expect(bytes.buffer.byteLength).toBeLessThanOrEqual(8192);
   } finally {
@@ -296,7 +296,7 @@ it("detects growth without reading a sentinel beyond the last available bytes", 
     };
     const account = vi.fn();
     await expect(
-      readRegular(target, 8, root, true, undefined, { allowance: 8, onRead: account }),
+      readRegular(target, root, 8, true, undefined, { allowance: 8, onRead: account }),
     ).rejects.toThrow("上限サイズ");
     expect(read).toBe(8);
     expect(account.mock.calls.map(([bytes]) => bytes)).toEqual([3, 3, 2]);

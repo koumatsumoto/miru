@@ -53,13 +53,17 @@ function pathAndLocation(
   return { target, ...(location ? { location } : {}) };
 }
 
+export function isLocalUpdateCommand(argv: readonly string[]): boolean {
+  return argv.length === 2 && argv[0] === "update" && argv[1] === "--local";
+}
+
 // The launcher handles private daemon startup and forwards raw argv to an active
 // build before interpreting public commands. Parsing here has no side effects.
 export function parsePublicCommand(
   argv: readonly string[],
   platform = process.platform,
 ): PublicCommand {
-  const [first, second] = argv;
+  const [first] = argv;
   if (argv.length === 1) {
     switch (first) {
       case "-h":
@@ -73,8 +77,7 @@ export function parsePublicCommand(
         return { kind: "update", mode: "upstream" };
     }
   }
-  if (argv.length === 2 && first === "update" && second === "--local")
-    return { kind: "update", mode: "local" };
+  if (isLocalUpdateCommand(argv)) return { kind: "update", mode: "local" };
 
   const foreground = first === "--foreground";
   const args = foreground ? argv.slice(1) : argv;

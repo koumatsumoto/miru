@@ -24,6 +24,17 @@ function runNpm(args, options) {
   return execFileSync("npm", args, options); // Standalone POSIX invocation.
 }
 
+function expectRefused(command, args, diagnostic, message, env = {}) {
+  const result = spawnSync(command, args, {
+    env: { ...process.env, MIRU_NO_OPEN: "1", ...env },
+    encoding: "utf8",
+    timeout: 5000,
+  });
+  if (result.error) throw new Error(message + " CLI did not complete: " + result.error.code);
+  if (result.status !== 1 || result.stdout !== "" || !diagnostic(result.stderr))
+    throw new Error(message);
+}
+
 const requiredFiles = [
   "LICENSE",
   "README.md",
@@ -124,51 +135,35 @@ try {
   if (help.status !== 0 || !help.stdout.startsWith("Miru (browser viewer)"))
     throw new Error("Installed miru command did not show the Miru help banner.");
   // Keep direct ownership of the long-running foreground Node process on Windows.
+  const installedEntry = path.join(root, "dist", builtViewerEntries.cli);
   const launcher = windows ? process.execPath : path.join(bin, "miru");
-  const launcherArgs = windows ? [path.join(root, "dist", builtViewerEntries.cli)] : [];
-  if (windows) {
-    const resident = spawnSync(launcher, [...launcherArgs, "server"], {
-      encoding: "utf8",
-      timeout: 5000,
-    });
-    if (
-      resident.status !== 1 ||
-      resident.stdout !== "" ||
-      !resident.stderr.includes("miru --foreground <path>")
-    )
-      throw new Error("Native Windows must point to the foreground command instead.");
-  }
+  const launcherArgs = windows ? [installedEntry] : [];
+  if (windows)
+    expectRefused(
+      launcher,
+      [...launcherArgs, "server"],
+      (stderr) => stderr.includes("miru --foreground <path>"),
+      "Native Windows must point to the foreground command instead.",
+    );
   const missingHome = path.join(directory, "missing-home");
-  const failedLaunch = spawnSync(
+  expectRefused(
     process.execPath,
-    [path.join(root, "dist", builtViewerEntries.cli), "--foreground"],
-    {
-      env: { ...process.env, HOME: missingHome, USERPROFILE: missingHome, MIRU_NO_OPEN: "1" },
-      encoding: "utf8",
-      timeout: 5000,
-    },
+    [installedEntry, "--foreground"],
+    (stderr) => stderr.includes("ホームフォルダを開けません。"),
+    "Missing HOME must report an error before printing a viewer URL.",
+    { HOME: missingHome, USERPROFILE: missingHome },
   );
-  if (
-    failedLaunch.status !== 1 ||
-    failedLaunch.stdout !== "" ||
-    !failedLaunch.stderr.includes("ホームフォルダを開けません。")
-  )
-    throw new Error("Missing HOME must report an error before printing a viewer URL.");
   // A valid numeric suffix still means a source line. Do not silently open the literal file.
   const datedFile = path.join(directory, "report:2026");
   if (!windows) await writeFile(datedFile, "literal filename\n");
-  const missingLineTarget = spawnSync(launcher, [...launcherArgs, "--foreground", datedFile], {
-    env: { ...process.env, MIRU_NO_OPEN: "1" },
-    encoding: "utf8",
-    timeout: 5000,
-  });
-  if (
-    missingLineTarget.status !== 1 ||
-    missingLineTarget.stdout !== "" ||
-    !missingLineTarget.stderr.includes("見つかりません") ||
-    missingLineTarget.stderr.includes("miru --foreground -- <path>") !== !windows
-  )
-    throw new Error("A missing line target must explain literal POSIX names without opening them.");
+  expectRefused(
+    launcher,
+    [...launcherArgs, "--foreground", datedFile],
+    (stderr) =>
+      stderr.includes("見つかりません") &&
+      stderr.includes("miru --foreground -- <path>") === !windows,
+    "A missing line target must explain literal POSIX names without opening them.",
+  );
   execFileSync(
     process.execPath,
     [fileURLToPath(new URL("./licenses.mjs", import.meta.url)), "--check"],
@@ -251,32 +246,20 @@ try {
   const fixture = path.join(viewRoot, "sample 日本語.txt");
   const expectedText = "日本語のテキスト\r\nMIRU の配布テスト\r\n";
   await writeFile(fixture, expectedText, "utf8");
-  const directoryRange = spawnSync(launcher, [...launcherArgs, "--foreground", viewRoot + ":1-2"], {
-    env: { ...process.env, MIRU_NO_OPEN: "1" },
-    encoding: "utf8",
-    timeout: 5000,
-  });
-  if (
-    directoryRange.status !== 1 ||
-    directoryRange.stdout !== "" ||
-    !directoryRange.stderr.includes("行を指定する場合はテキストファイルを1つ指定してください。")
-  )
-    throw new Error("A line range must refuse an ordinary directory before opening the viewer.");
+  expectRefused(
+    launcher,
+    [...launcherArgs, "--foreground", viewRoot + ":1-2"],
+    (stderr) => stderr.includes("行を指定する場合はテキストファイルを1つ指定してください。"),
+    "A line range must refuse an ordinary directory before opening the viewer.",
+  );
   let viewTarget = fixture;
   if (!windows) {
-    const suffix = spawnSync(launcher, [...launcherArgs, "--foreground", fixture + "/"], {
-      env: { ...process.env, MIRU_NO_OPEN: "1" },
-      encoding: "utf8",
-      timeout: 5000,
-    });
-    if (
-      suffix.status !== 1 ||
-      suffix.stdout !== "" ||
-      !suffix.stderr.includes("指定したパスにフォルダではない項目があります。")
-    )
-      throw new Error(
-        "A POSIX trailing slash must report an existing file where a directory is required.",
-      );
+    expectRefused(
+      launcher,
+      [...launcherArgs, "--foreground", fixture + "/"],
+      (stderr) => stderr.includes("指定したパスにフォルダではない項目があります。"),
+      "A POSIX trailing slash must report an existing file where a directory is required.",
+    );
     const nested = path.join(viewRoot, "nested");
     const alias = path.join(directory, "view-alias");
     await mkdir(nested);
