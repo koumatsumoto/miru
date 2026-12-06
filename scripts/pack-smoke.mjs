@@ -1,6 +1,6 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { lstatSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { once } from "node:events";
@@ -252,6 +252,33 @@ try {
     (stderr) => stderr.includes("行を指定する場合はテキストファイルを1つ指定してください。"),
     "A line range must refuse an ordinary directory before opening the viewer.",
   );
+  // The actual POSIX npm launcher is a symlink; a user's Node options can preserve that
+  // path instead of the physical package entry path exposed by the default loader.
+  const launch = (...args) =>
+    spawn(launcher, [...launcherArgs, "--foreground", ...args], {
+      cwd: viewRoot,
+      env: {
+        ...process.env,
+        HOME: home,
+        USERPROFILE: home,
+        MIRU_NO_OPEN: "1",
+        ...(windows ? {} : { NODE_OPTIONS: "--preserve-symlinks-main" }),
+      },
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+  for (const [args, expectedFolder, label] of [
+    [[], home, "no path"],
+    [["."], viewRoot, "dot path"],
+  ]) {
+    child = launch(...args);
+    const url = await foregroundOrigin(child);
+    const page = await fetch(url, { signal: AbortSignal.timeout(3000), redirect: "error" });
+    if (!page.ok) throw new Error("Packaged HTML unavailable.");
+    const initial = await viewerApi(url, await page.text())({ op: "state" });
+    if (initial.root?.displayPath !== (await realpath(expectedFolder)) || initial.selected !== null)
+      throw new Error(`Packaged CLI opened the wrong folder for ${label}.`);
+    await stopViewer(child);
+  }
   let viewTarget = fixture;
   if (!windows) {
     expectRefused(
@@ -268,19 +295,7 @@ try {
     // Keep the parent component intact so the filesystem sees it after following the link.
     viewTarget = `${alias}/../${path.basename(fixture)}`;
   }
-  // The actual POSIX npm launcher is a symlink; a user's Node options can preserve that
-  // path instead of the physical package entry path exposed by the default loader.
-  child = spawn(launcher, [...launcherArgs, "--foreground", viewTarget + ":1-2"], {
-    cwd: viewRoot,
-    env: {
-      ...process.env,
-      HOME: home,
-      USERPROFILE: home,
-      MIRU_NO_OPEN: "1",
-      ...(windows ? {} : { NODE_OPTIONS: "--preserve-symlinks-main" }),
-    },
-    stdio: ["ignore", "pipe", "ignore"],
-  });
+  child = launch(viewTarget + ":1-2");
   const url = await foregroundOrigin(child);
   const origin = new URL(url).origin;
   const get = (target) => {
@@ -317,19 +332,7 @@ try {
   }
   if (!servesMiruIcon)
     throw new Error("Packaged HTML must reference the original Miru SVG served as image/svg+xml.");
-  const token = /<meta name="ev-session" content="([a-f0-9]{64})"/u.exec(html)?.[1];
-  if (!token) throw new Error("Packaged foreground session unavailable.");
-  async function api(body) {
-    const response = await fetch(new URL("/api", url), {
-      method: "POST",
-      headers: { Origin: url, "X-Ev-Session": token, "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      redirect: "error",
-      signal: AbortSignal.timeout(3000),
-    });
-    if (!response.ok) throw new Error(`Packaged ${body.op} failed: HTTP ${response.status}.`);
-    return response.json();
-  }
+  const api = viewerApi(url, html);
   const { root: view, selected, diffMode, location } = await api({ op: "state" });
   if (selected?.name !== path.basename(fixture))
     throw new Error("Packaged CLI did not select the fixture file.");
@@ -370,7 +373,7 @@ try {
   )
     throw new Error("Uninstall changed the saved theme or the file being viewed.");
   console.log(
-    "PASS: offline global install opens the requested range and serves verified assets; uninstall removes the miru command and retains settings and source.",
+    "PASS: offline global install opens HOME, the working folder and the requested range, and serves verified assets; uninstall removes the miru command and retains settings and source.",
   );
 } finally {
   try {
@@ -378,6 +381,22 @@ try {
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+}
+
+function viewerApi(url, html) {
+  const token = /<meta name="ev-session" content="([a-f0-9]{64})"/u.exec(html)?.[1];
+  if (!token) throw new Error("Packaged foreground session unavailable.");
+  return async (body) => {
+    const response = await fetch(new URL("/api", url), {
+      method: "POST",
+      headers: { Origin: url, "X-Ev-Session": token, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      redirect: "error",
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!response.ok) throw new Error(`Packaged ${body.op} failed: HTTP ${response.status}.`);
+    return response.json();
+  };
 }
 
 async function stopViewer(viewer) {
