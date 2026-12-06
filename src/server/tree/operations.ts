@@ -558,7 +558,9 @@ export async function filterTree(
   return {
     ...result,
     truncated:
-      result.truncated || (meta.filters.applied.changedOnly && snapshot.incomplete === true),
+      result.truncated ||
+      (snapshot.incomplete === true &&
+        (meta.filters.applied.changedOnly || meta.filters.applied.excludeIgnored)),
     ...meta,
     ...(await settleSelection(workspace, selected, snapshot)),
   };
