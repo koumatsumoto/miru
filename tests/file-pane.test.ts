@@ -7,6 +7,8 @@ import type {
   ViewerOperation,
 } from "../src/shared/viewer-api";
 import { ApiError, reconnect, type ViewerClient } from "../src/web/api";
+import type { CodeSource, PreviewSource } from "../src/web/file-modes";
+import { renderPreview } from "../src/web/preview/document";
 import { createCodeRangeGutter } from "../src/web/reading/code-range-gutter";
 import { createFilePane } from "../src/web/file-pane";
 import { notify } from "../src/web/dom";
@@ -18,17 +20,20 @@ vi.mock("../src/web/diff", () => ({
 
 vi.mock("../src/web/preview/document", () => ({
   disposePreview: () => {},
-  renderSource: async (file: Content) =>
-    file.binary ? rendered("Non-text content") : { ...rendered(file.text), source: file.text },
-  renderPreview: async (
-    file: Content,
-    _theme: string,
-    _name: string,
-    resource: (reference: string) => Promise<Resource>,
-  ) => {
-    if (file.mime === "text/markdown") await resource("image.png");
-    return rendered(file.text);
-  },
+  renderSource: async (source: CodeSource) =>
+    source.kind === "text"
+      ? { ...rendered(source.text), source: source.text }
+      : rendered(source.kind === "svg" ? source.data : source.text),
+  renderPreview: vi.fn(
+    async (
+      source: PreviewSource,
+      _theme: string,
+      resource: (reference: string) => Promise<Resource>,
+    ) => {
+      if (source.kind === "markdown") await resource("image.png");
+      return rendered(source.kind === "markdown" ? source.text : source.data).element;
+    },
+  ),
 }));
 
 vi.mock("../src/web/reading/code-range-gutter", () => ({
@@ -225,6 +230,21 @@ it("aborts an obsolete Markdown image when the selection changes", async () => {
   expect(image.signal?.aborted).toBe(true);
   expect(fresh.signal?.aborted).toBe(false);
   expect(content.textContent).toBe("latest pane");
+});
+
+it("shows a single encoding notice for unreadable Markdown without attempting preview or resources", async () => {
+  const { pane, next, content, buttons } = fixture();
+  const file = entry("notes.md");
+  const preview = vi.mocked(renderPreview);
+  preview.mockClear();
+  pane.updateControls(file, false);
+  const read = pane.show(file, view());
+  (await next("read")).respond({ ...text("", "text/markdown"), binary: true });
+  await read;
+  expect(content.textContent).toBe("バイナリまたはUTF-8以外のテキストは表示できません。");
+  expect(buttons.preview.hidden).toBe(true);
+  expect(buttons.code.hidden).toBe(true);
+  expect(preview).not.toHaveBeenCalled();
 });
 
 it("still reports the active read's error and clears it on the next selection", async () => {

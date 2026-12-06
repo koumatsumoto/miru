@@ -135,45 +135,17 @@ it("renders a summary under details and keeps the following paragraph outside it
   expect(next).toMatchObject({ localName: "p", textContent: "Next section." });
 });
 
-it("explains supported text encoding in both Preview and Code without showing unreadable bytes", async () => {
-  vi.stubGlobal("document", {
-    createElement: (localName: string) => ({ localName, className: "", textContent: "" }),
-  });
-  const resource = vi.fn(async () => {
-    throw new Error("Unsupported source cannot request a resource");
-  });
-  const content = { mime: "text/plain", binary: true, text: "", data: "" };
-  try {
-    for (const render of [
-      () => renderPreview(content, "light", "report.txt", resource),
-      () => renderSource(content, "report.txt"),
-    ]) {
-      const view = await render();
-      expect(view).not.toHaveProperty("source");
-      expect(view?.element).toMatchObject({
-        localName: "p",
-        className: "message",
-        textContent: "バイナリまたはUTF-8以外のテキストは表示できません。",
-      });
-    }
-    expect(resource).not.toHaveBeenCalled();
-  } finally {
-    vi.unstubAllGlobals();
-  }
-});
-
 it("explains an empty Markdown preview without changing its empty source", async () => {
   vi.stubGlobal("document", {
     createElement: (localName: string) => ({ localName, textContent: "", className: "" }),
   });
-  const content = { mime: "text/markdown", binary: false, text: "", data: "" };
   try {
-    const view = await renderPreview(content, "light", "notes.md", vi.fn());
-    expect(view?.element).toMatchObject({
+    const view = await renderPreview({ kind: "markdown", text: "" }, "light", vi.fn());
+    expect(view).toMatchObject({
       localName: "p",
       textContent: "このMarkdownファイルは空です。",
     });
-    expect(await renderSource(content, "notes.md")).toMatchObject({
+    expect(await renderSource({ kind: "text", text: "" }, "notes.md")).toMatchObject({
       source: "",
       element: { localName: "pre", textContent: "" },
     });
@@ -193,12 +165,7 @@ it("keeps a usable raster in place and explains a decode error only in the curre
   });
   const resource = vi.fn();
   const preview = (data: string) =>
-    renderPreview(
-      { mime: "image/png", binary: false, text: "", data },
-      "light",
-      "picture.png",
-      resource,
-    );
+    renderPreview({ kind: "raster", mime: "image/png", data }, "light", resource);
   try {
     const pixel =
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
@@ -244,12 +211,7 @@ it.each(pendingSources)("discards a superseded Markdown parse (%j)", async (sour
     },
   );
   try {
-    const preview = renderPreview(
-      { mime: "text/markdown", binary: false, text: source, data: "" },
-      "light",
-      "notes.md",
-      vi.fn(),
-    );
+    const preview = renderPreview({ kind: "markdown", text: source }, "light", vi.fn());
     disposePreview();
     expect(await preview).toBeUndefined();
     expect(terminateWorker).toHaveBeenCalledOnce();
@@ -406,13 +368,8 @@ it.each(["block", "inline", "image description leaf", "image description contain
       createElement: (localName: string) => (localName === "div" ? panel : { localName }),
     });
     try {
-      const view = await renderPreview(
-        { mime: "text/markdown", binary: false, text: source, data: "" },
-        "light",
-        "notes.md",
-        vi.fn(),
-      );
-      expect(view?.element).toBe(panel);
+      const view = await renderPreview({ kind: "markdown", text: source }, "light", vi.fn());
+      expect(view).toBe(panel);
       expect(panel.append).toHaveBeenCalledWith(
         expect.objectContaining({
           localName: "p",

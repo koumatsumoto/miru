@@ -42,33 +42,54 @@ export function externalKind(entry: State["selected"]) {
   return null;
 }
 
-export type FileModes = { preview: boolean; code: boolean; stages: readonly Stage[] };
+export type CodeSource =
+  | { kind: "text"; text: string }
+  | { kind: "svg"; data: string }
+  | { kind: "unavailable"; text: string };
+export type PreviewSource =
+  | { kind: "markdown"; text: string }
+  | { kind: "raster"; mime: string; data: string };
+export type FileSource = {
+  code?: CodeSource;
+  preview?: PreviewSource;
+  relativePath?: string;
+  notice?: string;
+};
+type FileModes = FileSource & { stages: readonly Stage[] };
 
-export function sourceModes(file: Content | undefined): Pick<FileModes, "preview" | "code"> {
-  const readable = !!file && !file.binary && file.mime !== "application/pdf";
-  const raster = !!file && isRasterMime(file.mime);
+export function classifySource({ mime, binary, data, text, relativePath }: Content): FileSource {
+  if (mime === "application/pdf") return {};
+  if (binary) return { notice: "バイナリまたはUTF-8以外のテキストは表示できません。" };
+  if (isRasterMime(mime))
+    return data
+      ? { preview: { kind: "raster", mime, data } }
+      : { notice: "画像ファイルが空です。" };
+  // A source response may carry bytes for an SVG, never for a plain-text Code view.
+  const code: CodeSource =
+    mime === "image/svg+xml"
+      ? { kind: "svg", data }
+      : data
+        ? { kind: "unavailable", text: "この画像・バイナリのソースは表示できません。" }
+        : { kind: "text", text };
   return {
-    preview: readable && (file.mime === "text/markdown" || (raster && file.data !== "")),
-    code: readable && !raster,
+    code,
+    ...(relativePath !== undefined && { relativePath }),
+    ...(mime === "text/markdown" && { preview: { kind: "markdown", text } }),
   };
 }
 
-export function unreadableContent(file: Content | undefined): string | undefined {
-  if (!file || file.mime === "application/pdf") return undefined;
-  if (file.binary) return "バイナリまたはUTF-8以外のテキストは表示できません。";
-  if (isRasterMime(file.mime) && !file.data) return "画像ファイルが空です。";
-  return undefined;
-}
-
 export function supportsMode(capabilities: FileModes, mode: Mode) {
-  return mode === "diff" ? capabilities.stages.length > 0 : capabilities[mode];
+  return mode === "diff" ? capabilities.stages.length > 0 : capabilities[mode] !== undefined;
 }
 
 export function resolveMode(capabilities: FileModes, requested: Mode, stage: Stage) {
-  const mode = modeOrder[requested].find((mode) => supportsMode(capabilities, mode));
-  if (mode === "diff") {
-    const availableStage = capabilities.stages.includes(stage) ? stage : capabilities.stages[0];
-    if (availableStage) return { mode, stage: availableStage };
-  } else if (mode) return { mode };
+  for (const mode of modeOrder[requested]) {
+    if (mode === "diff") {
+      const availableStage = capabilities.stages.includes(stage) ? stage : capabilities.stages[0];
+      if (availableStage) return { mode, stage: availableStage };
+    } else if (mode === "code" && capabilities.code) return { mode, source: capabilities.code };
+    else if (mode === "preview" && capabilities.preview)
+      return { mode, source: capabilities.preview };
+  }
   return undefined;
 }
