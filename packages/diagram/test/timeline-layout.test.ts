@@ -1,16 +1,13 @@
 import { expect, it } from "vite-plus/test";
 import type { Box, Layout, Point } from "../src/geometry.ts";
-import { layoutTimeline } from "../src/timeline-layout.ts";
-import { parseTimeline, type Timeline } from "../src/timeline.ts";
+import { parseDiagram } from "../src/index.ts";
+import { layoutDiagram } from "../src/layout.ts";
+import type { Timeline } from "../src/timeline.ts";
 
 const measure = (text: string) => Array.from(text).length * 10;
 
 function layout(body: string, direction: Timeline["direction"]) {
-  const timeline = parseTimeline(
-    direction,
-    body.split("\n").map((text, index) => ({ text, number: index + 2 })),
-  );
-  return layoutTimeline(timeline, measure);
+  return layoutDiagram(parseDiagram(`timeline ${direction}\n${body}`), measure);
 }
 
 const visibleText = (box: Box) => box.label.lines.join("");

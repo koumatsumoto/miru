@@ -1,12 +1,11 @@
 import { expect, it } from "vite-plus/test";
 import { parseDiagram } from "../src/index.ts";
-import { parseTimeline, type Timeline } from "../src/timeline.ts";
+import type { Timeline } from "../src/timeline.ts";
 
 function timeline(body: string, direction: Timeline["direction"] = "LR") {
-  return parseTimeline(
-    direction,
-    body.split(/\r\n|[\r\n]/u).map((text, index) => ({ text, number: index + 2 })),
-  );
+  const diagram = parseDiagram(`timeline ${direction}\n${body}`);
+  if (diagram.kind !== "timeline") throw new Error("Expected a timeline");
+  return diagram;
 }
 
 it("keeps the supplied direction and orders sections and periods as written, not as dates", () => {

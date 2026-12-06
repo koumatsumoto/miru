@@ -39,10 +39,7 @@ export function parseDiagram(source: string): Diagram {
         else if (kind === "timeline") {
           const direction = input.end() ? "LR" : input.name().toUpperCase();
           if ((direction !== "LR" && direction !== "TD") || !input.end()) return input.invalid();
-          return parseTimeline(
-            direction,
-            Array.from(rows, ([lineIndex, text]) => ({ text, number: lineIndex + 1 })),
-          );
+          return parseTimeline(direction, rows);
         } else if (kind === "erDiagram" || kind === "classDiagram" || kind === "classDiagram-v2") {
           const isEr = kind === "erDiagram";
           if (!input.end() && (!isEr || !input.take(";") || !input.end())) return input.invalid();
