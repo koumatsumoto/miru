@@ -12,7 +12,6 @@ export type Box = Point & {
   label: Label;
   shape: FlowNode["shape"];
   symbol?: "initial" | "final";
-  rows?: Label[];
   sections?: readonly (readonly Label[])[];
   behindCaptions?: true;
 };
@@ -75,6 +74,28 @@ export function wrapLabel(text: string, measure: Measure, limit: number): Label 
   return { lines, width, height: lines.length * lineHeight };
 }
 
+export function labeledCard(
+  title: string,
+  groups: readonly (readonly string[])[],
+  measure: Measure,
+): Box {
+  const label = wrapLabel(title, measure, 260);
+  const sections = groups.map((rows) => rows.map((text) => wrapLabel(text, measure, 260)));
+  return {
+    x: 0,
+    y: 0,
+    shape: "box",
+    label,
+    sections,
+    width: Math.max(
+      116,
+      Math.max(label.width, ...sections.flat().map((row) => row.width)) + 2 * cardInset,
+    ),
+    height:
+      cardHeaderHeight(label) + sections.reduce((sum, rows) => sum + cardSectionHeight(rows), 0),
+  };
+}
+
 export const cylinderCap = 7;
 export const subroutineInset = 10;
 
@@ -124,7 +145,7 @@ export function endpoints<T extends { from: string; to: string }>(
 
 // Prefer authored relationship order for the reading axis. In a cycle,
 // the first unplaced card starts the next part; the relation still gets a line.
-export function cardOrder(count: number, relationships: { start: number; end: number }[]) {
+function cardOrder(count: number, relationships: { start: number; end: number }[]) {
   const pending = Array.from({ length: count }, (_, i) => i);
   const incoming = Array<number>(count).fill(0);
   const outgoing = pending.map((): number[] => []);
@@ -141,6 +162,26 @@ export function cardOrder(count: number, relationships: { start: number; end: nu
     for (const target of outgoing[node]) incoming[target]--;
   }
   return order;
+}
+
+export function cardsInReadingOrder<
+  N extends { id: string },
+  E extends { from: string; to: string },
+>(nodes: N[], edges: E[]) {
+  const links = endpoints(
+    nodes.map(({ id }) => id),
+    edges,
+  );
+  const order = cardOrder(nodes.length, links);
+  const positions = new Map(order.map((node, i) => [node, i]));
+  return {
+    nodes: order.map((i) => nodes[i]),
+    links: links.map((link) => ({
+      ...link,
+      start: positions.get(link.start)!,
+      end: positions.get(link.end)!,
+    })),
+  };
 }
 
 type Extent = Pick<Box, "width" | "height">;

@@ -25,13 +25,13 @@ describe("entity relationship layout", () => {
     const [cart, product] = result.boxes;
     expect(cart.label.lines).toEqual(["同名"]);
     expect(product.label.lines).toEqual(["同名"]);
-    expect(cart.rows?.map((row) => row.lines.join(""))).toEqual([
+    expect(cart.sections?.[0].map((row) => row.lines.join(""))).toEqual([
       "PK uuid id",
       "UK text? memo · 補足（参照先は外部ではない）",
     ]);
-    expect(product.rows?.map((row) => row.lines.join(""))).toEqual(["int quantity"]);
+    expect(product.sections?.[0].map((row) => row.lines.join(""))).toEqual(["int quantity"]);
     for (const box of result.boxes) {
-      expect(box.rows?.every((row) => row.width < box.width)).toBe(true);
+      expect(box.sections?.[0].every((row) => row.width < box.width)).toBe(true);
       expect(box.y - box.height / 2).toBeGreaterThan(0);
       expect(box.y + box.height / 2).toBeLessThan(result.height);
     }
@@ -102,7 +102,7 @@ describe("entity relationship layout", () => {
     const result = layout('Ledger { string entry "記録 ' + comment + '" }');
     const [box] = result.boxes;
     expect(box.label.lines).toEqual(["Ledger"]);
-    expect(box.rows?.[0].lines.join("")).toBe("string entry · 記録 " + comment);
+    expect(box.sections?.[0][0].lines.join("")).toBe("string entry · 記録 " + comment);
     expect(box.height).toBeGreaterThan(100);
     expect(diagramBitmapSize(result.width, result.height).width).toBeGreaterThan(0);
     expect(result.paths).toEqual([]);

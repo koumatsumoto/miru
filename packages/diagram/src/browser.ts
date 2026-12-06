@@ -171,8 +171,7 @@ function drawBox(ctx: CanvasRenderingContext2D, box: Box, colors: DiagramColors)
     ctx.stroke();
   }
   ctx.fillStyle = colors.fg;
-  const sections = box.sections ?? (box.rows?.length ? [box.rows] : []);
-  if (!sections.length) {
+  if (!box.sections?.length) {
     drawLabel(ctx, box);
     return;
   }
@@ -181,7 +180,7 @@ function drawBox(ctx: CanvasRenderingContext2D, box: Box, colors: DiagramColors)
   drawLabel(ctx, { x, y: top + headerHeight / 2, label: box.label });
   let nextRow = top + headerHeight;
   ctx.textAlign = "left";
-  for (const section of sections) {
+  for (const section of box.sections) {
     ctx.beginPath();
     ctx.moveTo(left, nextRow);
     ctx.lineTo(left + width, nextRow);
