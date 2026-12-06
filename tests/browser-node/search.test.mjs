@@ -282,3 +282,42 @@ test("a slow Explorer filter shows progress only for the current search and clea
     },
   );
 });
+
+test("a completed no-match filter does not replace a later line-copy confirmation", async ({
+  browser,
+}) => {
+  await withViewer(
+    {
+      browser,
+      target: "notes.txt",
+      prepare: ({ root }) => writeFile(path.join(root, "notes.txt"), "会議録\n"),
+    },
+    async ({ page }) => {
+      const release = Promise.withResolvers();
+      await page.route("**/api", async (route) => {
+        if (route.request().postDataJSON()?.op === "tree-search") await release.promise;
+        await route.fallback();
+      });
+      const tree = page.locator("#tree");
+      const footer = page.locator("#status");
+      const copied = "閲覧トップからの相対パスと行番号をコピーしました。";
+      const filter = page.locator("#tree-filter-toggle");
+      await filter.click();
+      await page.locator("#tree-query").fill("missing");
+      try {
+        await expect(tree.getByRole("status")).toHaveText("検索中…");
+        await page.getByRole("group", { name: "コードの行番号" }).press("Shift+F10");
+        await page.getByRole("menuitem", { name: "行のパスをコピー", exact: true }).press("Enter");
+        await expect(footer).toHaveText(copied);
+      } finally {
+        release.resolve();
+      }
+      const noMatch = "一致する項目はありません";
+      await expect(tree).toHaveText(noMatch);
+      await expect(footer).toHaveText(copied);
+      await filter.click();
+      await page.locator("#tree-query").fill("another missing name");
+      await expect(footer).toHaveText(noMatch);
+    },
+  );
+});
