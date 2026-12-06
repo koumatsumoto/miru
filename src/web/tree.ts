@@ -285,9 +285,8 @@ export function createTree(
     button.onkeydown = (event) => keyboardMenu(event, entry, false, expand);
   }
   let generation = 0;
-  let metadataRequest: AbortController | undefined;
+  let renderReads: AbortController | undefined;
   let searchRequest: AbortController | undefined;
-  let listingRequest: AbortController | undefined;
   const cancelSearch = () => searchRequest?.abort();
   let expansion = 0;
   let currentRows = () => false;
@@ -386,11 +385,10 @@ export function createTree(
     const current = ++generation;
     folderRestoration = Promise.resolve();
     cancelSearch();
-    metadataRequest?.abort();
-    // Restored and manually expanded folders may share a render, but never its replacement.
-    listingRequest?.abort();
-    listingRequest = undefined;
-    const listingSignal = () => (listingRequest ??= new AbortController()).signal;
+    // Listings and late Git badges belong to this render; typing can cancel a search sooner.
+    renderReads?.abort();
+    renderReads = new AbortController();
+    const { signal } = renderReads;
     cancelExpansion();
     close();
     tree.replaceChildren();
@@ -451,7 +449,7 @@ export function createTree(
             "list",
             { id, ...filters, ...(!deleted ? phase : {}) },
             treeContext(restoreSelection),
-            listingSignal(),
+            signal,
           );
     }
     function filtersDiffer(next: TreeFilterState) {
@@ -547,7 +545,7 @@ export function createTree(
                 "list-batch",
                 { ids, ...filters, ...phase },
                 treeContext(false),
-                listingSignal(),
+                signal,
               );
           }
           const descendants = await folder.open(
@@ -932,8 +930,6 @@ export function createTree(
     async function applyMetadata() {
       if (pumping || !queued.size || !active()) return;
       pumping = true;
-      const request = new AbortController();
-      metadataRequest = request;
       const publishNotice = notifyIfUnchanged();
       const encoder = new TextEncoder();
       const limited = "表示の上限に達したため、Gitの変更をすべて確認できませんでした。";
@@ -971,7 +967,7 @@ export function createTree(
                 "tree-git",
                 { ids, excludeGit: filters.excludeGit },
                 requestContext,
-                request.signal,
+                signal,
               );
               if (!active()) return;
               if (result.git === "ready") {
@@ -1004,7 +1000,6 @@ export function createTree(
           if (restoring) break;
         }
       } finally {
-        if (metadataRequest === request) metadataRequest = undefined;
         pumping = false;
       }
     }
