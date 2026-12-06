@@ -21,6 +21,7 @@ import {
 import { parseInlines } from "./inlines.ts";
 import {
   indent,
+  lineContentRanges,
   lineRange,
   linesOf,
   mapped,
@@ -707,6 +708,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
             level: form[1][0] === "=" ? 1 : 2,
             children: [],
             range: lineRange([...remaining, markerLine]),
+            sourceRanges: lineContentRanges(remaining),
             marks: [mark(markerLine, "headingMarker", at, at + form[1].length)],
           }),
           remaining,

@@ -69,7 +69,8 @@ function scan(context: ScanContext) {
     for (const node of nodes) {
       markers(node.marks);
       if (node.kind === "heading" || node.kind === "paragraph") {
-        if (node.kind === "heading") add(node.range, "heading", 0);
+        if (node.kind === "heading")
+          for (const part of node.sourceRanges ?? [node.range]) add(part, "heading", 0);
         inlines(node.children, 1);
       } else if (node.kind === "blockQuote") blocks(node.children);
       else if (node.kind === "list") {

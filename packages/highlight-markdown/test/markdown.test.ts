@@ -454,3 +454,46 @@ it("keeps pasted brackets and entity text separate from two real fences and thei
     );
   }
 });
+
+it.each([
+  ["> - ", ">   "],
+  [">\t", ">\t"],
+  ["- ", "  "],
+] as const)(
+  "leaves the container prefix outside a multiline Setext heading (%j, %j)",
+  (first, next) => {
+    for (const eol of ["\n", "\r\n", "\r"]) {
+      const source = [first + "最初🐈", next + "次の行𐐨", next + "===   "].join(eol);
+      const result = tokenize(createRegistry([markdownLanguage]), markdownLanguage, source, {
+        maxTokens: 100,
+        maxEmbeddedDepth: 1,
+      });
+      if (result.status !== "ok") throw new Error(result.reason);
+      expect(validTokens(source, result.tokens)).toBe(true);
+      expect(
+        result.tokens
+          .filter(({ kind }) => kind === "heading")
+          .map(({ from, to }) => source.slice(from, to)),
+      ).toEqual(["最初🐈" + eol, "次の行𐐨" + eol]);
+      expect(
+        result.tokens
+          .filter(({ kind }) => kind === "marker")
+          .map(({ from, to }) => source.slice(from, to)),
+      ).toContain("===");
+    }
+  },
+);
+
+it("keeps a contiguous Setext heading in a single range, excluding the underline padding", () => {
+  const text = "最初🐈\r\n次の行𐐨\r\n";
+  const source = text + "  --- \r\n";
+  const result = tokenize(createRegistry([markdownLanguage]), markdownLanguage, source, {
+    maxTokens: 100,
+    maxEmbeddedDepth: 1,
+  });
+  if (result.status !== "ok") throw new Error(result.reason);
+  expect(result.tokens).toEqual([
+    { kind: "heading", from: 0, to: text.length },
+    { kind: "marker", from: text.length + 2, to: text.length + 5 },
+  ]);
+});

@@ -147,6 +147,21 @@ it("recognizes block markers at a short logical tab indent inside quotes", () =>
   }
 });
 
+it.each(["commonmark", "gfm"] as const)(
+  "keeps Setext body fragments separate from quote prefixes and its underline in %s",
+  (dialect) => {
+    const source = ">\t最初🐈\r\n>\t次の行𐐨\r\n>\t---   ";
+    const [quote] = parseMarkdown(source, { dialect }).children;
+    const heading = quote.kind === "blockQuote" && quote.children[0];
+    if (!heading || heading.kind !== "heading") throw new Error("Setext heading missing");
+    expect(heading).toMatchObject({ form: "setext", level: 2 });
+    const content = (range: { from: number; to: number }) => source.slice(range.from, range.to);
+    expect(heading.sourceRanges?.map(content)).toEqual(["最初🐈\r\n", "次の行𐐨\r\n"]);
+    expect(heading.marks.map(({ range }) => content(range))).toEqual(["---"]);
+    expect(heading.range.to).toBe(source.length);
+  },
+);
+
 it("keeps a root-level tab before a block marker or a potential closing fence as code", () => {
   const options = { dialect: "gfm" } as const;
   const source = "\t# Title\r\n\t2. Item\r\n\t~~~text\r\n\t> Nested\r\n";

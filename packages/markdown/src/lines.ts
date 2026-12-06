@@ -94,6 +94,19 @@ export function lineRange(lines: readonly Line[]): Range {
   return { from: lines[0]?.start ?? 0, to: lines.at(-1)?.after ?? 0 };
 }
 
+// A half-consumed tab belongs to the container prefix rather than the heading text.
+export function lineContentRanges(lines: readonly Line[]): Range[] {
+  const result: Range[] = [];
+  for (const line of lines) {
+    const from = sourceOffset(line, line.prefix);
+    if (from >= line.after) continue;
+    const previous = result.at(-1);
+    if (previous?.to === from) previous.to = line.after;
+    else result.push({ from, to: line.after });
+  }
+  return result;
+}
+
 export function mapped(lines: readonly Line[], finalBreak = false) {
   const parts: string[] = [];
   const sourceMap: SourceSegment[] = [];

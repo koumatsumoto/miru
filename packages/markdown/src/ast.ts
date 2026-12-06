@@ -61,7 +61,14 @@ export interface Definition extends Node {
 }
 export type Block =
   | (Node & { kind: "paragraph"; children: Inline[] })
-  | (Node & { kind: "heading"; level: number; form: "atx" | "setext"; children: Inline[] })
+  | (Node & {
+      kind: "heading";
+      level: number;
+      form: "atx" | "setext";
+      children: Inline[];
+      /** Body fragments for Setext headings, excluding the underline and container prefixes. */
+      sourceRanges?: Range[];
+    })
   | (Node & { kind: "thematicBreak" })
   | (Node & { kind: "blockQuote"; children: Block[] })
   | (Node & { kind: "list"; ordered: boolean; start: number; tight: boolean; children: ListItem[] })
