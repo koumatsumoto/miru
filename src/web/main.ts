@@ -189,10 +189,12 @@ async function changeFilter(key: keyof TreeFilters, input: HTMLInputElement) {
 }
 
 function restoreWorkspaceFocus(trigger: Element | null) {
-  if (document.activeElement !== document.body) return;
+  if (document.activeElement !== document.body) return false;
   if (trigger instanceof HTMLElement && trigger.isConnected && trigger !== document.body)
     trigger.focus();
-  if (document.activeElement === document.body) element("folder-name").focus();
+  if (document.activeElement !== document.body) return false;
+  element("folder-name").focus();
+  return true;
 }
 
 async function retryStartup() {
@@ -392,6 +394,8 @@ element("parent").onclick = () => {
 async function mutateEntry(entry: Entry, change: { name: string; directory: boolean } | null) {
   if (busy || !currentState) return;
   const trigger = document.activeElement;
+  const restoreFolderFocus = change ? tree.retainFolderFocus(trigger) : undefined;
+  let refreshed = false;
   const context = tab.current()?.context;
   setBusy(true, true);
   headerSearch.clear();
@@ -410,12 +414,14 @@ async function mutateEntry(entry: Entry, change: { name: string; directory: bool
     }
     const state = await api("refresh", {}, context);
     await apply(state, { keepMode: true, ...(change ? { revealFolder: entry.path } : {}) });
+    refreshed = true;
     notify(failure ?? success);
   } catch (error) {
     notify(failure ?? `${success}表示の更新に失敗しました。${errorMessage(error)}`);
   } finally {
     setBusy(false);
-    restoreWorkspaceFocus(trigger);
+    const usedHeading = restoreWorkspaceFocus(trigger);
+    if (usedHeading && refreshed) restoreFolderFocus?.();
   }
 }
 for (const button of document.querySelectorAll<HTMLButtonElement>("[data-mode]"))

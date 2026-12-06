@@ -291,6 +291,8 @@ export function createTree(
   const cancelSearch = () => searchRequest?.abort();
   let expansion = 0;
   let currentRows = () => false;
+  let folderRestoration = Promise.resolve();
+  const folderControls = new WeakMap<HTMLButtonElement, string>();
   const fileSelections = new WeakMap<
     HTMLButtonElement,
     { id: string; select: (keepDiff?: boolean) => void }
@@ -334,6 +336,33 @@ export function createTree(
       row.scrollIntoView({ block: "nearest", inline: "nearest" });
     },
   };
+  function retainFolderFocus(trigger: Element | null) {
+    const id = trigger instanceof HTMLButtonElement ? folderControls.get(trigger) : undefined;
+    if (id === undefined) return undefined;
+    return () => {
+      // The heading is a temporary fallback; a newer action owns any later focus.
+      const currentGeneration = generation;
+      let ownsHeadingFocus = document.activeElement === heading;
+      if (!ownsHeadingFocus) return;
+      const release = () => {
+        ownsHeadingFocus = false;
+      };
+      heading.addEventListener("blur", release, { once: true });
+      const complete = (canRestore: boolean) => {
+        heading.removeEventListener("blur", release);
+        if (!canRestore || !ownsHeadingFocus || generation !== currentGeneration) return;
+        const matches = Array.from(
+          tree.querySelectorAll<HTMLButtonElement>(".tree-entry[aria-expanded]"),
+        ).filter((row) => folderControls.get(row) === id && !row.closest(".tree-children[hidden]"));
+        // Two visible aliases are not a uniquely recoverable keyboard target.
+        if (matches.length === 1) matches[0]?.focus();
+      };
+      void folderRestoration.then(
+        () => complete(true),
+        () => complete(false),
+      );
+    };
+  }
   function cancelExpansion() {
     expansion++;
   }
@@ -352,6 +381,7 @@ export function createTree(
     revealFolder?: string,
   ) {
     const current = ++generation;
+    folderRestoration = Promise.resolve();
     cancelSearch();
     metadataRequest?.abort();
     // Restored and manually expanded folders may share a render, but never its replacement.
@@ -716,6 +746,8 @@ export function createTree(
         const folder = entry.directory ? createFolder() : undefined;
         listing?.rows.set(entry.id, { entry, group, button, ...(folder && { folder }), decorate });
         if (folder) {
+          folderControls.set(button, entry.id);
+          if (topButton) folderControls.set(topButton, entry.id);
           folders.push(folder);
           const recursive = () => (folder.recursive ? () => expandAll([folder]) : undefined);
           bindRowMenu(button, entry, recursive);
@@ -1042,9 +1074,11 @@ export function createTree(
       if (restoreExpanded && (expandedFolders.size || revealFolder)) {
         // A missing saved file needs the root Git result, not unrelated folder listings.
         if (plain && pendingId) void applyMetadata();
-        void walk(folders, () => !bulkExpansionStarted, false, revealFolder).finally(startMetadata);
+        folderRestoration = walk(folders, () => !bulkExpansionStarted, false, revealFolder).finally(
+          startMetadata,
+        );
       } else startMetadata();
     }
   }
-  return { render, changedFiles, cancelSearch };
+  return { render, changedFiles, cancelSearch, retainFolderFocus };
 }

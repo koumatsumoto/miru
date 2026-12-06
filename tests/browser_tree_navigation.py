@@ -15,6 +15,7 @@ def check_tree_navigation(browser, url, home, env):
     check_late_git_notice_after_search(browser, url, home, env)
     check_splitter_gesture_completion(browser, url)
     check_filter_panel_after_scroll(browser, url, home)
+    check_folder_focus_after_adding_file(browser, url, home)
     check_alias_children_controls(browser, url, home, env)
     endpoint = url + "/api"
     with tempfile.TemporaryDirectory(prefix="tree-navigation-", dir=home) as fixture:
@@ -344,6 +345,83 @@ def check_filter_panel_after_scroll(browser, url, home):
             expect(panel).to_be_in_viewport()
             expect(query).to_be_focused()
             expect(query).to_have_value("work-note")
+
+
+def check_folder_focus_after_adding_file(browser, url, home):
+    """A keyboard creation keeps the initiating folder usable after rebuilding the path."""
+    with tempfile.TemporaryDirectory(prefix="edit-rebuild-focus-", dir=home) as fixture:
+        root = Path(fixture)
+        target = root / "notes" / "drafts"
+        target.mkdir(parents=True)
+        (root / "already-reading.txt").write_text("original display", encoding="utf-8")
+        for index in range(50):
+            (root / f"a-filler-{index:02}.txt").touch()
+
+        for focus in ("folder", "settings-during-refresh", "settings-during-reveal"):
+            with browser.new_context(viewport={"width": 1100, "height": 610}) as context:
+                page = context.new_page()
+                page.goto(url)
+                tree = page.locator("#tree")
+                heading = page.locator("#folder-name")
+                folder_top_button(tree.get_by_role("button", name=root.name, exact=True)).press("Enter")
+                expect(heading).to_have_attribute("title", str(root))
+                expect(page.locator("body")).to_have_attribute("aria-busy", "false")
+                original = tree.get_by_role("button", name="already-reading.txt", exact=True)
+                original.press("Enter")
+                expect(page.locator("#content pre.code")).to_have_text("original display")
+                tree.get_by_role("button", name="notes", exact=True).press("Enter")
+                drafts = tree.get_by_role("button", name="drafts", exact=True)
+                expect(drafts).to_be_visible()
+
+                filename = f"from-{focus}.txt"
+                held = []
+
+                def hold_at_owner_change(route):
+                    op = route.request.post_data_json.get("op")
+                    if focus == "settings-during-refresh" and op == "refresh":
+                        held.append((route, None))
+                    elif focus == "settings-during-reveal" and op == "list":
+                        reply = route.fetch()
+                        if not any(entry["name"] == filename for entry in reply.json().get("entries", [])):
+                            route.fulfill(response=reply)
+                            return
+                        held.append((route, reply))
+                    else:
+                        route.continue_()
+                        return
+                    page.evaluate("document.body.dataset.editFocus = 'held'")
+
+                if focus != "folder":
+                    page.route(url + "/api", hold_at_owner_change)
+                drafts.press("Shift+F10")
+                page.once("dialog", lambda prompt: prompt.accept(filename))
+                page.get_by_role("menuitem", name="ファイルを追加", exact=True).press("Enter")
+                if focus != "folder":
+                    expect(page.locator("body")).to_have_attribute("data-edit-focus", "held")
+                    if focus == "settings-during-reveal":
+                        expect(page.locator("body")).to_have_attribute("aria-busy", "false")
+                        expect(heading).to_be_focused()
+                    page.locator("#settings-toggle").press("Enter")
+                    expect(page.locator("#settings-title")).to_be_focused()
+                    route, reply = held.pop()
+                    if reply is None:
+                        route.continue_()
+                    else:
+                        route.fulfill(response=reply)
+
+                expect(tree.get_by_role("button", name=filename, exact=True)).to_be_visible()
+                expect(page.locator("body")).to_have_attribute("aria-busy", "false")
+                expect(heading).to_have_attribute("title", str(root))
+                expect(original).to_have_attribute("aria-current", "true")
+                expect(page.locator("#content pre.code")).to_have_text("original display")
+                assert (target / filename).read_bytes() == b""
+                if focus == "folder":
+                    expect(drafts).to_be_focused(timeout=1400)
+                    expect(drafts).to_be_in_viewport()
+                    page.keyboard.press("Shift+F10")
+                    expect(page.get_by_role("menuitem", name="ファイルを追加")).to_be_visible()
+                else:
+                    expect(page.locator("#settings-title")).to_be_focused()
 
 
 def check_alias_children_controls(browser, url, home, env):
