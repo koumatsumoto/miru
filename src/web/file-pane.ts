@@ -173,9 +173,16 @@ export function createFilePane(api: ViewerClient) {
       const next = resolve();
       if (next?.mode !== "diff") return next;
       if (next.stage !== stage) {
+        // Keep the explanation for an unreadable side when its replacement can be shown.
+        const unavailableNotice = diff.message ? diff.notice : undefined;
         stage = next.stage;
         stageControl.value = stage;
         diff = await compare(stage);
+        if (unavailableNotice && !diff.message)
+          diff = {
+            ...diff,
+            notice: diff.notice ? unavailableNotice + " " + diff.notice : unavailableNotice,
+          };
       }
     }
     return { mode: "diff" as const, stage, diff };
