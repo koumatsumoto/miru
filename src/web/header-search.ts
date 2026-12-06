@@ -6,6 +6,10 @@ import {
 } from "../shared/viewer-api";
 import { createLoadingSkeleton, skeletonDelay } from "./loading-skeleton";
 
+export type SearchDestination =
+  | { id: string; directory: boolean; line?: never }
+  | { id: string; directory: false; line: number };
+
 interface HeaderSearchOptions {
   form: HTMLFormElement;
   query: HTMLInputElement;
@@ -18,7 +22,7 @@ interface HeaderSearchOptions {
   isBusy: () => boolean;
   search: (value: string, signal: AbortSignal) => Promise<HeaderSearch>;
   searchContents: (value: string, signal: AbortSignal) => Promise<ContentSearch>;
-  open: (id: string, line?: number) => Promise<void>;
+  open: (destination: SearchDestination) => Promise<void>;
   notify: (message: string) => () => void;
 }
 type Search = { value: string; generation: number; mode: "path" | "content" };
@@ -47,6 +51,7 @@ export function bindHeaderSearch({
   let pending: Search | undefined;
   let activeRequest: AbortController | undefined;
   let searchFailed = false;
+  let resultFocus: "waiting" | "requested" | "ready" = "waiting";
   let clearNotice: (() => void) | undefined;
   let modeOnScreen: Search["mode"] = "path";
 
@@ -72,6 +77,7 @@ export function bindHeaderSearch({
     pending = undefined;
     activeRequest?.abort();
     searchFailed = false;
+    resultFocus = "waiting";
     if (close) {
       panel.hidden = true;
       setMode("path");
@@ -103,7 +109,7 @@ export function bindHeaderSearch({
     }, delay);
   }
 
-  function resultButton(label: string, id: string, line?: number, excerpt?: string) {
+  function resultButton(label: string, destination: SearchDestination, excerpt?: string) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "result";
@@ -114,8 +120,14 @@ export function bindHeaderSearch({
       snippet.textContent = excerpt;
       button.append(snippet);
     }
-    button.onclick = () => void open(id, line);
+    button.onclick = () => void open(destination);
     results.append(button);
+  }
+
+  function focusFirstResult() {
+    // With no matches, offer the other search. A failed request can retry its own mode.
+    const [active, other] = modeOnScreen === "path" ? [paths, contents] : [contents, paths];
+    (results.querySelector("button") ?? (searchFailed ? active : other)).focus();
   }
 
   async function showSearch(next: Search) {
@@ -141,7 +153,11 @@ export function bindHeaderSearch({
           return;
         }
         for (const item of result.results)
-          resultButton(`${item.displayPath}:${item.line}`, item.id, item.line, item.snippet);
+          resultButton(
+            `${item.displayPath}:${item.line}`,
+            { id: item.id, directory: false, line: item.line },
+            item.snippet,
+          );
         summary.textContent = `${result.results.length}行${result.truncated ? " · 途中まで" : ""}`;
         announce(
           result.truncated
@@ -152,7 +168,10 @@ export function bindHeaderSearch({
         const result = await search(value, activeRequest.signal);
         if (current !== generation) return;
         for (const item of result.results)
-          resultButton(`${item.directory ? "▸" : "·"} ${item.displayPath}`, item.id);
+          resultButton(`${item.directory ? "▸" : "·"} ${item.displayPath}`, {
+            id: item.id,
+            directory: item.directory,
+          });
         summary.textContent = `${result.results.length}件${result.truncated ? " · 途中まで" : ""}`;
         announce(
           result.truncated
@@ -170,7 +189,12 @@ export function bindHeaderSearch({
     } finally {
       clearTimeout(loadingTimer);
       activeRequest = undefined;
-      if (current === generation) hideLoading();
+      if (current === generation) {
+        hideLoading();
+        const requested = resultFocus === "requested";
+        resultFocus = "ready";
+        if (requested && document.activeElement === query) focusFirstResult();
+      }
       activeGeneration = undefined;
       const waiting = pending;
       pending = undefined;
@@ -200,6 +224,7 @@ export function bindHeaderSearch({
     if (
       !composing &&
       results.hidden &&
+      resultFocus !== "requested" &&
       modeOnScreen === "path" &&
       activeGeneration !== generation &&
       pending?.generation !== generation
@@ -210,17 +235,18 @@ export function bindHeaderSearch({
     if (panel.hidden && !composing && hasTwoSearchCharacters(query.value.trim()))
       queueSearch("path");
   });
-  document.addEventListener("pointerdown", (event) => {
-    if (event.target instanceof Node && !form.contains(event.target)) dismissResults();
+  query.addEventListener("blur", () => {
+    if (resultFocus === "requested") resultFocus = "waiting";
   });
-  form.addEventListener("focusout", (event) => {
-    if (event.relatedTarget instanceof Node && !form.contains(event.relatedTarget))
-      dismissResults();
-  });
+  function dismissOutside(target: EventTarget | null) {
+    if (!panel.hidden && target instanceof Node && !form.contains(target)) dismissResults();
+  }
+  document.addEventListener("pointerdown", (event) => dismissOutside(event.target));
+  form.addEventListener("focusout", (event) => dismissOutside(event.relatedTarget));
   document.defaultView?.addEventListener("blur", () => {
+    if (panel.hidden) return;
     const focused = document.activeElement;
-    if (form.contains(focused) || (!panel.hidden && focused?.matches("iframe.document-preview")))
-      dismissResults();
+    if (form.contains(focused) || focused?.matches("iframe.document-preview")) dismissResults();
   });
   form.addEventListener("keydown", (event) => {
     if (composing || event.isComposing) return;
@@ -228,9 +254,20 @@ export function bindHeaderSearch({
       event.preventDefault();
       clear();
       query.focus();
-    } else if (event.key === "ArrowDown" && event.target === query && !panel.hidden) {
+    } else if (
+      event.key === "ArrowDown" &&
+      event.target === query &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey
+    ) {
+      // Opening a vanished result preserves the query but discards its stale candidates.
+      if (panel.hidden && hasTwoSearchCharacters(query.value.trim())) queueSearch("path", 0);
+      if (panel.hidden) return;
       event.preventDefault();
-      (results.querySelector("button") ?? contents).focus();
+      if (resultFocus === "ready") focusFirstResult();
+      else resultFocus = "requested";
     }
   });
 

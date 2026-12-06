@@ -6,8 +6,10 @@ import {
   lstat,
   mkdtemp,
   mkdir,
+  opendir,
   readdir,
   realpath,
+  rename,
   rm,
   symlink,
   unlink,
@@ -15,15 +17,23 @@ import {
 } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { listBatch, listTree, treeGit } from "../src/server/tree-operations.js";
 import { parseTreeQuery, searchTree as preparedSearchTree } from "../src/server/tree-search.js";
 import { createViewerOperation } from "../src/server/viewer-operations.js";
+import { readRegular, searchInRoot } from "../src/server/files.js";
 import { Workspace } from "../src/server/workspace.js";
+import { startServer } from "../src/server/server.js";
 import type {
   ViewContext,
   ViewerInput,
   ViewerOperation,
   ViewerOutput,
 } from "../src/shared/viewer-api.js";
+
+vi.mock("node:fs/promises", async (load) => {
+  const fs = await load<typeof import("node:fs/promises")>();
+  return { ...fs, opendir: vi.fn(fs.opendir), realpath: vi.fn(fs.realpath) };
+});
 
 // The fixture setup and Miru's Git subprocesses must see the same plain configuration.
 beforeAll(() => {
@@ -71,6 +81,117 @@ function git(root: string, ...args: string[]) {
   );
 }
 
+it.skipIf(process.platform !== "linux").each(["list", "header", "filter"] as const)(
+  "%s exposes only round-trippable names when a legacy byte name resembles a real replacement character",
+  async (view) => {
+    const { root, workspace } = await setup();
+    const raw = (suffix: string) =>
+      Buffer.concat([Buffer.from(root + "/report-"), Buffer.from([0xff]), Buffer.from(suffix)]);
+    const name = "report-�.md";
+    const target = path.join(root, name);
+    await put(root, name, "readable note");
+    const check = async (partial: boolean) => {
+      if (view === "list") {
+        const { entries: rows } = await listTree(workspace, {
+          id: workspace.id(root),
+          phase: "plain",
+        });
+        expect(rows.map(({ name, directory }) => [name, directory])).toEqual([[name, false]]);
+        expect(await readRegular(await workspace.resolve(rows[0].id))).toEqual(
+          Buffer.from("readable note"),
+        );
+      } else if (view === "header") {
+        const result = await searchInRoot(workspace, "report-");
+        expect(result.results.map(({ displayPath }) => displayPath)).toEqual([name]);
+        expect(workspace.searchPath(root, result.results[0].id)).toBe(target);
+        expect(result.truncated).toBe(partial);
+      } else {
+        const result = await searchTree(workspace, "report-", defaultOptions);
+        expect(result.entries.map(({ path }) => path)).toEqual([target]);
+        expect(result.truncated).toBe(partial);
+      }
+    };
+    await check(false); // U+FFFD is itself a valid filename character.
+    await writeFile(raw(".md"), "unrepresentable sibling");
+    await writeFile(raw("-legacy.txt"), "no representable counterpart");
+    await mkdir(raw("-archive"));
+    await check(true);
+  },
+);
+
+it("signs only ignored folder markers when the visible folder has no Git changes", async () => {
+  const { root, workspace } = await setup();
+  await put(root, ".gitignore", "cache/\n");
+  git(root, "init", "-q");
+  git(root, "add", ".gitignore");
+  git(root, "commit", "-qm", "ignore cache");
+  await put(root, "cache/temporary.txt");
+  await Promise.all(Array.from({ length: 128 }, (_, i) => mkdir(path.join(root, `empty-${i}`))));
+  const top = workspace.id(root);
+  const cachePath = path.join(root, "cache");
+  const cache = workspace.id(cachePath);
+  const issued = vi.spyOn(workspace, "id");
+  try {
+    const result = await treeGit(workspace, { ids: [top], excludeGit: true });
+    expect(result.folders[top]).toEqual({ changedIds: [], deleted: [], ignoredIds: [cache] });
+    expect(issued.mock.calls).toEqual([[cachePath]]);
+  } finally {
+    issued.mockRestore();
+  }
+});
+
+it.skipIf(process.platform !== "linux")(
+  "marks ignored folders without graying a tracked file whose name resembles a legacy folder",
+  async () => {
+    const { root, workspace } = await setup();
+    const name = "report-�";
+    await put(root, name, "tracked file");
+    await put(root, ".gitignore", "report-*/\n");
+    git(root, "init", "-q");
+    git(root, "add", "--", ".gitignore", name);
+    git(root, "commit", "-qm", "tracked reports");
+    await put(root, "report-cache/temporary.txt", "ignored");
+    await mkdir(Buffer.concat([Buffer.from(root + "/report-"), Buffer.from([0xff])]));
+    const id = workspace.id(root);
+    const overlay = await treeGit(workspace, { ids: [id], excludeGit: true });
+    expect(overlay.git).toBe("ready");
+    expect(overlay.folders[id]).toMatchObject({
+      changedIds: [],
+      deleted: [],
+      ignoredIds: [workspace.id(path.join(root, "report-cache"))],
+    });
+  },
+);
+
+it.skipIf(process.platform !== "linux")(
+  "keeps ignore decoration within ten thousand candidate folders even when some names cannot be displayed",
+  async () => {
+    const { root, workspace } = await setup();
+    await put(root, ".gitignore", "cache-*/\n");
+    git(root, "init", "-q");
+    git(root, "add", ".gitignore");
+    git(root, "commit", "-qm", "ignore caches");
+    const visible = path.join(root, "cache-visible");
+    await mkdir(visible);
+    const prefix = Buffer.concat([Buffer.from(root + "/cache-"), Buffer.from([0xff])]);
+    const legacy = (number: number) => Buffer.concat([prefix, Buffer.from(String(number))]);
+    for (let start = 0; start < 9999; start += 128) {
+      const count = Math.min(128, 9999 - start);
+      await Promise.all(Array.from({ length: count }, (_, index) => mkdir(legacy(start + index))));
+    }
+    const id = workspace.id(root);
+    const overlay = async () => {
+      const result = await treeGit(workspace, { ids: [id], excludeGit: true });
+      expect(result.git).toBe("ready");
+      return result.folders[id];
+    };
+    expect(await overlay()).toMatchObject({ ignoredIds: [workspace.id(visible)] });
+    await mkdir(legacy(9999));
+    expect(await overlay()).toEqual({ changedIds: [], deleted: [] });
+  },
+  30_000,
+);
+
 it("matches file names and relative paths recursively without reading content or changing scope", async () => {
   const { home, root, workspace } = await setup();
   await put(root, "src/NESTED/資料.md");
@@ -109,6 +230,144 @@ it("matches file names and relative paths recursively without reading content or
   await expect(searchTree(workspace, "x".repeat(257), defaultOptions)).rejects.toThrow("長すぎ");
 });
 
+it("does not start a new folder read when resolving its path used the remaining filter time", async () => {
+  const { root, workspace } = await setup();
+  const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  let elapsed = 0;
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => elapsed);
+  vi.mocked(opendir).mockClear();
+  vi.mocked(realpath).mockImplementationOnce(async (target) => {
+    const canonical = await fs.realpath(target);
+    elapsed = 1800;
+    return canonical;
+  });
+  try {
+    expect(await searchTree(workspace, "note", defaultOptions)).toEqual({
+      entries: [],
+      truncated: true,
+    });
+    expect(opendir).not.toHaveBeenCalled();
+  } finally {
+    clock.mockRestore();
+    vi.mocked(realpath).mockReset();
+  }
+  await put(root, "daily-note.txt");
+  expect(await searchTree(workspace, "note", defaultOptions)).toMatchObject({
+    entries: [{ name: "daily-note.txt" }],
+    truncated: false,
+  });
+});
+
+it("does not report an empty completed filter if the displayed top moves before enumeration", async () => {
+  const { home, root } = await setup();
+  await put(root, "release-note.md");
+  const archived = path.join(home, "archived");
+  const handle = createViewerOperation({ home, target: root }, Buffer.alloc(32));
+  const search = () =>
+    handle({
+      op: "tree-search",
+      context: { root, selected: null, diffMode: false },
+      query: "note",
+      excludeGit: true,
+      excludeIgnored: false,
+      changedOnly: false,
+    });
+  const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  const baseline = await search();
+  expect(baseline).toMatchObject({ entries: [{ name: "release-note.md" }], truncated: false });
+
+  vi.mocked(opendir).mockImplementationOnce(async (...args) => {
+    expect(args[0]).toBe(root);
+    // The request already restored its root, but the folder moved before the first listing.
+    await rename(root, archived);
+    return fs.opendir(...args);
+  });
+  const interrupted = await search();
+  expect(interrupted).toMatchObject({ entries: [], truncated: true });
+  await rename(archived, root);
+  expect(await search()).toEqual(baseline);
+});
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0).each([
+  ["loses read permission", "EACCES", true],
+  ["is moved away", "ENOENT", false],
+] as const)(
+  "keeps ordinary filename results and reports completeness when a queued folder %s",
+  async (scenario, expectedError, truncated) => {
+    const { home, root } = await setup();
+    const denied = path.join(root, "archive");
+    const moved = path.join(home, "moved-archive");
+    await put(root, "archive/private-note.txt", "Stored notes");
+    await put(root, "sibling/reports/open-note.txt", "Shared notes");
+    await put(root, "top-note.txt", "Top notes");
+    const server = await startServer({
+      home,
+      target: root,
+      loadedAssets: { index: "__EV_SESSION__", assets: new Map() },
+    });
+    const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    let changed = false;
+    try {
+      const session = await (await fetch(server.url)).text();
+      const search = async (query: string) => {
+        const response = await fetch(`${server.url}/api`, {
+          method: "POST",
+          headers: {
+            Origin: server.url,
+            "X-EV-Session": session,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            op: "tree-search",
+            query,
+            context: { root, selected: null, diffMode: false },
+            excludeGit: true,
+            excludeIgnored: false,
+            changedOnly: false,
+          }),
+        });
+        expect(response.status).toBe(200);
+        return (await response.json()) as ViewerOutput<"tree-search">;
+      };
+      const baseline = await search("note");
+      expect(baseline.truncated).toBe(false);
+      expect(baseline.entries.map((entry) => entry.displayPath)).toEqual([
+        "archive/private-note.txt",
+        "sibling/reports/open-note.txt",
+        "top-note.txt",
+      ]);
+
+      vi.mocked(opendir).mockImplementation(async (...args) => {
+        if (args[0] === denied && !changed) {
+          // The parent listed the folder and the walk resolved it before this call.
+          if (scenario === "loses read permission") await chmod(denied, 0o100);
+          else await rename(denied, moved);
+          changed = true;
+        }
+        return fs.opendir(...args);
+      });
+      const remaining = await search("note");
+      expect(changed).toBe(true);
+      await expect(fs.opendir(denied)).rejects.toMatchObject({ code: expectedError });
+      expect(remaining.entries).toEqual(baseline.entries.slice(1));
+      expect(remaining.truncated).toBe(truncated);
+      expect(await search("private-note")).toMatchObject({ entries: [], truncated });
+
+      if (scenario === "loses read permission") await chmod(denied, 0o500);
+      else await rename(moved, denied);
+      vi.mocked(opendir).mockReset();
+      expect(await search("note")).toEqual(baseline);
+    } finally {
+      vi.mocked(opendir).mockReset();
+      try {
+        await server.close();
+      } finally {
+        if (scenario === "loses read permission") await chmod(denied, 0o700);
+      }
+    }
+  },
+);
+
 it.skipIf(process.platform === "win32")(
   "does not visit symlinks or expose changed paths outside the scope",
   async () => {
@@ -143,6 +402,66 @@ it.skipIf(process.platform === "win32")(
         ["removed/deep/hit.md", true, true],
       ]);
     }
+  },
+);
+
+it("can find a Git-deleted file beneath a former directory that is now a regular file", async () => {
+  const { root, workspace } = await setup();
+  const target = path.join(root, "module", "previous", "note.txt");
+  await put(root, "module", "replaced the directory");
+  const status = (file: string, code: string) => ({
+    path: file,
+    indexStatus: " ",
+    worktreeStatus: code,
+  });
+  const changes = [
+    status(target, "D"),
+    status(path.join(root, "module", "missing-note.txt"), "M"),
+    status(path.join(root, "module", "added-note.txt"), "A"),
+  ];
+  for (const changedOnly of [false, true]) {
+    const result = await searchTree(workspace, "note", { ...defaultOptions, changes, changedOnly });
+    expect(result.truncated).toBe(false);
+    expect(result.entries).toMatchObject([
+      { id: workspace.id(target), displayPath: "module/previous/note.txt", deleted: true },
+    ]);
+  }
+});
+
+it.each(["modified", "deleted"] as const)(
+  "marks the final %s Git match as partial if checking the path exhausts the search budget",
+  async (kind) => {
+    const { root, workspace } = await setup();
+    const target = path.join(root, "note.txt");
+    if (kind === "modified") await put(root, "note.txt");
+    const options = {
+      ...defaultOptions,
+      changedOnly: true,
+      changes: [{ path: target, indexStatus: " ", worktreeStatus: kind === "deleted" ? "D" : "M" }],
+    };
+    // For a deletion, the last live path check verifies its parent; for a modification, the file.
+    const verified = kind === "deleted" ? root : target;
+    const canonical = await realpath(verified);
+    let now = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+    vi.mocked(realpath).mockImplementationOnce(async () => {
+      now = 1800;
+      return canonical;
+    });
+    try {
+      expect(await searchTree(workspace, "note", options)).toEqual({
+        entries: [],
+        truncated: true,
+      });
+      expect(realpath).toHaveBeenLastCalledWith(verified);
+    } finally {
+      clock.mockRestore();
+    }
+    const retry = await searchTree(workspace, "note", options);
+    expect(retry).toMatchObject({
+      entries: [{ path: target, deleted: kind === "deleted" }],
+      truncated: false,
+    });
   },
 );
 
@@ -219,6 +538,46 @@ it.skipIf(process.platform === "win32")(
     expect(
       (await searchTree(workspace, ".log", opts)).entries.map((entry) => entry.displayPath),
     ).toEqual(["dir[a]/a.log", "dir[a]/old.log"]);
+  },
+);
+
+it.each(["elapsed", "closed"] as const)(
+  "stops issuing results within a verified Git ignore batch when the search is %s",
+  async (stop) => {
+    const { root, workspace } = await setup();
+    git(root, "init", "-q");
+    await put(root, ".gitignore", "hidden-*\n");
+    for (const name of ["first-note", "second-note", "hidden-note"]) await put(root, name);
+    const options = { ...defaultOptions, repo: root, excludeGit: true, excludeIgnored: true };
+    const query = parseTreeQuery("note");
+    const expected = ["first-note", "second-note"];
+    const search = (signal?: AbortSignal) => preparedSearchTree(workspace, query, options, signal);
+    expect((await search()).entries.map(({ name }) => name)).toEqual(expected);
+
+    const controller = new AbortController();
+    const id = workspace.id.bind(workspace);
+    const issued = vi.spyOn(workspace, "id").mockImplementation((target) => {
+      if (stop === "closed") controller.abort();
+      return id(target);
+    });
+    const clock = vi
+      .spyOn(performance, "now")
+      .mockImplementation(() => (stop === "elapsed" && issued.mock.calls.length ? 1800 : 0));
+    try {
+      if (stop === "closed") {
+        await expect(search(controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+      } else {
+        const result = await search();
+        expect(result.truncated).toBe(true);
+        expect(result.entries).toHaveLength(1);
+        expect(expected).toContain(result.entries[0].name);
+      }
+      expect(issued).toHaveBeenCalledTimes(1);
+    } finally {
+      clock.mockRestore();
+      issued.mockRestore();
+    }
+    expect((await search()).entries.map(({ name }) => name)).toEqual(expected);
   },
 );
 
@@ -438,6 +797,32 @@ it.each([false, true])(
   },
 );
 
+it("allows another request to cancel a changed-only filter even when none of the paths match", async () => {
+  const { root, workspace } = await setup();
+  const changes = Array.from({ length: 8_192 }, (_, i) => ({
+    path: path.join(root, "src", String(i), "index.ts"),
+    worktreeStatus: "M",
+    indexStatus: " ",
+  }));
+  const options = { ...defaultOptions, changes, changedOnly: true };
+  const query = parseTreeQuery("not-present");
+  const control = new AbortController();
+  const turn = setImmediate(() => control.abort());
+  try {
+    await expect(
+      preparedSearchTree(workspace, query, options, control.signal),
+    ).rejects.toMatchObject({
+      name: "AbortError",
+    });
+  } finally {
+    clearImmediate(turn);
+  }
+  expect(await preparedSearchTree(workspace, query, options)).toEqual({
+    entries: [],
+    truncated: false,
+  });
+});
+
 it("marks ignored directories only after Git is available and preserves tracked descendants", async () => {
   const { home, root } = await setup();
   git(root, "init", "-q");
@@ -474,4 +859,95 @@ it("marks ignored directories only after Git is available and preserves tracked 
   ]);
   const excluded = await api("list", { id: top, ...filters, excludeIgnored: true });
   expect(excluded.entries.map(({ name }) => name)).toEqual(["retained", "source", ".gitignore"]);
+});
+
+it.each([false, true])(
+  "does not start an ignore check after listing a batch folder used the time budget (filter: %s)",
+  async (excludeIgnored) => {
+    const { root, workspace } = await setup();
+    git(root, "init", "-q");
+    await put(root, ".gitignore", "/cache/\n");
+    await put(root, "file.txt", "unchanged text");
+    git(root, "add", ".gitignore", "file.txt");
+    git(root, "commit", "-qm", "initial files");
+    await put(root, "cache/tmp.txt");
+    const id = workspace.id(root);
+    const body = { ids: [id], excludeGit: true, excludeIgnored };
+    let now = 0;
+    let enumerated = false;
+    const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    vi.mocked(opendir).mockImplementationOnce(async (...args) => {
+      const folder = await fs.opendir(...args);
+      const entries = folder[Symbol.asyncIterator].bind(folder);
+      vi.spyOn(folder, Symbol.asyncIterator).mockImplementation(async function* () {
+        yield* entries();
+        enumerated = true;
+        now = 5_000;
+        return undefined;
+      });
+      return folder;
+    });
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+    try {
+      const response = await listBatch(workspace, body);
+      expect(enumerated).toBe(true);
+      expect(response.git).toBe("ready");
+      expect(response.filters.applied.excludeIgnored).toBe(excludeIgnored);
+      const result = response.folders[id];
+      if (excludeIgnored) expect(result).toEqual({ limited: true });
+      else {
+        expect(result).toMatchObject({
+          entries: [{ name: "cache" }, { name: ".gitignore" }, { name: "file.txt" }],
+        });
+        if (!result || !("entries" in result)) throw new Error("Expected an ordinary listing.");
+        expect(result.entries[0].ignored).toBeUndefined();
+        expect(await readRegular(await workspace.resolve(result.entries[2].id))).toEqual(
+          Buffer.from("unchanged text"),
+        );
+      }
+    } finally {
+      clock.mockRestore();
+    }
+    const retry = (await listBatch(workspace, body)).folders[id];
+    if (excludeIgnored)
+      expect(retry).toMatchObject({ entries: [{ name: ".gitignore" }, { name: "file.txt" }] });
+    else expect(retry).toMatchObject({ entries: [{ name: "cache", ignored: true }, {}, {}] });
+  },
+);
+
+it("reports a folder replaced by a file instead of weakening a batch ignore filter", async () => {
+  const { home, root, workspace } = await setup();
+  git(root, "init", "-q");
+  await put(root, ".gitignore", "*.tmp\n");
+  await put(root, "docs/readme.md", "original folder");
+  git(root, "add", ".");
+  git(root, "commit", "-qm", "initial folder");
+  const folder = path.join(root, "docs");
+  const id = workspace.id(folder);
+  let now = 0;
+  let calls = 0;
+  const resolve = workspace.resolve.bind(workspace);
+  const resolving = vi.spyOn(workspace, "resolve").mockImplementation(async (...args) => {
+    const target = await resolve(...args);
+    if (++calls === 2) {
+      await rename(folder, path.join(home, "moved-docs"));
+      await writeFile(folder, "replacement file");
+      now = 5_000;
+    }
+    return target;
+  });
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+  try {
+    const result = await listBatch(workspace, {
+      ids: [id],
+      excludeGit: true,
+      excludeIgnored: true,
+    });
+    expect(result.filters.applied.excludeIgnored).toBe(true);
+    expect(result.folders[id]).toEqual({ error: "表示できるフォルダを選んでください。" });
+  } finally {
+    clock.mockRestore();
+    resolving.mockRestore();
+  }
+  expect(await readRegular(await workspace.resolve(id))).toEqual(Buffer.from("replacement file"));
 });

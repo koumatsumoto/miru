@@ -803,6 +803,96 @@ describe("inline text and source coordinates", () => {
     },
   );
 
+  it("keeps leading underscores in GFM email addresses and their original ranges", () => {
+    const address = "__ops@example.org";
+    const prefix = "書類 📮 ";
+    const source = prefix + address + ".";
+    const range = { from: prefix.length, to: prefix.length + address.length };
+    expect(parseMarkdown(source, { dialect: "gfm" }).children).toMatchObject([
+      {
+        kind: "paragraph",
+        children: [
+          { kind: "text", value: prefix },
+          {
+            kind: "link",
+            destination: "mailto:" + address,
+            range,
+            children: [{ kind: "text", value: address, range }],
+            marks: [{ role: "linkLabel", range }],
+          },
+          { kind: "text", value: "." },
+        ],
+      },
+    ]);
+    expect(parseMarkdown("_ops@example.org_", { dialect: "gfm" }).children).toMatchObject([
+      { children: [{ kind: "emphasis", children: [{ kind: "text", value: "ops@example.org" }] }] },
+    ]);
+    expect(parseMarkdown("[" + address + "](help.md)", { dialect: "gfm" }).children).toMatchObject([
+      {
+        children: [
+          { kind: "link", destination: "help.md", children: [{ kind: "text", value: address }] },
+        ],
+      },
+    ]);
+    for (const options of [
+      { dialect: "commonmark" },
+      { dialect: "gfm", extendedAutolinks: false },
+    ] as const)
+      expect(parseMarkdown(source, options).children).toMatchObject([
+        { children: [{ kind: "text", value: source }] },
+      ]);
+  });
+
+  it("recognises email after adjacent punctuation without widening the boundary for web links", () => {
+    const source = "窓口📮：__ops@example.org。宛先=mailto:team@example.org、資料：www.example.org";
+    const links = ["__ops@example.org", "mailto:team@example.org"];
+    const [paragraph] = parseMarkdown(source, { dialect: "gfm" }).children;
+    if (paragraph.kind !== "paragraph") throw new Error("paragraph missing");
+    expect(
+      paragraph.children.flatMap((node) =>
+        node.kind === "link"
+          ? [
+              {
+                destination: node.destination,
+                original: source.slice(node.range.from, node.range.to),
+                label: node.marks.map(({ range }) => source.slice(range.from, range.to)),
+              },
+            ]
+          : [],
+      ),
+    ).toEqual(
+      links.map((address) => ({
+        destination: address.startsWith("mailto:") ? address : "mailto:" + address,
+        original: address,
+        label: [address],
+      })),
+    );
+    for (const options of [
+      { dialect: "commonmark" },
+      { dialect: "gfm", extendedAutolinks: false },
+    ] as const)
+      expect(parseMarkdown(source, options).children).toMatchObject([
+        { children: [{ kind: "text", value: source }] },
+      ]);
+    expect(
+      parseMarkdown("`窓口：ops@example.org` [宛先=info@example.org](contacts.md)", {
+        dialect: "gfm",
+      }).children,
+    ).toMatchObject([
+      {
+        children: [
+          { kind: "codeSpan", value: "窓口：ops@example.org" },
+          { kind: "text", value: " " },
+          {
+            kind: "link",
+            destination: "contacts.md",
+            children: [{ kind: "text", value: "宛先=info@example.org" }],
+          },
+        ],
+      },
+    ]);
+  });
+
   it.each(dialects)(
     "%s decodes entities once in angle-bracket autolinks and keeps their source ranges",
     (dialect) => {
@@ -1036,3 +1126,73 @@ describe("parser limits", () => {
     ).toBe("blockQuote");
   });
 });
+
+it.each(["\v", "\f"])(
+  "respects the GFM-only inline tag spaces %j without rewriting raw text",
+  (space) => {
+    const open = "<mark" + space + "data-label" + space + "=" + space + '"花' + space + '🐈">';
+    const close = "</mark" + space + ">";
+    const title = "<title" + space + ">";
+    const source = "前 " + open + "内容" + close + " " + title + " 後";
+    const [paragraph] = parseMarkdown(source, { dialect: "gfm" }).children;
+    if (paragraph.kind !== "paragraph") throw new Error("expected paragraph");
+    const tags = paragraph.children.filter((n) => n.kind === "rawHtml");
+    expect(tags.map((n) => n.value)).toEqual([open, close, title]);
+    expect(tags.map((n) => source.slice(n.range.from, n.range.to))).toEqual([open, close, title]);
+    expect(tags[2].filteredValue).toBe("&lt;" + title.slice(1));
+    const [common] = parseMarkdown(source, { dialect: "commonmark" }).children;
+    expect(common).toMatchObject({
+      kind: "paragraph",
+      children: [{ kind: "text", value: source }],
+    });
+  },
+);
+
+it.each(dialects)(
+  "%s resolves caret-prefixed references normally without consuming footnote-like prose",
+  (dialect) => {
+    const reference = "[表][^STRASSE]";
+    const label = "^Straße";
+    const note = "[^資料]: 詳細は別資料にあります。 続きはこちら。";
+    const source =
+      "読む " +
+      reference +
+      "、[^資料]、[別][missing]。\r\n\r\n" +
+      "> - [" +
+      label +
+      ']: <folder/章 1.md> "日本語🐈"\r\n\r\n' +
+      "[^strasse]: later.md\r\n" +
+      note;
+    const [intro, quote, duplicate, visibleNote] = parseMarkdown(source, { dialect }).children;
+    if (
+      intro.kind !== "paragraph" ||
+      quote.kind !== "blockQuote" ||
+      quote.children[0]?.kind !== "list"
+    )
+      throw new Error("reference containers missing");
+    const links = intro.children.filter((node) => node.kind === "link");
+    expect(links).toHaveLength(1);
+    expect(links[0]).toMatchObject({ destination: "folder/章 1.md", title: "日本語🐈" });
+    expect(source.slice(links[0].range.from, links[0].range.to)).toBe(reference);
+    expect(intro.children.at(-1)).toMatchObject({
+      kind: "text",
+      value: "、[^資料]、[別][missing]。",
+    });
+    const first = quote.children[0].children[0].children[0];
+    expect(first).toMatchObject({
+      kind: "definition",
+      label: "^strasse",
+      destination: "folder/章 1.md",
+    });
+    expect(first.marks.map(({ range }) => source.slice(range.from, range.to))).toEqual([label]);
+    expect(duplicate).toMatchObject({
+      kind: "definition",
+      label: "^strasse",
+      destination: "later.md",
+    });
+    expect(visibleNote).toMatchObject({
+      kind: "paragraph",
+      children: [{ kind: "text", value: note }],
+    });
+  },
+);

@@ -1,5 +1,5 @@
 import { diagramLimits } from "./limits.ts";
-import { noConfiguration } from "./syntax.ts";
+import { diagramComment, unsupportedConfiguration } from "./syntax.ts";
 
 type Period = { label: string; events: string[] };
 type Section = { label: string | null; periods: Period[] };
@@ -49,9 +49,8 @@ export function parseTimeline(
 
   for (const { text, number } of lines) {
     let line = text.trim();
-    if (/^%%[ \t]*\{/u.test(line) || line === "---")
-      throw new Error(noConfiguration + "（" + number + "行目）");
-    if (!line || line.startsWith("%%")) continue;
+    if (line === "---") unsupportedConfiguration(number);
+    if (!line || diagramComment(line, 0, number)) continue;
     const invalid = (): never => {
       throw new Error("対応していないMermaidタイムライン構文です（" + number + "行目）。");
     };

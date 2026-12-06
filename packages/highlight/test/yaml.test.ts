@@ -374,6 +374,39 @@ it("colors directives, document markers, anchors, aliases and inert tags", () =>
   expect(spans(source, "string")).toEqual(["!ex! tag:example.test,2026:", "12", "false"]);
 });
 
+it.each(["\n", "\r\n", "\r"])(
+  "keeps reserved directives and their opaque parameters separate from document data with %j",
+  (eol) => {
+    const source = [
+      "\uFEFF%CHECK file: true &ref [1,2] key#part # 注記🐈",
+      "%YAML-extra 1.2",
+      "%EMPTY # no parameters",
+      "---",
+      "note: start",
+      "  %CHECK more",
+      "block: |",
+      "  %CHECK # text",
+      "...",
+      "%YAML 1.2",
+      "%TAG !r! tag:example.test,2026:",
+      "--- !r!sample 42",
+    ].join(eol);
+    expect(spans(source, "keyword")).toEqual(["%CHECK", "%YAML-extra", "%EMPTY", "%YAML", "%TAG"]);
+    expect(spans(source, "string")).toEqual([
+      "file: true &ref [1,2] key#part",
+      "1.2",
+      `start${eol}  %CHECK more`,
+      "%CHECK # text",
+      "!r! tag:example.test,2026:",
+      "42",
+    ]);
+    expect(spans(source, "comment")).toEqual(["# 注記🐈", "# no parameters"]);
+    expect(spans(source, "property")).toEqual(["note", "block"]);
+    expect(spans(source, "number")).toEqual(["1.2"]);
+    expect(spans(source, "tag")).toEqual(["!r!sample"]);
+  },
+);
+
 it("retains standalone tag and anchor context until the value, then resets on the next node", () => {
   const source = [
     "label: !!str",
@@ -403,6 +436,69 @@ it("retains standalone tag and anchor context until the value, then resets on th
   expect(spans(source, "comment")).toEqual([]);
   expect(spans(source, "literal")).toEqual(["true"]);
   expect(spans(source, "number")).toEqual(["7", "2"]);
+});
+
+it.each(["\n", "\r\n", "\r"])(
+  "measures the value after an alias key from the key, not its separated colon %j",
+  (eol) => {
+    const source = [
+      "name: &key notes",
+      "records:",
+      "  - *key  : |2-",
+      "      planned: true # literal",
+      "    ready: false",
+      "*key : >-",
+      "  count: 34 # still text",
+      "tail: 7",
+    ].join(eol);
+    expect(spans(source, "attribute")).toEqual(["&key", "*key", "*key"]);
+    expect(spans(source, "marker")).toEqual(["|2-", ">-"]);
+    expect(spans(source, "property")).toEqual(["name", "records", "ready", "tail"]);
+    expect(spans(source, "string")).toEqual([
+      "notes",
+      "planned: true # literal",
+      "count: 34 # still text",
+    ]);
+    expect(spans(source, "comment")).toEqual([]);
+    expect(spans(source, "literal")).toEqual(["false"]);
+    expect(spans(source, "number")).toEqual(["7"]);
+  },
+);
+
+it("keeps a block value and its siblings distinct after a collection used as a key", () => {
+  const source = [
+    "record:",
+    "  &region [area, [east, west]]: |2-",
+    "    setting: true # literal",
+    "  first: false",
+    "list:",
+    "  - {family: groups} :",
+    "      |2-",
+    "      field: 41 # text",
+    "    second: 7",
+    "last: true",
+  ].join("\r\n");
+  expect(spans(source, "property")).toEqual([
+    "record",
+    "first",
+    "list",
+    "family",
+    "second",
+    "last",
+  ]);
+  expect(spans(source, "attribute")).toEqual(["&region"]);
+  expect(spans(source, "marker")).toEqual(["|2-", "|2-"]);
+  expect(spans(source, "string")).toEqual([
+    "area",
+    "east",
+    "west",
+    "setting: true # literal",
+    "groups",
+    "field: 41 # text",
+  ]);
+  expect(spans(source, "comment")).toEqual([]);
+  expect(spans(source, "literal")).toEqual(["false", "true"]);
+  expect(spans(source, "number")).toEqual(["7"]);
 });
 
 it("recognizes clear adjacent plain-scalar continuations without swallowing properties", () => {
@@ -630,4 +726,19 @@ it("keeps tabs and extra spaces inside block scalars without hiding later keys",
     expect(spans(source, "number")).toEqual([]);
     expect(spans(source, "literal")).toEqual(["true"]);
   }
+});
+
+it("keeps a decorated explicit key whole before its separate nested flow value", () => {
+  const key = '"項目🐈\r\n      [false, 1979-05-27]\r\n      尾𐐨"';
+  const source = [
+    "plans:",
+    "  ? !!str &name " + key,
+    '  : {"時刻":"1979-05-27", count: 3, flag: true, original: *name}',
+  ].join("\r\n");
+  expect(spans(source, "property")).toEqual(["plans", key, '"時刻"', "count", "flag", "original"]);
+  expect(spans(source, "tag")).toEqual(["!!str"]);
+  expect(spans(source, "attribute")).toEqual(["&name", "*name"]);
+  expect(spans(source, "number")).toEqual(["3"]);
+  expect(spans(source, "literal")).toEqual(["true"]);
+  expect(spans(source, "string")).toEqual(['"1979-05-27"']);
 });

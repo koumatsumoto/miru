@@ -6,7 +6,7 @@ import type {
   State,
   ViewContext,
 } from "../shared/viewer-api";
-import type { ViewerClient } from "./api";
+import { ApiError, reconnect, type ViewerClient } from "./api";
 import {
   externalKind,
   resolveMode,
@@ -15,12 +15,17 @@ import {
   unreadableContent,
 } from "./file-modes";
 import { renderDiff } from "./diff";
-import { element, errorMessage, notify } from "./dom";
+import { element, errorMessage, notifyIfUnchanged } from "./dom";
 import { createLoadingSkeleton, skeletonDelay } from "./loading-skeleton";
 import { disposePreview, renderPreview, renderSource, type SourceView } from "./preview/document";
 import { readMode, type Mode, type TabView } from "./tab-view";
 import { currentTheme } from "./theme";
 import { createCodeRangeGutter, type SourceSelection } from "./reading/code-range-gutter";
+import { sourceLineContent } from "./reading/source-locations";
+import { foldSearchText } from "../shared/search-case";
+
+/** A search hint lives only until this read or its same-file retry completes. */
+export type ReadingLocation = LineLocation & { searchTerm?: string };
 
 type FileData = {
   entry: SelectedFile;
@@ -30,13 +35,18 @@ type FileData = {
   stages: Stage[];
   gitError?: string;
   sourceReady?: Promise<void>;
+  sourceRead?: symbol;
   stagesReady?: Promise<void>;
+  parkedSource?: SourcePosition;
 };
+
+type SourcePosition = { left: number; top: number; selection: SourceSelection | undefined };
 
 export function createFilePane(api: ViewerClient) {
   const content = element("content");
   const fileName = element("file-name");
   const modeButtons = document.querySelectorAll<HTMLButtonElement>("[data-mode]");
+  const diffOptions = element("diff-options");
   const stageControl = element<HTMLSelectElement>("stage");
   let selected: State["selected"] = null;
   let busy = true;
@@ -46,13 +56,16 @@ export function createFilePane(api: ViewerClient) {
   let pendingRead:
     | {
         controller: AbortController;
+        requestedMode: Mode;
         selection: SourceSelection | undefined;
         retainedSource: HTMLElement | undefined;
-        location: LineLocation | undefined;
+        location: ReadingLocation | undefined;
+        recoveredPosition: SourcePosition | undefined;
       }
     | undefined;
-  // Only an unread explicit reference can survive a failed same-file sync.
-  let unreadLocation: LineLocation | undefined;
+  // A failed same-file sync can be retried without losing the reader's view.
+  let unreadLocation: ReadingLocation | undefined;
+  let unreadPosition: SourcePosition | undefined;
   let themedPreview = false;
   let rangeGutter: ReturnType<typeof createCodeRangeGutter> | undefined;
   let clearPaneNotice: (() => void) | undefined;
@@ -73,6 +86,7 @@ export function createFilePane(api: ViewerClient) {
     for (const button of modeButtons) {
       const choice = readMode(button.dataset["mode"]);
       const supported = choice !== undefined && supportsMode(choices, choice);
+      if (!supported && document.activeElement === button) content.focus({ preventScroll: true });
       button.hidden = choice !== "diff" && !supported;
       button.disabled = busy || !supported;
     }
@@ -84,22 +98,29 @@ export function createFilePane(api: ViewerClient) {
     busy = pending;
     renderControls();
   }
+  async function readSource(current: FileData, context: ViewContext, signal: AbortSignal) {
+    // A fresh read supersedes an earlier reply even if its underlying body has already arrived.
+    const version = Symbol();
+    current.sourceRead = version;
+    const ownsResult = () => current.sourceRead === version && !signal.aborted;
+    try {
+      const file = await api("read", { id: current.entry.id }, context, signal);
+      if (!ownsResult()) return;
+      current.file = file;
+      delete current.sourceError;
+    } catch (error) {
+      if (!ownsResult()) return;
+      delete current.file;
+      current.sourceError = errorMessage(error);
+    }
+    renderControls();
+  }
   function loadData(entry: SelectedFile, context: ViewContext): FileData {
     const controller = new AbortController();
     const { signal } = controller;
     const current: FileData = { entry, controller, stages: [] };
-    if (!entry.deleted && externalKind(entry) !== "pdf") {
-      current.sourceReady = api("read", { id: entry.id }, context, signal).then(
-        (file) => {
-          if (signal.aborted) return;
-          current.file = file;
-          renderControls();
-        },
-        (error: unknown) => {
-          if (!signal.aborted) current.sourceError = errorMessage(error);
-        },
-      );
-    }
+    if (!entry.deleted && externalKind(entry) !== "pdf")
+      current.sourceReady = readSource(current, context, signal);
     current.stagesReady = api("diff-stages", { id: entry.id }, context, signal).then(
       (result) => {
         if (signal.aborted) return;
@@ -108,7 +129,11 @@ export function createFilePane(api: ViewerClient) {
         renderControls();
       },
       (error: unknown) => {
-        if (!signal.aborted) current.gitError = errorMessage(error);
+        if (!signal.aborted)
+          current.gitError =
+            error instanceof ApiError && error.status === 403
+              ? reconnect
+              : "差分を取得できませんでした。ファイルを選び直して再試行してください。";
       },
     );
     return current;
@@ -122,37 +147,66 @@ export function createFilePane(api: ViewerClient) {
       button.classList.toggle("active", active);
       button.setAttribute("aria-pressed", String(active));
     }
-    element("diff-options").hidden = mode !== "diff";
+    // A changed file may no longer have a diff by the time keyboard navigation opens it.
+    if (mode !== "diff" && diffOptions.contains(document.activeElement))
+      content.focus({ preventScroll: true });
+    diffOptions.hidden = mode !== "diff";
   }
   async function show(
     entry: State["selected"],
     view: TabView,
     keepContent = false,
-    location?: LineLocation,
+    location?: ReadingLocation,
   ) {
     // An in-app sync keeps this file and mode. Keep its range even if another
     // sync supersedes the replacement read before a new gutter can render.
     // Keep the one-shot reference until the first replacement gutter can actually paint it.
     if (keepContent) location ??= pendingRead?.location ?? unreadLocation;
+    // Switching views of the same file does not discard the place where the reader left its source.
+    if (
+      !keepContent &&
+      !location &&
+      view.mode !== "code" &&
+      rangeGutter &&
+      data &&
+      data.entry === entry
+    )
+      data.parkedSource = {
+        left: content.scrollLeft,
+        top: content.scrollTop,
+        selection: rangeGutter.selection(),
+      };
     unreadLocation = undefined;
-    const selection =
-      keepContent && !location ? (rangeGutter?.selection() ?? pendingRead?.selection) : undefined;
+    const keepPosition = keepContent && !location;
+    const recoveredPosition = keepPosition
+      ? (pendingRead?.recoveredPosition ?? unreadPosition)
+      : undefined;
+    unreadPosition = undefined;
+    const selection = keepPosition
+      ? (rangeGutter?.selection() ?? pendingRead?.selection ?? recoveredPosition?.selection)
+      : undefined;
     // A sync of the same source keeps the reader geometry, even across a second pending sync.
-    const retainedSource =
-      keepContent && !location ? (rangeGutter?.element ?? pendingRead?.retainedSource) : undefined;
+    const retainedSource = keepPosition
+      ? (rangeGutter?.element ?? pendingRead?.retainedSource)
+      : undefined;
     pendingRead?.controller.abort();
     pendingRead = undefined;
     clearPaneNotice?.();
     clearPaneNotice = undefined;
+    const notifyReadResult = notifyIfUnchanged();
     rangeGutter?.dispose();
     rangeGutter = undefined;
     themedPreview = false;
     const { context } = view;
-    if (data?.entry !== entry) {
+    const sameData = data?.entry === entry;
+    if (!sameData) {
+      const parkedSource = keepPosition ? data?.parkedSource : undefined;
       data?.controller.abort();
       data = entry ? loadData(entry, context) : undefined;
+      if (data && parkedSource) data.parkedSource = parkedSource;
     }
     const current = data;
+    if (current && location) delete current.parkedSource;
     const previousMode = effectiveMode;
     committedMode = undefined;
     // Keep focus on the diff navigation controls while the next file is loading.
@@ -169,7 +223,14 @@ export function createFilePane(api: ViewerClient) {
     }
     const controller = new AbortController();
     const { signal } = controller;
-    pendingRead = { controller, selection, location, retainedSource };
+    pendingRead = {
+      controller,
+      requestedMode: view.mode,
+      selection,
+      location,
+      retainedSource,
+      recoveredPosition,
+    };
     if (retainedSource) retainedSource.inert = true;
     if (!keepContent) content.replaceChildren();
     content.setAttribute("aria-busy", "true");
@@ -180,8 +241,18 @@ export function createFilePane(api: ViewerClient) {
       // A regular file can render as soon as its content is ready. Only an
       // explicit/requested Diff or a missing source mode needs to wait for Git.
       if (view.mode === "diff" && current.stagesReady) await current.stagesReady;
-      if ((view.mode !== "diff" || !current.stages.length) && current.sourceReady)
-        await current.sourceReady;
+      if (view.mode !== "diff" || !current.stages.length) {
+        // An editor may have saved the working file while its Git comparison was open.
+        if (
+          !keepContent &&
+          !location &&
+          sameData &&
+          previousMode === "diff" &&
+          view.mode !== "diff"
+        )
+          await readSource(current, context, signal);
+        else if (current.sourceReady) await current.sourceReady;
+      }
       if (signal.aborted) return;
       const resolve = () =>
         resolveMode(
@@ -195,6 +266,12 @@ export function createFilePane(api: ViewerClient) {
         if (signal.aborted) return;
         resolved = resolve();
       }
+      // A working-copy failure can show a Git comparison instead of an error panel.
+      // Neither replacement owns the retained source's scroll or line range.
+      if (current.sourceError)
+        unreadPosition = retainedSource
+          ? { left: content.scrollLeft, top: content.scrollTop, selection }
+          : recoveredPosition;
       if (resolved?.mode !== previousMode) content.replaceChildren();
       presentMode(resolved?.mode);
       if (location && current.sourceError) unreadLocation = location;
@@ -206,13 +283,15 @@ export function createFilePane(api: ViewerClient) {
           (entry.deleted ? "表示できる差分がありません。" : undefined);
         if (problem) message(problem);
         else content.replaceChildren();
-        if (problem && current.sourceError) clearPaneNotice = notify(problem);
+        if (problem && current.sourceError) clearPaneNotice = notifyReadResult(problem);
         else if (location)
-          clearPaneNotice = notify("行番号はUTF-8のコード表示でのみ指定できます。");
+          clearPaneNotice = notifyReadResult("行番号はUTF-8のコード表示でのみ指定できます。");
         return;
       }
       let renderedView: HTMLElement;
       let lineSource: (SourceView & { relativePath: string }) | undefined;
+      const sourceFallback =
+        view.mode !== "diff" && resolved.mode === "diff" ? current.sourceError : undefined;
       if (resolved.mode === "diff") {
         stageControl.value = resolved.stage;
         const result = await api("diff", { id: entry.id, stage: resolved.stage }, context, signal);
@@ -222,13 +301,20 @@ export function createFilePane(api: ViewerClient) {
           return;
         }
         renderedView = await renderDiff(result.before, result.after);
-        if (result.notice) {
+        if (result.notice || sourceFallback) {
           const wrapper = document.createElement("div");
           wrapper.className = "diff-notice";
-          const notice = document.createElement("p");
-          notice.className = "message";
-          notice.textContent = result.notice;
-          wrapper.append(notice, renderedView);
+          // A file operation may own the shared status while this fallback is visible.
+          const fallback =
+            sourceFallback && `原文の代わりにGitの差分を表示しています。${sourceFallback}`;
+          for (const text of [fallback, result.notice]) {
+            if (!text) continue;
+            const notice = document.createElement("p");
+            notice.className = "message";
+            notice.textContent = text;
+            wrapper.append(notice);
+          }
+          wrapper.append(renderedView);
           renderedView = wrapper;
         }
       } else {
@@ -248,27 +334,48 @@ export function createFilePane(api: ViewerClient) {
       }
       if (signal.aborted) return;
       if (lineSource) {
+        const position = recoveredPosition ?? current.parkedSource;
+        const sourceSelection = selection ?? position?.selection;
+        // The file may have changed since the search. Never relocate an ambiguous match.
+        const staleMatch =
+          location?.searchTerm !== undefined &&
+          !foldSearchText(sourceLineContent(lineSource.source, location)).includes(
+            foldSearchText(location.searchTerm),
+          );
         rangeGutter = createCodeRangeGutter(lineSource.element, {
           source: lineSource.source,
           relativePath: lineSource.relativePath,
-          ...(location ? { location } : {}),
-          ...(selection ? { selection } : {}),
+          ...(location && !staleMatch
+            ? { location: { from: location.from, to: location.to } }
+            : {}),
+          ...(sourceSelection ? { selection: sourceSelection } : {}),
           clipboard: (text) => navigator.clipboard.writeText(text),
         });
-        if (rangeGutter.locationOutOfRange)
-          clearPaneNotice = notify("指定された行はファイルの範囲外です。");
+        if (staleMatch)
+          clearPaneNotice = notifyReadResult(
+            "検索結果の行に語句が見つかりません。もう一度検索してください。",
+          );
+        else if (rangeGutter.locationOutOfRange)
+          clearPaneNotice = notifyReadResult("指定された行はファイルの範囲外です。");
         content.replaceChildren(rangeGutter.element);
+        if (position) content.scrollTo(position.left, position.top);
+        delete current.parkedSource;
         rangeGutter.reveal();
       } else {
         content.replaceChildren(renderedView);
-        if (location) clearPaneNotice = notify("行番号はUTF-8のコード表示でのみ指定できます。");
+        if (sourceFallback) clearPaneNotice = notifyReadResult(sourceFallback);
+        else if (location)
+          clearPaneNotice = notifyReadResult("行番号はUTF-8のコード表示でのみ指定できます。");
       }
+      // A readable fallback does not make a failed comparison a successful empty diff.
+      if (view.mode === "diff" && resolved.mode !== "diff" && current.gitError && !clearPaneNotice)
+        clearPaneNotice = notifyReadResult(current.gitError);
       committedMode = resolved.mode;
     } catch (error) {
       if (!signal.aborted) {
         const text = errorMessage(error);
         message(text);
-        clearPaneNotice = notify(text);
+        clearPaneNotice = notifyReadResult(text);
       }
     } finally {
       clearTimeout(loadingTimer);
@@ -291,7 +398,8 @@ export function createFilePane(api: ViewerClient) {
       data?.controller.abort();
       data = loadData(entry, view.context);
     },
-    isDisplayed: (mode: Mode) => committedMode === mode,
+    isShowing: (mode: Mode) =>
+      committedMode === mode || (pendingRead?.requestedMode === mode && effectiveMode === mode),
     supports: (mode: Mode) => supportsMode(available(), mode),
     needsThemeRefresh: () => themedPreview,
   };

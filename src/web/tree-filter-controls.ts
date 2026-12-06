@@ -7,12 +7,12 @@ export function bindTreeFilterControls(
   change: (key: keyof TreeFilters, input: HTMLInputElement) => Promise<void>,
   cancelSearch: () => void,
 ) {
+  const explorer = element("explorer");
   const filterToggle = element<HTMLButtonElement>("tree-filter-toggle");
   const filterPanel = element("tree-filters");
   const treeQuery = element<HTMLInputElement>("tree-query");
   let filterTimer: ReturnType<typeof setTimeout> | undefined;
   let treeQueryGeneration = 0;
-  let runningTreeQuery: number | undefined;
   let pendingTreeQuery: number | undefined;
   function setFilterPanel(open: boolean, restoreFocus = false) {
     filterPanel.hidden = !open;
@@ -29,6 +29,20 @@ export function bindTreeFilterControls(
     )
       setFilterPanel(false);
   });
+  explorer.addEventListener(
+    "scroll",
+    () => {
+      if (filterPanel.hidden) return;
+      const viewport = explorer.getBoundingClientRect();
+      const panel = filterPanel.getBoundingClientRect();
+      // Keyboard movement within a short window may reveal part of the popup.
+      if (panel.bottom > viewport.top && panel.top < viewport.bottom) return;
+      const ownsFocus = filterPanel.contains(document.activeElement);
+      setFilterPanel(false);
+      if (ownsFocus) filterToggle.focus({ preventScroll: true });
+    },
+    { passive: true },
+  );
   window.addEventListener("blur", () => {
     if (!filterPanel.hidden && document.activeElement?.matches("iframe.document-preview"))
       setFilterPanel(false);
@@ -74,6 +88,9 @@ export function bindTreeFilterControls(
       const input = filterInputs[key];
       const reason = status?.unavailable[key] ?? "";
       if (next || !isBusy()) input.checked = displayed?.[key] ?? key === "excludeGit";
+      // Late Git metadata may disable the control reached by Tab after the plain listing.
+      if (reason && !isBusy() && document.activeElement === input)
+        treeQuery.focus({ preventScroll: true });
       // A failed first listing still lets the user turn off a saved filter and retry.
       input.disabled = isBusy() || (status ? Boolean(reason) : !requested?.[key]);
       input.parentElement!.title = reason;
@@ -93,20 +110,15 @@ export function bindTreeFilterControls(
   }
   async function runTreeQuery(current: number) {
     if (current !== treeQueryGeneration) return;
-    if (isBusy() || runningTreeQuery !== undefined) {
+    if (isBusy()) {
       pendingTreeQuery = current;
       return;
     }
-    runningTreeQuery = current;
+    // A new render cancels the previous listing and Git reads. Only workspace operations must settle first.
     try {
       await render(treeQuery.value, () => current === treeQueryGeneration);
     } catch (error) {
       if (current === treeQueryGeneration) notify(errorMessage(error));
-    } finally {
-      if (runningTreeQuery === current) {
-        runningTreeQuery = undefined;
-        resumePendingQuery();
-      }
     }
   }
   function refreshTreeQuery() {
@@ -139,10 +151,6 @@ export function bindTreeFilterControls(
     reset(sameFolder: boolean, clearQuery: boolean) {
       invalidate();
       status = undefined;
-      if (!sameFolder) {
-        // A request from the previous top must not hold the new top's filter.
-        runningTreeQuery = undefined;
-      }
       if (!sameFolder || clearQuery) treeQuery.value = "";
     },
     invalidate,

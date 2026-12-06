@@ -1,3 +1,7 @@
+// Older Git interprets "false" as a hook executable name. An empty override
+// disables filesystem monitoring in both hook-only and boolean-aware versions.
+export const DISABLE_GIT_FSMONITOR = "core.fsmonitor=";
+
 // A resident viewer can outlive the shell that started it. Do not let its
 // repository-routing overrides change what later, independent views inspect.
 const REPOSITORY_ENV = new Set([

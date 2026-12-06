@@ -5,9 +5,19 @@ import path from "node:path";
 
 export class UserError extends Error {}
 
+export const pathTooLongMessage =
+  "名前またはパスが長すぎます。短い名前または浅いフォルダを選んでください。";
+
+const unresolvedLinkMessage =
+  "シンボリックリンクを解決できません。リンクの循環や段数を確認してください。";
+
 export function explicitTargetError(reason: unknown): UserError | undefined {
   const code = nodeErrorCode(reason);
-  if (code === "ENOENT" || code === "ENOTDIR")
+  if (code === "ELOOP") return new UserError(unresolvedLinkMessage);
+  if (code === "ENAMETOOLONG") return new UserError(pathTooLongMessage);
+  if (code === "ENOTDIR")
+    return new UserError("指定したパスにフォルダではない項目があります。パスを確認してください。");
+  if (code === "ENOENT")
     return new UserError("指定されたファイル・フォルダが見つかりません。パスを確認してください。");
   if (code === "EACCES" || code === "EPERM")
     return new UserError("指定されたファイル・フォルダを開く権限がありません。");
@@ -81,10 +91,17 @@ export class Workspace {
   searchPath(root: string, id: unknown): string {
     return this.#decode("search", root, id);
   }
-  async open(target: string, boundary?: string): Promise<void> {
-    const resolved = await realpath(target);
+  async open(target: string, boundary?: string, kind?: "directory"): Promise<void> {
+    const changed = () => new UserError("フォルダが変わりました。ページを再読み込みしてください。");
+    const stillPresent = (error: unknown): never => {
+      if (kind === "directory" && (missingPath(error) || nodeErrorCode(error) === "ENOTDIR"))
+        throw changed();
+      throw error;
+    };
+    const resolved = await realpath(target).catch(stillPresent);
     if (boundary && !inside(boundary, resolved)) throw new UserError("表示範囲外のパスです。");
-    const info = await stat(resolved);
+    const info = await stat(resolved).catch(stillPresent);
+    if (kind === "directory" && !info.isDirectory()) throw changed();
     if (!info.isDirectory() && !info.isFile())
       throw new UserError("通常のファイル・フォルダだけを開けます。");
     this.root = info.isDirectory() ? resolved : path.dirname(resolved);
@@ -107,12 +124,26 @@ export class Workspace {
       this.root = actual;
     } catch (error) {
       if (missingPath(error) || nodeErrorCode(error) === "ENOTDIR") throw changed();
+      if (nodeErrorCode(error) === "ELOOP") throw new UserError(unresolvedLinkMessage);
       throw error;
     }
   }
   async resolve(id: unknown, missing = false): Promise<string> {
+    return this.#resolveEntry(id, missing ? "allow-missing" : "required");
+  }
+  async resolveGitFile(id: unknown): Promise<string> {
+    return this.#resolveEntry(id, "git-file");
+  }
+  async #resolveEntry(
+    id: unknown,
+    mode: "required" | "allow-missing" | "git-file",
+  ): Promise<string> {
     const target = this.entryPath(id);
     const root = this.root!;
+    const gitFile = mode === "git-file";
+    const absent = (reason: unknown) =>
+      missingPath(reason) || (gitFile && nodeErrorCode(reason) === "ENOTDIR");
+    const stale = () => new UserError("この項目は見つかりません。ページを再読み込みしてください。");
     try {
       const actual = await realpath(target);
       if (!inside(root, actual))
@@ -121,28 +152,34 @@ export class Workspace {
         );
       return actual;
     } catch (error) {
-      if (missing && missingPath(error)) {
+      if (nodeErrorCode(error) === "ELOOP") throw new UserError(unresolvedLinkMessage);
+      if (mode !== "required" && absent(error)) {
+        let blocked = nodeErrorCode(error) === "ENOTDIR";
         // A broken link is still an entry, not a Git-deleted file.
         const entry = await lstat(target).catch((entryError: unknown) => {
-          if (!missingPath(entryError)) throw entryError;
+          if (!absent(entryError)) throw entryError;
+          blocked ||= nodeErrorCode(entryError) === "ENOTDIR";
           return null;
         });
         if (entry) throw new UserError("この項目は安全に確認できません。");
-        // Check the closest existing parent itself, not just its resolved destination.
+        // Check the closest existing ancestor itself, not just its resolved destination.
+        // A regular file at that exact path can prevent access to an old Git file below it.
         let parent = path.dirname(target);
         for (;;) {
           try {
             const info = await lstat(parent);
             const actual = await realpath(parent);
             if (
-              !info.isDirectory() ||
+              (!info.isDirectory() && !(gitFile && info.isFile())) ||
               !inside(root, actual) ||
               path.relative(parent, actual) !== ""
             )
               throw new UserError("表示範囲外のパスです。");
+            if (blocked && info.isDirectory()) throw stale();
             break;
           } catch (parentError) {
-            if (!missingPath(parentError)) throw parentError;
+            if (!absent(parentError)) throw parentError;
+            blocked ||= nodeErrorCode(parentError) === "ENOTDIR";
             const next = path.dirname(parent);
             if (next === parent) throw new UserError("このパスは利用できません。");
             parent = next;
@@ -150,18 +187,15 @@ export class Workspace {
         }
         return target;
       }
-      if (missingPath(error) || nodeErrorCode(error) === "ENOTDIR")
-        throw new UserError("この項目は見つかりません。ページを再読み込みしてください。");
+      if (missingPath(error) || nodeErrorCode(error) === "ENOTDIR") throw stale();
       throw error;
     }
   }
   async parent(): Promise<void> {
     if (!this.root) throw new UserError("先にフォルダを開いてください。");
-    await this.open(path.dirname(this.root));
+    await this.open(path.dirname(this.root), undefined, "directory");
   }
   async top(id: unknown): Promise<void> {
-    const target = await this.resolve(id);
-    if (!(await lstat(target)).isDirectory()) throw new UserError("フォルダを選んでください。");
-    await this.open(target, this.root!);
+    await this.open(await this.resolve(id), this.root!, "directory");
   }
 }

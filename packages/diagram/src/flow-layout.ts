@@ -234,10 +234,8 @@ export function arrangeBoard(
     0,
     ...captions.map((label) => (horizontal ? label.height : label.width)),
   );
-  // Allow one full caption between neighboring branches in the roomier layout.
-  const gutter = spacious
-    ? Math.max(34, captionsAcross + captionLane - Math.min(...boxes.map(crossSize)))
-    : 34;
+  // The gutter is measured edge to edge: the entire caption must fit between neighboring boxes.
+  const gutter = spacious ? Math.max(34, captionsAcross + captionLane) : 34;
   const groupSizes = groups.map((group) =>
     group.reduce((size, i) => Math.max(size, mainSize(boxes[i])), 0),
   );
@@ -320,7 +318,8 @@ export function arrangeBoard(
     }
     return undefined;
   }
-  let rail = -14;
+  // The roomier pass must leave a caption lane inside the first outer rail as well.
+  let rail = spacious && captionsAcross > 0 ? -railGap : -14;
   const guides = boxes.map((box, i) => {
     const radius = groupSizes[ranks[i]] / 2 + 14;
     return {
@@ -328,6 +327,7 @@ export function arrangeBoard(
       to: xy(main(box) - sign * radius, cross(box)),
     };
   });
+  const gutterLoops = new Set<number>();
   const paths = connections.map(({ start, end, style, stroke, fromInside, toInside }, i): Path => {
     const a = boxes[start];
     const b = boxes[end];
@@ -345,8 +345,20 @@ export function arrangeBoard(
     const bend = outer[i] ? undefined : bendBetween(start, end, aCross, bCross, exit, entry);
     let route: Point[];
     if (bend === undefined) {
-      route = [aPort, xy(exit, aCross), xy(exit, rail), xy(entry, rail), xy(entry, bCross), bPort];
-      rail -= railGap;
+      // Let a sibling loop turn in its own gutter instead of tracing other states' loops.
+      const inGutter =
+        start === end && groups[ranks[start]][0] !== start && !gutterLoops.has(start);
+      const track = inGutter ? cross(a) - crossSize(a) / 2 - gutter / 2 : rail;
+      if (inGutter) gutterLoops.add(start);
+      else rail -= railGap;
+      route = [
+        aPort,
+        xy(exit, aCross),
+        xy(exit, track),
+        xy(entry, track),
+        xy(entry, bCross),
+        bPort,
+      ];
     } else {
       route = [aPort, xy(bend, aCross), xy(bend, bCross), bPort];
     }

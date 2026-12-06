@@ -4,7 +4,12 @@ import { execFile } from "node:child_process";
 import path from "node:path";
 import { lstat, realpath } from "node:fs/promises";
 import { isUtf8 } from "node:buffer";
-import { externalKind, isTextContent, mediaType, readRegular } from "./files.js";
+import {
+  contentSearchGitExcludes,
+  excludedContentDirectory,
+  excludedContentName,
+} from "./content-search-scope.js";
+import { isTextContent, mediaType, readRegular } from "./files.js";
 import { inside, UserError } from "./workspace.js";
 export interface GitChange {
   path: string;
@@ -13,21 +18,37 @@ export interface GitChange {
   worktreeStatus: string;
 }
 const LIMIT = 2 * 1024 * 1024;
-import { checkoutEnvironment } from "./git-environment.js";
+const GIT_TIMEOUT_MS = 6000;
+const INCOMPLETE_STATUS = "Gitの変更を一部確認できませんでした。アクセス権を確認してください。";
+import { checkoutEnvironment, DISABLE_GIT_FSMONITOR } from "./git-environment.js";
 type GitBounds = { timeout?: number; signal?: AbortSignal };
+type GitOptions = GitBounds & { explicitPathspecs?: true };
+
+class NoGitWorktree extends Error {}
+class GitStatusTooLarge extends Error {}
+
+function noWorktreeDiagnostic(stderr: string) {
+  const line = stderr.split(/\r?\n/u, 1)[0] ?? "";
+  return (
+    line === "fatal: not a git repository" ||
+    line === "fatal: this operation must be run in a work tree" ||
+    line.startsWith("fatal: not a git repository (or any of the parent directories): ") ||
+    line.startsWith("fatal: not a git repository (or any parent up to mount point ")
+  );
+}
 
 async function gitOutput(
   repo: string,
   args: string[],
   input?: Buffer,
-  bounds?: GitBounds,
-  partial?: "nul-paths",
+  bounds?: GitOptions,
+  overflow?: "keep-complete-paths" | "status-too-large",
 ): Promise<{ stdout: Buffer; incomplete: boolean }> {
   bounds?.signal?.throwIfAborted();
   const checkIgnore = args[0] === "check-ignore";
+  const findingRoot = args[0] === "rev-parse" && args[1] === "--show-toplevel";
   const discovering =
-    args[0] === "rev-parse" &&
-    (args[1] === "--show-toplevel" || args[1] === "--is-inside-work-tree");
+    findingRoot || (args[0] === "rev-parse" && args[1] === "--is-inside-work-tree");
   return new Promise((resolve, reject) => {
     const child = execFile(
       "git",
@@ -35,9 +56,9 @@ async function gitOutput(
         "--no-optional-locks",
         // check-ignore rejects even plain names under --literal-pathspecs.
         // Its caller passes ./-prefixed, NUL-delimited names via stdin instead.
-        ...(checkIgnore ? [] : ["--literal-pathspecs"]),
+        ...(checkIgnore || bounds?.explicitPathspecs ? [] : ["--literal-pathspecs"]),
         "-c",
-        "core.fsmonitor=false",
+        DISABLE_GIT_FSMONITOR,
         "-c",
         "submodule.recurse=false",
         "-c",
@@ -55,7 +76,7 @@ async function gitOutput(
       {
         encoding: "buffer",
         maxBuffer: LIMIT,
-        timeout: bounds?.timeout ?? 6000,
+        timeout: bounds?.timeout ?? GIT_TIMEOUT_MS,
         signal: bounds?.signal,
         windowsHide: true,
         env: {
@@ -76,26 +97,32 @@ async function gitOutput(
         },
       },
       (error, stdout, stderr) => {
+        const discoveryMessage =
+          discovering && error?.code === 128 ? stderr?.toString("utf8") : undefined;
         if (!error || (checkIgnore && error.code === 1)) {
           resolve({ stdout, incomplete: (stderr?.length ?? 0) > 0 });
         } else if (
-          discovering &&
-          error.code === 128 &&
+          discoveryMessage &&
           /^fatal: (?:not a git repository|gitfile does not point to a valid repository): /mu.test(
-            stderr?.toString("utf8") ?? "",
+            discoveryMessage,
           )
         ) {
           // A reported gitdir path is not Git's ordinary "no repository in parent directories".
           reject(new GitDiscoveryUnavailable("metadata"));
+        } else if (findingRoot && discoveryMessage && noWorktreeDiagnostic(discoveryMessage)) {
+          reject(new NoGitWorktree());
         } else if (
-          partial === "nul-paths" &&
+          overflow &&
           error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" &&
           stdout.length === LIMIT &&
           stderr?.length === 0 &&
           !bounds?.signal?.aborted
         ) {
-          // execFile retains the byte prefix. A partial UTF-8 character or path is never a record.
-          resolve({ stdout: stdout.subarray(0, stdout.lastIndexOf(0) + 1), incomplete: true });
+          if (overflow === "status-too-large") reject(new GitStatusTooLarge());
+          else {
+            // execFile retains the byte prefix. A partial UTF-8 character or path is never a record.
+            resolve({ stdout: stdout.subarray(0, stdout.lastIndexOf(0) + 1), incomplete: true });
+          }
         } else reject(error);
       },
     );
@@ -109,7 +136,7 @@ async function git(
   repo: string,
   args: string[],
   input?: Buffer,
-  bounds?: GitBounds,
+  bounds?: GitOptions,
 ): Promise<Buffer> {
   return (await gitOutput(repo, args, input, bounds)).stdout;
 }
@@ -125,16 +152,19 @@ export class GitDiscoveryUnavailable extends UserError {
 
 export async function detectRepository(top: string, signal?: AbortSignal): Promise<string | null> {
   try {
-    return (
-      await git(top, ["rev-parse", "--show-toplevel"], undefined, signal ? { signal } : undefined)
-    )
-      .toString("utf8")
-      .replace(/\r?\n$/u, "");
+    const output = await git(
+      top,
+      ["rev-parse", "--show-toplevel"],
+      undefined,
+      signal ? { signal } : undefined,
+    );
+    // On POSIX a CR before the final LF can be part of the actual directory name.
+    return output.toString("utf8").replace(process.platform === "win32" ? /\r?\n$/u : /\n$/u, "");
   } catch (error) {
     signal?.throwIfAborted();
-    if (error instanceof GitDiscoveryUnavailable) throw error;
+    if (error instanceof NoGitWorktree) return null;
     if (nodeErrorCode(error) === "ENOENT") throw new GitDiscoveryUnavailable("executable");
-    return null;
+    throw error;
   }
 }
 
@@ -142,7 +172,7 @@ export async function detectRepository(top: string, signal?: AbortSignal): Promi
 export async function searchWorktreePaths(
   top: string,
   signal: AbortSignal,
-): Promise<{ paths: string[]; incomplete: boolean } | null> {
+): Promise<{ paths: Iterable<string>; incomplete: boolean } | null> {
   const bounds = { timeout: 750, signal };
   try {
     const insideWorktree = await git(
@@ -192,16 +222,13 @@ export async function searchWorktreePaths(
         "--exclude=node_modules/",
         "--exclude=.venv/",
         "--exclude=**/.nuget/packages/",
-        "--exclude=.env",
-        "--exclude=.env.*",
-        "--exclude=.env-*",
-        "--exclude=.env_*",
+        ...contentSearchGitExcludes,
         "--",
         ".",
       ],
       undefined,
       bounds,
-      "nul-paths",
+      "keep-complete-paths",
     );
   // Keep absent sparse directories as single entries instead of spending the search budget
   // expanding their tracked files. Older Git does not know this ls-files option.
@@ -214,9 +241,39 @@ export async function searchWorktreePaths(
       throw error;
     return inventory(false);
   });
-  if (!isUtf8(stdout)) throw new UserError("ファイル名を読み取れません。");
-  // Git can return the readable paths and warn about skipped directories even on success.
-  return { paths: stdout.toString("utf8").split("\0").filter(Boolean), incomplete };
+  // Validate the bounded byte inventory even if a hit limit stops iteration early.
+  // Decode a filename only as the search consumes it, not every name in a large index.
+  const valid = isUtf8(stdout);
+  return { paths: names(), incomplete: incomplete || (!valid && hasUnusableSearchPath()) };
+
+  function* records() {
+    for (let start = 0; start < stdout.length;) {
+      const end = stdout.indexOf(0, start);
+      if (end < 0) return;
+      if (end > start) yield [start, end] as const;
+      start = end + 1;
+    }
+  }
+  function* names() {
+    for (const [start, end] of records()) {
+      if (valid || isUtf8(stdout.subarray(start, end))) yield stdout.toString("utf8", start, end);
+    }
+  }
+  function hasUnusableSearchPath(): boolean {
+    for (const [start, end] of records()) {
+      const bytes = stdout.subarray(start, end);
+      if (isUtf8(bytes)) continue;
+      // Replacement characters cannot create an ASCII exclusion name. This spelling is
+      // only for identifying excluded components; it is never yielded as a file to open.
+      const target = path.resolve(top, bytes.toString("utf8"));
+      if (
+        !excludedContentName(path.basename(target)) &&
+        !excludedContentDirectory(top, path.dirname(target))
+      )
+        return true;
+    }
+    return false;
+  }
 }
 
 // Never pass directory contents as a shell command or one unbounded argument
@@ -347,7 +404,7 @@ export async function ignoredNames(
   for (const name of ignoredContents) ignored.add(name);
   return ignored;
 }
-async function readStatus(repo: string, top: string, signal?: AbortSignal) {
+async function readStatus(repo: string, top: string, signal?: AbortSignal, file?: string) {
   const bounds = signal ? { signal } : undefined;
   // status can run clean/process filters merely to compare working files, including
   // filters inherited from user/system config. Do not execute status in such repos.
@@ -366,7 +423,50 @@ async function readStatus(repo: string, top: string, signal?: AbortSignal) {
   } catch (error) {
     if (nodeErrorCode(error) !== 1) throw error;
   }
-  const relative = path.relative(repo, top).split(path.sep).join("/") || ".";
+  const deadline = performance.now() + GIT_TIMEOUT_MS;
+  const recovery =
+    file !== undefined &&
+    inside(top, file) &&
+    inside(repo, file) &&
+    path.relative(file, top) !== "";
+  try {
+    return await statusAt(repo, top, top, bounds, recovery);
+  } catch (error) {
+    signal?.throwIfAborted();
+    // A large list of unrelated changes should not erase a verified modification,
+    // but a scoped status cannot establish the source of a rename or copy.
+    const remaining = Math.floor(deadline - performance.now());
+    if (!recovery || !(error instanceof GitStatusTooLarge) || remaining <= 0) throw error;
+    try {
+      const selected = await statusAt(repo, top, file, { ...bounds, timeout: remaining });
+      signal?.throwIfAborted();
+      const [change] = selected.changes;
+      const code = change && change.indexStatus + change.worktreeStatus;
+      if (
+        !selected.incomplete &&
+        selected.changes.length === 1 &&
+        change &&
+        path.relative(file, change.path) === "" &&
+        code &&
+        /^[ MT]{2}$/u.test(code) &&
+        code !== "  "
+      )
+        return selected;
+    } catch {
+      signal?.throwIfAborted();
+    }
+    throw error;
+  }
+}
+
+async function statusAt(
+  repo: string,
+  top: string,
+  scope: string,
+  bounds?: GitBounds,
+  recoverOverflow = false,
+) {
+  const relative = path.relative(repo, scope).split(path.sep).join("/") || ".";
   const { stdout, incomplete } = await gitOutput(
     repo,
     [
@@ -380,11 +480,14 @@ async function readStatus(repo: string, top: string, signal?: AbortSignal) {
     ],
     undefined,
     bounds,
+    recoverOverflow ? "status-too-large" : undefined,
   );
   if (!isUtf8(stdout))
     throw new UserError("UTF-8でないファイル名があるため、Gitの変更一覧を取得できません。");
   const records = stdout.toString("utf8").split("\0").values();
   const result: GitChange[] = [];
+  const stagedMoves = new Set<string>(),
+    worktreeMoves = new Set<string>();
   for (const record of records) {
     if (!record) continue;
     if (record.length < 4 || record[2] !== " ")
@@ -397,11 +500,22 @@ async function readStatus(repo: string, top: string, signal?: AbortSignal) {
       const original = records.next().value;
       if (!original) throw new UserError("Gitの変更元パスを読み取れません。");
       change.originalPath = path.resolve(repo, original);
+      if (indexStatus === "R") stagedMoves.add(change.originalPath);
+      if (worktreeStatus === "R") worktreeMoves.add(change.originalPath);
     }
     if (inside(top, target)) result.push(change);
     // A rename leaving the subtree still needs a deleted source entry.
     if (change.originalPath && inside(top, change.originalPath) && !inside(top, target))
       result.push({ ...change, path: change.originalPath, indexStatus: "D" });
+  }
+  // Renames are reported at their destinations. A source that also has an
+  // independent change in the other stage must stay selectable at its old path.
+  if (stagedMoves.size || worktreeMoves.size) {
+    for (const change of result) {
+      if (change.indexStatus === " " && stagedMoves.has(change.path)) change.indexStatus = "D";
+      if (change.worktreeStatus === " " && worktreeMoves.has(change.path))
+        change.worktreeStatus = "D";
+    }
   }
   // Git may omit unreadable directories while still returning a usable status.
   return { changes: result, incomplete };
@@ -423,9 +537,10 @@ async function hasHead(repo: string, bounds?: GitBounds): Promise<boolean> {
     if (nodeErrorCode(error) !== 1) throw error;
     // Only a symbolic HEAD whose branch ref does not exist is an unborn branch.
     // A damaged/missing referenced object is not an empty side of the diff.
+    // Git allows Unicode spaces in ref names; remove only the output record terminator.
     const ref = (await git(repo, ["symbolic-ref", "--quiet", "HEAD"], undefined, bounds))
       .toString("utf8")
-      .trim();
+      .replace(/\r?\n$/u, "");
     try {
       await git(repo, ["show-ref", "--verify", "--quiet", ref], undefined, bounds);
     } catch (refError) {
@@ -451,9 +566,17 @@ async function blob(
       repo,
       rev
         ? ["ls-tree", "-z", "HEAD", "--", relative]
-        : ["ls-files", "--stage", "-z", "--", relative],
+        : [
+            "ls-files",
+            "--stage",
+            "-z",
+            "--",
+            // A plain pathspec also lists every indexed child if a directory replaced the file.
+            `:(literal)${relative}`,
+            `:(exclude,literal)${relative}/`,
+          ],
       undefined,
-      bounds,
+      rev ? bounds : { ...bounds, explicitPathspecs: true },
     )
   )
     .toString("utf8")
@@ -485,14 +608,14 @@ async function blob(
     throw error;
   }
 }
-export async function repositoryState(root: string, signal?: AbortSignal) {
+export async function repositoryState(root: string, signal?: AbortSignal, selectedFile?: string) {
   let repo: string | null = null;
   let changes: GitChange[] = [];
   let gitMessage: string | null = null;
   let incomplete = false;
   try {
     repo = await detectRepository(root, signal);
-    if (repo) ({ changes, incomplete } = await readStatus(repo, root, signal));
+    if (repo) ({ changes, incomplete } = await readStatus(repo, root, signal, selectedFile));
   } catch (error) {
     signal?.throwIfAborted();
     gitMessage =
@@ -519,14 +642,19 @@ function diffChange(file: string, stage: Stage, changes: GitChange[]) {
   return { change, status, changed: hasChange(status) };
 }
 
+function binaryDiffPath(target: string) {
+  const mime = mediaType(target);
+  return mime === "application/pdf" || isRasterMime(mime);
+}
+
 export async function readDiffStages(
   root: string,
   file: string,
   signal?: AbortSignal,
 ): Promise<DiffStages> {
   signal?.throwIfAborted();
-  if (externalKind(file) === "pdf" || isRasterMime(mediaType(file))) return { stages: [] };
-  const { repo, changes, gitMessage, incomplete } = await repositoryState(root, signal);
+  if (binaryDiffPath(file)) return { stages: [] };
+  const { repo, changes, gitMessage, incomplete } = await repositoryState(root, signal, file);
   if (gitMessage) return { stages: [], message: gitMessage };
   if (!repo) return { stages: [] };
   const relevant = changes.filter((item) => item.path === file || item.originalPath === file);
@@ -545,8 +673,28 @@ export async function readDiffStages(
       message ??= error instanceof UserError ? error.message : "Gitの比較対象を読み込めません。";
     }
   }
-  if (incomplete) message ??= "Gitの変更を一部確認できませんでした。アクセス権を確認してください。";
+  if (incomplete) message ??= INCOMPLETE_STATUS;
   return { stages, ...(!stages.length && message ? { message } : {}) };
+}
+
+export async function readSelectedDiff(
+  root: string,
+  file: string,
+  stage: Stage,
+  signal?: AbortSignal,
+): Promise<GitDiff> {
+  const { repo, changes, gitMessage, incomplete } = await repositoryState(root, signal, file);
+  if (!repo || gitMessage)
+    return {
+      before: "",
+      after: "",
+      binary: false,
+      message: gitMessage ?? "表示中のフォルダはGit管理外です。",
+    };
+  // An incomplete inventory may prove a recorded change, but not the absence of one.
+  if (incomplete && !diffChange(file, stage, changes).changed)
+    return { before: "", after: "", binary: false, message: INCOMPLETE_STATUS };
+  return readDiff(repo, file, stage, changes, root, signal);
 }
 
 export async function readDiff(
@@ -582,11 +730,14 @@ export async function readDiff(
       binary: false,
       message: "未追跡のファイルにはステージ済みの差分がありません。「未ステージ」で確認できます。",
     };
-  const source = status === "R" || status === "C" ? (change?.originalPath ?? file) : file;
+  const original = change?.originalPath;
+  const source = status === "R" || status === "C" ? (original ?? file) : file;
   if (
-    externalKind(file) === "pdf" ||
-    externalKind(source) === "pdf" ||
-    (!changed && change?.originalPath && externalKind(change.originalPath) === "pdf")
+    binaryDiffPath(file) ||
+    (original &&
+      (source === original || !changed) &&
+      inside(boundary, original) &&
+      binaryDiffPath(original))
   ) {
     return changed
       ? { before: "", after: "", binary: true, message: "バイナリの差分はテキスト表示できません。" }
@@ -606,18 +757,36 @@ export async function readDiff(
       staged && status === "A",
     );
   }
-  if (staged) after = await blob(repo, "", file, "変更後", bounds);
-  else if (change || before !== undefined) {
+  if (staged) {
+    // A file added with intent after a staged deletion has an empty index
+    // placeholder, but it is still absent from the staged comparison.
+    if (status !== "D") after = await blob(repo, "", file, "変更後", bounds);
+  }
+  // Without an index blob, only a change in this stage makes the working file comparable.
+  else if (changed || before !== undefined) {
+    const deleted = status === "D" || change?.indexStatus === "D";
     try {
       signal?.throwIfAborted();
       // A directory at a deleted file's path has no working-tree file contents.
       const replacedByDirectory =
-        (status === "D" || change?.indexStatus === "D") &&
+        deleted &&
         (await lstat(file)).isDirectory() &&
         path.relative(file, await realpath(file)) === "";
       if (!replacedByDirectory) after = await readRegular(file, LIMIT, root, false, signal);
     } catch (error) {
-      if (!missingPath(error)) throw error;
+      // A regular file replacing an ancestor also leaves no working-tree side.
+      if (!missingPath(error) && nodeErrorCode(error) !== "ENOTDIR") throw error;
+      // An absent working side is a deletion only when Git recorded it. This also
+      // covers sparse checkouts and a newly created file vanishing after status.
+      if (!deleted) {
+        signal?.throwIfAborted();
+        return {
+          before: "",
+          after: "",
+          binary: false,
+          message: "作業ツリーに比較対象が見つかりません。Gitで削除は確認されていません。",
+        };
+      }
     }
   }
   signal?.throwIfAborted();

@@ -1,5 +1,11 @@
 import { expect, it } from "vite-plus/test";
-import { createRegistry, tokenize, validTokens, type Language } from "../src/index.ts";
+import {
+  createRegistry,
+  tokenize,
+  validTokens,
+  type Language,
+  type TokenKind,
+} from "../src/index.ts";
 import { css } from "../src/languages/css.ts";
 import { html, xml } from "../src/languages/markup.ts";
 
@@ -295,4 +301,133 @@ it("classifies descriptors of declaration-only CSS at-rules as properties, not s
   ]);
   expect(tokens.filter((t) => t.kind === "literal").map((t) => t.text)).toEqual(["#0bf", "#abd"]);
   expect(tokens.filter((t) => t.kind === "tag").map((t) => t.text)).toContain("article");
+});
+
+it("preserves escaped CSS grouping names and Unicode declarations across a nested selector", () => {
+  const source = String.raw`.通知𐐨 { @\6d edia (width > 1e1px) {
+    --\1F408 /**/: var(--source, "}; <>");
+    &:is(.応答🐈, [aria-label="}"]) { width: calc(1e2px + .25rem); color: #affe; }
+    opacity: 2.5e-1;
+  } }`;
+  const tokens = marked(source, css);
+  const of = (kind: TokenKind) =>
+    tokens.filter((token) => token.kind === kind).map(({ text }) => text);
+  expect(of("keyword")).toEqual([String.raw`@\6d edia`]);
+  expect(of("property")).toEqual([String.raw`--\1F408 `, "width", "color", "opacity"]);
+  expect(of("number")).toEqual(["1e1px", "1e2px", ".25rem", "2.5e-1"]);
+  expect(of("literal")).toEqual(["#affe"]);
+  expect(of("string")).toEqual(['"}; <>"', '"}"']);
+});
+
+it("reads font feature names as declarations only in their containing feature blocks", () => {
+  const source = [
+    '@FONT-feature-values "明朝🐈" {',
+    "  font-display: swap;",
+    "  @stylistic { Formal: 1; formal: 2 }",
+    "  @historical-forms { old: 1 }",
+    String.raw`  @\73 tyleset { 角𐐨/**/: 1 2 }`,
+    "  @character-variant { narrow: 3 2 }",
+    "  @swash { flowing: 3 }",
+    "  @ornaments { leaf: 1 }",
+    "  @annotation { circled: 2 }",
+    "  @unknown { untouched: 9 }",
+    "}",
+    "@styleset { outside: 4 }",
+    ".sample { font-variant-alternates: styleset(角𐐨) }",
+  ].join("\r\n");
+  const tokens = marked(source, css);
+  expect(tokens.filter(({ kind }) => kind === "property").map(({ text }) => text)).toEqual([
+    "font-display",
+    "Formal",
+    "formal",
+    "old",
+    "角𐐨",
+    "narrow",
+    "flowing",
+    "leaf",
+    "circled",
+    "font-variant-alternates",
+  ]);
+  expect(tokens.filter(({ kind }) => kind === "function").map(({ text }) => text)).toEqual([
+    "styleset",
+  ]);
+});
+
+it("distinguishes attribute selector names, values and comparison flags from type selectors", () => {
+  const source = [
+    '@namespace html "urn:html";',
+    'article:has([data-状態=準備 I]), [html|lang|=ja], [*|data-\u{10428}="🐈" s], [|hidden] {',
+    "  grid-template-columns: [sidebar] 1fr [content] 2fr;",
+    "  color: #08f;",
+    "}",
+  ].join("\r\n");
+  const tokens = marked(source, css);
+  const of = (kind: TokenKind) => tokens.filter((t) => t.kind === kind).map((t) => t.text);
+  expect(of("tag")).toEqual(["article"]);
+  expect(of("attribute")).toEqual(["data-状態", "html", "lang", "data-𐐨", "hidden"]);
+  expect(of("string")).toEqual(['"urn:html"', "準備", "ja", '"🐈"']);
+  expect(of("keyword")).toEqual(["@namespace", "I", "s"]);
+  expect(of("property")).toEqual(["grid-template-columns", "color"]);
+  expect(of("literal")).toEqual(["#08f"]);
+  const local = tokens.find((token) => token.text === "data-𐐨");
+  expect(local).toMatchObject({
+    from: source.indexOf("data-𐐨"),
+    to: source.indexOf("data-𐐨") + "data-𐐨".length,
+  });
+});
+
+it.each(["@scope", String.raw`@\73 cope`])(
+  "recognizes attribute selectors in both root and limit of %s",
+  (scope) => {
+    const source = [
+      scope + ' ([data-役割=editor I]) to ([data-𐐨="🐈" s]) {',
+      "  a[data-link] { grid-template-columns: [start] 1fr [end] }",
+      "}",
+      "@supports (--example: [optional]) { a { color: #08f } }",
+    ].join("\r\n");
+    const tokens = marked(source, css);
+    const of = (kind: TokenKind) =>
+      tokens.filter((token) => token.kind === kind).map(({ text }) => text);
+    expect(of("attribute")).toEqual(["data-役割", "data-𐐨", "data-link"]);
+    expect(of("string")).toEqual(["editor", '"🐈"']);
+    expect(of("keyword")).toEqual([scope, "I", "s", "@supports"]);
+    expect(of("property")).toEqual(["grid-template-columns", "color"]);
+  },
+);
+
+it("distinguishes scope boundary type and ID selectors from at-rule values", () => {
+  const source = [
+    "@scope (main#catalog) to (section#archive) {",
+    "  article.card:has(img[data-preview]) { color: #08f; }",
+    "}",
+    "@supports (--example: #unchanged) { span { color: #123; } }",
+  ].join("\n");
+  const tokens = marked(source, css);
+  const of = (kind: TokenKind) =>
+    tokens.filter((token) => token.kind === kind).map(({ text }) => text);
+  expect(of("tag")).toEqual(["main", "section", "article", "img", "span"]);
+  expect(of("attribute")).toEqual(["#catalog", "#archive", ".card", "data-preview"]);
+  expect(of("literal")).toEqual(["#08f", "#123"]);
+});
+
+it("keeps CSS attribute escapes and incomplete text in their original ranges", () => {
+  const name = String.raw`data-\73 tate`;
+  const source = `a[${name} = "unfinished\r\n]\r\n.card { color: #08f }`;
+  const tokens = marked(source, css);
+  expect(tokens.filter(({ kind }) => kind === "attribute").map(({ text }) => text)).toEqual([
+    name,
+    ".card",
+  ]);
+  expect(tokens.filter(({ kind }) => kind === "string").map(({ text }) => text)).toEqual([
+    '"unfinished',
+  ]);
+  expect(tokens.filter(({ kind }) => kind === "property").map(({ text }) => text)).toEqual([
+    "color",
+  ]);
+  expect(marked("a[data-𐐨=準備", css).at(-1)).toEqual({
+    kind: "string",
+    from: "a[data-𐐨=".length,
+    to: "a[data-𐐨=準備".length,
+    text: "準備",
+  });
 });

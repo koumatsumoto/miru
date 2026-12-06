@@ -1,4 +1,4 @@
-import { countDiffLines, maxDiffLines } from "@koumatsumoto/miru-diff";
+import { exceedsDiffLineLimit } from "@koumatsumoto/miru-diff";
 import type { DiffPart } from "@koumatsumoto/miru-diff";
 import { compareLines } from "./reading/worker-client";
 
@@ -52,13 +52,13 @@ export async function renderDiff(
     gutter.textContent = numbers;
     gutter.className = "line-number";
     const code = document.createElement("span");
-    code.textContent = text || " ";
+    code.textContent = text;
     line.append(gutter, code);
     if (hunk !== undefined) line.setAttribute("data-diff-hunk", String(hunk));
     pane.append(line);
     return code;
   }
-  if (countDiffLines(before) + countDiffLines(after) > maxDiffLines) {
+  if (exceedsDiffLineLimit(before, after)) {
     const message = document.createElement("p");
     message.className = "message";
     message.textContent =
@@ -66,13 +66,14 @@ export async function renderDiff(
     return message;
   }
   const comparison = await compare(before, after);
-  if (comparison.status !== "ok") {
+  // A worker failure is retryable, not a completed view like a documented limit.
+  if (comparison.status === "unavailable")
+    throw new Error("差分を計算できませんでした。「差分」を選び直してください。");
+  if (comparison.status === "limit") {
     const message = document.createElement("p");
     message.className = "message";
     message.textContent =
-      comparison.status === "limit"
-        ? "この差分は複雑すぎるため表示できません。専用の差分ツールを使ってください。"
-        : "差分を計算できませんでした。ファイルを開き直してください。";
+      "この差分は複雑すぎるため表示できません。専用の差分ツールを使ってください。";
     return message;
   }
   let hunk = 0;
@@ -83,8 +84,8 @@ export async function renderDiff(
     inline: InlineLines = [],
   ) {
     if (!lines.length) return;
-    const display = lines.map((line) => line || " ");
-    const text = display.join("\n");
+    // The numbered gutter gives blank source lines their height without changing copied text.
+    const text = lines.join("\n");
     const numbers = lines.map(() => String(kind === "removed" ? oldLine++ : newLine++)).join("\n");
     const code = block(pane, text, numbers, kind, hunk);
     if (!inline.some(({ ranges }) => ranges.length)) return;
@@ -102,7 +103,7 @@ export async function renderDiff(
         code.append(change);
         cursor = start + to;
       }
-      start += display[index].length + 1;
+      start += lines[index].length + 1;
     }
     if (cursor < text.length) code.append(text.slice(cursor));
   }
@@ -155,7 +156,7 @@ export async function renderDiff(
     } else {
       const lines = sourceLines(part.value);
       if (!lines.length) continue;
-      const text = lines.map((line) => line || " ").join("\n");
+      const text = lines.join("\n");
       block(left, text, lines.map(() => String(oldLine++)).join("\n"), "");
       block(right, text, lines.map(() => String(newLine++)).join("\n"), "");
     }
@@ -164,30 +165,26 @@ export async function renderDiff(
     block(left, "（空）", "", "");
     block(right, "（空）", "", "");
   }
-  let syncing = false;
-  const horizontal = new Map([
-    [left, left.scrollLeft],
-    [right, right.scrollLeft],
-  ]);
-  for (const [source, target] of [
-    [left, right],
-    [right, left],
+  // A scroll event describes both axes. Ignore only the coordinate mirrored
+  // onto this pane, not a simultaneous independent movement on its other axis.
+  const leftPosition = { top: 0, x: 0 };
+  const rightPosition = { top: 0, x: 0 };
+  for (const [source, target, own, peer] of [
+    [left, right, leftPosition, rightPosition],
+    [right, left, rightPosition, leftPosition],
   ] as const)
     source.onscroll = () => {
-      const x = source.scrollLeft;
-      const movedHorizontally = x !== horizontal.get(source);
-      horizontal.set(source, x);
-      if (syncing) return;
-      syncing = true;
-      target.scrollTop = source.scrollTop;
-      // Moving to a hunk changes only scrollTop, even when only one pane is wide.
-      if (movedHorizontally) {
-        target.scrollLeft = x;
-        horizontal.set(target, target.scrollLeft);
+      if (source.scrollTop !== own.top) {
+        own.top = source.scrollTop;
+        target.scrollTop = own.top;
+        peer.top = target.scrollTop;
       }
-      requestAnimationFrame(() => {
-        syncing = false;
-      });
+      if (source.scrollLeft !== own.x) {
+        own.x = source.scrollLeft;
+        target.scrollLeft = own.x;
+        // The narrower side may clamp the requested movement.
+        peer.x = target.scrollLeft;
+      }
     };
   wrapper.append(left, right);
   return wrapper;

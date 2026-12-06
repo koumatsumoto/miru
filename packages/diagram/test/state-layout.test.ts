@@ -172,3 +172,42 @@ it("keeps equally named compound headings connected to their own frames", () => 
   expect(paths[1].points[0].y).toBeCloseTo(bounds(first).bottom);
   expect(paths[1].points.at(-1)?.y).toBeCloseTo(bounds(second).top);
 });
+
+it("keeps separately labelled retries on their state when an unrelated transition changes rank", () => {
+  const diagram: State = {
+    kind: "state",
+    nodes: [
+      { id: "Group", kind: "compound", label: "Order" },
+      ...["Queued", "Retry", "Source", "Done"].map((id) => ({
+        parent: "Group",
+        id,
+        kind: "state" as const,
+        label: id,
+      })),
+    ],
+    edges: [
+      { from: "Retry", to: "Retry", label: "retry" },
+      { from: "Source", to: "Done", label: "deliver" },
+      { from: "Retry", to: "Retry", label: "refresh" },
+      { from: "Retry", to: "Retry", label: "reopen" },
+    ],
+  };
+  const { boxes, frames, paths } = layoutState(diagram, measure);
+  const [, retry, source, done] = boxes;
+  const [first, delivery, second, third] = paths;
+  for (const box of boxes) contained(box, frames![0]);
+  const rails = [first, second, third].map(({ points }) => {
+    for (const end of [points[0], points.at(-1)!])
+      expect(Math.abs(end.x - retry.x)).toBeLessThan(retry.width / 2);
+    expect(points[0].y).toBe(bounds(retry).bottom);
+    expect(points.at(-1)?.y).toBe(bounds(retry).top);
+    return Math.min(...points.map(({ x }) => x));
+  });
+  expect(new Set(rails).size).toBe(3);
+  expect(delivery.points[0]).toEqual({ x: source.x, y: bounds(source).bottom });
+  expect(delivery.points.at(-1)).toEqual({ x: done.x, y: bounds(done).top });
+  expect(paths.every(({ arrow }) => arrow)).toBe(true);
+  expect(paths.map(({ caption }) => caption?.label.lines.join(""))).toEqual(
+    diagram.edges.map(({ label }) => label),
+  );
+});

@@ -7,6 +7,13 @@ function parseState(body: string) {
   return result;
 }
 
+it("keeps the same state and transition model for the original Mermaid header", () => {
+  const source =
+    "Ready --> Review; Review --> [*]\n" +
+    'state "確認" as Review {\n[*] --> Check; Check --> [*]\n}';
+  expect(parseDiagram("stateDiagram\n" + source)).toEqual(parseState(source));
+});
+
 it("keeps implicit state identities when aliases and descriptions are defined later", () => {
   const diagram = parseState(
     "Draft --> Check: 申請\r\n" +
@@ -34,6 +41,39 @@ it("reads aliases and transition text as literal labels with URLs, colons, and s
   );
   expect(diagram.nodes[0].label).toBe("https://example.test:443; <注記> %% 原文");
   expect(diagram.edges.map(({ label }) => label)).toEqual(["完了; 次の段階", "12:30に再開;手動"]);
+});
+
+it("connects Unicode state identifiers without requiring romanized aliases", () => {
+  const diagram = parseState(
+    'state "受付中" as 受付; 受付-->工程２: 確認\n' +
+      'state "処理の流れ" as 工程２ {\n' +
+      "[*] --> 𠮷田; 𠮷田 --> Cafe\u0301; Cafe\u0301 --> [*]\n" +
+      "}\n工程２ --> 完了",
+  );
+  expect(diagram.nodes.filter(({ kind }) => kind === "state" || kind === "compound")).toEqual([
+    { id: "受付", kind: "state", label: "受付中" },
+    { id: "工程２", kind: "compound", label: "処理の流れ" },
+    { id: "𠮷田", kind: "state", label: "𠮷田", parent: "工程２" },
+    { id: "Cafe\u0301", kind: "state", label: "Cafe\u0301", parent: "工程２" },
+    { id: "完了", kind: "state", label: "完了" },
+  ]);
+  expect(diagram.edges).toMatchObject([
+    { from: "受付", to: "工程２", label: "確認" },
+    { to: "𠮷田" },
+    { from: "𠮷田", to: "Cafe\u0301" },
+    { from: "Cafe\u0301" },
+    { from: "工程２", to: "完了" },
+  ]);
+});
+
+it("does not treat Unicode punctuation, styles or whitespace as part of a state ID", () => {
+  for (const line of [
+    "受付。 --> 工程",
+    "受付 工程 --> 完了",
+    "受付:::strong",
+    "受付 --> 別の区画/下書き",
+  ])
+    expect(() => parseState("準備\n" + line), line).toThrow(/3行目/u);
 });
 
 it("distinguishes initial and final markers in each scope and never collides with a named state", () => {
@@ -189,15 +229,24 @@ it("rejects an initialization directive even after plain state labels", () => {
   expect(() => parseState("A --> B: 繰り返す %%{init: {}}%%")).toThrow("初期化指示");
 });
 
-it("sets independent state, transition and nesting limits on semicolon-separated bodies", () => {
+it("sets independent state and transition limits on semicolon-separated bodies", () => {
   const nodes = (count: number) => Array.from({ length: count }, (_, i) => "State" + i).join(";");
   expect(parseState(nodes(200)).nodes).toHaveLength(200);
   expect(() => parseState(nodes(201))).toThrow("200件");
   expect(parseState("A --> B;".repeat(150)).edges).toHaveLength(150);
   expect(() => parseState("A --> B;".repeat(151))).toThrow("150件");
-  const nested = (depth: number) =>
-    Array.from({ length: depth }, (_, i) => "state Scope" + i + " {;").join("") +
-    "};".repeat(depth);
-  expect(parseState(nested(16)).nodes).toHaveLength(16);
-  expect(() => parseState(nested(17))).toThrow(/16段.*2行目/u);
 });
+
+it.each(["{}", "{ }", "{; }", "{\n}"])(
+  "counts the innermost empty state in the nesting limit regardless of brace spacing: %s",
+  (emptyBody) => {
+    const nested = (depth: number) =>
+      Array.from({ length: depth - 1 }, (_, i) => "state Scope" + i + " {;").join("") +
+      "state Leaf " +
+      emptyBody +
+      ";" +
+      "};".repeat(depth - 1);
+    expect(parseState(nested(16)).nodes).toHaveLength(16);
+    expect(() => parseState(nested(17))).toThrow(/16段.*2行目/u);
+  },
+);

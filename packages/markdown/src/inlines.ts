@@ -1,6 +1,12 @@
 import type { Inline, Mark, Range, SourceSegment } from "./ast.ts";
 import { decodeCharacterReferences, escapeable, isPunctuation, whitespace } from "./characters.ts";
-import { extendedLink, tagFilterMetadata } from "./gfm.ts";
+import {
+  extendedEmailStarts,
+  extendedLink,
+  webLinkBoundary,
+  gfmTagSyntax,
+  tagFilterMetadata,
+} from "./gfm.ts";
 import { originalRanges, subsections } from "./lines.ts";
 import { inlineDestination, labelAt, labelKey, type Destination } from "./references.ts";
 
@@ -45,17 +51,23 @@ export function parseInlines(
   extendedAutolinks: boolean,
   tagFilter: boolean,
 ): Inline[] {
+  const emailStarts = gfm && extendedAutolinks ? extendedEmailStarts(source) : undefined;
   let first: Piece | undefined;
   let last: Piece | undefined;
   const delimiters: Piece[] = [];
   const brackets: Bracket[] = [];
-  const span = (from: number, to: number): Range => {
-    const parts = originalRanges(map, from, to);
-    return {
-      from: parts[0]?.from ?? map.at(-1)?.to ?? 0,
-      to: parts.at(-1)?.to ?? parts[0]?.from ?? map.at(-1)?.to ?? 0,
-    };
+  const bounds = (parts: Range[]): Range => {
+    const from = parts[0]?.from ?? map.at(-1)?.to ?? 0;
+    return { from, to: parts.at(-1)?.to ?? from };
   };
+  const span = (from: number, to: number) => bounds(originalRanges(map, from, to));
+  function styledSpan(from: number, to: number) {
+    const parts = originalRanges(map, from, to);
+    const range = bounds(parts);
+    return parts.some((part, i) => i > 0 && part.from > parts[i - 1].to)
+      ? { range, sourceRanges: parts }
+      : { range };
+  }
   const marker = (role: Mark["role"], from: number, to: number): Mark[] =>
     originalRanges(map, from, to).map((range) => ({ role, range }));
   const literal = (from: number, to: number, value = source.slice(from, to)): Inline => ({
@@ -141,7 +153,7 @@ export function parseInlines(
       const node: Inline = {
         kind: close.char === "~" ? "delete" : length === 2 ? "strong" : "emphasis",
         children,
-        range: span(from, to),
+        ...styledSpan(from, to),
         marks: [
           ...marker("emphasisDelimiter", from, open.end),
           ...marker("emphasisDelimiter", close.start, to),
@@ -172,6 +184,7 @@ export function parseInlines(
     if (afterEscape !== undefined) tickEnds.set(run.index + 1, afterEscape);
     tickNext.set(len, run.index);
   }
+  let tagSource: string | undefined;
   let i = 0;
   while (i < source.length) {
     const c = source[i];
@@ -202,7 +215,7 @@ export function parseInlines(
         append({
           kind: "codeSpan",
           value,
-          range: span(i, next),
+          ...styledSpan(i, next),
           marks: [...marker("codeDelimiter", i, end), ...marker("codeDelimiter", close, next)],
         });
         i = next;
@@ -220,7 +233,7 @@ export function parseInlines(
         const value = decodeCharacterReferences(link[1] ?? link[2]);
         append({
           kind: "link",
-          range: span(i, end),
+          ...styledSpan(i, end),
           children: [literal(i + 1, end - 1, value)],
           destination: link[1] === undefined ? "mailto:" + value : value,
           title: null,
@@ -229,7 +242,9 @@ export function parseInlines(
         i = end;
         continue;
       }
-      const tag = html.exec(rest) ?? (gfm ? gfmDeclaration : commonmarkDeclaration).exec(rest);
+      tagSource ??= gfm ? gfmTagSyntax(source) : source;
+      const tag =
+        html.exec(tagSource.slice(i)) ?? (gfm ? gfmDeclaration : commonmarkDeclaration).exec(rest);
       if (
         tag &&
         !(
@@ -238,7 +253,7 @@ export function parseInlines(
           !/^<!--(?!>|->)(?:(?!--)[\s\S])*?(?<!-)-->$/u.test(tag[0])
         )
       ) {
-        const value = tag[0];
+        const value = rest.slice(0, tag[0].length);
         const end = i + value.length;
         append({
           kind: "rawHtml",
@@ -301,7 +316,7 @@ export function parseInlines(
           if (target.end > i + 1) marks.push(...marker("linkDestination", i + 1, target.end));
           b.piece.node = {
             kind: b.image ? "image" : "link",
-            range: span(b.at, target.end),
+            ...styledSpan(b.at, target.end),
             children,
             destination: target.destination,
             title: target.title,
@@ -319,6 +334,25 @@ export function parseInlines(
       // An unresolved bracket stays literal; its contents now belong to the parent.
       const parent = brackets.at(-1);
       if (parent && b.provisionalAutolink) parent.provisionalAutolink = true;
+    }
+    // A leading underscore can belong to a complete GFM email address, not emphasis.
+    if (emailStarts) {
+      const bracket = brackets.at(-1);
+      const ext = extendedLink(source, i, bracket !== undefined, emailStarts.has(i));
+      if (ext) {
+        const end = i + ext.text.length;
+        if (bracket) bracket.provisionalAutolink = true;
+        append({
+          kind: "link",
+          children: [literal(i, end)],
+          ...styledSpan(i, end),
+          destination: ext.destination,
+          title: null,
+          marks: marker("linkLabel", i, end),
+        });
+        i = end;
+        continue;
+      }
     }
     if (c === "*" || c === "_" || (gfm && c === "~")) {
       let end = i + 1;
@@ -365,29 +399,11 @@ export function parseInlines(
         continue;
       }
     }
-    if (gfm && extendedAutolinks) {
-      const bracket = brackets.at(-1);
-      const ext = extendedLink(source, i, bracket !== undefined);
-      if (ext) {
-        const end = i + ext.text.length;
-        if (bracket) bracket.provisionalAutolink = true;
-        append({
-          kind: "link",
-          children: [literal(i, end)],
-          range: span(i, end),
-          destination: ext.destination,
-          title: null,
-          marks: marker("linkLabel", i, end),
-        });
-        i = end;
-        continue;
-      }
-    }
     let end = i + (source.codePointAt(i)! > 0xffff ? 2 : 1);
     while (
       end < source.length &&
       !/[\\&\x60<![\]*_~\n \t]/u.test(source[end]) &&
-      (!gfm || !/[\s*_~([]/u.test(source[end - 1]))
+      (!emailStarts || (!webLinkBoundary(source[end - 1]) && !emailStarts.has(end)))
     )
       end++;
     appendText(i, end);

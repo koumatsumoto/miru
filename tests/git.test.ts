@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vite-plus/test";
 import { execFileSync } from "node:child_process";
+import { isUtf8 } from "node:buffer";
 import {
   chmod,
   mkdtemp,
@@ -20,8 +21,10 @@ import {
   getStatus,
   ignoredNames,
   readDiff,
+  readDiffStages,
   repositoryState,
 } from "../src/server/git";
+import { checkoutEnvironment } from "../src/server/git-environment";
 import { searchContents } from "../src/server/content-search";
 import { changedChildren, listDirectory, readContent } from "../src/server/files";
 import { listTree } from "../src/server/tree-operations";
@@ -38,7 +41,7 @@ afterAll(() => vi.unstubAllEnvs());
 function git(root: string, ...args: string[]) {
   return execFileSync("git", ["-C", root, ...args], {
     encoding: "utf8",
-    env: { ...process.env, GIT_CONFIG_COUNT: "0" },
+    env: { ...checkoutEnvironment(), GIT_CONFIG_COUNT: "0" },
   });
 }
 async function repo() {
@@ -93,6 +96,80 @@ it("reports only usable comparisons for the selected worktree path", async () =>
     message: expect.stringContaining("バイナリ"),
   });
 });
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "distinguishes a partial Git status from a confirmed unchanged comparison",
+  async () => {
+    const root = await repo();
+    const unchanged = "published.txt";
+    const changed = "draft.txt";
+    const inaccessible = path.join(root, "archive");
+    const base = "Original text\n";
+    const edited = "Updated text\n";
+    for (const file of [unchanged, changed]) await writeFile(path.join(root, file), base);
+    git(root, "add", ".");
+    git(root, "commit", "-qm", "original");
+    await writeFile(path.join(root, changed), edited);
+    await mkdir(inaccessible);
+    await writeFile(path.join(inaccessible, "archived.txt"), "Archived text\n");
+
+    const key = Buffer.alloc(32, 7);
+    const workspace = new Workspace(root, key);
+    await workspace.open(root);
+    const operation = createViewerOperation({ home: root }, key);
+    const context = { root, selected: null, diffMode: true };
+    const stages = (name: string) =>
+      operation({ op: "diff-stages", context, id: workspace.id(path.join(root, name)) });
+    const diff = (name: string, stage: "staged" | "unstaged") =>
+      operation({ op: "diff", context, id: workspace.id(path.join(root, name)), stage });
+    const quiet = { before: base, after: base, binary: false };
+    const message = "Gitの変更を一部確認できませんでした。アクセス権を確認してください。";
+    const unchecked = { before: "", after: "", binary: false, message };
+
+    await expect(diff(unchanged, "unstaged")).resolves.toEqual(quiet);
+    await chmod(inaccessible, 0o000);
+    try {
+      await expect(repositoryState(root)).resolves.toMatchObject({
+        incomplete: true,
+        gitMessage: null,
+      });
+      await expect(stages(unchanged)).resolves.toEqual({ stages: [], message });
+      await expect(stages(changed)).resolves.toEqual({ stages: ["unstaged"] });
+      await expect(diff(changed, "unstaged")).resolves.toEqual({ ...quiet, after: edited });
+      await expect(diff(unchanged, "unstaged")).resolves.toEqual(unchecked);
+      await expect(diff(changed, "staged")).resolves.toEqual(unchecked);
+    } finally {
+      await chmod(inaccessible, 0o700);
+    }
+    await expect(stages(unchanged)).resolves.toEqual({ stages: [] });
+    await expect(diff(unchanged, "unstaged")).resolves.toEqual(quiet);
+    await expect(diff(changed, "staged")).resolves.toEqual(quiet);
+  },
+);
+it.skipIf(process.platform === "win32")(
+  "preserves trailing carriage returns and newlines in worktree names when reading Git changes",
+  async () => {
+    const parent = await repo();
+    for (const ending of ["\r", "\n", "\r\n"]) {
+      const root = path.join(parent, "notes" + ending);
+      const file = path.join(root, "memo.txt");
+      await mkdir(root);
+      git(root, "init", "-q");
+      await writeFile(file, "local notes\n");
+      const key = Buffer.alloc(32, 7);
+      const workspace = new Workspace(parent, key);
+      await workspace.open(root);
+      const operation = createViewerOperation({ home: parent }, key);
+      await expect(
+        operation({
+          op: "diff",
+          id: workspace.id(file),
+          stage: "unstaged",
+          context: { root, selected: null, diffMode: false },
+        }),
+      ).resolves.toMatchObject({ before: "", after: "local notes\n", binary: false });
+    }
+  },
+);
 it("keeps a disconnected linked worktree distinct from an ordinary folder, then resumes its Git view", async () => {
   const root = await repo();
   const home = await realpath(await mkdtemp(path.join(os.tmpdir(), "ev-linked-view-")));
@@ -165,6 +242,124 @@ it.skipIf(process.platform !== "linux")(
     });
   },
 );
+it.skipIf(process.platform !== "linux")(
+  "searches supported names in a checkout that still has a legacy-encoded filename",
+  async () => {
+    const root = await repo();
+    // An archived Japanese report still has its CP932 basename ("日本.txt").
+    const legacy = Buffer.concat([
+      Buffer.from(root + "/"),
+      Buffer.from([0x93, 0xfa, 0x96, 0x7b]),
+      Buffer.from(".txt"),
+    ]);
+    const name = "四半期 明細.txt";
+    await writeFile(legacy, "quarterly report from archive\n");
+    await writeFile(path.join(root, name), "quarterly report\n");
+    const operation = createViewerOperation({ home: root }, Buffer.alloc(32, 7));
+    const context = { root, selected: null, diffMode: false };
+    const result = await operation({ op: "content-search", query: "quarterly", context });
+    expect(result).toMatchObject({
+      truncated: true,
+      results: [{ displayPath: name, line: 1, snippet: "quarterly report" }],
+    });
+    if (!("results" in result) || !("truncated" in result))
+      throw new Error("Expected a content search response");
+    const [hit] = result.results;
+    if (!hit) throw new Error("Expected a searchable UTF-8 filename");
+    await expect(operation({ op: "openSearch", id: hit.id, context })).resolves.toMatchObject({
+      selected: { name },
+    });
+    await rm(legacy);
+    await expect(operation({ op: "content-search", query: "quarterly", context })).resolves.toEqual(
+      {
+        ...result,
+        truncated: false,
+      },
+    );
+  },
+);
+it.skipIf(process.platform !== "linux")(
+  "keeps the selection until a line is opened from a byte-limited Git search",
+  async () => {
+    const root = await repo();
+    const first = "00-四半期\t草稿\n第2版.txt";
+    const late = "zz-集計.txt";
+    const previous = "00-目次.txt";
+    const source = "Notes\nQuarterly report\nQuarterly summary\n";
+    const query = "quarterly";
+    await writeFile(path.join(root, first), source);
+    await writeFile(path.join(root, late), "Quarterly totals\n");
+    await writeFile(path.join(root, previous), "Table of contents\n");
+    git(root, "add", "--", first, late, previous);
+    const index = path.join(root, ".git", "index");
+    const small = await readFile(index);
+    const object = git(root, "rev-parse", ":" + first).trim();
+    // Tracked dependencies count toward Git's byte budget even when Miru
+    // doesn't open them. Large real Git output needs no files on disk here.
+    const padding = ["計".repeat(70), "画".repeat(72), "図".repeat(74)].join("/");
+    const input = Array.from(
+      { length: 3_400 },
+      (_, n) => `100644 ${object}\tnode_modules/${String(n).padStart(4, "0")}/${padding}.txt\0`,
+    ).join("");
+    execFileSync("git", ["-C", root, "update-index", "-z", "--index-info"], {
+      input,
+      env: { ...checkoutEnvironment(), GIT_CONFIG_COUNT: "0" },
+    });
+    const large = await readFile(index);
+    const raw = execFileSync("git", ["-C", root, "ls-files", "--cached", "-z"], {
+      env: { ...checkoutEnvironment(), GIT_CONFIG_COUNT: "0" },
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    expect(raw.length).toBeGreaterThan(2 * 1024 * 1024);
+    expect(isUtf8(raw.subarray(0, 2 * 1024 * 1024))).toBe(false);
+    const key = Buffer.alloc(32, 7);
+    const operation = createViewerOperation({ home: root, target: path.join(root, previous) }, key);
+    const state = await operation({ op: "state" });
+    if (!("root" in state) || !state.root || !state.selected)
+      throw new Error("Expected the original selection");
+    const context = { root, selected: state.selected.id, diffMode: false };
+    const search = async () => {
+      const result = await operation({ op: "content-search", query, context });
+      if (!("results" in result)) throw new Error("Expected a search result");
+      return result;
+    };
+
+    const partial = await search();
+    expect(partial.truncated).toBe(true);
+    expect(partial.results).toMatchObject([
+      { displayPath: first, line: 2 },
+      { displayPath: first, line: 3 },
+    ]);
+    const [hit, second] = partial.results;
+    if (!hit || !second || !("line" in second)) throw new Error("Expected both visible lines");
+    expect(hit.id).toBe(second.id);
+    // Results do not select anything until the caller opens one.
+    await expect(operation({ op: "refresh", context })).resolves.toMatchObject({
+      selected: { name: previous, id: state.selected.id },
+    });
+    const location = { from: second.line, to: second.line };
+    const opened = await operation({ op: "openSearch", id: second.id, context, location });
+    expect(opened).toMatchObject({ selected: { name: first }, location });
+    if (!("selected" in opened) || !opened.selected)
+      throw new Error("Expected the newly selected file");
+    expect(opened.selected.id).not.toBe(hit.id);
+    await expect(
+      operation({
+        op: "read",
+        id: opened.selected.id,
+        context: { ...context, selected: opened.selected.id },
+      }),
+    ).resolves.toMatchObject({ text: source });
+    expect(await readFile(index)).toEqual(large);
+
+    await writeFile(index, small);
+    const full = await search();
+    expect(full.truncated).toBe(false);
+    expect(full.results.slice(0, 2)).toEqual(partial.results);
+    expect(full.results.slice(2)).toMatchObject([{ displayPath: late, line: 1 }]);
+    expect(await readFile(index)).toEqual(small);
+  },
+);
 it("reads staged/unstaged/rename/deletion/untracked/Japanese paths without changing index", async () => {
   const root = await repo();
   await mkdir(path.join(root, "sub"));
@@ -174,9 +369,11 @@ it("reads staged/unstaged/rename/deletion/untracked/Japanese paths without chang
   git(root, "add", ".");
   git(root, "commit", "-qm", "base");
   const file = path.join(root, "sub", "両方 space.txt");
-  await writeFile(file, "staged\n");
+  const stagedText = "Cafe\u0301\n";
+  const worktreeText = "Café\n";
+  await writeFile(file, stagedText);
   git(root, "add", ".");
-  await writeFile(file, "unstaged\n");
+  await writeFile(file, worktreeText);
   await rm(path.join(root, "sub", "delete.txt"));
   await rename(path.join(root, "sub", "old.txt"), path.join(root, "sub", "new name.txt"));
   git(root, "add", "sub/old.txt", "sub/new name.txt");
@@ -191,11 +388,11 @@ it("reads staged/unstaged/rename/deletion/untracked/Japanese paths without chang
   expect(changes.some((change) => change.path.endsWith("outside.txt"))).toBe(false);
   expect(await readDiff(root, file, "staged", changes, sub)).toMatchObject({
     before: "before\n",
-    after: "staged\n",
+    after: stagedText,
   });
   expect(await readDiff(root, file, "unstaged", changes, sub)).toMatchObject({
-    before: "staged\n",
-    after: "unstaged\n",
+    before: stagedText,
+    after: worktreeText,
   });
   expect(
     await readDiff(root, path.join(sub, "delete.txt"), "unstaged", changes, sub),
@@ -370,6 +567,54 @@ it("handles unborn HEAD, binary and Git-free folders", async () => {
   dirs.push(other);
   expect(await detectRepository(other)).toBeNull();
 });
+it("compares the first staged file on an unborn branch without confusing a similarly named existing branch", async () => {
+  const root = await repo();
+  const previous = "原稿";
+  const next = previous + "\u3000";
+  const name = "memo.txt";
+  const file = path.join(root, name);
+  git(root, "symbolic-ref", "HEAD", "refs/heads/" + previous);
+  await writeFile(file, "Older branch\n");
+  git(root, "add", "--", name);
+  git(root, "commit", "-qm", "Other history");
+  git(root, "switch", "--orphan", next);
+  await writeFile(file, "First draft\n");
+  git(root, "add", "--", name);
+  await writeFile(file, "Working draft\n");
+  expect(git(root, "symbolic-ref", "HEAD")).toBe("refs/heads/" + next + "\n");
+
+  const key = Buffer.alloc(32, 6);
+  const workspace = new Workspace(root, key);
+  await workspace.open(root);
+  const id = workspace.id(file);
+  const context = { root, selected: id, diffMode: true };
+  const operation = createViewerOperation({ home: root }, key);
+  await expect(operation({ op: "diff-stages", id, context })).resolves.toEqual({
+    stages: ["unstaged", "staged"],
+  });
+  await expect(operation({ op: "diff", stage: "staged", id, context })).resolves.toEqual({
+    before: "",
+    after: "First draft\n",
+    binary: false,
+  });
+  await expect(operation({ op: "diff", stage: "unstaged", id, context })).resolves.toEqual({
+    before: "First draft\n",
+    after: "Working draft\n",
+    binary: false,
+  });
+});
+it("does not report Git failure for a bare repository or its metadata directory", async () => {
+  const root = await repo();
+  const bare = path.join(root, "bare");
+  git(root, "init", "--bare", "-q", bare);
+  for (const directory of [bare, path.join(root, ".git")]) {
+    await expect(repositoryState(directory)).resolves.toEqual({
+      repo: null,
+      changes: [],
+      gitMessage: null,
+    });
+  }
+});
 it("distinguishes an ignored file, an untracked file, and an empty tracked file in each stage", async () => {
   const root = await realpath(await repo());
   const ignored = path.join(root, "ignored.log");
@@ -411,6 +656,52 @@ it("distinguishes an ignored file, an untracked file, and an empty tracked file 
   });
   expect(await readContent(ignored, root)).toMatchObject({ text: "ignored text\n" });
 });
+it("shows a file removed from the index as newly untracked only if Git still lists it", async () => {
+  const root = await repo();
+  const ignored = "build.log";
+  const visible = "notes.txt";
+  const old = "committed contents\n";
+  const local = "remaining local contents\n";
+  for (const name of [ignored, visible]) await writeFile(path.join(root, name), old);
+  git(root, "add", "--", ignored, visible);
+  git(root, "commit", "-qm", "Original files");
+  await writeFile(path.join(root, ".gitignore"), ignored + "\n");
+  git(root, "rm", "--cached", "--", ignored, visible);
+  for (const name of [ignored, visible]) await writeFile(path.join(root, name), local);
+  expect(git(root, "status", "--porcelain=v1", "--", ignored, visible).split("\n")).toEqual([
+    "D  build.log",
+    "D  notes.txt",
+    "?? notes.txt",
+    "",
+  ]);
+
+  const key = Buffer.alloc(32, 37);
+  const workspace = new Workspace(root, key);
+  await workspace.open(root);
+  const operation = createViewerOperation({ home: root }, key);
+  const index = path.join(root, ".git", "index");
+  const originalIndex = await readFile(index);
+  for (const name of [ignored, visible]) {
+    const id = workspace.id(path.join(root, name));
+    const context = { root, selected: id, diffMode: false };
+    await expect(operation({ op: "diff-stages", context, id })).resolves.toEqual({
+      stages: name === ignored ? ["staged"] : ["unstaged", "staged"],
+    });
+    await expect(operation({ op: "diff", context, id, stage: "staged" })).resolves.toEqual({
+      before: old,
+      after: "",
+      binary: false,
+    });
+    await expect(operation({ op: "diff", context, id, stage: "unstaged" })).resolves.toEqual({
+      before: "",
+      after: name === ignored ? "" : local,
+      binary: false,
+    });
+    await expect(operation({ op: "read", context, id })).resolves.toMatchObject({ text: local });
+  }
+  expect(await readFile(index)).toEqual(originalIndex);
+});
+
 it("names empty file additions and removals in only the comparison stage where they occur", async () => {
   const root = await repo();
   const file = path.join(root, ".gitkeep");
@@ -541,6 +832,97 @@ it("shows the staged addition when a file replaces a directory at the same path"
   expect(await diff("staged")).toEqual({ before: "", after: body, binary: false });
   expect(await diff("unstaged")).toEqual({ before: body, after: "", binary: false });
 });
+it.each(["file removed", "parent replaced"] as const)(
+  "distinguishes a vanished untracked diff from an empty addition and a confirmed deletion (%s)",
+  async (transition) => {
+    const root = await repo();
+    const folder = path.join(root, "notes");
+    const file = path.join(folder, "draft.txt");
+    await mkdir(folder);
+    await writeFile(file, "draft text");
+    const snapshot = await getStatus(root, root);
+    expect(snapshot).toEqual([{ path: file, indexStatus: "?", worktreeStatus: "?" }]);
+    const diff = (changes: typeof snapshot) => readDiff(root, file, "unstaged", changes, root);
+    await rm(file);
+    if (transition === "parent replaced") {
+      await rm(folder, { recursive: true });
+      await writeFile(folder, "replaced directory");
+    }
+    await expect(diff(snapshot)).resolves.toEqual({
+      before: "",
+      after: "",
+      binary: false,
+      message: "作業ツリーに比較対象が見つかりません。Gitで削除は確認されていません。",
+    });
+
+    if (transition === "parent replaced") {
+      await rm(folder);
+      await mkdir(folder);
+    }
+    await writeFile(file, "");
+    await expect(diff(await getStatus(root, root))).resolves.toEqual({
+      before: "",
+      after: "",
+      binary: false,
+      notice: "空のファイルを追加（本文の変更なし）",
+    });
+    await writeFile(file, "tracked text");
+    git(root, "add", "--", "notes/draft.txt");
+    git(root, "commit", "-qm", "Track draft");
+    await rm(file);
+    await expect(diff(await getStatus(root, root))).resolves.toEqual({
+      before: "tracked text",
+      after: "",
+      binary: false,
+    });
+  },
+);
+it.each(["--sparse-index", "--no-sparse-index"])(
+  "does not present a selected file omitted by sparse checkout as a deletion (%s)",
+  async (indexMode) => {
+    const root = await repo();
+    const name = "docs/manual.txt";
+    const file = path.join(root, name);
+    const body = "User manual.\n";
+    await mkdir(path.dirname(file));
+    await writeFile(file, body);
+    await mkdir(path.join(root, "src"));
+    await writeFile(path.join(root, "src/main.txt"), "Program.\n");
+    git(root, "add", "--", "docs", "src");
+    git(root, "commit", "-qm", "Track both directories");
+    const key = Buffer.alloc(32, 37);
+    const workspace = new Workspace(root, key);
+    await workspace.open(root);
+    const id = workspace.id(file);
+    const context = { root, selected: id, diffMode: true };
+    const operation = createViewerOperation({ home: root }, key);
+    const stages = () => operation({ op: "diff-stages", context, id });
+    const diff = (stage: "staged" | "unstaged") => operation({ op: "diff", context, id, stage });
+    const unchanged = { before: body, after: body, binary: false };
+    await expect(diff("unstaged")).resolves.toEqual(unchanged);
+
+    git(root, "sparse-checkout", "set", "--cone", indexMode, "src");
+    expect(git(root, "ls-files", "-t", "--", name).trim()).toBe("S " + name);
+    expect(git(root, "status", "--porcelain=v1", "--", name)).toBe("");
+    const index = path.join(root, ".git", "index");
+    const beforeRead = await readFile(index);
+    await expect(stages()).resolves.toEqual({ stages: [] });
+    await expect(diff("staged")).resolves.toEqual(unchanged);
+    await expect(diff("unstaged")).resolves.toEqual({
+      before: "",
+      after: "",
+      binary: false,
+      message: "作業ツリーに比較対象が見つかりません。Gitで削除は確認されていません。",
+    });
+    expect(await readFile(index)).toEqual(beforeRead);
+
+    git(root, "sparse-checkout", "add", "docs");
+    await expect(diff("unstaged")).resolves.toEqual(unchanged);
+    await rm(file);
+    await expect(stages()).resolves.toEqual({ stages: ["unstaged"] });
+    await expect(diff("unstaged")).resolves.toEqual({ before: body, after: "", binary: false });
+  },
+);
 it("shows deletion in the right stage when a selected file becomes a directory", async () => {
   const root = await repo();
   const name = "chapter.txt";
@@ -579,6 +961,106 @@ it("shows deletion in the right stage when a selected file becomes a directory",
   expect(await diff("unstaged")).toEqual({ before: "", after: "", binary: false });
   expect(await readFile(index)).toEqual(beforeRead);
 });
+it.each(["false", "true"])(
+  "keeps a selected deletion readable after many indexed children replace the file (status.renames=%s)",
+  async (renames) => {
+    const root = await repo();
+    const name = "chapter.txt";
+    const file = path.join(root, name);
+    await writeFile(file, "Short chapter.\n");
+    git(root, "add", "--", name);
+    git(root, "commit", "-qm", "Track the chapter");
+    const key = Buffer.alloc(32, 49);
+    const workspace = new Workspace(root, key);
+    await workspace.open(root);
+    const id = workspace.id(file);
+    const context = { root, selected: id, diffMode: true };
+    const operation = createViewerOperation({ home: root }, key);
+    git(root, "rm", "-q", "--", name);
+    await mkdir(file);
+    // Populate a real index without creating thousands of unrelated worktree files.
+    const oid = git(root, "rev-parse", "HEAD:" + name).trim();
+    const rows = Array.from(
+      { length: 13_000 },
+      (_, n) => `100644 ${oid}\t${name}/${"part-".repeat(20)}${n}.txt\0`,
+    ).join("");
+    execFileSync("git", ["-C", root, "update-index", "-z", "--index-info"], {
+      input: rows,
+      env: { ...checkoutEnvironment(), GIT_CONFIG_COUNT: "0" },
+    });
+    git(root, "config", "status.renames", renames);
+    const index = path.join(root, ".git", "index");
+    const originalIndex = await readFile(index);
+    await expect(operation({ op: "diff-stages", context, id })).resolves.toEqual({
+      stages: ["staged"],
+    });
+    await expect(operation({ op: "diff", context, id, stage: "staged" })).resolves.toEqual({
+      before: "Short chapter.\n",
+      after: "",
+      binary: false,
+    });
+    await expect(operation({ op: "diff", context, id, stage: "unstaged" })).resolves.toMatchObject({
+      before: "",
+      after: "",
+      binary: false,
+    });
+    expect(await readFile(index)).toEqual(originalIndex);
+  },
+);
+it.each(["chapter", "chapter/section"])(
+  "keeps a tracked deletion readable when the enclosing %s folder is replaced by a regular file",
+  async (replaced) => {
+    const root = await repo();
+    const file = path.join(root, "chapter/section/notes.txt");
+    const body = "Original tracked notes.\n";
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, body);
+    git(root, "add", ".");
+    git(root, "commit", "-qm", "Track nested notes");
+    const draft = path.join(path.dirname(file), "draft.txt");
+    await writeFile(draft, "Untracked draft.\n");
+    const key = Buffer.alloc(32, 37);
+    const workspace = new Workspace(root, key);
+    await workspace.open(root);
+    const id = workspace.id(file);
+    const context = { root, selected: id, diffMode: true };
+    const operation = createViewerOperation({ home: root }, key);
+    const stages = () => operation({ op: "diff-stages", context, id });
+    const diff = (stage: "staged" | "unstaged") => operation({ op: "diff", context, id, stage });
+    await expect(operation({ op: "read", context, id })).resolves.toMatchObject({ text: body });
+
+    const blocker = path.join(root, replaced);
+    await rm(blocker, { recursive: true });
+    await writeFile(blocker, "Consolidated notes.\n");
+    const index = path.join(root, ".git", "index");
+    const beforeRead = await readFile(index);
+
+    await expect(operation({ op: "read", context, id })).rejects.toThrow("見つかりません");
+    await expect(
+      operation({ op: "tree-git", ids: [workspace.id(root)], excludeGit: true, context }),
+    ).resolves.toMatchObject({ selected: { id, deleted: true } });
+    await expect(stages()).resolves.toEqual({ stages: ["unstaged"] });
+    const deletion = { before: body, after: "", binary: false };
+    await expect(diff("unstaged")).resolves.toEqual(deletion);
+    const draftId = workspace.id(draft);
+    await expect(operation({ op: "diff-stages", context, id: draftId })).resolves.toEqual({
+      stages: [],
+    });
+    await expect(
+      operation({ op: "diff", context, id: draftId, stage: "unstaged" }),
+    ).resolves.toMatchObject({
+      before: "",
+      after: "",
+      message: expect.stringContaining("比較対象ではありません"),
+    });
+    expect(await readFile(index)).toEqual(beforeRead);
+
+    git(root, "add", "-A");
+    await expect(stages()).resolves.toEqual({ stages: ["staged"] });
+    await expect(diff("staged")).resolves.toEqual(deletion);
+    await expect(diff("unstaged")).resolves.toEqual({ before: "", after: "", binary: false });
+  },
+);
 it.each(["変更前", "変更後"] as const)(
   "explains an oversized Git %s without blocking ordinary file reading",
   async (side) => {
@@ -644,43 +1126,61 @@ it.each([
   },
 );
 
-it("uses metadata for PDF renames and only reports changes in the selected stage", async () => {
-  const root = await repo();
-  const pdf = "%PDF-1.4\n% ASCII-only PDF fixture\n%%EOF\n";
-  await writeFile(path.join(root, "original.pdf"), pdf);
-  git(root, "add", "original.pdf");
-  git(root, "commit", "-qm", "PDF");
-  git(root, "mv", "original.pdf", "renamed.txt");
-  await writeFile(path.join(root, "untracked.pdf"), pdf);
-  const changes = await getStatus(root, root);
-  const diff = (file: string, stage: "staged" | "unstaged") =>
-    readDiff(root, path.join(root, file), stage, changes, root);
-  expect(await diff("renamed.txt", "staged")).toMatchObject({
-    binary: true,
-    before: "",
-    after: "",
-  });
-  expect(await diff("renamed.txt", "unstaged")).toEqual({ binary: false, before: "", after: "" });
-  expect(await diff("untracked.pdf", "unstaged")).toMatchObject({
-    binary: true,
-    before: "",
-    after: "",
-  });
-  expect(await diff("untracked.pdf", "staged")).toEqual({
-    binary: false,
-    before: "",
-    after: "",
-    message: "未追跡のファイルにはステージ済みの差分がありません。「未ステージ」で確認できます。",
-  });
-  const edited = pdf + "Review complete.\n";
-  await writeFile(path.join(root, "renamed.txt"), edited);
-  const updated = await getStatus(root, root);
-  expect(await readDiff(root, path.join(root, "renamed.txt"), "unstaged", updated, root)).toEqual({
-    binary: false,
-    before: pdf,
-    after: edited,
-  });
-});
+it.each([
+  ["pdf", "%PDF-1.4\n% ASCII-only PDF fixture\n%%EOF\n"],
+  [
+    "png",
+    "version https://git-lfs.github.com/spec/v1\noid sha256:" + "a".repeat(64) + "\nsize 8192\n",
+  ],
+])(
+  "uses metadata for a .%s rename and exposes only readable comparison stages",
+  async (extension, body) => {
+    const root = await repo();
+    const original = `original.${extension}`;
+    const untracked = `untracked.${extension}`;
+    await writeFile(path.join(root, original), body);
+    git(root, "add", original);
+    git(root, "commit", "-qm", "Track the source asset");
+    git(root, "mv", original, "renamed.txt");
+    await writeFile(path.join(root, untracked), body);
+    const changes = await getStatus(root, root);
+    const diff = (file: string, stage: "staged" | "unstaged") =>
+      readDiff(root, path.join(root, file), stage, changes, root);
+    const renamed = path.join(root, "renamed.txt");
+    expect(await readDiffStages(root, renamed)).toEqual({
+      stages: [],
+      message: "バイナリの差分はテキスト表示できません。",
+    });
+    expect(await diff("renamed.txt", "staged")).toMatchObject({
+      binary: true,
+      before: "",
+      after: "",
+    });
+    expect(await diff("renamed.txt", "unstaged")).toEqual({ binary: false, before: "", after: "" });
+    expect(await diff(untracked, "unstaged")).toMatchObject({
+      binary: true,
+      before: "",
+      after: "",
+    });
+    expect(await diff(untracked, "staged")).toEqual({
+      binary: false,
+      before: "",
+      after: "",
+      message: "未追跡のファイルにはステージ済みの差分がありません。「未ステージ」で確認できます。",
+    });
+    const edited = body + "Review complete.\n";
+    await writeFile(path.join(root, "renamed.txt"), edited);
+    const updated = await getStatus(root, root);
+    expect(await readDiffStages(root, renamed)).toEqual({ stages: ["unstaged"] });
+    expect(await readDiff(root, path.join(root, "renamed.txt"), "unstaged", updated, root)).toEqual(
+      {
+        binary: false,
+        before: body,
+        after: edited,
+      },
+    );
+  },
+);
 it.each(["R", "C"] as const)("uses PDF metadata for unstaged %s", async (status) => {
   const root = await repo();
   git(root, "config", "status.renames", status === "R" ? "true" : "copies");
@@ -786,7 +1286,7 @@ it("detects the worktree removal of a PDF that still has a staged modification",
   const changes = await getStatus(root, root);
   expect(changes.find((change) => change.path === source)).toMatchObject({
     indexStatus: "M",
-    worktreeStatus: " ",
+    worktreeStatus: "D",
   });
   expect(changes.find((change) => change.path === destination)).toMatchObject({
     indexStatus: " ",
@@ -911,38 +1411,164 @@ it("never invokes configured fsmonitor, textconv, or external diff", async () =>
   await readDiff(root, path.join(root, "file"), "unstaged", changes, root);
   await expect(stat(marker)).rejects.toThrow();
 });
-it("does not disclose a rename source outside the visible top", async () => {
+it("keeps a selected file readable in both stages when it moves again after staging", async () => {
   const root = await repo();
-  const sub = path.join(root, "visible");
-  await mkdir(sub);
-  const original = path.join(root, "private-old.txt"),
-    moved = path.join(sub, "moved.txt");
-  await writeFile(original, "common one\ncommon two\ncommon three\nprivate-old-secret\n");
-  git(root, "add", ".");
-  git(root, "commit", "-qm", "base");
-  await rename(original, moved);
-  await writeFile(moved, "common one\ncommon two\ncommon three\npublic current\n");
-  git(root, "add", "-A");
-  const scoped = await getStatus(root, sub);
-  const all = await getStatus(root, root);
-  expect(all.find((change) => change.path === moved)?.originalPath).toBe(original);
-  const scopedDiff = await readDiff(root, moved, "staged", scoped, sub);
-  expect(scopedDiff.before).not.toContain("private-old-secret");
-  expect(scopedDiff.after).toContain("public current");
-  // Defensive enforcement still holds if a Git version/status provider includes
-  // the original path even for a destination-only subtree query.
-  const defensive = await readDiff(
-    root,
-    moved,
-    "staged",
-    all.filter((change) => change.path === moved),
-    sub,
-  );
-  expect(defensive.before).toBe("");
-  expect(defensive.after).toContain("public current");
-  expect(defensive.notice).toContain("表示範囲外");
-  await expect(readDiff(root, original, "staged", all, sub)).rejects.toThrow();
+  const source = "下書き/原稿.txt";
+  const middle = "中間/原稿.txt";
+  const destination = "冊子/原稿.txt";
+  const sameName = "別/原稿.txt";
+  const text = "Draft contents.\nSecond line.\n";
+  for (const name of [source, middle, destination, sameName])
+    await mkdir(path.dirname(path.join(root, name)), { recursive: true });
+  await writeFile(path.join(root, source), text);
+  await writeFile(path.join(root, sameName), "An unrelated file with the same name.\n");
+  git(root, "config", "status.renames", "true");
+  git(root, "add", "--", source, sameName);
+  git(root, "commit", "-qm", "Base");
+  git(root, "mv", "--", source, middle);
+
+  const key = Buffer.alloc(32, 67);
+  const workspace = new Workspace(root, key);
+  await workspace.open(root);
+  const folder = workspace.id(path.join(root, "中間"));
+  const otherFolder = workspace.id(path.join(root, "別"));
+  const operation = createViewerOperation({ home: root }, key);
+  const selected = workspace.id(path.join(root, middle));
+  const context = { root, selected, diffMode: true };
+  const list = (id: string) => operation({ op: "list", id, context, changedOnly: true });
+  await expect(list(folder)).resolves.toMatchObject({
+    entries: [{ id: selected, name: path.basename(middle), deleted: false, changed: true }],
+    selected: { id: selected },
+  });
+
+  await rename(path.join(root, middle), path.join(root, destination));
+  git(root, "add", "-N", "--", destination);
+  expect(git(root, "status", "--porcelain=v1", "-z").split("\0")).toEqual([
+    "R  " + middle,
+    source,
+    " R " + destination,
+    middle,
+    "",
+  ]);
+  const index = path.join(root, ".git", "index");
+  const before = await readFile(index);
+  await expect(list(folder)).resolves.toMatchObject({
+    entries: [{ id: selected, name: path.basename(middle), deleted: true, changed: true }],
+    selected: { id: selected, path: path.join(root, middle), deleted: true },
+  });
+  await expect(list(otherFolder)).resolves.toMatchObject({ entries: [] });
+  await expect(operation({ op: "tree-git", context, ids: [folder] })).resolves.toMatchObject({
+    folders: {
+      [folder]: { changedIds: [], deleted: [{ id: selected, name: path.basename(middle) }] },
+    },
+    selected: { id: selected, deleted: true },
+  });
+  const diff = (id: string, stage: "unstaged" | "staged") =>
+    operation({ op: "diff", context, id, stage });
+  await expect(operation({ op: "diff-stages", context, id: selected })).resolves.toEqual({
+    stages: ["unstaged", "staged"],
+  });
+  await expect(diff(selected, "staged")).resolves.toEqual({
+    before: text,
+    after: text,
+    binary: false,
+    notice: `移動・名前変更: ${source} → ${middle}（本文の変更なし）`,
+  });
+  await expect(diff(selected, "unstaged")).resolves.toEqual({
+    before: text,
+    after: "",
+    binary: false,
+  });
+  await expect(diff(workspace.id(path.join(root, destination)), "unstaged")).resolves.toEqual({
+    before: text,
+    after: text,
+    binary: false,
+    notice: `移動・名前変更: ${middle} → ${destination}（本文の変更なし）`,
+  });
+  expect(await readFile(index)).toEqual(before);
 });
+
+it("shows an empty staged deletion when the working file moves back with intent to add", async () => {
+  const root = await repo();
+  const top = path.join(root, "表示 範囲");
+  const source = "表示 範囲/原本.txt";
+  const middle = "別領域/中間.txt";
+  const restored = path.join(root, source);
+  await mkdir(top);
+  await mkdir(path.dirname(path.join(root, middle)));
+  await writeFile(restored, "");
+  git(root, "config", "status.renames", "true");
+  git(root, "add", "--", source);
+  git(root, "commit", "-qm", "Track the empty file");
+  git(root, "mv", "--", source, middle);
+  await rename(path.join(root, middle), restored);
+  git(root, "add", "-N", "--", source);
+  expect(git(root, "status", "--porcelain=v1", "-z", "--", "表示 範囲")).toBe(
+    "DA " + source + "\0",
+  );
+  const index = path.join(root, ".git", "index");
+  const before = await readFile(index);
+  const key = Buffer.alloc(32, 68);
+  const operation = createViewerOperation({ home: root }, key);
+  const empty = { before: "", after: "", binary: false };
+  for (const scope of [root, top]) {
+    const workspace = new Workspace(root, key);
+    await workspace.open(scope);
+    const id = workspace.id(restored);
+    const context = { root: scope, selected: id, diffMode: true };
+    await expect(operation({ op: "diff-stages", context, id })).resolves.toEqual({
+      stages: ["unstaged", "staged"],
+    });
+    await expect(operation({ op: "diff", context, id, stage: "staged" })).resolves.toEqual({
+      ...empty,
+      notice: "空のファイルを削除（本文の変更なし）",
+    });
+    await expect(operation({ op: "diff", context, id, stage: "unstaged" })).resolves.toEqual({
+      ...empty,
+      notice:
+        scope === root
+          ? `移動・名前変更: ${middle} → ${source}（本文の変更なし）`
+          : "空のファイルを追加（本文の変更なし）",
+    });
+  }
+  expect(await readFile(index)).toEqual(before);
+});
+
+it.each(["txt", "pdf", "png"])(
+  "displays the visible destination independently of an out-of-scope .%s rename source",
+  async (extension) => {
+    const root = await repo();
+    const sub = path.join(root, "visible");
+    await mkdir(sub);
+    const original = path.join(root, `private-old.${extension}`),
+      moved = path.join(sub, "moved.txt");
+    await writeFile(original, "common one\ncommon two\ncommon three\nprivate-old-secret\n");
+    git(root, "add", ".");
+    git(root, "commit", "-qm", "base");
+    await rename(original, moved);
+    await writeFile(moved, "common one\ncommon two\ncommon three\npublic current\n");
+    git(root, "add", "-A");
+    const scoped = await getStatus(root, sub);
+    const all = await getStatus(root, root);
+    expect(all.find((change) => change.path === moved)?.originalPath).toBe(original);
+    const scopedDiff = await readDiff(root, moved, "staged", scoped, sub);
+    expect(scopedDiff.before).not.toContain("private-old-secret");
+    expect(scopedDiff.after).toContain("public current");
+    // Defensive enforcement still holds if a Git version/status provider includes
+    // the original path even for a destination-only subtree query.
+    const defensive = await readDiff(
+      root,
+      moved,
+      "staged",
+      all.filter((change) => change.path === moved),
+      sub,
+    );
+    expect(defensive.before).toBe("");
+    expect(defensive.after).toContain("public current");
+    expect(defensive.notice).toContain("表示範囲外");
+    await expect(readDiff(root, original, "staged", all, sub)).rejects.toThrow();
+  },
+);
 
 it("never lazy-fetches missing promisor blobs or writes objects when reading a partial clone", async () => {
   const origin = await repo();
@@ -1035,6 +1661,88 @@ it("does not recurse into a submodule or execute its clean filter during parent 
   );
   await expect(stat(marker)).rejects.toThrow();
   expect(await readFile(path.join(root, ".git", "index"))).toEqual(before);
+});
+
+it("keeps submodule pointer updates out of parent diffs and compares files in an explicitly opened submodule", async () => {
+  const root = await repo();
+  const origin = await repo();
+  const name = "notes.txt";
+  await writeFile(path.join(origin, name), "Original nested notes.\n");
+  git(origin, "add", "--", name);
+  git(origin, "commit", "-qm", "Nested notes");
+  const original = git(origin, "rev-parse", "HEAD").trim();
+  git(root, "-c", "protocol.file.allow=always", "submodule", "add", "--quiet", origin, "sub");
+  const sub = path.join(root, "sub");
+  const nested = path.join(sub, name);
+  const sibling = path.join(root, name);
+  await writeFile(sibling, "Original parent notes.\n");
+  git(root, "add", "--", name);
+  git(root, "commit", "-qm", "Parent notes and original submodule");
+  git(
+    sub,
+    "-c",
+    "user.name=Miru test",
+    "-c",
+    "user.email=miru@example.test",
+    "commit",
+    "--allow-empty",
+    "-qm",
+    "Advance only the submodule pointer",
+  );
+  const next = git(sub, "rev-parse", "HEAD").trim();
+  expect(next).not.toBe(original);
+
+  const key = Buffer.alloc(32, 29);
+  const workspace = new Workspace(root, key);
+  await workspace.open(root);
+  const parent = { root, diffMode: true, selected: null };
+  const operation = createViewerOperation({ home: root }, key);
+  const parentId = workspace.id(root);
+  const subId = workspace.id(sub);
+  const siblingId = workspace.id(sibling);
+  const parentGit = () => operation({ op: "tree-git", context: parent, ids: [parentId] });
+
+  expect(git(root, "status", "--porcelain=v1", "--ignore-submodules=dirty")).toBe(" M sub\n");
+  await expect(parentGit()).resolves.toMatchObject({
+    git: "ready",
+    folders: { [parentId]: { changedIds: [], deleted: [] } },
+  });
+  git(root, "add", "--", "sub");
+  expect(git(root, "status", "--porcelain=v1", "--ignore-submodules=dirty")).toBe("M  sub\n");
+  expect(git(root, "ls-tree", "HEAD", "--", "sub")).toBe(`160000 commit ${original}\tsub\n`);
+  expect(git(root, "ls-files", "--stage", "--", "sub")).toBe(`160000 ${next} 0\tsub\n`);
+
+  await writeFile(sibling, "Revised parent notes.\n");
+  await writeFile(nested, "Revised nested notes.\n");
+  const parentIndex = path.join(root, ".git", "index");
+  const nestedIndex = path.resolve(sub, git(sub, "rev-parse", "--git-path", "index").trim());
+  const before = [await readFile(parentIndex), await readFile(nestedIndex)];
+  await expect(parentGit()).resolves.toMatchObject({
+    git: "ready",
+    folders: { [parentId]: { changedIds: [siblingId], deleted: [] } },
+  });
+  await expect(
+    operation({ op: "diff", context: parent, id: siblingId, stage: "unstaged" }),
+  ).resolves.toEqual({
+    before: "Original parent notes.\n",
+    after: "Revised parent notes.\n",
+    binary: false,
+  });
+
+  const opened = await operation({ op: "top", context: parent, id: subId });
+  expect(opened).toMatchObject({ root: { displayPath: sub } });
+  await workspace.open(sub);
+  const id = workspace.id(nested);
+  const context = { root: sub, diffMode: true, selected: id };
+  await expect(operation({ op: "diff-stages", context, id })).resolves.toEqual({
+    stages: ["unstaged"],
+  });
+  await expect(operation({ op: "diff", context, id, stage: "unstaged" })).resolves.toEqual({
+    before: "Original nested notes.\n",
+    after: "Revised nested notes.\n",
+    binary: false,
+  });
+  expect([await readFile(parentIndex), await readFile(nestedIndex)]).toEqual(before);
 });
 
 it("fails closed for a filter inherited only from global configuration", async () => {

@@ -139,11 +139,11 @@ export function layoutSequence(diagram: Sequence, measure: Measure): Layout {
     y: 0,
   }));
   const headerHeight = Math.max(...boxes.map(({ height }) => height));
-  const column = Math.max(
-    108,
-    ...boxes.map(({ width }) => width + 32),
-    ...messages.map(({ caption, badge }) => Math.max(caption.width, badge?.width ?? 0) + 32),
-  );
+  const columns = boxes.map(({ width }) => Math.max(108, width + 32));
+  for (const { start, end, caption, badge } of messages) {
+    columns[start] = Math.max(columns[start], caption.width + 32, (badge?.width ?? 0) + 32);
+    columns[end] = Math.max(columns[end], caption.width + 32);
+  }
 
   // Reserve horizontal room only on the side of a note or stacked activation bars.
   const reach = boxes.map(() => 0);
@@ -152,7 +152,9 @@ export function layoutSequence(diagram: Sequence, measure: Measure): Layout {
     const { index, depth } = annotation;
     reach[index] = Math.max(reach[index], (depth - 1) * activationOffset + activationWidth / 2);
   }
-  const gaps = boxes.map((_, i) => column + (reach[i - 1] ?? 0));
+  const gaps = columns.map((column, i) =>
+    i === 0 ? 0 : (columns[i - 1] + column) / 2 + reach[i - 1],
+  );
   function reserveGap(before: number, width: number) {
     if (before > 0 && before < gaps.length) gaps[before] = Math.max(gaps[before], width);
   }
@@ -168,7 +170,7 @@ export function layoutSequence(diagram: Sequence, measure: Measure): Layout {
     }
   }
 
-  let x = padding - column / 2;
+  let x = padding + columns[0] / 2;
   boxes.forEach((box, i) => {
     x += gaps[i];
     box.x = x;
@@ -306,7 +308,7 @@ export function layoutSequence(diagram: Sequence, measure: Measure): Layout {
   const content = [...boxes, ...bars, ...notes.map(({ box }) => box), ...badges];
   const lines = [...lifelines, ...frames.paths, ...paths];
   let left = padding;
-  let right = x + column / 2;
+  let right = x + columns[columns.length - 1] / 2;
   if (annotations.length) {
     for (const range of [...content.map(boxRange), ...lines.map(pathRange)]) {
       left = Math.min(left, range.left);

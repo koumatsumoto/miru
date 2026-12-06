@@ -6,7 +6,7 @@ import type {
   ViewContext,
   ViewerOperation,
 } from "../src/shared/viewer-api";
-import type { ViewerClient } from "../src/web/api";
+import { ApiError, reconnect, type ViewerClient } from "../src/web/api";
 import { createCodeRangeGutter } from "../src/web/reading/code-range-gutter";
 import { createFilePane } from "../src/web/file-pane";
 import { notify } from "../src/web/dom";
@@ -52,7 +52,9 @@ function stubElement() {
     replaceChildren(...children: { textContent: string }[]) {
       this.textContent = children.map((child) => child.textContent).join("");
     },
-    append() {},
+    append(...children: { textContent: string }[]) {
+      this.textContent += children.map((child) => child.textContent).join("");
+    },
     setAttribute: (name: string, value: string) => attributes.set(name, value),
     getAttribute: (name: string) => attributes.get(name),
     removeAttribute: (name: string) => attributes.delete(name),
@@ -81,7 +83,7 @@ function fixture(stages: Stage[] | "manual" = []) {
   const content = stubElement();
   const fileName = stubElement();
   const status = stubElement();
-  const diffOptions = stubElement();
+  const diffOptions = { ...stubElement(), contains: () => false };
   const stage = {
     ...stubElement(),
     value: "unstaged",
@@ -240,6 +242,108 @@ it("still reports the active read's error and clears it on the next selection", 
   expect(status.textContent).toBe("");
 });
 
+it.each(["read", "diff"] as const)(
+  "shows a late %s error in its pane without replacing a newer action's status",
+  async (op) => {
+    const { pane, next, content, status } = fixture(op === "diff" ? ["unstaged"] : []);
+    const opening = pane.show(entry("report.txt"), view(op === "diff" ? "diff" : "code"));
+    if (op === "diff") (await next("read")).respond(text("working copy"));
+    const pending = await next(op);
+    notify("パスをコピーしました。");
+    pending.fail(new Error("File is no longer available"));
+    await opening;
+    expect(content.textContent).toBe("File is no longer available");
+    expect(status.textContent).toBe("パスをコピーしました。");
+    await pane.show(null, view());
+    expect(status.textContent).toBe("パスをコピーしました。");
+  },
+);
+
+it("distinguishes an explained diff fallback from no changes and respects newer notices", async () => {
+  const { pane, next, content, status } = fixture("manual");
+  const reason = "競合が未解決です。Miruの外で解決してください。";
+  const conflicted = pane.show(entry("conflicted.txt"), view("diff"));
+  (await next("read")).respond(text("working copy"));
+  (await next("diff-stages")).respond({ stages: [], message: reason });
+  await conflicted;
+  expect(content.textContent).toBe("working copy");
+  expect(status.textContent).toBe(reason);
+
+  const clean = pane.show(entry("clean.txt"), view("diff"));
+  (await next("read")).respond(text("clean contents"));
+  (await next("diff-stages")).respond({ stages: [] });
+  await clean;
+  expect(status.textContent).toBe("");
+
+  const later = pane.show(entry("slow.txt"), view("diff"));
+  (await next("read")).respond(text("available"));
+  notify("パスをコピーしました。");
+  (await next("diff-stages")).fail(new Error("internal transport detail"));
+  await later;
+  expect(content.textContent).toBe("available");
+  expect(status.textContent).toBe("パスをコピーしました。");
+});
+
+it.each([
+  ["code", false, false],
+  ["preview", false, false],
+  ["code", true, false],
+  ["code", false, true],
+  ["diff", false, false],
+] as const)(
+  "reports why %s fell back to Git (line request: %s, later notice: %s)",
+  async (mode, atLine, laterNotice) => {
+    const { pane, next, content, status } = fixture(["staged"]);
+    const reason = "原文を取得できませんでした。";
+    const shown = pane.show(
+      entry("report.md"),
+      view(mode),
+      false,
+      atLine ? { from: 2, to: 2 } : undefined,
+    );
+    (await next("read")).fail(new Error(reason));
+    const diff = await next("diff");
+    if (laterNotice) notify("パスをコピーしました。");
+    const gitNotice = laterNotice ? "Gitでファイル名が変わりました。" : "";
+    diff.respond({ before: "", after: "staged contents", binary: false, notice: gitNotice });
+    await shown;
+    expect(content.textContent).toBe(
+      (mode === "diff" ? "" : `原文の代わりにGitの差分を表示しています。${reason}`) +
+        gitNotice +
+        "staged contents",
+    );
+    expect(status.textContent).toBe(
+      laterNotice ? "パスをコピーしました。" : mode === "diff" ? "" : reason,
+    );
+  },
+);
+
+it("keeps the reconnection instructions when the diff-stage request loses its session", async () => {
+  const { pane, next, content, status } = fixture("manual");
+  const shown = pane.show(entry("readable.txt"), view("diff"));
+  (await next("read")).respond(text("already available"));
+  (await next("diff-stages")).fail(new ApiError("internal detail", 403));
+  await shown;
+  expect(content.textContent).toBe("already available");
+  expect(status.textContent).toBe(reconnect);
+});
+
+it("does not publish a delayed diff fallback after the user selects another file", async () => {
+  const { pane, next, content, status } = fixture("manual");
+  const previous = pane.show(entry("slow.txt"), view("diff"));
+  (await next("read")).respond(text("old"));
+  const stale = await next("diff-stages");
+  const latest = pane.show(entry("current.txt"), view("code"));
+  (await next("read")).respond(text("current"));
+  (await next("diff-stages")).respond({ stages: [] });
+  await latest;
+  stale.respond({ stages: [], message: "以前のファイルは比較できません。" });
+  await previous;
+  expect(stale.signal?.aborted).toBe(true);
+  expect(content.textContent).toBe("current");
+  expect(status.textContent).toBe("");
+});
+
 it("disables removed file modes without switching the pane", async () => {
   const { pane, next, content, buttons, diffOptions, stage } = fixture("manual");
   const file = entry("old.txt");
@@ -301,7 +405,7 @@ it("switches a pending source read to the available diff when deletion is discov
   read.fail(new Error("Cannot read the removed file"));
   originalGit.respond({ stages: [] });
   await reading;
-  await vi.waitFor(() => expect(pane.isDisplayed("diff")).toBe(true));
+  await vi.waitFor(() => expect(pane.isShowing("diff")).toBe(true));
   expect(content.getAttribute("aria-busy")).toBeUndefined();
   expect(status.textContent).toBe("");
 });
@@ -442,31 +546,36 @@ it.each([
 );
 
 it.each([
-  { name: "short.txt", text: "指定された行はファイルの範囲外です。", newer: false },
-  { name: "data.bin", text: "行番号はUTF-8のコード表示でのみ指定できます。", newer: false },
-  { name: "manual.pdf", text: "行番号はUTF-8のコード表示でのみ指定できます。", newer: false },
-  { name: "short.txt", text: "指定された行はファイルの範囲外です。", newer: true },
-])("clears only the old location notice for $name, newer notice: $newer", async (scenario) => {
-  const { pane, next, content, status } = fixture();
-  const file = entry(scenario.name);
-  mockGutter(scenario.name === "short.txt");
-  const opened = pane.show(file, view("code"), false, { from: 88, to: 88 });
-  if (scenario.name !== "manual.pdf") {
-    (await next()).respond({
-      ...text("short"),
-      binary: scenario.name === "data.bin",
-      relativePath: scenario.name,
-    });
+  ["short.txt", "指定された行はファイルの範囲外です。"],
+  ["data.bin", "行番号はUTF-8のコード表示でのみ指定できます。"],
+  ["image.png", "行番号はUTF-8のコード表示でのみ指定できます。"],
+  ["manual.pdf", "行番号はUTF-8のコード表示でのみ指定できます。"],
+])("only the current action owns a delayed location notice for %s", async (name, message) => {
+  for (const newer of ["none", "before completion", "after completion"]) {
+    const { pane, next, content, status } = fixture();
+    const file = entry(name);
+    const copied = "パスをコピーしました。";
+    mockGutter(name === "short.txt");
+    const opened = pane.show(file, view("code"), false, { from: 88, to: 88 });
+    if (newer === "before completion") notify(copied);
+    if (name !== "manual.pdf") {
+      (await next()).respond({
+        ...text("short"),
+        ...(name === "image.png" && { mime: "image/png", data: "image" }),
+        binary: name === "data.bin",
+        relativePath: name,
+      });
+    }
+    await opened;
+    const expected = newer === "before completion" ? copied : message;
+    expect(status.textContent).toBe(expected);
+    pane.updateControls(file, false);
+    expect(status.textContent).toBe(expected);
+    if (newer === "after completion") notify(message); // Identical text can belong to a new action.
+    const latest = pane.show(entry("other.txt"), view("code"));
+    (await next()).respond(text("valid other file"));
+    await latest;
+    expect(content.textContent).toBe("valid other file");
+    expect(status.textContent).toBe(newer === "none" ? "" : expected);
   }
-  await opened;
-  expect(status.textContent).toBe(scenario.text);
-  // A control update for the file on screen is not a new pane.
-  pane.updateControls(file, false);
-  expect(status.textContent).toBe(scenario.text);
-  if (scenario.newer) notify(scenario.text); // Even identical text may belong to a different action.
-  const latest = pane.show(entry("other.txt"), view("code"));
-  (await next()).respond(text("valid other file"));
-  await latest;
-  expect(content.textContent).toBe("valid other file");
-  expect(status.textContent).toBe(scenario.newer ? scenario.text : "");
 });

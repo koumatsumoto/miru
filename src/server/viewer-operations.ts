@@ -1,4 +1,5 @@
 import { isUtf8 } from "node:buffer";
+import { EventEmitter, once } from "node:events";
 import { lstat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -13,8 +14,8 @@ import {
   mediaType,
   readRegular,
 } from "./files.js";
-import { readDiff, readDiffStages, repositoryState } from "./git.js";
-import { searchContents } from "./content-search.js";
+import { readDiffStages, readSelectedDiff } from "./git.js";
+import { contentSearchTimeoutMs, searchContents } from "./content-search.js";
 import { localResource } from "./preview-resources.js";
 import { createEntry, deleteEntry } from "./entry-mutations.js";
 import { listBatch, listTree, filterTree, treeGit } from "./tree-operations.js";
@@ -68,7 +69,7 @@ async function state(
       canParent: path.dirname(root) !== root,
     },
     selected: inspected && "file" in inspected ? inspected.file : null,
-    ...(inspected && "missing" in inspected ? { pendingSelection: inspected.id } : {}),
+    ...(inspected && !("file" in inspected) ? { pendingSelection: inspected.id } : {}),
     diffMode,
   };
 }
@@ -133,6 +134,19 @@ function hasOperation<T extends object>(handlers: T, op: unknown): op is keyof T
 
 // HTTP authenticates the caller before dispatch. Every operation then
 // restores and validates its own workspace rather than sharing tab state.
+const busySearch = () => new UserError("別の全文検索が処理中です。少し待って再実行してください。");
+
+async function waitForSearchDrain(running: EventEmitter, signal: AbortSignal | undefined) {
+  const deadline = AbortSignal.timeout(contentSearchTimeoutMs);
+  const until = signal ? AbortSignal.any([signal, deadline]) : deadline;
+  try {
+    await once(running, "drained", { signal: until });
+  } catch (error) {
+    if (deadline.aborted && !signal?.aborted) throw busySearch();
+    throw error;
+  }
+}
+
 export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
   const home = options.home ?? homedir();
   const opener = options.opener ?? openDefaultFile;
@@ -149,7 +163,7 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
       await workspace.openHome();
       return state(workspace, false);
     },
-    state: async ({ body, context, workspace, diffMode }) => {
+    state: async ({ body, context, workspace, diffMode, signal }) => {
       if (body.target !== undefined || !context?.root) {
         const target = body.target !== undefined ? absolutePath(body.target) : options.target;
         if (target !== undefined)
@@ -161,6 +175,8 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
         // The foreground server has one launch selection. Only its first
         // authenticated default state can carry the position bound to that file.
         if (body.target !== undefined || context || !initialLocation) return result;
+        // A tab that closed while resolving the selection did not receive its line range.
+        signal?.throwIfAborted();
         const location = initialLocation;
         initialLocation = undefined;
         return result.selected && !result.diffMode ? { ...result, location } : result;
@@ -170,18 +186,30 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
     },
   } satisfies Partial<Handlers>;
 
-  let contentSearchActive = false;
+  let searchOwner: { signal: AbortSignal | undefined } | undefined;
+  let runningSearch: EventEmitter | undefined;
   const scoped = {
     search: ({ workspace, body, signal }) =>
       searchInRoot(workspace, typeof body.query === "string" ? body.query : "", signal),
     "content-search": async ({ workspace, body, signal }) => {
-      if (contentSearchActive)
-        throw new UserError("別の全文検索が処理中です。少し待って再実行してください。");
-      contentSearchActive = true;
+      if (searchOwner && !searchOwner.signal?.aborted) throw busySearch();
+      const owner = { signal };
+      searchOwner = owner;
       try {
-        return await searchContents(workspace, body.query, signal);
+        // The browser can submit a replacement before an abandoned inventory or read releases
+        // its resources. Reserve one cancellable successor, without running two searches.
+        if (runningSearch) await waitForSearchDrain(runningSearch, signal);
+        signal?.throwIfAborted();
+        const running = new EventEmitter();
+        runningSearch = running;
+        try {
+          return await searchContents(workspace, body.query, signal);
+        } finally {
+          runningSearch = undefined;
+          running.emit("drained");
+        }
       } finally {
-        contentSearchActive = false;
+        if (searchOwner === owner) searchOwner = undefined;
       }
     },
     openSearch: async ({ workspace, body }) => {
@@ -190,7 +218,11 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
         throw new UserError("検索結果の行番号が不正です。");
       await openSearchResult(workspace, body.id, !!location);
       const opened = await state(workspace, false);
-      return location && opened.selected ? { ...opened, location } : opened;
+      if (!location) return opened;
+      // A line result must not become folder navigation if the file changed while opening.
+      if (!opened.selected)
+        throw new UserError("検索結果の行を開けません。もう一度検索してください。");
+      return { ...opened, location };
     },
     refresh: ({ workspace, context, diffMode }) => state(workspace, diffMode, context?.selected),
     openEntry: async ({ workspace, body, diffMode }) => {
@@ -225,20 +257,24 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
         // An editor can move the file after scope resolution but before opening it.
         if (code === "ENOENT" || code === "ENOTDIR")
           throw new UserError("この項目は見つかりません。ページを再読み込みしてください。");
+        if (code === "EIO")
+          throw new UserError(
+            "ファイルの読み取り中にストレージエラーが発生しました。接続や保存先を確認し、再度選んでください。",
+          );
         throw error;
       }
     },
     resource: ({ workspace, body, signal }) =>
       localResource(workspace, body.id, body.reference, signal),
     "diff-stages": async ({ workspace, body, signal }) => {
-      const target = await workspace.resolve(body.id, true);
+      const target = await workspace.resolveGitFile(body.id);
       if (path.relative(workspace.entryPath(body.id), target) !== "") return { stages: [] };
       return readDiffStages(workspace.root!, target, signal);
     },
     diff: async ({ workspace, body, signal }) => {
       if (body.stage !== "staged" && body.stage !== "unstaged")
         throw new UserError("比較対象を選んでください。");
-      const target = await workspace.resolve(body.id, true);
+      const target = await workspace.resolveGitFile(body.id);
       // Source display may follow a link. Git compares the selected path, not its target.
       if (path.relative(workspace.entryPath(body.id), target) !== "")
         return {
@@ -248,15 +284,7 @@ export function createViewerOperation(options: ViewerOptions, idKey: Buffer) {
           message:
             "シンボリックリンク自体の差分は表示できません。リンク先は通常のファイル表示で確認できます。",
         };
-      const { repo, changes, gitMessage } = await repositoryState(workspace.root!, signal);
-      if (!repo || gitMessage)
-        return {
-          before: "",
-          after: "",
-          binary: false,
-          message: gitMessage ?? "表示中のフォルダはGit管理外です。",
-        };
-      return readDiff(repo, target, body.stage, changes, workspace.root!, signal);
+      return readSelectedDiff(workspace.root!, target, body.stage, signal);
     },
     edit: async ({ workspace, body }) => {
       const target = await editablePath(workspace, body.id);

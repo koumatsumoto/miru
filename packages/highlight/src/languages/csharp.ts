@@ -14,6 +14,16 @@ const types = new Set(
     " ",
   ),
 );
+const typeHeads = new Set(["class", "struct", "interface", "record"]);
+const fileTypeModifiers = new Set([
+  "abstract",
+  "partial",
+  "readonly",
+  "ref",
+  "sealed",
+  "static",
+  "unsafe",
+]);
 const directives = new Set(
   "define undef if elif else endif line error warning region endregion pragma nullable load r".split(
     " ",
@@ -124,7 +134,7 @@ function contextual(
   if (!["record", "var", "yield", "global", "await", "partial", "file", "where"].includes(word))
     return false;
   const adjacent = afterPadding(source, end);
-  const i = word === "var" ? adjacent : afterCodeTrivia(source, adjacent);
+  const i = afterCodeTrivia(source, adjacent);
   if (word === "global" && source.startsWith("::", i)) return allowAlias;
   const name = i + Number(source[i] === "@");
   const nextEnd = identifierEnd(source, name);
@@ -145,10 +155,19 @@ function contextual(
   if (word === "yield") return next === "return" || next === "break";
   if (word === "await") return next === "using" || next === "foreach";
   if (word === "global") return next === "using";
-  if (word === "partial" || word === "file")
-    return ["class", "struct", "interface", "record"].includes(next);
-  const tail = afterPadding(source, nextEnd);
+  if (word === "partial") return typeHeads.has(next);
+  if (word === "file") {
+    let head = next;
+    let end = nextEnd;
+    while (fileTypeModifiers.has(head)) {
+      const start = afterCodeTrivia(source, end);
+      end = identifierEnd(source, start);
+      head = source.slice(start, end);
+    }
+    return typeHeads.has(head) || head === "enum" || head === "delegate";
+  }
   if (word === "record") {
+    const tail = afterPadding(source, nextEnd);
     // Only the explicit record forms may cross trivia. Keep the heuristic for
     // an implicit declaration local, since "record" can also be an identifier.
     if (next === "struct" || next === "class") return true;
@@ -157,6 +176,7 @@ function contextual(
       !keywords.has(next) && !types.has(next) && ["(", "{", ":", "<"].includes(source.charAt(tail))
     );
   }
+  const tail = afterCodeTrivia(source, nextEnd);
   return (
     ["", "{", "}", ";", "(", "using", "ref", "out"].includes(previous) &&
     (source[tail] === "=" ||

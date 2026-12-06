@@ -109,6 +109,31 @@ it("keeps server error text and non-navigation response contracts separate", asy
   });
 });
 
+it("distinguishes an incomplete file read from empty, binary and pathless content", async () => {
+  const plain = { mime: "text/plain", binary: false, text: "原文\r\n", data: "" };
+  for (const valid of [
+    plain,
+    { ...plain, mime: "text/markdown", text: "" },
+    { ...plain, relativePath: "入れ子/原文.txt" },
+    { mime: "application/octet-stream", binary: true, text: "", data: "" },
+    { mime: "image/png", binary: false, text: "", data: "AQ==" },
+  ]) {
+    reply(valid);
+    await expect(request("session", "read", { id: "file" })).resolves.toEqual(valid);
+  }
+  for (const invalid of [
+    { mime: plain.mime, binary: false, data: "" },
+    { ...plain, mime: undefined },
+    { ...plain, binary: null },
+    { ...plain, data: undefined },
+    { ...plain, text: ["原文"] },
+    { ...plain, relativePath: false },
+  ]) {
+    reply(invalid);
+    await expect(request("session", "read", { id: "file" })).rejects.toThrow("有効な応答");
+  }
+});
+
 it("accepts unset preferences only when reading, and validates a saved theme before applying it", async () => {
   reply({});
   await expect(request("session", "preferences", {})).resolves.toEqual({});
@@ -123,4 +148,22 @@ it("accepts unset preferences only when reading, and validates a saved theme bef
     await expect(request("session", "set-theme", { theme })).resolves.toEqual({ theme });
     await expect(request("session", "preferences", {})).resolves.toEqual({ theme });
   }
+});
+
+it("requires explicit completion before reporting a file mutation or desktop handoff as successful", async () => {
+  const target = { id: "entry" };
+  const actions = [
+    () => request("session", "create-entry", { ...target, name: "notes", directory: false }),
+    () => request("session", "delete-entry", { ...target, directory: false }),
+    () => request("session", "edit", target),
+    () => request("session", "reveal", target),
+    () => request("session", "open-folder", target),
+    () => request("session", "external", { ...target, expectedKind: "pdf" }),
+  ];
+  for (const invalid of [{}, { ok: false }, { ok: "true" }, { error: "unfinished" }]) {
+    reply(invalid);
+    for (const run of actions) await expect(run()).rejects.toThrow("有効な応答");
+  }
+  reply({ ok: true });
+  for (const run of actions) await expect(run()).resolves.toEqual({ ok: true });
 });

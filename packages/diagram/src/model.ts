@@ -5,7 +5,7 @@ import { diagramLimits } from "./limits.ts";
 import { parsePie, type Pie } from "./pie.ts";
 import { sequenceBody, type Sequence } from "./sequence.ts";
 import { stateBody, type State } from "./state.ts";
-import { noConfiguration, row } from "./syntax.ts";
+import { row, unsupportedConfiguration } from "./syntax.ts";
 import { parseTimeline, type Timeline } from "./timeline.ts";
 
 export { diagramLimits } from "./limits.ts";
@@ -29,13 +29,13 @@ export function parseDiagram(source: string): Diagram {
       if (input.take(";")) continue;
       if (body) body.statement(input);
       else {
-        if (input.take("---")) throw new Error(noConfiguration);
+        if (input.take("---")) unsupportedConfiguration(input.number);
         const kind = input.name();
         if (kind === "flowchart" || kind === "graph") {
           body = flowBody(flowDirection(input));
         } else if (kind === "sequenceDiagram") body = sequenceBody();
         else if (kind === "pie") return parsePie(line, index + 1, rows);
-        else if (kind === "stateDiagram-v2") body = stateBody();
+        else if (kind === "stateDiagram" || kind === "stateDiagram-v2") body = stateBody();
         else if (kind === "timeline") {
           const direction = input.end() ? "LR" : input.name().toUpperCase();
           if ((direction !== "LR" && direction !== "TD") || !input.end()) return input.invalid();

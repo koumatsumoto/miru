@@ -1,9 +1,11 @@
 import { constants, type Stats } from "node:fs";
-import { lstat, mkdir, open, opendir, realpath, rmdir, unlink } from "node:fs/promises";
+import { lstat, mkdir, open, realpath, rmdir, unlink } from "node:fs/promises";
 import path from "node:path";
 import type { ReceivedInput, ViewerOutput } from "../shared/viewer-api.js";
+import { directoryName, openDirectory } from "./directory-names.js";
 import { nodeErrorCode } from "./node-errors.js";
-import { UserError, type Workspace } from "./workspace.js";
+import { isWindowsFileName } from "./windows-file-name.js";
+import { pathTooLongMessage, UserError, type Workspace } from "./workspace.js";
 
 const deletionEntryLimit = 100_000;
 
@@ -27,10 +29,7 @@ function entryName(value: unknown): string {
     value === ".." ||
     /[/\\\uD800-\uDFFF]/u.test(value) ||
     value.includes("\0") ||
-    (process.platform === "win32" &&
-      ([...value].some((character) => character.charCodeAt(0) < 32) ||
-        /[<>:"|?*]|[. ]$/u.test(value) ||
-        /^(?:con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³]) *(?:\.|$)/iu.test(value)))
+    (process.platform === "win32" && !isWindowsFileName(value))
   )
     throw new UserError("区切り文字を含まない有効な名前を指定してください。");
   return value;
@@ -108,14 +107,35 @@ export async function createEntry(
   const parent = workspace.entryPath(body.id);
   const name = entryName(body.name);
   checkGitPath(path.join(parent, name));
+  let created = false;
   try {
     const expected = await canonicalDirectory(parent);
     await inDirectory(parent, expected, async (folder) => {
       const target = path.join(folder, name);
-      if (directory) await mkdir(target);
-      else await (await open(target, "wx")).close();
+      if (directory) {
+        await mkdir(target);
+        created = true;
+      } else {
+        const file = await open(target, "wx");
+        created = true;
+        await file.close();
+      }
     });
   } catch (error) {
+    if (created)
+      throw new UserError(
+        "項目の作成後に処理が中断されました。再読み込みして結果を確認してください。",
+      );
+    const code = nodeErrorCode(error);
+    if (code === "ENAMETOOLONG") throw new UserError(pathTooLongMessage);
+    if (code === "ENOSPC" || code === "EDQUOT")
+      throw new UserError(
+        "項目を作成できません。保存先の空き容量または使用量の上限を確認し、もう一度お試しください。",
+      );
+    if (code === "EROFS")
+      throw new UserError(
+        "保存先が読み取り専用のため、項目を作成できません。書き込めるフォルダを選んでください。",
+      );
     mutationError(error, "項目を作成できません。名前とアクセス権を確認してください。");
   }
   return { ok: true };
@@ -133,9 +153,12 @@ async function planDeletion(entry: Deletion): Promise<Deletion[]> {
   for (const { target, info } of entries) {
     if (!info.isDirectory()) continue;
     if (!sameEntry(await canonicalDirectory(target), info)) throw directoryChanged();
-    for await (const { name } of await opendir(target)) {
+    for await (const childEntry of await openDirectory(target)) {
       if (entries.length >= deletionEntryLimit)
         throw new UserError("項目が多すぎます。小さなフォルダに分けて削除してください。");
+      const name = directoryName(childEntry.name);
+      if (name === null)
+        throw new UserError("UTF-8 で表示できない名前を含むフォルダは削除できません。");
       if (gitMetadata(name)) throw new UserError("Git の管理情報を含むフォルダは削除できません。");
       const child = path.join(target, name);
       const childInfo = await lstat(child);

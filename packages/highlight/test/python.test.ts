@@ -1,6 +1,11 @@
 import { expect, it } from "vite-plus/test";
-import { createRegistry, tokenize, validTokens, type TokenKind } from "../src/index.ts";
-import { python } from "../src/languages/python.ts";
+import {
+  createRegistry,
+  tokenize,
+  validTokens,
+  type TokenKind,
+} from "@koumatsumoto/miru-highlight";
+import { python } from "@koumatsumoto/miru-highlight/languages";
 
 const registry = createRegistry([python]);
 
@@ -31,6 +36,29 @@ it("uses the Python 3 file and fence names through the standard registry", () =>
   expect(registry.forFence("python")).toBe(python);
   expect(registry.forFilename("magic.pyx")).toBeUndefined();
   expect(registry.forFence("python2")).toBeUndefined();
+});
+
+it("colors Python’s build-mode constant without coloring an attribute of the same name", () => {
+  const source = [
+    "if __debug__:",
+    '    print(f"診断 {__debug__!r}")',
+    "debug_attribute = obj." + "\\",
+    "    __debug__",
+    "__debug___ = False",
+    "named_constant = Ellipsis",
+    'labels = {"__debug__": __debug__}',
+  ].join("\r\n");
+  const expected = [
+    source.indexOf("if ") + "if ".length,
+    source.indexOf("{__debug__!r}") + 1,
+    source.indexOf(": __debug__}") + 2,
+  ];
+  expect(texts(source, "literal")).toEqual(["__debug__", "__debug__", "False", "__debug__"]);
+  expect(
+    scan(source)
+      .filter(({ kind, text }) => kind === "literal" && text === "__debug__")
+      .map(({ from }) => from),
+  ).toEqual(expected);
 });
 
 it("distinguishes declarations, a decorator, constants, comments and in-expression @", () => {
@@ -64,6 +92,25 @@ it("distinguishes declarations, a decorator, constants, comments and in-expressi
   expect(texts(source, "literal")).toEqual(["None", "True", "False", "..."]);
   expect(texts(source, "comment")).toEqual(["# 🐾 結果"]);
 });
+
+it("colors declaration names in their original spelling, even when they normalize to keywords", () => {
+  const names = ["ｉｆ", "cafe\u0301", "l·l", "𐐀\u0301", "def·suffix"];
+  const source = names.map((name) => `def ${name}(): pass`).join("\n");
+  expect(texts(source, "function")).toEqual(names);
+  expect(texts(source, "keyword")).toEqual(names.flatMap(() => ["def", "pass"]));
+});
+
+it.each(["\n", "\r\n", "\r"])(
+  "ends a Python comment only at the physical line ending %j, not at Unicode text separators",
+  (eol) => {
+    const comment = "# note\u0085 return\u2028 class\u2029 False";
+    const source = [comment, 'value = "# literal"', "if True: pass"].join(eol);
+    expect(texts(source, "comment")).toEqual([comment]);
+    expect(texts(source, "string")).toEqual(['"# literal"']);
+    expect(texts(source, "keyword")).toEqual(["if", "pass"]);
+    expect(texts(source, "literal")).toEqual(["True"]);
+  },
+);
 
 it("keeps signed operators separate and accepts base, decimal, exponent and imaginary forms", () => {
   const source =
@@ -131,6 +178,13 @@ it("handles nested f-strings, comments inside replacements and multiline syntax"
   expect(texts(source, "number")).toEqual(["7", "8", "0", "3", "5"]);
   expect(texts(source, "comment")).toEqual([comment]);
   expect(texts(source, "string")).toEqual([`f"`, `f"`, `"`, `"`, `f"前`, `後"`]);
+});
+
+it("keeps adjacent braces literal in f-string text but reads a dictionary inside a format field", () => {
+  const source = `f"🐈{{pick}} {42:{{'幅': 9}['幅']}} 終"`;
+  expect(texts(source, "string")).toEqual(['f"🐈{{pick}} ', "'幅'", "'幅'", ' 終"']);
+  expect(texts(source, "punctuation")).toEqual(["{", ":{{", ":", "}[", "]}}"]);
+  expect(texts(source, "number")).toEqual(["42", "9"]);
 });
 
 it("handles t-strings, doubled braces, the named Unicode escape and raw backslash before a field", () => {
@@ -269,6 +323,20 @@ it("only resynchronizes an unfinished single-quoted field at a distinguishable a
   expect(texts(valid, "operator")).toEqual(["=", "=", "=="]);
   expect(texts(valid, "string")).toEqual([`f"`, `"`, `f"`, ">", `"`, `f"`, `"`]);
 });
+
+it.each(["\n", "\r\n", "\r"])(
+  "keeps a debug expression inside a short f-string across explicit line joins %j",
+  (eol) => {
+    const source = ['f"🐈{', "  値 = \\", "   \\", '  !r:>{幅}} 完了"', "ready = True"].join(eol);
+    expect(texts(source, "string")).toEqual(['f"🐈', ">", ' 完了"']);
+    expect(texts(source, "operator")).toEqual(["=", "!r", "="]);
+    expect(texts(source, "literal")).toEqual(["True"]);
+
+    const edited = ['f"{partial', "next_value = \\", '  "完成"', "@記録"].join(eol);
+    expect(texts(edited, "string")).toEqual(['f"', '"完成"']);
+    expect(texts(edited, "attribute")).toEqual(["@記録"]);
+  },
+);
 
 it.each([
   ["def 記録():", "function"],
@@ -525,3 +593,23 @@ it.each(["\n", "\r\n", "\r"])(
     expect(wildcards.map(({ from }) => from)).toEqual(expected);
   },
 );
+
+it("distinguishes relative import levels from the ellipsis value, including after a lazy or one-line suite head", () => {
+  const source = [
+    "from ...pkg.sub import Item",
+    "if ready: from .... import other",
+    "lazy from \\",
+    "    ...親 import 子",
+    "def f():",
+    "    yield from ...",
+    "raise error from ...",
+    "x = ...; from ...... import y",
+  ].join("\r\n");
+  expect(texts(source, "literal")).toEqual(["...", "...", "..."]);
+  const dots = scan(source).filter(
+    ({ kind, text }) => kind === "punctuation" && text.includes("."),
+  );
+  expect(dots.map(({ text }) => text)).toEqual(["...", ".", "....", "...", "......"]);
+  expect(dots[0]?.from).toBe(source.indexOf("...pkg"));
+  expect(dots.at(-1)?.to).toBe(source.indexOf(" import y"));
+});

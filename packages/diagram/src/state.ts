@@ -26,6 +26,11 @@ type Draft = Omit<StateNode, "label"> & {
 
 type Transition = StateEdge & { row: number; parent: string | undefined };
 
+// A state ID may be a word in another script. Keep the arrow and other
+// delimiters distinct even when no whitespace separates them from an ID.
+const stateIdentifier =
+  /[\p{L}\p{N}_][\p{L}\p{M}\p{N}_.]*(?:-[\p{L}\p{N}_][\p{L}\p{M}\p{N}_.]*)*/uy;
+
 export function stateBody() {
   const nodes = new Map<string, Draft>();
   const edges: Transition[] = [];
@@ -35,17 +40,17 @@ export function stateBody() {
     return scopes.at(-1)?.id;
   }
 
-  function rememberNode(id: string, kind: StateNode["kind"]) {
+  function rememberNode(id: string, kind: StateNode["kind"], number: number) {
     const previous = nodes.get(id);
     if (previous) return previous;
     const parent = open();
     const draft: Draft = { id, kind, labels: [], ...(parent ? { parent } : {}) };
-    remember(nodes, draft, false);
+    remember(nodes, draft, false, number);
     return draft;
   }
 
   function declare(id: string, label: string | undefined, group: boolean, input: Row) {
-    const node = rememberNode(id, "state");
+    const node = rememberNode(id, "state", input.number);
     const parent = open();
     if (node.declared && node.parent !== parent)
       return input.invalid("同じ状態IDを別の区画に宣言できません");
@@ -57,9 +62,9 @@ export function stateBody() {
     if (label !== undefined) node.labels.push(label);
     if (node.kind === "compound" && node.labels.length > 1)
       return input.invalid("複合状態には見出しを一つだけ指定できます");
-    if (group && !input.take("}")) {
+    if (group) {
       if (scopes.length >= 16) return input.invalid("Mermaidの状態の入れ子は16段までです");
-      scopes.push({ id, row: input.number });
+      if (!input.take("}")) scopes.push({ id, row: input.number });
     }
   }
 
@@ -70,15 +75,20 @@ export function stateBody() {
     return value || input.invalid("状態の説明がありません");
   }
 
-  function marker(kind: "initial" | "final") {
+  function marker(kind: "initial" | "final", number: number) {
     // These generated IDs cannot collide with an accepted user state ID.
-    return rememberNode((open() ?? "") + "/[*]/" + kind, kind).id;
+    return rememberNode((open() ?? "") + "/[*]/" + kind, kind, number).id;
   }
 
   function transition(from: string | undefined, input: Row) {
-    edgeBudget(edges.length + 1);
-    const start = from === undefined ? marker("initial") : rememberNode(from, "state").id;
-    const to = input.take("[*]") ? marker("final") : rememberNode(input.name(), "state").id;
+    edgeBudget(edges.length + 1, input.number);
+    const start =
+      from === undefined
+        ? marker("initial", input.number)
+        : rememberNode(from, "state", input.number).id;
+    const to = input.take("[*]")
+      ? marker("final", input.number)
+      : rememberNode(input.name(stateIdentifier), "state", input.number).id;
     edges.push({
       from: start,
       to,
@@ -99,16 +109,16 @@ export function stateBody() {
       if (!input.take("-->")) return input.invalid();
       return transition(undefined, input);
     }
-    const id = input.name();
+    const id = input.name(stateIdentifier);
     if (input.take("-->")) return transition(id, input);
     if (id === "state") {
       if (input.peek() === '"') {
         const caption = input.alias();
         if (!caption.trim() || input.name() !== "as") return input.invalid();
-        const target = input.name();
+        const target = input.name(stateIdentifier);
         return declare(target, caption, input.take("{"), input);
       }
-      const target = input.name();
+      const target = input.name(stateIdentifier);
       return declare(target, undefined, input.take("{"), input);
     }
     // Accessibility metadata describes the diagram, not a state.

@@ -1,7 +1,16 @@
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, it } from "vite-plus/test";
 
 it("uses the five library APIs outside the Miru application", () => {
@@ -58,6 +67,33 @@ it("uses the five library APIs outside the Miru application", () => {
     );
     expect(registered.status, registered.error?.message ?? registered.stderr).toBe(0);
     expect(Object.keys(JSON.parse(registered.stdout)).sort()).toEqual(covered.sort());
+    // Native Node strips type-only imports. Check the source packages' public types from
+    // a separate ESM consumer without the app's DOM libraries or @types/node.
+    cpSync(
+      new URL("./fixtures/library-consumer.mts", import.meta.url),
+      path.join(root, "consumer.mts"),
+    );
+    writeFileSync(
+      path.join(root, "tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: {
+          target: "ES2023",
+          module: "NodeNext",
+          lib: ["ES2023"],
+          types: [],
+          strict: true,
+          noEmit: true,
+          allowImportingTsExtensions: true,
+        },
+        files: ["consumer.mts"],
+      }),
+    );
+    const checked = spawnSync(
+      process.execPath,
+      [fileURLToPath(new URL("../node_modules/typescript/bin/tsc", import.meta.url)), "-p", "."],
+      { cwd: root, encoding: "utf8" },
+    );
+    expect(checked.status, checked.error?.message ?? checked.stdout + checked.stderr).toBe(0);
     // These source workspaces can be consumed without the application, not installed
     // as npm registry packages. Junctions keep Node's TypeScript sources outside node_modules.
     const usePackages = spawnSync(
@@ -69,7 +105,7 @@ it("uses the five library APIs outside the Miru application", () => {
           import assert from "node:assert/strict";
           import { parseMarkdown } from "@koumatsumoto/miru-markdown";
           import { createRegistry, tokenize } from "@koumatsumoto/miru-highlight";
-          import { javascript, csharp, python, yaml, gitignore, gitattributes, dotenv, toml, shell, sql, html, xml, css, csv, tsv } from "@koumatsumoto/miru-highlight/languages";
+          import { javascript, csharp, json, jsonc, python, yaml, gitignore, gitattributes, dotenv, toml, shell, sql, html, xml, css, csv, tsv } from "@koumatsumoto/miru-highlight/languages";
           import { markdownLanguage } from "@koumatsumoto/miru-highlight-markdown";
           import { diffLines, diffLinesWithInlineChanges } from "@koumatsumoto/miru-diff";
           import * as diagram from "@koumatsumoto/miru-diagram";
@@ -81,7 +117,7 @@ it("uses the five library APIs outside the Miru application", () => {
             aliases: ["example"],
             scan(ctx) { ctx.emit(0, 1, "number"); },
           };
-          const registry = createRegistry([javascript, markdownLanguage, toy, csharp, python, yaml, gitignore, gitattributes, dotenv, toml, shell, sql, html, xml, css, csv, tsv]);
+          const registry = createRegistry([javascript, markdownLanguage, toy, csharp, json, jsonc, python, yaml, gitignore, gitattributes, dotenv, toml, shell, sql, html, xml, css, csv, tsv]);
           const options = { maxTokens: 100, maxEmbeddedDepth: 1 };
           const standalone = tokenize(registry, registry.forFilename("a.toy"), "1", options);
           assert.deepEqual(standalone, { status: "ok", tokens: [{ from: 0, to: 1, kind: "number" }] });
@@ -120,6 +156,36 @@ it("uses the five library APIs outside the Miru application", () => {
             assert(choice && choice === registry.forFence(fence), filename);
             assert(tokenize(registry, choice, snippet, options).tokens?.length, filename);
           }
+
+          // The less common reader names work through the portable public subpath too.
+          // These checks do not execute the source or import the application's Worker.
+          const manifest = '{"name":"日誌🐈","display":"standalone"}';
+          assert.equal(JSON.parse(manifest).display, "standalone");
+          const project = '{"compilerOptions":{/* setting */ "strict":true}}';
+          const schema = '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">\r\n'
+            + '  <xs:element name="報告" type="xs:string"/>\r\n</xs:schema>';
+          const dotenvExample = 'export NAME="項目🐈\r\nnot_a_setting = # text" # note';
+          const attributeFile = '[attr]portable text\r\n"日本語🐈.txt" text eol=lf';
+          for (const [filename, fence, snippet, expected] of [
+            ["Site.WEBMANIFEST", "JSON title", manifest, [["property", '"display"'], ["string", '"standalone"']]],
+            ["work/TSCONFIG.JSON", "JSONC title", project, [["comment", "/* setting */"], ["literal", "true"]]],
+            ["schema.XSD", "XSD example", schema, [["tag", "xs:element"], ["string", '"報告"']]],
+            [".dev.vars.example", "ENV example", dotenvExample, [["property", "NAME"], ["comment", "# note"]]],
+            [".GITATTRIBUTES", "gitattributes", attributeFile, [["string", '"日本語🐈.txt"'], ["attribute", "eol"]]],
+          ]) {
+            const definition = registry.forFilename(filename);
+            assert(definition && definition === registry.forFence(fence), filename);
+            const byFile = tokenize(registry, definition, snippet, options);
+            assert.equal(byFile.status, "ok", filename);
+            const ranges = byFile.tokens.map(({ kind, from, to }) => [kind, snippet.slice(from, to)]);
+            for (const [kind, text] of expected)
+              assert(ranges.some(([k, s]) => k === kind && s === text), filename + ": " + text);
+          }
+          const strict = tokenize(registry, registry.forFilename("project.webmanifest"), project, options);
+          assert.equal(strict.status, "ok");
+          assert(!strict.tokens.some(({ kind }) => kind === "comment"));
+          for (const name of ["site.webmanifest.bak", "schema.xsd.txt", ".dev.vars"])
+            assert.equal(registry.forFilename(name), undefined, name);
 
           const csharpSource = "// 🐈\r\npublic record /* note */ class Reader(int Count);";
           const csharpFile = registry.forFilename("C:\\work\\Script.CSX");

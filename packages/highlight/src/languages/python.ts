@@ -209,7 +209,7 @@ export const python: Language = {
         return declare > next + 3 && Boolean(word(declare));
       }
       if (at(next) !== "=" || at(next + 1) === "=") return false;
-      const value = at(spaces(next + 1));
+      const value = at(logicalSpaces(next + 1));
       // A debug '=' followed by the closing, conversion or format marker is
       // valid in a replacement. Guess only on a separate assignment with a value.
       return value !== "" && !newline(value) && !"!:#}".includes(value);
@@ -397,9 +397,19 @@ export const python: Language = {
           i += id.length;
           const prefix = id.toLowerCase();
           if (prefixes.has(prefix) && quote(at(i))) i = string(from, i, prefix, depth);
-          else if (literals.has(id)) output(from, i, "literal");
+          // The interpreter folds the unqualified constant; a lookup on an object is an attribute.
+          else if (literals.has(id) || (id === "__debug__" && !qualified))
+            output(from, i, "literal");
           else if (keywords.has(id)) {
             output(from, i, "keyword");
+            if (simpleHead && id === "from") {
+              // Relative import levels are punctuation. "yield from ..." has an ellipsis value.
+              for (let dot = logicalSpaces(i); at(dot) === "."; dot = logicalSpaces(i)) {
+                i = dot + 1;
+                while (at(i) === ".") i++;
+                output(dot, i, "punctuation");
+              }
+            }
             if (id === "class" || id === "def") definition = id === "class" ? "type" : "function";
             if (id === "if" && !nested) pattern = false;
             if (head && suiteHeads.has(id)) suiteLambdas = 0;
@@ -430,6 +440,7 @@ export const python: Language = {
             ) {
               output(from, i, "keyword");
               if (id === "type") definition = "type";
+              else simple = true; // The following import/from still introduces the import statement.
             }
           }
           continue;

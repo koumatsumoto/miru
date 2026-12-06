@@ -23,6 +23,11 @@ from browser_dependency_folders import check_dependency_folders
 from browser_diff_navigation import check_diff_navigation
 from browser_file_modes import check_file_modes
 from browser_ignored_folders import check_ignored_folders
+from browser_navigation_menus import check_navigation_menus
+from browser_preview_resources import check_preview_resources
+from browser_settings_navigation import check_settings_during_navigation
+from browser_tree_navigation import check_tree_navigation
+from browser_viewer_header_controls import check_viewer_header_controls
 from browser_viewer_scrollbars import check_viewer_scrollbars
 from browser_fixtures import (
     build_workspace, folder_top_button, FLOW_DIAGRAM, FLOW_ALTERNATE, SEQUENCE_DIAGRAM, ER_DIAGRAM, PIE_DIAGRAM,
@@ -37,6 +42,26 @@ ROOT = Path(__file__).resolve().parents[1]
 (ROOT / ".cache").mkdir(exist_ok=True)
 FAILURE_IMAGE = ROOT / ".cache" / "miru-browser-failure.png"
 FAILURE_IMAGE.unlink(missing_ok=True)
+
+
+def text_contrast_on(surface, text_selector):
+    """Read pixels in sRGB, including browser-resolved color-mix selection surfaces."""
+    return surface.evaluate("""(surface, selector) => {
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 1;
+        const pixel = canvas.getContext('2d', {willReadFrequently: true});
+        function luminance(color) {
+          pixel.clearRect(0, 0, 1, 1);
+          pixel.fillStyle = color;
+          pixel.fillRect(0, 0, 1, 1);
+          const rgb = [...pixel.getImageData(0, 0, 1, 1).data].slice(0, 3)
+            .map(n => n / 255).map(n => n <= .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4);
+          return rgb[0] * .2126 + rgb[1] * .7152 + rgb[2] * .0722;
+        }
+        const text = luminance(getComputedStyle(surface.querySelector(selector)).color);
+        const background = luminance(getComputedStyle(surface).backgroundColor);
+        return (Math.max(text, background) + .05) / (Math.min(text, background) + .05);
+    }""", text_selector)
 
 
 def retry_startup(page):
@@ -374,7 +399,8 @@ def check_pending_highlight(page, choose):
     try:
         choose("table.tsv")
         expect(page.locator("html")).to_have_attribute("data-held-highlight", "pending")
-        expect(page.locator("#content")).to_have_attribute("aria-busy", "true")
+        expect(page.locator("#content pre.code")).to_have_text(TSV_SOURCE)
+        expect(page.locator("#content")).not_to_have_attribute("aria-busy", "true")
         choose("table.csv")
         new_code = page.locator("#content pre.syntax-highlighted")
         expect(new_code.locator(".token-delimiter").first).to_be_visible()
@@ -436,12 +462,30 @@ def check_mermaid_previews(page, choose, settings_action, url, requested_paths):
     expect(figures.nth(5).locator("img")).to_have_attribute("alt", re.compile("^状態図"))
     expect(figures.nth(6).locator("img")).to_have_attribute("alt", re.compile("^タイムライン"))
     expect(figures.nth(7).locator("img")).to_have_attribute("alt", re.compile("^クラス図"))
-    summary = figures.first.get_by_text("Mermaidソース", exact=True)
+    # Use real sequential navigation from the skip link rather than focusing the
+    # summary implicitly through Locator.press(). The iframe has no scripts.
+    summary = figures.first.locator("summary")
+    skip = page.get_by_role("link", name="ファイルの内容へ移動", exact=True)
+    content = page.get_by_role("region", name="ファイルの内容", exact=True)
+    skip.focus()
+    page.keyboard.press("Enter")
+    expect(content).to_be_focused()
+    page.keyboard.press("Tab")
+    expect(summary).to_be_focused()
+    expect(summary).to_have_text("Mermaidソース")
     expect(figures.first.locator("details[open]")).to_have_count(0)
-    summary.press("Enter")
+    page.keyboard.press("Enter")
     expect(figures.first.locator("details[open] pre")).to_be_visible()
-    summary.press("Space")
+    expect(summary).to_be_focused()
+    page.keyboard.press("Space")
     expect(figures.first.locator("details[open]")).to_have_count(0)
+    expect(summary).to_be_focused()
+    page.keyboard.press("Tab")
+    expect(figures.nth(1).locator("summary")).to_be_focused()
+    page.keyboard.press("Shift+Tab")
+    expect(summary).to_be_focused()
+    page.keyboard.press("Shift+Tab")
+    expect(content).to_be_focused()
     light = [read_png(figure) for figure in figures.all()]
     assert light[0] != light[2], "Changing just one Japanese node label must change the drawing"
     page.screenshot(path=str(ROOT / ".cache" / "miru-mermaid-light.png"))
@@ -803,7 +847,7 @@ def check_explorer_file_actions(browser, url, home):
         root = Path(directory)
         nested = root / "nested"
         nested.mkdir()
-        original = root / "original.txt"
+        original = root / "新しいノート.txt"
         original.write_text("still selected", encoding="utf-8")
         page = browser.new_page()
         operations = []
@@ -846,24 +890,31 @@ def check_explorer_file_actions(browser, url, home):
             folder_row = tree.get_by_role("button", name=created_folder.name, exact=True)
             expect(folder_row).to_be_visible()
             assert list(created_folder.iterdir()) == []
-            added_file = created_folder / "新しいノート.txt"
+            added_file = created_folder / original.name
             add_explorer_entry(page, folder_row, added_file.name)
-            added_row = tree.get_by_role("button", name=added_file.name, exact=True)
+            added_row = tree.locator(".tree-children .tree-file").and_(
+                tree.get_by_role("button", name=added_file.name, exact=True)
+            )
+            expect(tree.get_by_role("button", name=original.name, exact=True)).to_have_count(2)
             expect(added_row).to_be_visible()
             assert added_file.read_bytes() == b""
 
-            def remove(row, label, name, accept, recursive=False):
+            def remove(row, label, path, accept, recursive=False, pointer=False):
                 seen = []
 
                 def answer(dialog):
                     seen.append((dialog.type, dialog.message))
                     dialog.accept() if accept else dialog.dismiss()
 
-                row.press("Shift+F10")
+                if pointer:
+                    row.click(button="right")
+                else:
+                    row.press("Shift+F10")
                 page.once("dialog", answer)
-                page.get_by_role("menuitem", name=label, exact=True).press("Enter")
+                choice = page.get_by_role("menuitem", name=label, exact=True)
+                choice.click() if pointer else choice.press("Enter")
                 assert len(seen) == 1 and seen[0][0] == "confirm"
-                assert name in seen[0][1] and "元に戻せません" in seen[0][1]
+                assert f"「{path.relative_to(root)}」" in seen[0][1] and "元に戻せません" in seen[0][1]
                 if recursive:
                     assert "中身" in seen[0][1]
 
@@ -873,12 +924,15 @@ def check_explorer_file_actions(browser, url, home):
             ])
             page.keyboard.press("Escape")
             before = operations.count("delete-entry")
-            remove(root_note_row, "ファイルを削除", root_note.name, False)
+            remove(added_row, "ファイルを削除", added_file, False, pointer=True)
+            expect(added_row).to_be_focused()
+            assert added_file.is_file() and original.read_text(encoding="utf-8") == "still selected"
+            remove(root_note_row, "ファイルを削除", root_note, False)
             assert operations.count("delete-entry") == before and root_note.exists()
-            remove(root_note_row, "ファイルを削除", root_note.name, True)
+            remove(root_note_row, "ファイルを削除", root_note, True)
             expect(root_note_row).to_have_count(0)
             assert not root_note.exists()
-            remove(folder_row, "フォルダを削除", created_folder.name, True, recursive=True)
+            remove(folder_row, "フォルダを削除", created_folder, True, recursive=True)
             expect(folder_row).to_have_count(0)
             assert not created_folder.exists() and nested.is_dir()
             expect(original_row).to_have_attribute("aria-current", "true")
@@ -890,7 +944,7 @@ def check_explorer_file_actions(browser, url, home):
 def check_folder_retry_notice(browser, url, home):
     with tempfile.TemporaryDirectory(dir=home) as directory:
         root = Path(directory)
-        for name in ("first", "other", "healthy", "pending"):
+        for name in ("first", "other", "healthy", "pending", "moved"):
             (root / name).mkdir()
             (root / name / f"{name}.txt").write_text(name, encoding="utf-8")
         page = browser.new_page()
@@ -938,6 +992,21 @@ def check_folder_retry_notice(browser, url, home):
             held.pop().continue_()
             expect(tree.get_by_role("button", name="first.txt", exact=True)).to_be_visible()
             expect(status).to_have_text(error)
+            # A slow failure from a folder moved outside Miru must not replace the
+            # newer sibling's diagnostic, or prevent its successful retry clearing it.
+            decisions.append("hold")
+            moved = tree.get_by_role("button", name="moved", exact=True)
+            with page.expect_request(lambda q: q.url == url + "/api" and q.post_data_json.get("op") == "list"):
+                moved.press("Enter")
+            deny(other)
+            (root / "moved").rename(root / "renamed")
+            stale = held.pop()
+            with page.expect_response(lambda response: response.request == stale.request) as failure:
+                stale.continue_()
+            assert failure.value.status == 400
+            assert failure.value.json()["error"] != error
+            expect(status).to_have_text(error)
+
             other.press("Enter")
             expect(tree.get_by_role("button", name="other.txt", exact=True)).to_be_visible()
             expect(status).to_be_empty()
@@ -959,7 +1028,7 @@ def check_folder_retry_notice(browser, url, home):
             page.close()
 
 
-def check_directory_display_order(browser, url, home, git_env):
+def check_directory_display_order(browser, build, home, git_env):
     with tempfile.TemporaryDirectory(dir=home) as temporary:
         folder = Path(temporary).resolve()
         files = ["a.txt", "ä.txt", "z.txt"]
@@ -970,46 +1039,52 @@ def check_directory_display_order(browser, url, home, git_env):
             (folder / name).write_text(name, encoding="utf-8")
         for args in (["init", "--quiet"], ["add", "--", *files]):
             subprocess.run(["git", "-C", str(folder), *args], env=git_env, check=True)
-        page = browser.new_page(locale="sv-SE")
-        supplied_orders = []
-        try:
-            # Keep real file IDs and Git changes; make server order independent of the CI host.
-            def serve_listing(route):
-                body = route.request.post_data_json or {}
-                if body.get("op") != "list" or (body.get("context") or {}).get("root") != str(folder):
-                    route.continue_()
-                    return
-                response = route.fetch()
-                result = response.json()
-                result["entries"].sort(key=lambda entry: server_order.index(entry["name"]))
-                supplied_orders.append([entry["name"] for entry in result["entries"]])
-                route.fulfill(response=response, json=result)
-            page.route(url + "/api", serve_listing)
-            page.goto(url)
-            folder_top_button(page.get_by_role("button", name=folder.name, exact=True)).press("Enter")
-            labels = page.locator("#tree .tree-label")
-            expect(labels).to_have_text(browser_order)
-            assert supplied_orders and all(order == server_order for order in supplied_orders), supplied_orders
-            (folder / "ä.txt").unlink()
-            page.reload(wait_until="domcontentloaded")
-            deleted = page.locator("#tree .tree-entry.deleted .tree-label")
-            expect(deleted).to_have_text("ä.txt")
-            expect(labels).to_have_text(browser_order)
-            deleted_row = page.get_by_role("button", name="ä.txt · 削除済み · Gitの変更あり", exact=True)
-            assert deleted_row.get_attribute("title") is None
-            deleted.click()
-            heading = page.locator("#file-name")
-            expect(heading).to_have_text("ä.txt")
-            expect(heading).to_have_attribute("title", str(folder / "ä.txt"))
-            expect(page.locator("[data-mode=diff]")).to_have_attribute("aria-pressed", "true")
-            page.reload(wait_until="domcontentloaded")
-            expect(heading).to_have_text("ä.txt")
-            expect(heading).to_have_attribute("title", str(folder / "ä.txt"))
-            expect(labels).to_have_text(browser_order)
-            expect(page.locator(".diff-side .removed")).to_contain_text("ä.txt")
-        finally:
-            page.unroute_all(behavior="wait")
-            page.close()
+
+        # Force a different collation in the real server and browser without
+        # replaying, intercepting or reordering the browser's API responses.
+        with foreground(build, {**git_env, "LC_ALL": "C"}, target=str(folder)) as origin:
+            page = browser.new_page(locale="sv-SE")
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+
+            def is_current_listing(response):
+                if response.url != origin + "/api":
+                    return False
+                body = response.request.post_data_json or {}
+                return body.get("op") == "list" and (body.get("context") or {}).get("root") == str(folder)
+
+            def expect_listing(response, order):
+                assert response.ok, response.status
+                assert [entry["name"] for entry in response.json()["entries"]] == order
+
+            try:
+                with page.expect_response(is_current_listing) as listing:
+                    page.goto(origin)
+                expect_listing(listing.value, server_order)
+                labels = page.locator("#tree .tree-label")
+                expect(labels).to_have_text(browser_order)
+                (folder / "ä.txt").unlink()
+                with page.expect_response(is_current_listing) as listing:
+                    page.reload(wait_until="domcontentloaded")
+                expect_listing(listing.value, ["zzz-folder", "a.txt", "z.txt"])
+                deleted = page.locator("#tree .tree-entry.deleted .tree-label")
+                expect(deleted).to_have_text("ä.txt")
+                expect(labels).to_have_text(browser_order)
+                deleted_row = page.get_by_role("button", name="ä.txt · 削除済み · Gitの変更あり", exact=True)
+                assert deleted_row.get_attribute("title") is None
+                deleted.click()
+                heading = page.locator("#file-name")
+                expect(heading).to_have_text("ä.txt")
+                expect(heading).to_have_attribute("title", str(folder / "ä.txt"))
+                expect(page.locator("[data-mode=diff]")).to_have_attribute("aria-pressed", "true")
+                page.reload(wait_until="domcontentloaded")
+                expect(heading).to_have_text("ä.txt")
+                expect(heading).to_have_attribute("title", str(folder / "ä.txt"))
+                expect(labels).to_have_text(browser_order)
+                expect(page.locator(".diff-side .removed")).to_contain_text("ä.txt")
+                assert not errors, errors
+            finally:
+                page.close()
 
 
 def check_filesystem_first_tree(browser, url, folder):
@@ -1433,6 +1508,19 @@ def check_filesystem_first_tree(browser, url, folder):
           el.dispatchEvent(new CompositionEvent("compositionend"));
         }""")
         expect(probe.locator("#tree")).to_contain_text("test.txt")
+
+        # A slow ordinary listing after clearing the query must not hold the next filter.
+        pause_filter = "phase"
+        with probe.expect_request(lambda request: scoped(request, "list") and body(request).get("phase") == "plain"):
+            query.fill("")
+        try:
+            query.fill("child.txt")
+            expect(probe.locator("#tree")).to_contain_text("nested/child.txt")
+            expect(probe.locator("#tree")).not_to_contain_text("test.txt")
+            expect(query).to_be_focused()
+        finally:
+            pause_filter = None
+            held_filter.pop().continue_()
         query.fill("")
         expect(probe.locator("#tree")).to_contain_text("readme.md")
 
@@ -1854,11 +1942,13 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             check_expand_all_row_budget(browser, url, home)
             check_explorer_file_actions(browser, url, home)
             check_folder_retry_notice(browser, url, home)
-            check_directory_display_order(browser, url, home, env)
+            check_directory_display_order(browser, build, home, env)
             check_filesystem_first_tree(browser, url, folder)
+            check_tree_navigation(browser, url, home, env)
             check_dependency_folders(browser, url, home)
             check_ignored_folders(browser, url, home, env)
             check_diff_navigation(browser, url, home, env)
+            check_viewer_header_controls(browser, build, home, env)
             check_viewer_scrollbars(browser, build, home, env)
             check_file_modes(browser, url)
             expect(page.locator("#tree")).to_contain_text("node_modules")
@@ -2210,8 +2300,9 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             ) == ["none", "none", "disc"]
             expect(md.locator("input")).to_have_count(0)
             expect(md.locator("pre code")).to_contain_text("const readOnly")
-            light_code = md.locator("pre.syntax-highlighted")
-            expect(light_code.locator("span").first).to_have_css("color", "rgb(215, 58, 73)")
+            fenced_code = md.locator("pre.syntax-highlighted")
+            expect(fenced_code.locator(".token-keyword")).to_have_text("const")
+            assert text_contrast_on(fenced_code, ".token-keyword") >= 4.5
             assert any("/assets/reading-worker-" in path for path in requested_paths)
             assert not any("/assets/typescript-" in path for path in requested_paths)
             assert not any("/assets/json-" in path for path in requested_paths)
@@ -2224,7 +2315,8 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             expect(fresh_settings_page.locator("html")).to_have_attribute("data-theme", "dark")
             fresh_settings_page.close()
             expect(page.frame_locator("iframe.document-preview").locator("body")).to_have_css("color", "rgb(240, 246, 252)")
-            expect(md.locator("pre.syntax-highlighted span").first).to_have_css("color", "rgb(249, 117, 131)")
+            expect(fenced_code.locator(".token-keyword")).to_have_css("color", "rgb(249, 117, 131)")
+            assert text_contrast_on(fenced_code, ".token-keyword") >= 4.5
             check_theme_restore_retry(browser, url, home)
             settings_action("#theme")
             expect(page.frame_locator("iframe.document-preview").locator("body")).to_have_css("color", "rgb(31, 35, 40)")
@@ -2420,27 +2512,11 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             page.locator("#content").focus()
             inactive_selection = selected_row.evaluate("(row) => getComputedStyle(row).backgroundColor")
             assert active_selection != inactive_selection
-            def changed_row_contrast():
-                selected_row.focus()
-                return selected_row.evaluate("""row => {
-                  const canvas = document.createElement('canvas');
-                  canvas.width = canvas.height = 1;
-                  const pixel = canvas.getContext('2d', {willReadFrequently: true});
-                  function luminance(color) {
-                    pixel.clearRect(0, 0, 1, 1);
-                    pixel.fillStyle = color;
-                    pixel.fillRect(0, 0, 1, 1);
-                    const rgb = [...pixel.getImageData(0, 0, 1, 1).data].slice(0, 3)
-                      .map(n => n / 255).map(n => n <= .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4);
-                    return rgb[0] * .2126 + rgb[1] * .7152 + rgb[2] * .0722;
-                  }
-                  const text = luminance(getComputedStyle(row.querySelector('.tree-label')).color);
-                  const background = luminance(getComputedStyle(row).backgroundColor);
-                  return (Math.max(text, background) + .05) / (Math.min(text, background) + .05);
-                }""")
-            assert changed_row_contrast() >= 4.5
+            selected_row.focus()
+            assert text_contrast_on(selected_row, ".tree-label") >= 4.5
             settings_action("#theme")
-            assert changed_row_contrast() >= 4.5
+            selected_row.focus()
+            assert text_contrast_on(selected_row, ".tree-label") >= 4.5
             settings_action("#theme")
             expect(page.locator("html")).to_have_attribute("data-theme", "light")
             page.locator("#content").focus()
@@ -2488,8 +2564,18 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             for side in (left, right):
                 blocks = side.locator(".diff-line")
                 expect(blocks).to_have_count(3)
-                assert blocks.first.locator(".line-number").text_content().splitlines() == [str(n) for n in range(1, 4001)]
-                assert blocks.first.locator("span").last.text_content().splitlines() == ["line", " "] * 2000
+                gutter = blocks.first.locator(".line-number")
+                assert gutter.text_content().splitlines() == [str(n) for n in range(1, 4001)]
+                # Read the source range after the gutter, regardless of its internal markup.
+                source = gutter.evaluate("""gutter => {
+                    const range = document.createRange();
+                    range.selectNodeContents(gutter.parentElement);
+                    range.setStartAfter(gutter);
+                    return range.toString();
+                }""")
+                assert source == unchanged.replace("\r\n", "\n")[:-1]
+                row_height = blocks.last.bounding_box()["height"]
+                assert abs(blocks.first.bounding_box()["height"] - 4000 * row_height) < 1
             assert abs(left.locator(".removed").bounding_box()["y"] - right.locator(".gap").bounding_box()["y"]) < 1
             folder_button = page.locator("#tree .tree-entry").filter(has=page.locator("span", has_text=re.compile("^nested$")))
             expect(folder_button).to_have_attribute("aria-expanded", "false")
@@ -2609,7 +2695,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
                     lambda r: r.url == url + "/api" and r.request.post_data_json.get("op") == "reveal"
                 ) as completed:
                     delayed_reveals.pop().fulfill(status=http_status, content_type="application/json", body=payload)
-                completed.value.finished()
+                assert completed.value.body() == payload.encode("utf-8")
                 page.evaluate("() => new Promise(requestAnimationFrame)")
                 expect(page.locator("#status")).to_have_text("パスをコピーしました。")
             page.unroute(url + "/api", capture_file_action)
@@ -2829,8 +2915,11 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver, \
             expect(page.locator("#content")).to_contain_text("child file")
 
             check_code_ranges(browser, url, home)
+            check_navigation_menus(browser, build, home, env)
+            check_settings_during_navigation(browser, build, home, env)
             check_code_location(browser, build, home, env)
             check_content_search(browser, build, home, env)
+            check_preview_resources(browser, build, home, env)
 
             with foreground(build, env, folder, "diff") as diff_url:
                 diff_page = browser.new_page()

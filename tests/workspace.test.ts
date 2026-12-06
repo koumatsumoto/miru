@@ -17,7 +17,7 @@ import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { Workspace } from "../src/server/workspace";
-import { listBatch } from "../src/server/tree-operations";
+import { listBatch, listTree } from "../src/server/tree-operations";
 import { listDirectory, openSearchResult, readRegular, searchInRoot } from "../src/server/files";
 import { localResource } from "../src/server/preview-resources";
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -136,7 +136,37 @@ describe("explicit scope and bounded files", () => {
       folders: { [id]: { entries: [{ name: "file.md" }, { name: "next.md" }] } },
     });
   });
-  it("lists exactly ten thousand entries but refuses a larger directory", async () => {
+  it.each(["plain", "complete"] as const)(
+    "does not start the %s batch directory read after resolving the folder exhausts its budget",
+    async (phase) => {
+      const { ws } = await fixture();
+      const id = ws.id(ws.root!);
+      const body = phase === "plain" ? { ids: [id], phase } : { ids: [id] };
+      const resolve = ws.resolve.bind(ws);
+      const resolving = vi.spyOn(ws, "resolve");
+      let count = 0;
+      let now = 0;
+      resolving.mockImplementation(async (...args) => {
+        const actual = await resolve(...args);
+        // A complete batch preflights the ID once before collecting its Git snapshot.
+        if (++count === (phase === "plain" ? 1 : 2)) now = 5000;
+        return actual;
+      });
+      const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+      vi.mocked(opendir).mockClear();
+      try {
+        const result = await listBatch(ws, body);
+        expect(result.folders[id]).toEqual({ limited: true });
+        expect(opendir).not.toHaveBeenCalled();
+      } finally {
+        clock.mockRestore();
+        resolving.mockRestore();
+      }
+      const retry = await listBatch(ws, body);
+      expect(retry.folders[id]).toMatchObject({ entries: [{ name: "file.md" }] });
+    },
+  );
+  it("lists ten thousand entries individually without issuing discarded batch row IDs, and refuses a larger directory", async () => {
     const { ws } = await fixture();
     const top = ws.root!;
     // file.md already exists in the fixture; keep concurrent open files bounded.
@@ -146,9 +176,26 @@ describe("explicit scope and bounded files", () => {
         Array.from({ length: count }, (_, i) => writeFile(path.join(top, `file-${start + i}`), "")),
       );
     }
-    expect(await listDirectory(ws, top, [])).toHaveLength(10_000);
+    const id = ws.id(top);
+    expect((await listTree(ws, { id, phase: "plain" })).entries).toHaveLength(10_000);
+    const issued = vi.spyOn(ws, "id");
+    try {
+      const batch = await listBatch(ws, { ids: [id], phase: "plain" });
+      expect(batch.folders[id]).toEqual({ limited: true });
+      expect(issued.mock.calls.length).toBe(0);
+    } finally {
+      issued.mockRestore();
+    }
     await writeFile(path.join(top, "last.txt"), "");
     await expect(listDirectory(ws, top, [])).rejects.toThrow("1万件を超える");
+    if (process.platform === "linux") {
+      // Being unrepresentable in the viewer does not exempt a real entry from the walk budget.
+      await rename(
+        path.join(top, "last.txt"),
+        Buffer.concat([Buffer.from(top + "/"), Buffer.from([0xff])]),
+      );
+      await expect(listDirectory(ws, top, [])).rejects.toThrow("1万件を超える");
+    }
   });
   it("applies the folder limit to both live files and Git-deleted entries", async () => {
     const { ws } = await fixture();
@@ -282,6 +329,26 @@ it("does not open a directory if resolving it consumes the filename-search budge
   } finally {
     clock.mockRestore();
   }
+});
+
+it("does not publish a filename match delivered after the directory-read deadline", async () => {
+  const { ws } = await fixture();
+  vi.mocked(opendir).mockClear();
+  const clock = vi
+    .spyOn(performance, "now")
+    .mockImplementation(() => (vi.mocked(opendir).mock.calls.length > 0 ? 1800 : 0));
+  const sign = vi.spyOn(ws, "searchId");
+  try {
+    await expect(searchInRoot(ws, "file")).resolves.toEqual({ results: [], truncated: true });
+    expect(opendir).toHaveBeenCalledTimes(1);
+    expect(sign).not.toHaveBeenCalled();
+  } finally {
+    sign.mockRestore();
+    clock.mockRestore();
+  }
+  const retry = await searchInRoot(ws, "file");
+  expect(retry.results.map(({ name }) => name)).toEqual(["file.md"]);
+  expect(retry.truncated).toBe(false);
 });
 
 it("reports a time-truncated search even when interrupted in the last directory", async () => {

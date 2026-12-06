@@ -94,6 +94,19 @@ export function lineRange(lines: readonly Line[]): Range {
   return { from: lines[0]?.start ?? 0, to: lines.at(-1)?.after ?? 0 };
 }
 
+// A half-consumed tab belongs to the container prefix rather than the heading text.
+export function lineContentRanges(lines: readonly Line[]): Range[] {
+  const result: Range[] = [];
+  for (const line of lines) {
+    const from = sourceOffset(line, line.prefix);
+    if (from >= line.after) continue;
+    const previous = result.at(-1);
+    if (previous?.to === from) previous.to = line.after;
+    else result.push({ from, to: line.after });
+  }
+  return result;
+}
+
 export function mapped(lines: readonly Line[], finalBreak = false) {
   const parts: string[] = [];
   const sourceMap: SourceSegment[] = [];
@@ -116,12 +129,8 @@ export function mapped(lines: readonly Line[], finalBreak = false) {
   return { value: parts.join(""), sourceMap };
 }
 
-export function subsections(
-  map: readonly SourceSegment[],
-  from: number,
-  to: number,
-): SourceSegment[] {
-  if (from >= to) return [];
+// The segments are sorted and contiguous in projected-value order.
+function firstOverlap(map: readonly SourceSegment[], from: number) {
   let low = 0;
   let high = map.length;
   while (low < high) {
@@ -129,15 +138,30 @@ export function subsections(
     if (map[mid].valueTo <= from) low = mid + 1;
     else high = mid;
   }
+  return low;
+}
+function sourceSlice(part: SourceSegment, start: number, end: number): Range {
+  if (part.to - part.from !== part.valueTo - part.valueFrom)
+    return { from: part.from, to: part.to };
+  return {
+    from: part.from + start - part.valueFrom,
+    to: part.to - part.valueTo + end,
+  };
+}
+
+export function subsections(
+  map: readonly SourceSegment[],
+  from: number,
+  to: number,
+): SourceSegment[] {
+  if (from >= to) return [];
   const out: SourceSegment[] = [];
-  for (let i = low; i < map.length && map[i].valueFrom < to; i++) {
+  for (let i = firstOverlap(map, from); i < map.length && map[i].valueFrom < to; i++) {
     const part = map[i];
     const start = Math.max(from, part.valueFrom);
     const end = Math.min(to, part.valueTo);
-    const linear = part.to - part.from === part.valueTo - part.valueFrom;
     out.push({
-      from: linear ? part.from + start - part.valueFrom : part.from,
-      to: linear ? part.to - part.valueTo + end : part.to,
+      ...sourceSlice(part, start, end),
       valueFrom: start - from,
       valueTo: end - from,
     });
@@ -146,7 +170,15 @@ export function subsections(
 }
 
 export function originalRanges(map: readonly SourceSegment[], from: number, to: number): Range[] {
-  return subsections(map, from, to).flatMap(({ from, to }) => (from === to ? [] : [{ from, to }]));
+  if (from >= to) return [];
+  const out: Range[] = [];
+  for (let i = firstOverlap(map, from); i < map.length && map[i].valueFrom < to; i++) {
+    const part = map[i];
+    // A synthesized line break at EOF has no source bytes.
+    if (part.from !== part.to)
+      out.push(sourceSlice(part, Math.max(from, part.valueFrom), Math.min(to, part.valueTo)));
+  }
+  return out;
 }
 
 function joinOriginalCode(block: CodeBlock, source: string, projected?: SourceSegment[]) {

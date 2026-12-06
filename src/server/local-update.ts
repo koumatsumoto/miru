@@ -1,5 +1,7 @@
 import {
   builtHtmlAssetReferences,
+  builtViewerHtmlByteLimit,
+  hasBuiltJavaScriptEntry,
   isReadingWorkerAsset,
   isWebAssetPath,
 } from "./web-asset-path.js";
@@ -24,7 +26,7 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 import { checkoutEnvironment } from "./git-environment.js";
-import { type UpstreamUpdate, withUpstreamUpdate } from "./upstream-update.js";
+import { UpstreamToolError, type UpstreamUpdate, withUpstreamUpdate } from "./upstream-update.js";
 
 const BUILD_ID = /^build-[A-Za-z0-9]{6,32}$/u;
 const PACKAGE_NAME = "@koumatsumoto/miru";
@@ -62,7 +64,7 @@ async function readSmallFile(
     if (privateFile && uid !== undefined && (info.uid !== uid || (info.mode & 0o077) !== 0))
       throw new Error("The active Miru build marker is not private.");
     // A bounded read, including if another build replaces/grows the file after lstat.
-    const data = await readFilePrefix(file, limit + 1);
+    const data = await readFilePrefix(file, limit + 1, info.size);
     if (data.length > limit) throw new Error("A Miru build file exceeds its size limit.");
     return data.toString("utf8");
   } finally {
@@ -147,9 +149,11 @@ async function validateBuild(directory: string): Promise<Build> {
   const mermaid = "web/assets/mermaid.tiny.js";
   await Promise.all([requiredDirectory(web), requiredDirectory(assets)]);
   await Promise.all([ordinaryFile(cli), ordinaryFile(path.join(directory, licenses))]);
-  const html = await readSmallFile(path.join(directory, index), 512 * 1024);
+  const html = await readSmallFile(path.join(directory, index), builtViewerHtmlByteLimit);
   if (html.split("__EV_SESSION__").length !== 2)
     throw new Error("The staged viewer is missing its session marker.");
+  if (!hasBuiltJavaScriptEntry(html))
+    throw new Error("The staged viewer has no JavaScript entry script.");
   const referenced = [];
   for (const reference of builtHtmlAssetReferences(html)) {
     const file = "web" + reference;
@@ -183,10 +187,7 @@ async function validateBuild(directory: string): Promise<Build> {
     if (format === 3 && listed.has(mermaid))
       throw new Error("The staged viewer contains the obsolete Mermaid Tiny bundle.");
     const legacy = format === 2 ? [mermaid] : [];
-    if (
-      ![...legacy, entries["worker"], ...referenced].every((file) => listed.has(file)) ||
-      !referenced.some((file) => file.endsWith(".js"))
-    )
+    if (![...legacy, entries["worker"], ...referenced].every((file) => listed.has(file)))
       throw new Error("The staged viewer is missing required manifest entries.");
     if (
       format === 3 &&
@@ -271,7 +272,11 @@ export async function preferredEntry(originalEntry: string, localUpdate = false)
     const stableDirectory = path.join(root, "dist");
     // On the one-time migration command, an older active CLI cannot validate a
     // newer artifact. Only a rebuilt, valid stable launcher takes priority.
-    if (localUpdate && active && path.dirname(originalEntry) === stableDirectory) {
+    if (
+      localUpdate &&
+      active &&
+      (await realpath(originalEntry)) === path.join(stableDirectory, CLI_NAME)
+    ) {
       const stable = await validateBuild(stableDirectory).catch(() => undefined);
       if (stable && stable.format > active.format) return originalEntry;
     }
@@ -288,7 +293,8 @@ async function buildInCheckout(root: string, directory: string): Promise<void> {
     stdio: "inherit",
     windowsHide: true,
   });
-  const [status] = await once(child, "exit");
+  const ended: unknown[] = await once(child, "exit");
+  const [status] = ended;
   if (status !== 0) throw new Error("Local build command failed.");
 }
 
@@ -328,11 +334,13 @@ async function advanceAndPublish(
     await publish();
   } catch (error) {
     const prefix = advanced ? "Local main was already fast-forwarded. " : "";
+    const retry = ` Check cache/runtime permissions and retry ${upstream ? "miru update" : "miru update --local"}.`;
     if (error instanceof MarkerRecoveryError)
-      throw new MarkerRecoveryError(prefix + error.message, { cause: error });
+      throw new MarkerRecoveryError(prefix + error.message + retry, { cause: error });
     throw new Error(
       prefix +
-        "The new build could not be activated; the previous server and its tabs were not stopped. Check cache/runtime permissions and retry miru update.",
+        "The new build could not be activated; the previous server and its tabs were not stopped." +
+        retry,
       { cause: error },
     );
   }
@@ -366,8 +374,7 @@ async function publishBuild(builds: string, marker: string, publishServer: () =>
         backedUp = false;
         throw new MarkerRecoveryError(
           "The previous server and tabs were not stopped, but restoring the launcher marker failed." +
-            recovery +
-            " Check cache/runtime permissions before retrying miru update.",
+            recovery,
           { cause: restoreError },
         );
       }
@@ -397,7 +404,8 @@ export async function updateLocalBuild(
   const lock = await open(lockPath, "wx", 0o600).catch((error: unknown) => {
     if (nodeErrorCode(error) === "EEXIST")
       throw new Error(
-        "A Miru update is running, or an interrupted update left update.lock in the build cache.",
+        `A Miru update is running or an interrupted update left this lock: ${lockPath}. ` +
+          "Confirm that no Miru update is running before removing this lock.",
       );
     throw error;
   });
@@ -426,6 +434,7 @@ export async function updateLocalBuild(
         else await buildInCheckout(root!, directory);
         build = await validateBuild(directory);
       } catch (error) {
+        if (error instanceof UpstreamToolError) throw error;
         throw new Error(
           upstream
             ? "The upstream dependency installation/build failed or is incomplete; the checkout and running server were not changed."
@@ -439,7 +448,11 @@ export async function updateLocalBuild(
           build.format
       )
         throw new Error(
-          "Rebuild the linked launcher before activating this version. In your clean main checkout, run git pull --ff-only origin main, npm ci --include=dev --include=optional --ignore-scripts, npm run build, then node ./dist/cli.mjs update --local.",
+          "Rebuild the linked launcher before activating this version. " +
+            (upstream
+              ? "In your clean main checkout, run git pull --ff-only origin main, npm ci --include=dev --include=optional --ignore-scripts, "
+              : "In your current checkout, run ") +
+            "npm run build, then node ./dist/cli.mjs update --local.",
         );
       const staged = await stageActiveBuild(builds, path.basename(directory), revision);
       marker = staged;

@@ -6,13 +6,24 @@ const name =
   /(?:[-_a-z0-9\u0080-\u{10ffff}]|\\(?:[0-9a-f]{1,6}(?:\r\n|[\t\n\f\r ])?|[^\r\n\f]))+/iuy;
 const hexEscape = /[0-9a-fA-F]{1,6}(?:\r\n|[\t\n\f\r ])?/y;
 const number = /[+-]?(?:[0-9]*\.[0-9]+|[0-9]+)(?:[eE][+-]?[0-9]+)?/y;
+// A wildcard is part of the six-place limit. Check shape, not code-point bounds.
+const fontRange =
+  /u\+(?:(?=[\da-f?]{1,6}(?![\da-f?]))[\da-f]*\?+|[\da-f]{1,6}(?:-[\da-f]{1,6})?)(?=[ \t\n\f\r,;}]|\/\*|$)/iy;
 const hexColor = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/iu;
 // CSS page-margin boxes contain declarations when directly inside @page.
 const pageMarginBox =
   /^(?:(?:top|bottom)-(?:center|(?:left|right)(?:-corner)?)|(?:left|right)-(?:top|middle|bottom))$/u;
+const fontFeatureBlocks = new Set([
+  "stylistic",
+  "historical-forms",
+  "styleset",
+  "character-variant",
+  "swash",
+  "ornaments",
+  "annotation",
+]);
 const declarationAtRules = new Set([
   "counter-style",
-  "font-face",
   "font-palette-values",
   "position-try",
   "property",
@@ -37,8 +48,8 @@ function identifierEnd(source: string, from: number) {
   return matchEnd(nameStart, source, from) > from ? matchEnd(name, source, from) : from;
 }
 
-// Match ASCII keywords after escaping, without changing original source ranges.
-function keywordName(value: string) {
+// Compare ASCII names and hex colors after decoding escapes, without changing source ranges.
+function asciiName(value: string) {
   if (value.includes("\\")) {
     value = value.replace(
       /\\(?:([0-9a-f]{1,6})(?:\r\n|[\t\n\f\r ])?|(.))/giu,
@@ -55,7 +66,7 @@ function keywordName(value: string) {
 // Quoted arguments use the ordinary string scanner. Unquoted URLs (including a
 // partial URL at EOF) are opaque until their first unescaped closing parenthesis.
 function unquotedUrlEnd(source: string, from: number, open: number) {
-  if (keywordName(source.slice(from, open)) !== "url") return open;
+  if (asciiName(source.slice(from, open)) !== "url") return open;
   let i = open + 1;
   while (i < source.length && space.test(source.charAt(i))) i++;
   if (source[i] === "'" || source[i] === '"') return open;
@@ -126,13 +137,32 @@ function ruleBlockAfterColon(source: string, from: number) {
   return false;
 }
 
+type Block = "style" | "descriptors" | "font-face" | "page" | "font-features" | "rules";
+
+function childBlock(parent: Block | undefined, atRule: string): Block {
+  if (!atRule || (parent === "style" && nestedStyleGroupAtRules.has(atRule))) return "style";
+  if (atRule === "font-face") return "font-face";
+  if (atRule === "page") return "page";
+  if (atRule === "font-feature-values") return "font-features";
+  if (
+    declarationAtRules.has(atRule) ||
+    (parent === "page" && pageMarginBox.test(atRule)) ||
+    (parent === "font-features" && fontFeatureBlocks.has(atRule))
+  )
+    return "descriptors";
+  return "rules";
+}
+
 function scan({ source, emit }: ScanContext) {
-  const blocks: ("style" | "descriptors" | "page" | "rules")[] = [];
+  const blocks: Block[] = [];
   let brackets = 0;
+  let valueBraces = 0;
   let head = true;
   let value = false;
   let atRule = "";
+  let attributeSelector: "name" | "value" | "flag" | undefined;
   let propertyColon = -1;
+  let fontRangeValue = false;
   for (let i = Number(source.charCodeAt(0) === 0xfeff); i < source.length;) {
     const c = source.charAt(i);
     if (space.test(c)) {
@@ -153,22 +183,35 @@ function scan({ source, emit }: ScanContext) {
     }
     const wasHead = head;
     head = false;
+    // @scope has selector lists inside its root and limit parentheses.
+    const inSelector = !value && (!atRule || (atRule === "scope" && brackets > 0));
     const wordEnd =
       c === "@" ? identifierEnd(source, i + 1) : c === "#" ? matchEnd(name, source, i + 1) : i;
     if (c === '"' || c === "'") {
       const end = stringEnd(source, i);
       emit(i, end, "string");
+      if (attributeSelector === "value") attributeSelector = "flag";
       i = end;
       continue;
     }
     if (wordEnd > i + 1) {
       if (c === "@") {
-        if (wasHead && !brackets) atRule = keywordName(source.slice(i + 1, wordEnd));
+        if (wasHead && !brackets) atRule = asciiName(source.slice(i + 1, wordEnd));
         emit(i, wordEnd, "keyword");
-      } else if (!value && !atRule) emit(i, wordEnd, "attribute");
-      else if (value && hexColor.test(source.slice(i, wordEnd))) emit(i, wordEnd, "literal");
+      } else if (inSelector) emit(i, wordEnd, "attribute");
+      else if (value && hexColor.test(asciiName(source.slice(i, wordEnd))))
+        emit(i, wordEnd, "literal");
       i = wordEnd;
       continue;
+    }
+    // Unicode ranges are one lexical token only in the font-face descriptor.
+    if (value && fontRangeValue && (c === "U" || c === "u")) {
+      const end = matchEnd(fontRange, source, i);
+      if (end > i) {
+        emit(i, end, "literal");
+        i = end;
+        continue;
+      }
     }
     const numeric = matchEnd(number, source, i);
     if (numeric > i) {
@@ -188,15 +231,23 @@ function scan({ source, emit }: ScanContext) {
           (block !== "style" ||
             source.startsWith("--", i) ||
             !ruleBlockAfterColon(source, colon + 1) ||
-            keywordName(source.slice(i, end)).startsWith("--"))
+            asciiName(source.slice(i, end)).startsWith("--"))
         ) {
           propertyColon = colon;
+          fontRangeValue =
+            block === "font-face" && asciiName(source.slice(i, end)) === "unicode-range";
           emit(i, end, "property");
           i = end;
           continue;
         }
       }
-      if (c === "." && !value) emit(i, end, "attribute");
+      if (attributeSelector) {
+        if (attributeSelector === "name") emit(i, end, "attribute");
+        else if (attributeSelector === "value") {
+          emit(i, end, "string");
+          attributeSelector = "flag";
+        } else if (/^[is]$/u.test(asciiName(source.slice(i, end)))) emit(i, end, "keyword");
+      } else if (c === "." && !value) emit(i, end, "attribute");
       else if (source[end] === "(") {
         emit(i, end, "function");
         const close = unquotedUrlEnd(source, i, end);
@@ -207,27 +258,28 @@ function scan({ source, emit }: ScanContext) {
           i = Math.min(close + 1, source.length);
           continue;
         }
-      } else if (!value && !atRule) emit(i, end, "tag");
+      } else if (inSelector) emit(i, end, "tag");
       i = end;
       continue;
     }
-    if (c === "(" || c === "[") brackets++;
-    else if ((c === ")" || c === "]") && brackets > 0) brackets--;
-    else if (!brackets && c === "{") {
-      if (!atRule || (blocks.at(-1) === "style" && nestedStyleGroupAtRules.has(atRule)))
-        blocks.push("style");
-      else if (atRule === "page") blocks.push("page");
-      else
-        blocks.push(
-          declarationAtRules.has(atRule) || (blocks.at(-1) === "page" && pageMarginBox.test(atRule))
-            ? "descriptors"
-            : "rules",
-        );
-    } else if (!brackets && c === "}") blocks.pop();
-    if (/[{}:;,()[\]=>+~]/u.test(c)) emit(i, i + 1, "punctuation");
-    if (!brackets && (c === "{" || c === "}" || c === ";")) {
+    if (/[{}:;,()[\]=>+~]/u.test(c) || (attributeSelector && "|^$*".includes(c)))
+      emit(i, i + 1, "punctuation");
+    if (c === "(" || c === "[") {
+      brackets++;
+      // Square blocks inside declaration values (e.g. grid line names) are not selectors.
+      if (c === "[" && inSelector) attributeSelector = "name";
+    } else if ((c === ")" || c === "]") && brackets > 0) {
+      brackets--;
+      if (c === "]") attributeSelector = undefined;
+    } else if (attributeSelector === "name" && c === "=") attributeSelector = "value";
+    // A declaration value can contain balanced blocks; their contents are not declarations.
+    else if (value && c === "{") valueBraces++;
+    else if (valueBraces && c === "}") valueBraces--;
+    else if (!brackets && !valueBraces && (c === "{" || c === "}" || c === ";")) {
+      if (c === "{") blocks.push(childBlock(blocks.at(-1), atRule));
+      else if (c === "}") blocks.pop();
       head = true;
-      value = false;
+      value = fontRangeValue = false;
       atRule = "";
     }
     i++;

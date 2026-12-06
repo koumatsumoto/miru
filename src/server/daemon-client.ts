@@ -42,7 +42,7 @@ function nonce(): string {
   return randomBytes(8).toString("hex");
 }
 
-async function runtimeDirectory(): Promise<string> {
+async function runtimeDirectory(mode: "create" | "inspect" = "create"): Promise<string> {
   const uid = process.getuid?.();
   if (uid === undefined) throw new Error("Miru's resident server requires WSL, Linux, or macOS.");
   const override = process.env["MIRU_RUNTIME_DIR"];
@@ -63,10 +63,12 @@ async function runtimeDirectory(): Promise<string> {
   if (!override && xdg && directory === path.join(xdg, "miru")) {
     await assertPrivateDaemonDirectory(xdg);
   }
-  try {
-    await mkdir(directory, { mode: 0o700 });
-  } catch (error) {
-    if (exceptionErrno(error) !== "EEXIST") throw error;
+  if (mode === "create") {
+    try {
+      await mkdir(directory, { mode: 0o700 });
+    } catch (error) {
+      if (exceptionErrno(error) !== "EEXIST") throw error;
+    }
   }
   await assertPrivateDaemonDirectory(directory);
   return directory;
@@ -318,6 +320,7 @@ async function currentOrStart(directory: string, entryPath: string): Promise<Dae
   if (socketPath) {
     const status = await existing(socketPath);
     if (status) {
+      if (status.port !== undefined) residentPort(status.port);
       // Recover a known daemon that was paused by an interrupted update.
       const current = { socketPath, status };
       return status.port !== undefined && !status.listening
@@ -367,8 +370,18 @@ export async function openResident(entryPath: string, options: OpenOptions): Pro
   });
 }
 
+async function existingRuntimeDirectory(): Promise<string | undefined> {
+  try {
+    return await runtimeDirectory("inspect");
+  } catch (error) {
+    if (exceptionErrno(error) !== "ENOENT") throw error;
+    return undefined;
+  }
+}
+
 export async function residentStatus(): Promise<DaemonStatus | undefined> {
-  const directory = await runtimeDirectory();
+  const directory = await existingRuntimeDirectory();
+  if (!directory) return undefined;
   const socketPath = await readPublishedDaemon(directory);
   if (!socketPath) return undefined;
   const status = await existing(socketPath);
@@ -378,7 +391,8 @@ export async function residentStatus(): Promise<DaemonStatus | undefined> {
 }
 
 export async function stopResident(): Promise<boolean> {
-  const directory = await runtimeDirectory();
+  const directory = await existingRuntimeDirectory();
+  if (!directory) return false;
   return locked(directory, async () => {
     const socketPath = await readPublishedDaemon(directory);
     const status = socketPath ? await existing(socketPath) : undefined;
@@ -404,19 +418,11 @@ export async function replaceResident(
   return locked(directory, async () => {
     const old = await readPublishedDaemon(directory);
     const status = old ? await existing(old) : undefined;
+    const port = residentPort(status?.port);
     if (old && status?.port && status.generation === entryGeneration(entryPath)) {
       const running = status.listening ? status : await bind({ socketPath: old, status });
       await commit(async () => {});
       return { ...running, unchanged: true };
-    }
-    const port =
-      process.env["MIRU_PORT"] === undefined && status?.port !== undefined
-        ? status.port
-        : residentPort();
-    if (status?.port !== undefined && status.port !== port) {
-      throw new Error(
-        "MIRU_PORT が現在の固定ポートと異なります。変更するには miru stop を実行してから再試行してください。",
-      );
     }
     const current = await boot(directory, entryPath, port);
     let running: DaemonStatus | undefined;

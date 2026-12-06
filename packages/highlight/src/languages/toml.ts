@@ -8,7 +8,7 @@ const offset = "(?:[Zz]|[+-]\\d{2}:\\d{2})?";
 const localTime = new RegExp(`^${clock}$`, "u");
 const dateTime = new RegExp(`^\\d{4}-\\d{2}-\\d{2}[Tt]${clock}${offset}$`, "u");
 const number =
-  /^(?:0x[\da-fA-F](?:_?[\da-fA-F])*|0o[0-7](?:_?[0-7])*|0b[01](?:_?[01])*|[+-]?(?:inf|nan|\d(?:_?\d)*(?:\.\d(?:_?\d)*)?(?:[eE][+-]?\d(?:_?\d)*)?))$/u;
+  /^(?:0x[\da-fA-F](?:_?[\da-fA-F])*|0o[0-7](?:_?[0-7])*|0b[01](?:_?[01])*|[+-]?(?:inf|nan|(?:0|[1-9](?:_?\d)*)(?:\.\d(?:_?\d)*)?(?:[eE][+-]?\d(?:_?\d)*)?))$/u;
 type Container = "array" | "table-key" | "table-value";
 
 function quotedEnd(source: string, from: number, quote: "'" | '"', multiline: boolean) {

@@ -188,6 +188,28 @@ it("places long captions on a three-way vertical split", () => {
   expect(layout.paths.filter(({ caption }) => caption)).toHaveLength(3);
 });
 
+it.each(["TB", "BT"] as const)(
+  "keeps the captions of a shared %s destination and its sibling",
+  (direction) => {
+    const labels = [
+      "OK",
+      "Review pending requirements and final approval",
+      "在庫と配送予定を確認して出荷手配へ進む",
+    ];
+    const diagram = parseDiagram(
+      [
+        "flowchart " + direction,
+        `A -->|${labels[0]}| B`,
+        `E -->|${labels[1]}| B`,
+        `E -->|${labels[2]}| C`,
+      ].join("\n"),
+    );
+    const layout = layoutDiagram(diagram, measure);
+    expect(layout.paths.map(({ caption }) => caption?.label.lines.join(""))).toEqual(labels);
+    expect(() => diagramBitmapSize(layout.width, layout.height)).not.toThrow();
+  },
+);
+
 it.each(["LR", "RL", "TB", "BT"] as const)(
   "makes room for the middle refund branch and short parallel labels in %s",
   (direction) => {
@@ -279,3 +301,22 @@ it("limits bitmap dimensions and area before rendering and rejects illegible siz
   expect(() => diagramBitmapSize(Number.NaN, 100)).toThrow();
   expect(() => diagramBitmapSize(0, 100)).toThrow();
 });
+
+it.each(["stateDiagram-v2", "flowchart TB", "flowchart BT", "flowchart LR", "flowchart RL"])(
+  "keeps independent sibling retry loops visibly disconnected in %s",
+  (header) => {
+    const state = header === "stateDiagram-v2";
+    const body = state
+      ? "state Group {\nstate First\nstate Second\nSecond --> Second: retry\nFirst --> First: retry\n}"
+      : "subgraph Group\nFirst; Second; Second -->|retry| Second; First -->|retry| First\nend";
+    const { boxes, paths, frames } = layoutDiagram(parseDiagram(header + "\n" + body), measure);
+    const cross = /LR|RL/u.test(header) ? "y" : "x";
+    const [second, first] = paths;
+    expect(frames).toHaveLength(1);
+    expect(boxes.map(({ label }) => label.lines)).toEqual([["First"], ["Second"]]);
+    expect(paths.map(({ caption }) => caption?.label.lines)).toEqual([["retry"], ["retry"]]);
+    expect(Math.max(...first.points.map((point) => point[cross]))).toBeLessThan(
+      Math.min(...second.points.map((point) => point[cross])),
+    );
+  },
+);

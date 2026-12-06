@@ -1,3 +1,4 @@
+import { compareTreeEntries } from "../shared/tree-order.js";
 import { missingPath, nodeErrorCode } from "./node-errors.js";
 import {
   treeBatchLimit,
@@ -13,9 +14,16 @@ import {
   type TreeListing,
   type TreeSearch,
 } from "../shared/viewer-api.js";
-import { lstat, opendir, realpath } from "node:fs/promises";
+import { directoryName, openDirectory } from "./directory-names.js";
+import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
-import { changedChildren, inspectSelection, isGitDeletion, listDirectory } from "./files.js";
+import {
+  changedChildren,
+  inspectSelection,
+  isGitDeletion,
+  listDirectory,
+  type DirectoryEntry,
+} from "./files.js";
 import { type GitChange, ignoredNames, repositoryState } from "./git.js";
 import { parseTreeQuery, searchTree } from "./tree-search.js";
 import { UserError, type Workspace } from "./workspace.js";
@@ -113,6 +121,28 @@ async function resolveFolder(workspace: Workspace, id: unknown, allowMissing = t
   return target;
 }
 
+async function treeSnapshot(root: string, signal?: AbortSignal): Promise<Snapshot> {
+  const changed = () => new UserError("フォルダが変わりました。ページを再読み込みしてください。");
+  async function rootDirectory() {
+    signal?.throwIfAborted();
+    try {
+      const info = await lstat(root, { bigint: true });
+      if (!info.isDirectory()) throw changed();
+      return info;
+    } catch (error) {
+      if (missingPath(error) || nodeErrorCode(error) === "ENOTDIR") throw changed();
+      throw error;
+    }
+  }
+  const before = await rootDirectory();
+  const snapshot = await repositoryState(root, signal);
+  const after = await rootDirectory();
+  // The same pathname can now refer to another working copy. Do not overlay
+  // the previous top's Git status onto its replacement.
+  if (before.dev !== after.dev || before.ino !== after.ino) throw changed();
+  return snapshot;
+}
+
 function folderError(error: unknown) {
   return {
     error:
@@ -131,7 +161,7 @@ async function settleSelection(
   const checked = await inspectSelection(workspace, selected);
   // A file recreated while Git was pending is a normal filesystem selection.
   if (checked && "file" in checked) return { selected: checked.file };
-  if (!snapshot.repo || snapshot.gitMessage) return {};
+  if ((checked && "inaccessible" in checked) || !snapshot.repo || snapshot.gitMessage) return {};
   if (
     checked &&
     "missing" in checked &&
@@ -151,6 +181,14 @@ async function settleSelection(
   return snapshot.incomplete ? {} : { selected: null };
 }
 
+// Only sort and sign the rows admitted to a viewer response, not a filtered or over-budget folder.
+function viewerEntries(workspace: Workspace, folder: string, entries: DirectoryEntry[]) {
+  return entries.sort(compareTreeEntries).map((entry) => {
+    const target = path.join(folder, entry.name);
+    return { ...entry, id: workspace.id(target), path: target };
+  });
+}
+
 export async function listTree(
   workspace: Workspace,
   body: ReceivedInput<"list">,
@@ -163,16 +201,21 @@ export async function listTree(
   const target = await resolveFolder(workspace, body.id, !plain);
   if (plain)
     return {
-      entries: await filteredEntries(workspace, target, null, [], requested, false, signal),
+      entries: viewerEntries(
+        workspace,
+        target,
+        await filteredEntries(workspace, target, null, [], requested, false, signal),
+      ),
       filters: { applied: requested, unavailable: {} },
       git: "pending",
     };
 
-  const snapshot = await repositoryState(workspace.root!, signal);
+  const snapshot = await treeSnapshot(workspace.root!, signal);
   const meta = gitMetadata(requested, snapshot);
+  const current = await resolveFolder(workspace, body.id);
   const entries = await filteredEntries(
     workspace,
-    await resolveFolder(workspace, body.id),
+    current,
     snapshot.repo,
     snapshot.changes,
     meta.filters.applied,
@@ -180,8 +223,14 @@ export async function listTree(
     signal,
   );
   signal?.throwIfAborted();
-  return { entries, ...meta, ...(await settleSelection(workspace, selected, snapshot)) };
+  return {
+    entries: viewerEntries(workspace, current, entries),
+    ...meta,
+    ...(await settleSelection(workspace, selected, snapshot)),
+  };
 }
+
+class BatchDeadline extends Error {}
 
 export async function listBatch(
   workspace: Workspace,
@@ -191,7 +240,8 @@ export async function listBatch(
   const ids = [...new Set(folderIds(body.ids))];
   const requested = requestedFilters(body);
   const plain = plainPhase(body.phase, requested);
-  const folders: TreeBatch["folders"] = Object.create(null);
+  const folders: TreeBatch["folders"] = {};
+  Object.setPrototypeOf(folders, null);
   const walkIds = plain ? ids : [];
   // The plain batch has no Git wait; resolve each folder only when it is walked.
   if (!plain) {
@@ -206,7 +256,7 @@ export async function listBatch(
     }
   }
 
-  const snapshot = !plain && walkIds.length ? await repositoryState(workspace.root!, signal) : null;
+  const snapshot = !plain && walkIds.length ? await treeSnapshot(workspace.root!, signal) : null;
   const meta = snapshot
     ? gitMetadata(requested, snapshot)
     : {
@@ -222,22 +272,28 @@ export async function listBatch(
       continue;
     }
     try {
+      const target = await resolveFolder(workspace, id, !plain);
+      if (performance.now() >= deadline) {
+        folders[id] = { limited: true };
+        continue;
+      }
       const entries = await filteredEntries(
         workspace,
-        await resolveFolder(workspace, id, !plain),
+        target,
         snapshot?.repo ?? null,
         snapshot?.changes ?? [],
         meta.filters.applied,
         !plain,
         signal,
+        deadline,
       );
       if (entries.length > remaining) folders[id] = { limited: true };
       else {
-        folders[id] = { entries };
+        folders[id] = { entries: viewerEntries(workspace, target, entries) };
         remaining -= entries.length;
       }
     } catch (error) {
-      folders[id] = folderError(error);
+      folders[id] = error instanceof BatchDeadline ? { limited: true } : folderError(error);
     }
   }
   signal?.throwIfAborted();
@@ -313,14 +369,21 @@ async function projectIgnoredFolders(
     const timeout = AbortSignal.timeout(Math.max(0, Math.floor(deadline - performance.now())));
     const pending = signal ? AbortSignal.any([signal, timeout]) : timeout;
     const directories: string[] = [];
+    let candidates = 0;
     const changed = new Set(changedIds);
-    for await (const entry of await opendir(folder)) {
+    for await (const entry of await openDirectory(folder)) {
       signal?.throwIfAborted();
       if (timeout.aborted || performance.now() >= deadline) return [];
-      if (!entry.isDirectory() || (excludeGit && entry.name === ".git")) continue;
-      if (changed.has(workspace.id(path.join(folder, entry.name)))) continue;
-      if (directories.length >= 10_000) return [];
-      directories.push(entry.name);
+      if (!entry.isDirectory()) continue;
+      const name = directoryName(entry.name);
+      if (
+        name !== null &&
+        ((excludeGit && name === ".git") ||
+          (changed.size > 0 && changed.has(workspace.id(path.join(folder, name)))))
+      )
+        continue;
+      if (++candidates > 10_000) return [];
+      if (name !== null) directories.push(name);
     }
     const ignored = await ignoredNames(repo, folder, directories, new Set(directories), pending);
     return [...ignored].map((name) => workspace.id(path.join(folder, name)));
@@ -350,7 +413,8 @@ export async function treeGit(
   const requested = requestedFilters(body);
   if (requested.changedOnly || requested.excludeIgnored)
     throw new UserError("Gitが必要な絞り込みには通常の一覧を指定してください。");
-  const folders: TreeGit["folders"] = Object.create(null);
+  const folders: TreeGit["folders"] = {};
+  Object.setPrototypeOf(folders, null);
   const live: string[] = [];
   let firstError: string | undefined;
   for (const id of new Set(ids)) {
@@ -366,7 +430,7 @@ export async function treeGit(
   }
   if (!live.length) throw new UserError(firstError ?? "表示できるフォルダを選んでください。");
 
-  const snapshot = await repositoryState(workspace.root!, signal);
+  const snapshot = await treeSnapshot(workspace.root!, signal);
   const meta = gitMetadata(requested, snapshot);
   let remaining = expansionRowLimit;
   const deadline = performance.now() + 5000;
@@ -424,6 +488,7 @@ async function filteredEntries(
   { excludeGit, excludeIgnored, changedOnly }: TreeFilters,
   allowMissing = true,
   signal?: AbortSignal,
+  batchDeadline?: number,
 ) {
   signal?.throwIfAborted();
   let entries = (await listDirectory(workspace, target, changes, allowMissing, signal)).filter(
@@ -434,6 +499,13 @@ async function filteredEntries(
     const candidates = entries.filter(
       (entry) => !entry.changed && (excludeIgnored || (entry.directory && !entry.symlink)),
     );
+    // An already-started listing may finish. Only start a new Git check within budget.
+    // Decoration can be skipped; a requested filter cannot expose unchecked files.
+    if (!candidates.length) return entries;
+    if (batchDeadline !== undefined && performance.now() >= batchDeadline) {
+      if (excludeIgnored) throw new BatchDeadline();
+      return entries;
+    }
     const ignored = await ignoreCandidates(
       repo,
       target,
@@ -478,7 +550,7 @@ export async function filterTree(
 ): Promise<TreeSearch> {
   const query = parseTreeQuery(body.query);
   const requested = requestedFilters(body, true);
-  const snapshot = await repositoryState(workspace.root!, signal);
+  const snapshot = await treeSnapshot(workspace.root!, signal);
   const { repo, changes } = snapshot;
   const meta = gitMetadata(requested, snapshot);
   const result = await searchTree(

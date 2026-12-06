@@ -1,12 +1,14 @@
 import { compareTreeNames } from "../shared/tree-order.js";
 import { missingPath, nodeErrorCode } from "./node-errors.js";
-import { lstat, opendir, realpath } from "node:fs/promises";
+import { directoryName, openDirectory } from "./directory-names.js";
+import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
+import { setImmediate as yieldToIo } from "node:timers/promises";
 import { detectRepository, ignoredNames, type GitChange } from "./git.js";
 import { externalKind, isGitDeletion } from "./files.js";
 import { dependencyFolderKind } from "../shared/dependency-folders.js";
 import type { ExternalKind } from "../shared/viewer-api.js";
-import { foldSearchText } from "./search-case.js";
+import { foldSearchText } from "../shared/search-case.js";
 import { inside, UserError, type Workspace } from "./workspace.js";
 
 interface SearchOptions {
@@ -37,6 +39,7 @@ interface Folder {
 const entryLimit = 30_000;
 const resultLimit = 150;
 const searchTime = 1800;
+const changesPerTurn = 512;
 const pathKey = (value: string) => (process.platform === "win32" ? value.toLowerCase() : value);
 const slash = (value: string) => value.split(path.sep).join("/");
 const samePath = (a: string, b: string) => path.relative(a, b) === "";
@@ -50,7 +53,8 @@ async function checkChange(
     if ((await lstat(change.path)).isFile() && samePath(change.path, await realpath(change.path)))
       return "file";
   } catch (error) {
-    if (!missingPath(error)) return nodeErrorCode(error) === "ENOTDIR" ? null : "unavailable";
+    let blockedByFile = nodeErrorCode(error) === "ENOTDIR";
+    if (!missingPath(error) && !blockedByFile) return "unavailable";
     if (!isGitDeletion(change)) return null;
     // Deleted paths may have several missing ancestors, but never issue an ID
     // for a path under a replaced or broken link.
@@ -62,10 +66,13 @@ async function checkChange(
       signal?.throwIfAborted();
       try {
         const info = await lstat(parent);
-        return info.isDirectory() && samePath(parent, await realpath(parent)) ? "deleted" : null;
+        // A tracked child can be deleted because a regular file replaced its directory.
+        // If that blocker has since become a directory, don't project a stale deletion.
+        const validAncestor = info.isFile() || (!blockedByFile && info.isDirectory());
+        return validAncestor && samePath(parent, await realpath(parent)) ? "deleted" : null;
       } catch (parentError) {
-        if (!missingPath(parentError))
-          return nodeErrorCode(parentError) === "ENOTDIR" ? null : "unavailable";
+        if (nodeErrorCode(parentError) === "ENOTDIR") blockedByFile = true;
+        else if (!missingPath(parentError)) return "unavailable";
         if (samePath(parent, root)) return null;
       }
     }
@@ -120,10 +127,19 @@ export async function searchTree(
     gitDeadline && signal ? AbortSignal.any([gitDeadline, signal]) : (gitDeadline ?? signal);
   let visited = 0;
   let truncated = false;
-  const overBudget = () => {
+  function stopAtLimit(entryLimitReached = false) {
     signal?.throwIfAborted();
-    return gitDeadline?.aborted || performance.now() >= deadline || entries.length >= resultLimit;
-  };
+    if (
+      entryLimitReached ||
+      gitDeadline?.aborted ||
+      performance.now() >= deadline ||
+      entries.length >= resultLimit
+    ) {
+      truncated = true;
+      return true;
+    }
+    return false;
+  }
   function add(target: string, deleted: boolean) {
     if (seen.has(target)) return;
     if (entries.length >= resultLimit) {
@@ -147,10 +163,10 @@ export async function searchTree(
   // Git status already provides the changed-only candidate paths. In the
   // ordinary mode it supplements the on-disk scan only for removed files.
   for (const [index, change] of options.changes.entries()) {
-    if (index >= entryLimit || overBudget()) {
-      truncated = true;
-      break;
-    }
+    // Nonmatching status entries require no filesystem I/O. Let other requests
+    // and HTTP disconnects run during a large in-memory inventory as well.
+    if (index > 0 && index % changesPerTurn === 0) await yieldToIo();
+    if (stopAtLimit(index >= entryLimit)) break;
     if (!inside(root, change.path) || samePath(root, change.path)) continue;
     if (options.excludeGit && format(change.path).split("/").includes(".git")) continue;
     const key = pathKey(change.path);
@@ -168,9 +184,11 @@ export async function searchTree(
         changedParents.add(parentKey);
       }
     }
-    if (!matches(change.path)) continue;
-    if (!options.changedOnly && (!isGitDeletion(change) || insideDependency(change.path))) continue;
+    // The ordinary walk matches live names on disk; only missing Git entries supplement it.
+    if (!options.changedOnly && !isGitDeletion(change)) continue;
+    if (!matches(change.path) || (!options.changedOnly && insideDependency(change.path))) continue;
     const kind = await checkChange(root, change, signal);
+    if (stopAtLimit()) break;
     if (kind === "unavailable") truncated = true;
     else if (kind === "deleted" || (options.changedOnly && kind === "file"))
       add(change.path, kind === "deleted");
@@ -181,24 +199,21 @@ export async function searchTree(
   // Group checks across nearby folders to avoid a Git process per folder or
   // per file. Prune an ignored directory before traversing its children.
   for (let cursor = 0; !options.changedOnly && cursor < queue.length;) {
-    if (overBudget() || visited >= entryLimit) {
-      truncated = true;
-      break;
-    }
+    if (stopAtLimit(visited >= entryLimit)) break;
     const folders = queue.slice(cursor, cursor + 48);
     const groups = new Map<
       string,
       { repo: string; candidates: Map<string, () => void>; directories: Set<string> }
     >();
     for (const folder of folders) {
-      if (overBudget() || visited >= entryLimit) break;
+      if (stopAtLimit(visited >= entryLimit)) break;
       cursor++;
       let { repo: owner } = folder;
       try {
         // Do not follow a symlink, even if the directory changed after it was
         // queued or if a link points elsewhere within this same scope.
         if (!samePath(folder.target, await realpath(folder.target))) continue;
-        signal?.throwIfAborted();
+        if (stopAtLimit()) break;
         if (
           owner &&
           !samePath(owner, folder.target) &&
@@ -206,21 +221,25 @@ export async function searchTree(
         ) {
           const metadata = await lstat(path.join(folder.target, ".git")).catch(() => null);
           if (metadata?.isDirectory() || metadata?.isFile()) {
+            if (stopAtLimit()) break;
             const detected = await detectRepository(folder.target, gitSignal);
             if (detected && samePath(folder.target, detected)) owner = path.resolve(detected);
           }
+          if (stopAtLimit()) break;
         }
-        signal?.throwIfAborted();
-        for await (const dirent of await opendir(folder.target)) {
-          if (++visited > entryLimit || overBudget()) {
-            truncated = true;
-            break;
-          }
-          if (options.excludeGit && dirent.name === ".git") continue;
-          const target = path.join(folder.target, dirent.name);
+        for await (const dirent of await openDirectory(folder.target)) {
+          if (stopAtLimit(++visited > entryLimit)) break;
           const directory = dirent.isDirectory();
+          if (!directory && !dirent.isFile()) continue;
+          const name = directoryName(dirent.name);
+          if (name === null) {
+            truncated = true;
+            continue;
+          }
+          if (options.excludeGit && name === ".git") continue;
+          const target = path.join(folder.target, name);
           if (directory && dependencyFolderKind(target)) continue;
-          if (!directory && !(dirent.isFile() && matches(target))) continue;
+          if (!directory && !matches(target)) continue;
           const include = () => {
             if (directory) queue.push({ target, repo: owner });
             else add(target, false);
@@ -234,7 +253,7 @@ export async function searchTree(
           // names; wildcard/pathspec filenames are checked from their parent.
           const literal = /[?*[\\]/u.test(relative);
           const base = literal ? folder.target : owner;
-          const candidate = literal ? dirent.name : relative;
+          const candidate = literal ? name : relative;
           let group = groups.get(base);
           if (!group) {
             group = { repo: owner, candidates: new Map(), directories: new Set() };
@@ -245,15 +264,12 @@ export async function searchTree(
         }
       } catch (error) {
         signal?.throwIfAborted();
-        // A disappearing or unreadable folder should not erase other matches.
-        if (!missingPath(error)) truncated = true;
+        // A vanished child has no remaining matches. Without the top itself nothing was verified.
+        if (folder.target === root || !missingPath(error)) truncated = true;
       }
     }
     for (const [base, { repo: owner, candidates, directories }] of groups) {
-      if (overBudget()) {
-        truncated = true;
-        break;
-      }
+      if (stopAtLimit()) break;
       try {
         const ignored = await ignoredNames(
           owner,
@@ -262,7 +278,11 @@ export async function searchTree(
           directories,
           gitSignal,
         );
-        for (const [name, include] of candidates) if (!ignored.has(name)) include();
+        for (const [name, include] of candidates) {
+          if (ignored.has(name)) continue;
+          if (stopAtLimit()) break;
+          include();
+        }
       } catch (error) {
         signal?.throwIfAborted();
         if (!gitDeadline?.aborted || error !== gitDeadline.reason) throw error;

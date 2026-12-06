@@ -147,6 +147,21 @@ it("recognizes block markers at a short logical tab indent inside quotes", () =>
   }
 });
 
+it.each(["commonmark", "gfm"] as const)(
+  "keeps Setext body fragments separate from quote prefixes and its underline in %s",
+  (dialect) => {
+    const source = ">\t最初🐈\r\n>\t次の行𐐨\r\n>\t---   ";
+    const [quote] = parseMarkdown(source, { dialect }).children;
+    const heading = quote.kind === "blockQuote" && quote.children[0];
+    if (!heading || heading.kind !== "heading") throw new Error("Setext heading missing");
+    expect(heading).toMatchObject({ form: "setext", level: 2 });
+    const content = (range: { from: number; to: number }) => source.slice(range.from, range.to);
+    expect(heading.sourceRanges?.map(content)).toEqual(["最初🐈\r\n", "次の行𐐨\r\n"]);
+    expect(heading.marks.map(({ range }) => content(range))).toEqual(["---"]);
+    expect(heading.range.to).toBe(source.length);
+  },
+);
+
 it("keeps a root-level tab before a block marker or a potential closing fence as code", () => {
   const options = { dialect: "gfm" } as const;
   const source = "\t# Title\r\n\t2. Item\r\n\t~~~text\r\n\t> Nested\r\n";
@@ -362,6 +377,41 @@ it.each(["commonmark", "gfm"] as const)(
   },
 );
 
+it.each(["commonmark", "gfm"] as const)(
+  "%s keeps distinct Japanese image references even when their labels look alike",
+  (dialect) => {
+    const spellings = ["が STRASSE", "か\u3099\tStrasse", "が\u3000strasse"];
+    const source = [
+      "\uFEFF> 🐈 " + spellings.map((label) => "![" + label + "]").join(" / "),
+      "",
+      "[が   Straße]: composed.png",
+      "[か\u3099 Straße]: combining.png",
+      "[が\u3000Straße]: wide-space.png",
+      "[が strasse]: later.png",
+    ].join("\r\n");
+    const [quote] = parseMarkdown(source, { dialect }).children;
+    if (quote.kind !== "blockQuote" || quote.children[0]?.kind !== "paragraph")
+      throw new Error("quoted images missing");
+    const images = quote.children[0].children.flatMap((node) =>
+      node.kind === "image" ? [node] : [],
+    );
+    expect(images.map((image) => image.destination)).toEqual([
+      "composed.png",
+      "combining.png",
+      "wide-space.png",
+    ]);
+    for (const [index, image] of images.entries()) {
+      const label = spellings[index];
+      const from = source.indexOf("![" + label + "]") + 2;
+      const range = { from, to: from + label.length };
+      expect(image.children).toMatchObject([{ kind: "text", value: label, range }]);
+      expect(image.marks.filter((mark) => mark.role === "linkLabel")).toEqual([
+        { role: "linkLabel", range },
+      ]);
+    }
+  },
+);
+
 it("limits the original reference label to 999 Unicode code points before case folding", () => {
   for (const dialect of ["commonmark", "gfm"] as const) {
     for (const label of ["🐈".repeat(999), "ß".repeat(999)]) {
@@ -403,6 +453,33 @@ it("maps dedented and CRLF code to its original offsets", () => {
     "\x60\x60\x60",
   ]);
 });
+it("maps decoded multi-code-point text and supplementary characters to their authored emphasis", () => {
+  const first = "か\u3099&NotEqualTilde;";
+  const second = "𠮷&#x1F408;";
+  const rawCode = "`&NotEqualTilde;`";
+  const source = "\uFEFF> 例🐈: **" + first + "\r\n> " + second + "** と " + rawCode;
+  const original = ({ from, to }: { from: number; to: number }) => source.slice(from, to);
+
+  for (const dialect of ["commonmark", "gfm"] as const) {
+    const [quote] = parseMarkdown(source, { dialect }).children;
+    if (quote.kind !== "blockQuote" || quote.children[0]?.kind !== "paragraph")
+      throw new Error("quoted emphasis missing");
+    const [, strong, , code] = quote.children[0].children;
+    if (strong.kind !== "strong" || code.kind !== "codeSpan")
+      throw new Error("inline blocks missing");
+    expect(strong.children).toMatchObject([
+      { kind: "text", value: "か\u3099\u2242\u0338" },
+      { kind: "softBreak" },
+      { kind: "text", value: "𠮷🐈" },
+    ]);
+    expect(strong.children.map((node) => original(node.range))).toEqual([first, "\r\n", second]);
+    expect(strong.sourceRanges?.map(original).join("")).toBe("**" + first + "\r\n" + second + "**");
+    expect(strong.marks.map(({ range }) => original(range))).toEqual(["**", "**"]);
+    expect(code.value).toBe("&NotEqualTilde;");
+    expect(original(code.range)).toBe(rawCode);
+  }
+});
+
 it("preserves source positions beyond EOF normalization", () => {
   const code = parseMarkdown("\x60\x60\x60js\nx", { dialect: "gfm" }).children[0] as CodeBlock;
   expect(code.value).toBe("x\n");
@@ -857,3 +934,437 @@ it("rejects NaN limits instead of silently parsing with that bound disabled", ()
     ).toEqual(parseMarkdown(source, { dialect }));
   }
 });
+
+it.each(["\u2028", "\u2029"])(
+  "keeps the Unicode separator %j inside fenced code metadata",
+  (separator) => {
+    for (const dialect of ["commonmark", "gfm"] as const) {
+      for (const fence of ["~~~", "```"]) {
+        const info = "ts" + separator + "例🐈";
+        const source = "> " + fence + info + "\r\n> *literal*\r\n> " + fence;
+        const [outer] = parseMarkdown(source, { dialect }).children;
+        if (outer.kind !== "blockQuote") throw new Error("quote missing");
+        const [code] = outer.children;
+        if (code.kind !== "codeBlock" || outer.children.length !== 1)
+          throw new Error("expected one fenced block");
+        expect(code.info).toBe(info);
+        expect(originalCodeText(code, source)).toBe("*literal*\r\n");
+        expect(code.marks.map(({ range }) => source.slice(range.from, range.to))).toEqual([
+          fence,
+          info,
+          fence,
+        ]);
+      }
+    }
+  },
+);
+
+it("projects each row of a long mixed-ending code fence without inventing a source character at EOF", () => {
+  const start = "\uFEFF> - 実行例\r\n>\r\n>    ~~~ts\r\n";
+  const rows = Array.from({ length: 360 }, (_, i) => ({
+    rawBody: "const 例" + i + ' = "🐈e\u0301";',
+    eol: i === 359 ? "" : ["\n", "\r", "\r\n"][i % 3],
+  }));
+  const source = start + rows.map(({ rawBody, eol }) => ">   \t" + rawBody + eol).join("");
+  const [quote] = parseMarkdown(source, { dialect: "gfm" }).children;
+  if (quote.kind !== "blockQuote" || quote.children[0]?.kind !== "list")
+    throw new Error("nested fence missing");
+  const code = quote.children[0].children[0]?.children[1];
+  if (code?.kind !== "codeBlock") throw new Error("nested fence missing");
+  const recovered = originalCodeWithMap(code, source);
+  let originalOffset = start.length;
+  let valueOffset = 0;
+  let normalizedOffset = 0;
+  const parts: string[] = [];
+  for (const { rawBody, eol } of rows) {
+    const tabFrom = originalOffset + ">   ".length;
+    const value = "   " + rawBody;
+    parts.push(value + eol);
+    const emojiFrom = "   ".length + rawBody.indexOf("🐈");
+    expect(originalRanges(recovered.sourceMap, valueOffset + 1, valueOffset + 2)).toEqual([
+      { from: tabFrom, to: tabFrom + 1 },
+    ]);
+    expect(
+      originalRanges(
+        recovered.sourceMap,
+        valueOffset + emojiFrom,
+        valueOffset + emojiFrom + "🐈e\u0301".length,
+      ),
+    ).toEqual([
+      {
+        from: tabFrom + 1 + rawBody.indexOf("🐈"),
+        to: tabFrom + 1 + rawBody.indexOf("🐈") + "🐈e\u0301".length,
+      },
+    ]);
+    const lineBreakOffset = tabFrom + 1 + rawBody.length;
+    expect(
+      originalRanges(
+        code.sourceMap,
+        normalizedOffset + value.length,
+        normalizedOffset + value.length + 1,
+      ),
+    ).toEqual(eol ? [{ from: lineBreakOffset, to: lineBreakOffset + eol.length }] : []);
+    valueOffset += value.length + eol.length;
+    normalizedOffset += value.length + 1;
+    originalOffset = lineBreakOffset + eol.length;
+  }
+  expect(recovered.value).toBe(parts.join(""));
+  expect(recovered.sourceMap.at(-1)?.valueTo).toBe(recovered.value.length);
+  expect(normalizedOffset).toBe(code.value.length);
+  expect(originalOffset).toBe(source.length);
+});
+
+it("maps an unescaped GFM table pipe back to both authored code units in an inline tag", () => {
+  const tag = '<mark data-label="猫🐈\\|花">';
+  const source = "| 更新 | 章 |\r\n| --- | --- |\r\n| 確認 " + tag + " | 次 |";
+  const [table] = parseMarkdown(source, { dialect: "gfm" }).children;
+  if (table.kind !== "table") throw new Error("table missing");
+  const node = table.rows[0][0].children.find((n) => n.kind === "rawHtml");
+  if (!node) throw new Error("inline tag missing");
+  expect(node.value).toBe('<mark data-label="猫🐈|花">');
+  const pipeFrom = source.indexOf("\\|");
+  const inValue = node.value.indexOf("|");
+  expect(originalRanges(node.sourceMap, inValue, inValue + 1)).toEqual([
+    { from: pipeFrom, to: pipeFrom + 2 },
+  ]);
+  expect(source.slice(node.range.from, node.range.to)).toBe(tag);
+  expect(originalRanges(node.sourceMap, inValue, inValue)).toEqual([]);
+});
+
+it.each(["\n", "\r\n", "\r"])(
+  "recognizes a task on a quoted list item's first paragraph even when its marker was on the previous line (%j)",
+  (eol) => {
+    const source = [
+      "> -",
+      ">   [X] 配送🐈",
+      ">",
+      ">   | 状態 |",
+      ">   | --- |",
+      ">   | [ ] 保留 |",
+    ].join(eol);
+    const [quote] = parseMarkdown(source, { dialect: "gfm" }).children;
+    if (quote.kind !== "blockQuote" || quote.children[0]?.kind !== "list")
+      throw new Error("expected a quoted list");
+    const [item] = quote.children[0].children;
+    expect(item.task).toBe("checked");
+    expect(item.marks.map(({ role, range }) => [role, source.slice(range.from, range.to)])).toEqual(
+      [
+        ["listMarker", "-"],
+        ["taskMarker", "[X]"],
+      ],
+    );
+    const label = "配送🐈";
+    expect(item.children).toMatchObject([
+      {
+        kind: "paragraph",
+        children: [
+          {
+            value: label,
+            range: { from: source.indexOf(label), to: source.indexOf(label) + label.length },
+          },
+        ],
+      },
+      { kind: "table", rows: [[{ children: [{ value: "[ ] 保留" }] }]] },
+    ]);
+    expect(parseMarkdown(source, { dialect: "commonmark" }).children).toMatchObject([
+      { kind: "blockQuote", children: [{ kind: "list", children: [{ task: null }] }] },
+    ]);
+  },
+);
+
+it("does not promote a task-shaped second paragraph when the list item begins with text or another block", () => {
+  for (const first of ["first", "# first", "> first", "| A |\n  | --- |"]) {
+    const [list] = parseMarkdown("- " + first + "\n\n  [x] 次へ", { dialect: "gfm" }).children;
+    if (list.kind !== "list") throw new Error("expected a list");
+    expect(list.children[0].task).toBeNull();
+    expect(list.children[0].children.at(-1)).toMatchObject({
+      kind: "paragraph",
+      children: [{ value: "[x] 次へ" }],
+    });
+  }
+});
+
+it("does not split a GFM bare URL at Unicode characters that are not Markdown whitespace", () => {
+  const head = "www.example.invalid/か\u3099";
+  const tail = "𠮷";
+  for (const separator of ["\uFEFF", "\u2028", "\u3000"]) {
+    const url = head + separator + tail;
+    const source = "本文" + separator + head + "\t" + url + " 次";
+    const [paragraph] = parseMarkdown(source, { dialect: "gfm" }).children;
+    if (paragraph.kind !== "paragraph") throw new Error("paragraph missing");
+    const from = source.indexOf("\t") + 1;
+    const range = { from, to: from + url.length };
+    expect(paragraph.children).toMatchObject([
+      { kind: "text", value: source.slice(0, from) },
+      {
+        kind: "link",
+        destination: "http://" + url,
+        range,
+        children: [{ kind: "text", value: url, range }],
+        marks: [{ role: "linkLabel", range }],
+      },
+      { kind: "text", value: " 次" },
+    ]);
+    expect(parseMarkdown(source, { dialect: "commonmark" }).children).toMatchObject([
+      { kind: "paragraph", children: [{ kind: "text", value: source }] },
+    ]);
+  }
+});
+
+it("ends a GFM bare URL before surplus parentheses and entity-shaped suffixes without changing their source", () => {
+  const url = "www.example.invalid/比較(表🐈)";
+  const prefix = "\uFEFF> 参照 (";
+  const suffix = ")&copy;!";
+  const source = prefix + url + suffix;
+  const quote = parseMarkdown(source, { dialect: "gfm" }).children[0];
+  if (quote.kind !== "blockQuote" || quote.children[0]?.kind !== "paragraph")
+    throw new Error("quoted text missing");
+  const range = { from: prefix.length, to: prefix.length + url.length };
+  expect(quote.children[0].children).toMatchObject([
+    { kind: "text", value: "参照 (" },
+    {
+      kind: "link",
+      range,
+      destination: "http://" + url,
+      title: null,
+      marks: [{ role: "linkLabel", range }],
+      children: [{ kind: "text", value: url, range }],
+    },
+    { kind: "text", value: ")©!", range: { from: range.to, to: source.length } },
+  ]);
+  for (const options of [
+    { dialect: "commonmark" },
+    { dialect: "gfm", extendedAutolinks: false },
+  ] as const) {
+    expect(parseMarkdown(source, options).children).toMatchObject([
+      {
+        kind: "blockQuote",
+        children: [
+          { kind: "paragraph", children: [{ kind: "text", value: "参照 (" + url + ")©!" }] },
+        ],
+      },
+    ]);
+  }
+});
+
+it.each(["\n", "\r\n", "\r"])(
+  "decodes an explicit link's escaped URL and title while marks describe only authored text (%j)",
+  (eol) => {
+    const label = "\\[案内🐈\\]";
+    const url = "guide\\(draft\\).md?key=one&amp;v=%E6%9C%AC";
+    const title = '"前半\\"引用\\""';
+    const source = ["\uFEFF> [" + label + "](" + url, ">  " + title, "> )"].join(eol);
+    for (const dialect of ["commonmark", "gfm"] as const) {
+      const quote = parseMarkdown(source, { dialect }).children[0];
+      if (quote.kind !== "blockQuote" || quote.children[0]?.kind !== "paragraph")
+        throw new Error("quoted link missing");
+      const [link] = quote.children[0].children;
+      if (link.kind !== "link") throw new Error("link missing");
+      expect(link).toMatchObject({
+        destination: "guide(draft).md?key=one&v=%E6%9C%AC",
+        title: '前半"引用"',
+        children: [{ kind: "text", value: "[案内🐈]" }],
+      });
+      expect(
+        link.marks.map(({ role, range }) => [role, source.slice(range.from, range.to)]),
+      ).toEqual([
+        ["linkDelimiter", "["],
+        ["linkLabel", label],
+        ["linkDelimiter", "]"],
+        ...["(" + url, eol, title, eol, ")"].map((part) => ["linkDestination", part]),
+      ]);
+    }
+  },
+);
+
+it.each(["\n", "\r\n", "\r"])(
+  "keeps authored breaks in a nested reference label without selecting the quote prefixes (%j)",
+  (eol) => {
+    const source = [
+      "\uFEFF> > [*春🐈  ",
+      "> >   夏\\",
+      "> >  秋",
+      "> > 冬*][季節]",
+      "",
+      "[季節]: ./guide.md",
+    ].join(eol);
+    const label = ["*春🐈  ", "夏\\", "秋", "冬*"].join(eol);
+    const original = ({ from, to }: { from: number; to: number }) => source.slice(from, to);
+    for (const dialect of ["commonmark", "gfm"] as const) {
+      const doc = parseMarkdown(source, { dialect });
+      const [outer] = doc.children;
+      const inner = outer.kind === "blockQuote" && outer.children[0];
+      const paragraph = inner && inner.kind === "blockQuote" && inner.children[0];
+      const link = paragraph && paragraph.kind === "paragraph" && paragraph.children[0];
+      const emphasis = link && link.kind === "link" && link.children[0];
+      if (!link || link.kind !== "link" || !emphasis || emphasis.kind !== "emphasis")
+        throw new Error("missing emphasized reference label");
+
+      expect(renderSpecHtml(doc)).toContain(
+        '<a href="./guide.md"><em>春🐈<br />\n夏<br />\n秋\n冬</em></a>',
+      );
+      expect(
+        emphasis.children
+          .filter((node) => node.kind === "hardBreak" || node.kind === "softBreak")
+          .map((node) => [node.kind, original(node.range)]),
+      ).toEqual([
+        ["hardBreak", "  " + eol],
+        ["hardBreak", "\\" + eol],
+        ["softBreak", eol],
+      ]);
+      expect(emphasis.sourceRanges?.map(original).join("")).toBe(label);
+      expect(link.sourceRanges?.map(original).join("")).toBe("[" + label + "][季節]");
+      expect(
+        link.marks
+          .filter((mark) => mark.role === "linkLabel")
+          .map((mark) => original(mark.range))
+          .join(""),
+      ).toBe(label);
+    }
+  },
+);
+
+it.each(["\n", "\r\n", "\r"])(
+  "leaves a rejected multiline reference title as prose that later definitions cannot interrupt (%j)",
+  (eol) => {
+    const release = "[Release]: ./guide.md";
+    const visible = ['  "詳細 🐈', '   続き" 続きを読む', "[backup]: ./draft.md"];
+    const supplement = ["[補足]: ./notes.md", "  (補足 🐈", "   続き)"];
+    const source = [
+      "読む [Release] と [backup]。",
+      "",
+      release,
+      ...visible,
+      "",
+      ...supplement,
+      "",
+      "[補足]",
+    ].join(eol);
+    const original = ({ from, to }: { from: number; to: number }) => source.slice(from, to);
+
+    for (const dialect of ["commonmark", "gfm"] as const) {
+      const doc = parseMarkdown(source, { dialect });
+      expect(doc.children).toMatchObject([
+        {
+          kind: "paragraph",
+          children: [
+            { kind: "text", value: "読む " },
+            { kind: "link", destination: "./guide.md", title: null },
+            { kind: "text", value: " と [backup]。" },
+          ],
+        },
+        { kind: "definition", label: "release", destination: "./guide.md", title: null },
+        {
+          kind: "paragraph",
+          children: [
+            { kind: "text", value: '"詳細 🐈' },
+            { kind: "softBreak" },
+            { kind: "text", value: '続き" 続きを読む' },
+            { kind: "softBreak" },
+            { kind: "text", value: "[backup]: ./draft.md" },
+          ],
+        },
+        { kind: "definition", label: "補足", destination: "./notes.md", title: "補足 🐈\n続き" },
+        {
+          kind: "paragraph",
+          children: [{ kind: "link", destination: "./notes.md", title: "補足 🐈\n続き" }],
+        },
+      ]);
+
+      const [, definition, prose, accepted] = doc.children;
+      expect(original(definition.range)).toBe(release + eol);
+      expect(original(prose.range)).toBe(visible.join(eol) + eol);
+      expect(original(accepted.range)).toBe(supplement.join(eol) + eol);
+    }
+  },
+);
+
+it.each(["\n", "\r\n", "\r"])(
+  "assigns an unmarked line to the open paragraph, not to a closed nested list (%j)",
+  (eol) => {
+    const start = ["> - 親🐈", ">   - 子🐈"];
+    const tail = "続き";
+    const outside = "# 次章";
+    for (const dialect of ["commonmark", "gfm"] as const) {
+      for (const [rest, quoteBody, owner] of [
+        [[], "子🐈", "list"],
+        [[">", "> 確認"], "確認", "quote"],
+        [[">"], "", "outside"],
+      ] as const) {
+        const source = ["\uFEFF" + start[0], start[1], ...rest, tail, outside].join(eol);
+        const blocks = parseMarkdown(source, { dialect }).children;
+        const [quote, next] = blocks;
+        const outerList = quote.kind === "blockQuote" && quote.children[0];
+        const innerList =
+          outerList && outerList.kind === "list" && outerList.children[0].children[1];
+        const innerItem = innerList && innerList.kind === "list" && innerList.children[0];
+        if (quote.kind !== "blockQuote" || !innerItem) throw new Error("nested list missing");
+
+        const original = ({ from, to }: { from: number; to: number }) => source.slice(from, to);
+        expect(original(quote.range)).toBe(
+          [...start, ...rest, ...(owner === "outside" ? [] : [tail])].join(eol) + eol,
+        );
+        expect(quote.marks.map((mark) => original(mark.range))).toEqual(
+          [...start, ...rest].map(() => ">"),
+        );
+        const leaf = innerItem.children[0];
+        expect(original(leaf.range)).toBe(
+          ["子🐈", ...(owner === "list" ? [tail] : []), ""].join(eol),
+        );
+        expect(blocks.map((block) => block.kind)).toEqual([
+          "blockQuote",
+          ...(owner === "outside" ? ["paragraph"] : []),
+          "heading",
+        ]);
+        expect(original(blocks.at(-1)!.range)).toBe(outside);
+
+        const paragraph = owner === "list" ? leaf : owner === "quote" ? quote.children[1] : next;
+        if (paragraph.kind !== "paragraph") throw new Error("continuation paragraph missing");
+        const from = source.indexOf(tail);
+        expect(paragraph.children).toMatchObject([
+          ...(quoteBody ? [{ kind: "text", value: quoteBody }, { kind: "softBreak" }] : []),
+          { kind: "text", value: tail, range: { from, to: from + tail.length } },
+        ]);
+      }
+    }
+  },
+);
+
+it.each(["commonmark", "gfm"] as const)(
+  "%s keeps a local image path intact while the reference HTML escapes its attribute",
+  (dialect) => {
+    const destination = "./Owner's 90% [Final] %25.png";
+    const open = '<span data-note="A &amp; B">';
+    const description = open + "**図🐈**</span>";
+    const target = "(<" + destination + ">)";
+    const authored = "![" + description + "]" + target;
+    const source = "\uFEFF展示 " + authored;
+    const doc = parseMarkdown(source, { dialect });
+    const [paragraph] = doc.children;
+    if (paragraph.kind !== "paragraph") throw new Error("expected paragraph");
+    const image = paragraph.children[1];
+    if (image.kind !== "image") throw new Error("expected image");
+
+    const original = ({ from, to }: { from: number; to: number }) => source.slice(from, to);
+    expect(image.destination).toBe(destination);
+    expect(original(image.range)).toBe(authored);
+    expect(image.children).toMatchObject([
+      { kind: "rawHtml", value: open },
+      { kind: "strong", children: [{ kind: "text", value: "図🐈" }] },
+      { kind: "rawHtml", value: "</span>" },
+    ]);
+    expect(image.children.map((node) => original(node.range))).toEqual([
+      open,
+      "**図🐈**",
+      "</span>",
+    ]);
+    expect(image.marks.find((mark) => mark.role === "linkDestination")?.range).toEqual({
+      from: source.length - target.length,
+      to: source.length,
+    });
+    expect(renderSpecHtml(doc)).toBe(
+      '<p>展示 <img src="./Owner&#x27;s%2090%%20%5BFinal%5D%20%25.png" ' +
+        'alt="&lt;span data-note=&quot;A &amp;amp; B&quot;&gt;図🐈&lt;/span&gt;" /></p>\n',
+    );
+  },
+);

@@ -143,6 +143,34 @@ export function cardOrder(count: number, relationships: { start: number; end: nu
   return order;
 }
 
+type Extent = Pick<Box, "width" | "height">;
+
+// ER and class routers allocate different ports and labels, but measure the
+// same reading axis and place cards from the same leading edge.
+export function cardAxes(direction: "LR" | "RL" | "TB" | "BT") {
+  const horizontal = direction === "LR" || direction === "RL";
+  return {
+    horizontal,
+    reverse: direction === "RL" || direction === "BT",
+    along: (size: Extent) => (horizontal ? size.width : size.height),
+    across: (size: Extent) => (horizontal ? size.height : size.width),
+  };
+}
+
+export function cardTrack(
+  boxes: readonly Box[],
+  gaps: readonly number[],
+  along: (size: Extent) => number,
+) {
+  let length = 0;
+  const starts = boxes.map((box, i) => {
+    const start = length;
+    length += along(box) + (i < boxes.length - 1 ? gaps[i] : 0);
+    return start;
+  });
+  return { starts, length, gapCenter: (i: number) => starts[i] + along(boxes[i]) + gaps[i] / 2 };
+}
+
 // Card routers work along the reading axis. Project their completed geometry together
 // so captions stay attached to the same endpoint when a diagram reverses or rotates.
 export function orientCardLayout(

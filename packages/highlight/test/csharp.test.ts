@@ -5,8 +5,8 @@ import {
   tokenize,
   validTokens,
   type TokenKind,
-} from "../src/index.ts";
-import { csharp } from "../src/languages/index.ts";
+} from "@koumatsumoto/miru-highlight";
+import { csharp } from "@koumatsumoto/miru-highlight/languages";
 
 const registry = createRegistry([csharp]);
 const read = (source: string, maxTokens = 4_000) =>
@@ -93,6 +93,33 @@ describe("C# names and expressions", () => {
       ["var", "keyword"],
       ["int", "type"],
       ["var", "plain"],
+    ]);
+  });
+
+  it("keeps inferred local and foreach declarations recognizable across comments and line breaks", () => {
+    const source = [
+      "var /* local */ @class // value follows",
+      "  = GetReport();",
+      "foreach (var // identify the item",
+      "  report /* source follows */ in reports) Use(report);",
+      "int var = 1; Use(var /* argument */);",
+    ].join("\r\n");
+    expectSpans(source, [
+      ["var", "keyword"],
+      ["/* local */", "comment"],
+      ["@class", "plain"],
+      ["// value follows", "comment"],
+      ["=", "operator"],
+      ["foreach", "keyword"],
+      ["var", "keyword"],
+      ["// identify the item", "comment"],
+      ["report", "plain"],
+      ["/* source follows */", "comment"],
+      ["in", "keyword"],
+      ["int", "type"],
+      ["var", "plain"],
+      ["var", "plain"],
+      ["/* argument */", "comment"],
     ]);
   });
 
@@ -305,6 +332,37 @@ describe("C# names and expressions", () => {
     },
   );
 
+  it("recognizes file-local enums, delegates and modified types without coloring names called file", () => {
+    const source = [
+      "file /* 描画 🐈 */ enum Shade { Grey, Blue }",
+      "file delegate bool Matches(Shade value);",
+      "file static partial class Palette { }",
+      "file readonly record struct Item(Shade Color);",
+      "class Reader { int file; int Get() => this.file; }",
+    ].join("\r\n");
+    expectSpans(source, [
+      ["file", "keyword"],
+      ["/* 描画 🐈 */", "comment"],
+      ["enum", "keyword"],
+      ["file", "keyword"],
+      ["delegate", "keyword"],
+      ["file", "keyword"],
+      ["static", "keyword"],
+      ["partial", "keyword"],
+      ["class", "keyword"],
+      ["file", "keyword"],
+      ["readonly", "keyword"],
+      ["record", "keyword"],
+      ["struct", "keyword"],
+      ["file", "plain"],
+      ["file", "plain"],
+    ]);
+    expectSpans("class C { int @file; void Read() { var file = 1; } }", [
+      ["@file", "plain"],
+      ["file", "plain"],
+    ]);
+  });
+
   it("colors an explicit generic constraint after a type or parameter list", () => {
     expectSpans(
       "interface Box<T> where T : class { T Copy<U>(U item) " +
@@ -450,6 +508,27 @@ describe("C# text and interpolation", () => {
       ["42", "number"],
       ["tail", "string"],
       ["return", "keyword"],
+    ]);
+  });
+
+  it("keeps the outer braces literal when they touch a raw interpolation on both sides", () => {
+    const source = '$$$"""猫🐈{{{{{(false ? 41 : 42),5:D3}}}}}後"""; return 7;';
+    expectSpans(source, [
+      ['$$$"""猫🐈{{', "string"],
+      ["{{{(", "punctuation"],
+      ["false", "literal"],
+      ["?", "operator"],
+      ["41", "number"],
+      [":", "punctuation"],
+      ["42", "number"],
+      ["),", "punctuation"],
+      ["5", "number"],
+      [":", "punctuation"],
+      ["D3", "string"],
+      ["}}}", "punctuation"],
+      ['}}後"""', "string"],
+      ["return", "keyword"],
+      ["7", "number"],
     ]);
   });
 

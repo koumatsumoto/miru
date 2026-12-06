@@ -3,7 +3,6 @@ import {
   readLineLocation,
   type Entry,
   type FileAction,
-  type LineLocation,
   type State,
   type TreeFilters,
 } from "../shared/viewer-api";
@@ -12,12 +11,12 @@ import { openBrowserTab } from "./tab-session";
 import { element, errorMessage, notify, notifyOnCompletion } from "./dom";
 import { createTree, type NavigateArgs } from "./tree";
 import { createModePreference, externalKind } from "./file-modes";
-import { createFilePane } from "./file-pane";
+import { createFilePane, type ReadingLocation } from "./file-pane";
 import { createTabView, diffStage, readMode } from "./tab-view";
 import { bindTreeFilterControls } from "./tree-filter-controls";
 import { currentTheme, setTheme } from "./theme";
 import { bindExplorerResize } from "./explorer-resize";
-import { bindHeaderSearch } from "./header-search";
+import { bindHeaderSearch, type SearchDestination } from "./header-search";
 import { bindDiffNavigation } from "./diff-navigation";
 
 const browserTab = openBrowserTab();
@@ -29,29 +28,26 @@ let selected: State["selected"] = null;
 let busy = true;
 let currentState: State | null = null;
 let startupFailed = false;
+let retryListing: (() => Promise<void>) | undefined;
 bindExplorerResize(element("explorer-resize"));
 const stage = element<HTMLSelectElement>("stage");
 stage.value = tab.current()?.stage ?? "unstaged";
-const workspaceControls = [
-  "explorer",
-  "explorer-resize",
-  "diff-options",
-  "content",
-  "settings-panel",
-];
+// Preferences are independent of the current top and remain keyboard-accessible
+// while local file navigation temporarily disables workspace commands.
+const workspaceControls = ["explorer", "explorer-resize", "diff-options", "content"];
 let selecting = false;
 
 function updateFileControls() {
   filePane.updateControls(selected, busy);
   setExternalBusy();
 }
-function show(keepContent = false, location?: LineLocation) {
+function show(keepContent = false, location?: ReadingLocation) {
   const view = tab.current();
   if (!view) return;
   return filePane.show(selected, view, keepContent, location);
 }
 
-let gitWarning: string | undefined;
+let clearGitWarning: (() => void) | undefined;
 const tree = createTree(
   api,
   (entry: Entry, keepDiff) => {
@@ -69,13 +65,16 @@ const tree = createTree(
   navigate,
   openFileAction,
   mutateEntry,
-  () => (startupFailed ? initialize : undefined),
+  () => (startupFailed ? retryStartup : retryListing ? retryTree : undefined),
+  (restoreExpanded) => renderTree(undefined, undefined, { restoreExpanded }),
   tab.rememberFolder,
-  (result) => {
+  (result, publishNotice) => {
     filters.update(tab.current()?.filters, result.filters);
-    if (result.gitMessage || (gitWarning && element("status").textContent === gitWarning))
-      notify(result.gitMessage ?? "");
-    gitWarning = result.gitMessage;
+    if (result.gitMessage) clearGitWarning = publishNotice(result.gitMessage);
+    else {
+      clearGitWarning?.();
+      clearGitWarning = undefined;
+    }
     const view = tab.current();
     const pending = currentState?.pendingSelection;
     const restored = result.selected;
@@ -96,10 +95,10 @@ const tree = createTree(
     if (restored) void show();
     return id;
   },
-  (id) => {
+  (wasDeleted) => {
     const file = selected;
     const view = tab.current();
-    if (!file || file.id !== id || file.deleted || !view) return;
+    if (!file || file.deleted || !view || !wasDeleted(file)) return;
     selected = { ...file, deleted: true, externalKind: null };
     filePane.observeDeletion(selected, view);
     updateFileControls();
@@ -111,11 +110,13 @@ bindDiffNavigation(element("diff-options"), element("content"), element("tree"),
 async function renderTree(
   query = filters.query(),
   current = filters.currentQuery(),
-  revealFolder?: string,
+  options: { revealFolder?: string; restoreExpanded?: boolean } = {},
 ) {
   const view = tab.current();
   const pending = currentState?.pendingSelection;
-  if (currentState && view?.filters)
+  if (!currentState || !view?.filters) return;
+  retryListing = undefined;
+  try {
     await tree.render(
       currentState,
       view.context,
@@ -124,12 +125,23 @@ async function renderTree(
       query,
       current,
       !selected && pending === view.context.selected ? pending : null,
-      true,
-      revealFolder,
+      options.restoreExpanded ?? true,
+      options.revealFolder,
     );
+  } catch (error) {
+    if (current()) retryListing = () => renderTree(undefined, undefined, options);
+    throw error;
+  }
 }
 
-async function apply(state: State, keepMode = false, revealFolder?: string) {
+async function apply(
+  state: State,
+  {
+    keepMode = false,
+    revealFolder,
+    searchTerm,
+  }: { keepMode?: boolean; revealFolder?: string; searchTerm?: string } = {},
+) {
   const { sameFolder, keepContent } = tab.apply(state, keepMode, modePreference.read);
   const { location: launchLocation, ...openedState } = state;
   currentState = openedState;
@@ -141,8 +153,8 @@ async function apply(state: State, keepMode = false, revealFolder?: string) {
   filters.reset(sameFolder, revealFolder !== undefined);
   notify("");
   // The reader owns its own pending state. A slow preview cannot disable the tree.
-  void show(keepContent, location);
-  await renderTree(undefined, undefined, revealFolder);
+  void show(keepContent, location && searchTerm ? { ...location, searchTerm } : location);
+  await renderTree(undefined, undefined, revealFolder ? { revealFolder } : {});
 }
 function setBusy(value: boolean, selectingFile = false) {
   busy = value;
@@ -170,21 +182,51 @@ async function changeFilter(key: keyof TreeFilters, input: HTMLInputElement) {
     notify(errorMessage(error));
   } finally {
     setBusy(false);
-    if (restoreFocus && document.activeElement === document.body) input.focus();
+    // The refreshed listing can reject a provisional Git filter as unavailable.
+    if (restoreFocus && document.activeElement === document.body)
+      (input.disabled ? element("tree-query") : input).focus({ preventScroll: true });
   }
 }
 
 function restoreWorkspaceFocus(trigger: Element | null) {
-  if (document.activeElement !== document.body) return;
+  if (document.activeElement !== document.body) return false;
   if (trigger instanceof HTMLElement && trigger.isConnected && trigger !== document.body)
     trigger.focus();
-  if (document.activeElement === document.body) element("folder-name").focus();
+  if (document.activeElement !== document.body) return false;
+  element("folder-name").focus();
+  return true;
 }
 
-async function navigate(...[op, id, location]: NavigateArgs) {
+async function retryStartup() {
+  if (busy || !startupFailed) return;
+  const trigger = document.activeElement;
+  await initialize();
+  restoreWorkspaceFocus(trigger);
+}
+
+async function retryTree() {
+  const listing = retryListing;
+  if (busy || !listing) return;
+  const trigger = document.activeElement;
+  setBusy(true);
+  notify("");
+  try {
+    await listing();
+  } catch (error) {
+    notify(errorMessage(error));
+  } finally {
+    setBusy(false);
+    restoreWorkspaceFocus(trigger);
+  }
+}
+
+async function navigate(...[op, target]: NavigateArgs | ["openSearch", SearchDestination]) {
   if (busy) return;
   const trigger = document.activeElement;
-  const searchInput = op === "openSearch" ? element<HTMLInputElement>("query") : undefined;
+  const destination = op === "openSearch" ? target : undefined;
+  const line = destination?.line;
+  const location = line === undefined ? undefined : { from: line, to: line };
+  const searchInput = destination ? element<HTMLInputElement>("query") : undefined;
   const searchValue = searchInput?.value;
   setSettings(false);
   setBusy(true, true);
@@ -196,10 +238,13 @@ async function navigate(...[op, id, location]: NavigateArgs) {
     const state = await (op === "parent"
       ? api(op, {}, context)
       : op === "openSearch"
-        ? api(op, { id, ...(location && { location }) }, context)
-        : api(op, { id }, context));
-    await apply(state);
+        ? api(op, { id: target.id, ...(location && { location }) }, context)
+        : api(op, { id: target }, context));
+    if (destination && (!state.root || (state.selected === null) !== destination.directory))
+      throw new Error("検索結果の種類が変わりました。もう一度検索してください。");
+    // The new top is already selected even if loading its ordinary listing fails.
     applied = true;
+    await apply(state, location && searchValue ? { searchTerm: searchValue.trim() } : {});
   } catch (error) {
     notify(errorMessage(error));
   } finally {
@@ -209,7 +254,7 @@ async function navigate(...[op, id, location]: NavigateArgs) {
     // Do not take focus back from another control while navigation was pending.
     const focused = document.activeElement;
     if (focused === document.body || focused === trigger) {
-      if (location && selected) element("content").focus({ preventScroll: true });
+      if (op === "openSearch" && selected) element("content").focus({ preventScroll: true });
       else element("folder-name").focus();
     }
   } else if (searchInput && searchValue !== undefined) {
@@ -218,14 +263,17 @@ async function navigate(...[op, id, location]: NavigateArgs) {
     searchInput.value = searchValue;
   } else restoreWorkspaceFocus(trigger);
 }
-let openingFileAction = false;
+const pendingFileActions = new Set<string>();
 async function openFileAction(op: FileAction, id: string) {
-  if (busy || openingFileAction || !currentState) return;
+  const context = tab.current()?.context;
+  if (busy || !currentState || !context) return;
+  const key = JSON.stringify([context.root, id, op]);
+  if (pendingFileActions.has(key)) return;
+  pendingFileActions.add(key);
   const state = currentState;
   const finish = notifyOnCompletion();
-  openingFileAction = true;
   try {
-    await api(op, { id }, tab.current()?.context);
+    await api(op, { id }, context);
     if (state === currentState)
       finish(
         {
@@ -237,23 +285,24 @@ async function openFileAction(op: FileAction, id: string) {
   } catch (error) {
     if (state === currentState) finish(errorMessage(error));
   } finally {
-    openingFileAction = false;
+    pendingFileActions.delete(key);
   }
 }
 const settingsToggle = element<HTMLButtonElement>("settings-toggle");
 const settingsPanel = element("settings-panel");
+const settingsTitle = element("settings-title");
 const themeFields = element<HTMLFieldSetElement>("theme");
 const themeMessage = element("theme-message");
 let pendingTheme: symbol | "save" | undefined;
-let themeLoadFailed = false;
+let themeNeedsRetry = false;
 element("version-value").textContent = __MIRU_VERSION__;
 
 function setSettings(open: boolean, focus = false) {
   settingsPanel.hidden = !open;
   element("file-pane").hidden = open;
   settingsToggle.setAttribute("aria-expanded", String(open));
-  if (focus) (open ? element("settings-title") : settingsToggle).focus();
-  if (open && themeLoadFailed && pendingTheme === undefined) void loadTheme();
+  if (focus) (open ? settingsTitle : settingsToggle).focus();
+  if (open && themeNeedsRetry && pendingTheme === undefined) void loadTheme();
 }
 settingsToggle.onclick = () => setSettings(settingsPanel.hasAttribute("hidden"), true);
 element("settings-close").onclick = () => setSettings(false, true);
@@ -280,51 +329,64 @@ async function loadTheme() {
   if (pendingTheme === "save") return;
   const read = Symbol();
   pendingTheme = read;
-  themeFields.disabled = true;
   try {
     const prefs = await api("preferences", {});
     if (pendingTheme !== read) return;
     if (prefs.theme !== undefined) applyTheme(prefs.theme);
-    themeLoadFailed = false;
+    themeNeedsRetry = false;
     themeMessage.textContent = "";
   } catch (error) {
     if (pendingTheme === read) {
-      themeLoadFailed = true;
+      themeNeedsRetry = true;
       themeMessage.textContent = errorMessage(error);
     }
   } finally {
     if (pendingTheme === read) {
       pendingTheme = undefined;
       showSelectedTheme();
-      themeFields.disabled = false;
     }
   }
 }
-themeFields.addEventListener("change", async (event) => {
+async function chooseTheme(event: Event) {
   const control = event.target;
   if (
     !(control instanceof HTMLInputElement) ||
     !control.checked ||
-    pendingTheme !== undefined ||
+    pendingTheme === "save" ||
+    (pendingTheme === undefined && !themeNeedsRetry && control.value === currentTheme()) ||
     !isTheme(control.value)
   )
     return;
   pendingTheme = "save";
+  let returnFocus = document.activeElement === control;
+  const abandonFocus = () => {
+    returnFocus = false;
+  };
+  if (returnFocus) {
+    // Disabling a focused radio would drop focus out of the Settings panel.
+    settingsTitle.focus();
+    settingsTitle.addEventListener("blur", abandonFocus, { once: true });
+  }
   themeFields.disabled = true;
   try {
     const prefs = await api("set-theme", { theme: control.value });
     applyTheme(prefs.theme);
-    themeLoadFailed = false;
+    themeNeedsRetry = false;
     themeMessage.textContent = "";
   } catch (error) {
+    themeNeedsRetry = true;
     themeMessage.textContent = errorMessage(error);
   } finally {
     pendingTheme = undefined;
     showSelectedTheme();
     themeFields.disabled = false;
-    if (!settingsPanel.hidden && document.activeElement === document.body) control.focus();
+    settingsTitle.removeEventListener("blur", abandonFocus);
+    if (returnFocus && document.activeElement === settingsTitle) control.focus();
   }
-});
+}
+// An explicit click also confirms an already-selected fallback while its saved value is unknown.
+themeFields.addEventListener("click", (event) => void chooseTheme(event));
+themeFields.addEventListener("change", (event) => void chooseTheme(event));
 showSelectedTheme();
 element("parent").onclick = () => {
   void navigate("parent");
@@ -332,6 +394,8 @@ element("parent").onclick = () => {
 async function mutateEntry(entry: Entry, change: { name: string; directory: boolean } | null) {
   if (busy || !currentState) return;
   const trigger = document.activeElement;
+  const restoreFolderFocus = tree.retainFolderFocus(trigger, change ? "folder" : "parent");
+  let refreshed = false;
   const context = tab.current()?.context;
   setBusy(true, true);
   headerSearch.clear();
@@ -349,13 +413,15 @@ async function mutateEntry(entry: Entry, change: { name: string; directory: bool
       if (change || !entry.directory) throw error;
     }
     const state = await api("refresh", {}, context);
-    await apply(state, true, change ? entry.path : undefined);
+    await apply(state, { keepMode: true, ...(change ? { revealFolder: entry.path } : {}) });
+    refreshed = true;
     notify(failure ?? success);
   } catch (error) {
     notify(failure ?? `${success}表示の更新に失敗しました。${errorMessage(error)}`);
   } finally {
     setBusy(false);
-    restoreWorkspaceFocus(trigger);
+    const usedHeading = restoreWorkspaceFocus(trigger);
+    if (usedHeading && refreshed) restoreFolderFocus?.();
   }
 }
 for (const button of document.querySelectorAll<HTMLButtonElement>("[data-mode]"))
@@ -364,9 +430,9 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("[data-mode]")
     const mode = readMode(button.dataset["mode"]);
     if (!mode || !filePane.supports(mode)) return;
     modePreference.write(mode);
-    const keepContent = filePane.isDisplayed(mode);
     tab.update({ mode });
-    if (keepContent) return;
+    // Don't abandon a pending source location by restarting the same render.
+    if (filePane.isShowing(mode)) return;
     updateFileControls();
     void show();
   };
@@ -426,10 +492,7 @@ const headerSearch = bindHeaderSearch({
   search: (query, signal) => api("search", { query }, tab.current()?.context, signal),
   searchContents: (query, signal) =>
     api("content-search", { query }, tab.current()?.context, signal),
-  open: (id, line) =>
-    line === undefined
-      ? navigate("openSearch", id)
-      : navigate("openSearch", id, { from: line, to: line }),
+  open: (destination) => navigate("openSearch", destination),
   notify,
 });
 element("tree").addEventListener("tree-error", (event) =>
@@ -439,10 +502,12 @@ async function initialize() {
   setBusy(true, true);
   startupFailed = false;
   try {
-    const [state] = await Promise.all([initialState(), loadTheme()]);
-    await apply(state, true);
+    const state = initialState();
+    // Preferences may arrive after the first file. Its pane already observes theme changes.
+    void loadTheme();
+    await apply(await state, { keepMode: true });
   } catch (error) {
-    startupFailed = true;
+    startupFailed = currentState === null;
     notify(errorMessage(error));
   } finally {
     setBusy(false);

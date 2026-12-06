@@ -15,13 +15,15 @@ export function notify(message: string): () => void {
   };
 }
 
-/** Publish an async result only while this action still owns the status. */
+/** A deferred diagnostic must not displace the result of a newer action. */
+export function notifyIfUnchanged() {
+  const owner = noticeRevision;
+  return (message: string) => (noticeRevision === owner ? notify(message) : undefined);
+}
+
 export function notifyOnCompletion(): (message: string) => void {
   notify("");
-  const owner = noticeRevision;
-  return (message) => {
-    if (noticeRevision === owner) notify(message);
-  };
+  return notifyIfUnchanged();
 }
 
 /** Unknown promise rejections still need a readable status, never a second exception. */

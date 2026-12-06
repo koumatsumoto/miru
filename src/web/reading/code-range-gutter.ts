@@ -1,5 +1,5 @@
 import { notifyOnCompletion } from "../dom";
-import { moveMenuFocus } from "../menu-keyboard";
+import { createMenuPosition, moveMenuFocus } from "../navigation-menu";
 import {
   countSourceLines,
   locationReference,
@@ -80,6 +80,7 @@ export function createCodeRangeGutter(pre: HTMLPreElement, options: Options) {
   let frame = 0;
   let firstDrawn = 0;
   let lastDrawn = 0;
+  const menuPosition = createMenuPosition(menu, 4);
   let menuScrollTop = 0;
   let menuScrollLeft = 0;
   let anchor = initial?.to ?? restored?.anchor ?? 0;
@@ -194,6 +195,7 @@ export function createCodeRangeGutter(pre: HTMLPreElement, options: Options) {
 
   function closeMenu(restoreFocus = false) {
     if (menu.hidden) return;
+    menuPosition.close();
     menu.hidden = true;
     menu.remove();
     if (restoreFocus && gutter.isConnected) gutter.focus({ preventScroll: true });
@@ -205,8 +207,7 @@ export function createCodeRangeGutter(pre: HTMLPreElement, options: Options) {
     menu.hidden = false;
     menuScrollTop = scroller?.scrollTop ?? 0;
     menuScrollLeft = scroller?.scrollLeft ?? 0;
-    menu.style.left = Math.max(4, Math.min(x, window.innerWidth - menu.offsetWidth - 4)) + "px";
-    menu.style.top = Math.max(4, Math.min(y, window.innerHeight - menu.offsetHeight - 4)) + "px";
+    menuPosition.open(x, y);
     copyPath.focus({ preventScroll: true });
   }
   function addCopyAction(

@@ -10,9 +10,10 @@ import { applyTokens, codeDisplayText, plainCode } from "../reading/token-dom";
 import { checkDocumentLimits, markdownDom } from "./markdown-dom";
 import { resolveImages } from "./images";
 
-let generation = 0;
+let lifetime = new AbortController();
 export function disposePreview() {
-  generation++;
+  lifetime.abort();
+  lifetime = new AbortController();
   cancelReading();
 }
 const csp =
@@ -126,8 +127,8 @@ async function markdown(
   theme: Theme,
   resource: (reference: string) => Promise<Resource>,
 ) {
-  const current = generation;
-  const active = () => current === generation;
+  const { signal } = lifetime;
+  const active = () => !signal.aborted;
   const parsed = await parseDocument(source);
   if (!active()) return;
   if (!parsed) return previewFallback(source);
@@ -165,13 +166,37 @@ export interface SourceView {
 
 type FileView = { element: HTMLElement; source?: never } | SourceView;
 
-async function renderCode(source: string, filename: string): Promise<SourceView> {
+function renderCode(source: string, filename: string): SourceView {
   const display = codeDisplayText(source);
   const element = plainCode(display);
-  if (isHighlightable(source)) {
-    const [result] = await highlightBlocks([{ source, hint: { filename } }]);
-    applyTokens(element, display, result);
-  }
+  const { signal } = lifetime;
+  if (isHighlightable(source))
+    void highlightBlocks([{ source, hint: { filename } }]).then(([result]) => {
+      if (signal.aborted || result?.status !== "ok") return;
+      const doc = element.ownerDocument;
+      function paint() {
+        if (signal.aborted) return;
+        // Between pressing the mouse and moving it the selection is still collapsed.
+        // Leave its anchor in place until the browser finishes the drag.
+        if (element.matches(":active")) {
+          const waiting = new AbortController();
+          const options = { capture: true, signal: AbortSignal.any([signal, waiting.signal]) };
+          const released = () => {
+            waiting.abort();
+            requestAnimationFrame(paint);
+          };
+          doc.addEventListener("pointerup", released, options);
+          doc.addEventListener("pointercancel", released, options);
+          doc.defaultView?.addEventListener("blur", released, options);
+          return;
+        }
+        const selection = doc.getSelection();
+        if (selection && !selection.isCollapsed && selection.containsNode(element, true))
+          doc.addEventListener("selectionchange", paint, { once: true, signal });
+        else applyTokens(element, display, result);
+      }
+      paint();
+    });
   return { element, source };
 }
 
@@ -217,11 +242,11 @@ export async function renderPreview(
     wrapper.className = "image-preview";
     const image = document.createElement("img");
     image.alt = "選択した画像";
-    const current = generation;
+    const { signal } = lifetime;
     image.addEventListener(
       "error",
       () => {
-        if (current === generation)
+        if (!signal.aborted)
           image.replaceWith(
             contentNotice("画像を表示できません。ファイルの内容または画像形式を確認してください。")
               .element,

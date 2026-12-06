@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { getStatus, readDiff } from "../src/server/git";
+import { checkoutEnvironment } from "../src/server/git-environment";
 import { renderDiff } from "../src/web/diff";
 import { compareLines } from "../src/web/reading/worker-client";
 
@@ -30,7 +31,7 @@ describe("Git diff sources", () => {
       const git = (...args: string[]) =>
         execFileSync("git", ["-C", root, ...args], {
           encoding: "utf8",
-          env: { ...process.env, GIT_CONFIG_COUNT: "0" },
+          env: { ...checkoutEnvironment(), GIT_CONFIG_COUNT: "0" },
         });
       git("init", "-q");
       const file = path.join(root, "price.txt");

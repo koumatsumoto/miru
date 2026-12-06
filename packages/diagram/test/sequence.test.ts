@@ -10,6 +10,39 @@ function sequence(statements: string) {
 
 const measure = (value: string) => [...value].length * 8;
 
+it("ignores keyword case in participant declarations without merging case-distinct actors", () => {
+  const diagram = sequence(
+    'PARTICIPANT Api AS "Reader; 受付"; AcToR api aS writerAPI\r\n' +
+      "Api->>api: read; api-->>Api: reply; PARTICIPANT Api",
+  );
+  expect(diagram.participants).toEqual([
+    { id: "Api", label: "Reader; 受付" },
+    { id: "api", label: "writerAPI" },
+  ]);
+  expect(diagram.messages.map(({ from, to }) => [from, to])).toEqual([
+    ["Api", "api"],
+    ["api", "Api"],
+  ]);
+  for (const malformed of ["ActorName Api", "Actor Api ASAP other", "Actor Api AS"])
+    expect(() => sequence(malformed)).toThrow("2行目");
+});
+
+it("keeps escaped punctuation in an actor alias without consuming the next statement", () => {
+  const diagram = sequence(
+    "actor Queue as Queue#35;2#59; ready; participant Ui as 表示 %% note\r\n" +
+      'participant Audit as "Audit #59; log"; Queue->>Ui: deliver; Ui-->>Audit: record',
+  );
+  expect(diagram.participants).toEqual([
+    { id: "Queue", label: "Queue#2; ready" },
+    { id: "Ui", label: "表示" },
+    { id: "Audit", label: "Audit #59; log" },
+  ]);
+  expect(diagram.messages.map(({ from, to }) => [from, to])).toEqual([
+    ["Queue", "Ui"],
+    ["Ui", "Audit"],
+  ]);
+});
+
 it("places left, right, single and shared notes among messages with implicit participants", () => {
   const diagram = sequence(
     "NOTE left OF Reader: 受付#35;1#59;再確認; Reader->>Store: 依頼\r\n" +
@@ -98,6 +131,22 @@ it("keeps sequence ordinals off by default and continues counting when they are 
   expect(messages[0]).not.toHaveProperty("number");
 });
 
+it("keeps unnumbered messages after the last representable ordinal and allows an explicit reset", () => {
+  const reachingLimit = "autonumber 90071992547409.91 .01\r\nA->>B: 最後の番号";
+  const hidden = reachingLimit + "\rautonumber off\nB-->>A: 番号なし";
+  const { messages } = sequence(hidden + "\nautonumber 1 .01\nA->>B: 番号を再設定");
+  expect(messages.map(({ number, label }) => [number, label])).toEqual([
+    ["90071992547409.91", "最後の番号"],
+    [undefined, "番号なし"],
+    ["1", "番号を再設定"],
+  ]);
+  expect(messages[1]).not.toHaveProperty("number");
+  for (const resume of ["autonumber", "autonumber 0 .01"])
+    expect(() => sequence(hidden + "\n" + resume + "\nA->>B: 上限超過")).toThrow(
+      /連番が上限を超えています.*7行目/u,
+    );
+});
+
 it("sets decimal start and step without rounding drift and uses step one for a lone start", () => {
   const { messages } = sequence(
     "autonumber 10.19 .01; A->>B: 一\n" +
@@ -128,13 +177,20 @@ it("still allows note and autonumber names as participants in messages", () => {
   ]);
 });
 
-it("bounds semicolon-delimited notes independently of the message count", () => {
-  const messages = "A->>A: 送信;".repeat(150);
-  const notes = "Note over A: 注釈;".repeat(200);
-  const diagram = sequence(messages + notes);
+it("counts physical rows, participants, messages and notes independently", () => {
+  const participants = Array.from({ length: 200 }, (_, i) => "participant P" + i + ";").join("");
+  const message = "P0->>P1: 送信;";
+  const note = "Note over P0: 注釈;";
+  // Pack the operations into one row. The header and comments fill the remaining rows.
+  const body = "%%\n".repeat(198) + participants + message.repeat(150) + note.repeat(200);
+  const diagram = sequence(body);
+  expect(diagram.participants).toHaveLength(200);
   expect(diagram.messages).toHaveLength(150);
   expect(diagram.annotations).toHaveLength(200);
-  expect(() => sequence(messages + notes + "Note over A: 注釈")).toThrow("200件");
+  expect(() => sequence(body + "participant Another")).toThrow(/項目は200件/u);
+  expect(() => sequence(body + message)).toThrow(/メッセージは150件/u);
+  expect(() => sequence(body + note)).toThrow(/注釈・活性・区画は200件.*200行目/u);
+  expect(() => sequence(body + "\n%%")).toThrow(/200行まで/u);
 });
 
 it("keeps notes inside the canvas without covering an unrelated adjacent lifeline", () => {

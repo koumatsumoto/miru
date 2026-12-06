@@ -1,4 +1,3 @@
-import { compareTreeEntries } from "../shared/tree-order.js";
 import { missingPath, nodeErrorCode } from "./node-errors.js";
 import {
   hasTwoSearchCharacters,
@@ -10,11 +9,13 @@ import {
   type SelectedFile,
 } from "../shared/viewer-api.js";
 import { dependencyFolderKind } from "../shared/dependency-folders.js";
-import { lstat, opendir, open, realpath } from "node:fs/promises";
+import { directoryName, openDirectory } from "./directory-names.js";
+import { lstat, open, realpath } from "node:fs/promises";
 import path from "node:path";
 import { constants } from "node:fs";
 import { isUtf8 } from "node:buffer";
-import { foldSearchText } from "./search-case.js";
+import { readFilePrefix } from "./bounded-read.js";
+import { foldSearchText } from "../shared/search-case.js";
 import { inside, UserError, type Workspace } from "./workspace.js";
 import type { GitChange } from "./git.js";
 export const MAX_BYTES = 2 * 1024 * 1024;
@@ -44,6 +45,7 @@ export function externalKind(target: string): ExternalKind | null {
 
 type Selection =
   | { file: SelectedFile }
+  | { inaccessible: true; id: string }
   | { missing: string; id: string; name: string; path: string };
 export async function inspectSelection(
   workspace: Workspace,
@@ -51,20 +53,28 @@ export async function inspectSelection(
 ): Promise<Selection | null> {
   if (!id) return null;
   try {
-    const target = await workspace.resolve(id, true);
+    const target = await workspace.resolveGitFile(id);
     const entryPath = workspace.entryPath(id);
     const selection = { id, name: path.basename(entryPath), path: entryPath };
     try {
       if (!(await lstat(target)).isFile()) return null;
       return { file: { ...selection, externalKind: externalKind(target) } };
     } catch (error) {
-      return missingPath(error) ? { ...selection, missing: target } : null;
+      if (missingPath(error) || nodeErrorCode(error) === "ENOTDIR")
+        return { ...selection, missing: target };
+      throw error;
     }
-  } catch {
+  } catch (error) {
+    // The ID is authenticated against this root before filesystem access. Keep only the ID while
+    // permissions prevent inspection, not a path, readable file, or Git deletion.
+    const code = nodeErrorCode(error);
+    if (code === "EACCES" || code === "EPERM") return { inaccessible: true, id };
     // Malformed, stale, or escaping selections do not prevent the rest of the tab from opening.
     return null;
   }
 }
+
+export class FileReadLimitExceeded extends UserError {}
 
 export async function readRegular(
   target: string,
@@ -72,6 +82,7 @@ export async function readRegular(
   root?: string,
   exactPath = false,
   signal?: AbortSignal,
+  budget?: { allowance: number; onRead: (bytes: number) => void },
 ): Promise<Buffer> {
   signal?.throwIfAborted();
   const handle = await open(
@@ -82,45 +93,65 @@ export async function readRegular(
     const info = await handle.stat();
     signal?.throwIfAborted();
     if (!info.isFile()) throw new UserError("通常のファイルではありません。");
+    const changed = () => new UserError("ファイルが変わりました。更新して再度選んでください。");
+    const changedIfMissing = (error: unknown): never => {
+      if (missingPath(error) || nodeErrorCode(error) === "ENOTDIR") throw changed();
+      throw error;
+    };
+    async function verifyName() {
+      const current = await lstat(target).catch(changedIfMissing);
+      if (current.ino !== info.ino || current.dev !== info.dev) throw changed();
+      return current;
+    }
+    if (root) {
+      const actual = await realpath(
+        process.platform === "linux" ? `/proc/self/fd/${handle.fd}` : target,
+      ).catch(changedIfMissing);
+      // A save or folder move can keep the opened inode alive at another path.
+      await verifyName();
+      if (!inside(root, actual) || (exactPath && path.relative(target, actual) !== ""))
+        throw new UserError("ファイルが表示範囲外です。");
+    }
     if (info.size > limit)
-      throw new UserError(
+      throw new FileReadLimitExceeded(
         `大きすぎるため表示できません（上限 ${Math.round(limit / 1024 / 1024)} MiB）。`,
       );
-    if (root) {
-      const changed = () => new UserError("ファイルが変わりました。更新して再度選んでください。");
-      try {
-        const actual = await realpath(
-          process.platform === "linux" ? `/proc/self/fd/${handle.fd}` : target,
-        );
-        if (!inside(root, actual) || (exactPath && path.relative(target, actual) !== ""))
-          throw new UserError("ファイルが表示範囲外です。");
-        // An editor may have kept the opened inode alive under a backup name.
-        // Compare with the selected pathname, not the descriptor's new name.
-        const current = await lstat(target);
-        if (current.ino !== info.ino || current.dev !== info.dev) throw changed();
-      } catch (error) {
-        // The name can be replaced after open. This is not a missing file at open.
-        if (missingPath(error)) throw changed();
-        throw error;
-      }
+    const capacity = budget ? Math.min(limit + 1, budget.allowance) : limit + 1;
+    const bytes = await readFilePrefix(handle, capacity, info.size, {
+      signal,
+      position: "current",
+      onRead: budget?.onRead,
+    });
+    // A batch that has exactly enough bytes left cannot spend an extra byte probing EOF.
+    // In that case recheck size on this same open file, not its potentially changed path.
+    const oversized =
+      bytes.length > limit ||
+      (capacity === limit && bytes.length === limit && (await handle.stat()).size > limit);
+    // An atomic replacement is never the version associated with the open handle.
+    const current = root ? await verifyName() : undefined;
+    const exceeds = () =>
+      new FileReadLimitExceeded("読み込み中にファイルが上限サイズを超えました。");
+    if (oversized || (current && current.size > limit)) throw exceeds();
+    if (current && (current.size !== info.size || current.mtimeMs !== info.mtimeMs)) {
+      // A larger save is not necessarily an append. Take one fresh bounded snapshot
+      // so even a short-read prefix is from the new version. Never exceed a batch reservation.
+      if (current.size <= info.size || (budget && bytes.length + current.size > budget.allowance))
+        throw changed();
+      const fresh = await readFilePrefix(handle, current.size, current.size, {
+        signal,
+        onRead: budget?.onRead,
+      });
+      const after = await verifyName();
+      if (after.size > limit) throw exceeds();
+      if (
+        fresh.length !== current.size ||
+        after.size !== current.size ||
+        after.mtimeMs !== current.mtimeMs
+      )
+        throw changed();
+      return fresh;
     }
-    signal?.throwIfAborted();
-    let bytes = Buffer.alloc(info.size + 1);
-    let length = 0;
-    while (length < bytes.length) {
-      const result = await handle.read(bytes, length, bytes.length - length, null);
-      signal?.throwIfAborted();
-      if (!result.bytesRead) break;
-      length += result.bytesRead;
-      // Reserve the full bound only when a file grew after the initial stat.
-      if (length === bytes.length && length <= limit) {
-        const grown = Buffer.alloc(limit + 1);
-        bytes.copy(grown);
-        bytes = grown;
-      }
-    }
-    if (length > limit) throw new UserError("読み込み中にファイルが上限サイズを超えました。");
-    return bytes.subarray(0, length);
+    return bytes;
   } finally {
     await handle.close();
   }
@@ -175,40 +206,55 @@ export function* changedChildren(folder: string, changes: readonly GitChange[]) 
   }
 }
 
+export type DirectoryEntry = Omit<Entry, "id" | "path">;
+
 export async function listDirectory(
   workspace: Workspace,
   target: string,
   changes: readonly GitChange[],
   allowMissing = false,
   signal?: AbortSignal,
-): Promise<Entry[]> {
-  type DirectoryEntry = Omit<Entry, "id" | "path">;
+): Promise<DirectoryEntry[]> {
   const entries = new Map<string, DirectoryEntry>();
   const key = (name: string) => (process.platform === "win32" ? name.toLowerCase() : name);
-  function addEntry(entry: DirectoryEntry) {
-    entries.set(key(entry.name), entry);
-    if (entries.size > 10_000)
+  let skipped = 0;
+  function checkLimit() {
+    if (entries.size + skipped > 10_000)
       throw new UserError(
         "1万件を超えるフォルダは表示できません。小さなフォルダを指定してください。",
       );
   }
+  function addEntry(entry: DirectoryEntry) {
+    entries.set(key(entry.name), entry);
+    checkLimit();
+  }
   let missingDirectory = false;
+  const changed = () => new UserError("フォルダが変わりました。ページを再読み込みしてください。");
+  let openedDirectory: Awaited<ReturnType<typeof lstat>> | undefined;
   try {
     signal?.throwIfAborted();
-    for await (const entry of await opendir(target)) {
+    openedDirectory = await lstat(target);
+    if (!openedDirectory.isDirectory()) throw changed();
+    for await (const entry of await openDirectory(target)) {
       signal?.throwIfAborted();
+      const name = directoryName(entry.name);
+      if (name === null) {
+        skipped++;
+        checkLimit();
+        continue;
+      }
       const item = {
-        name: entry.name,
+        name,
         directory: entry.isDirectory(),
         deleted: false,
         symlink: entry.isSymbolicLink(),
-        externalKind: entry.isFile() ? externalKind(entry.name) : null,
+        externalKind: entry.isFile() ? externalKind(name) : null,
         changed: false,
       };
       addEntry(item);
       if (entry.isSymbolicLink() && workspace.root) {
         try {
-          const actual = await realpath(path.join(target, entry.name));
+          const actual = await realpath(path.join(target, name));
           if (inside(workspace.root, actual)) {
             const info = await lstat(actual);
             item.directory = info.isDirectory();
@@ -219,16 +265,32 @@ export async function listDirectory(
         }
       }
     }
+    signal?.throwIfAborted();
+    // The open iterator can still enumerate a folder after it was moved.
+    // Do not issue child IDs under a pathname that now denotes another folder.
+    const current = await lstat(target);
+    if (
+      !current.isDirectory() ||
+      current.dev !== openedDirectory.dev ||
+      current.ino !== openedDirectory.ino
+    )
+      throw changed();
   } catch (error) {
-    if (!allowMissing || !missingPath(error)) throw error;
+    if (nodeErrorCode(error) === "ENOTDIR") throw changed();
+    if (!missingPath(error)) throw error;
+    if (!allowMissing || openedDirectory) throw changed();
     missingDirectory = true;
   }
   signal?.throwIfAborted();
   for (const { name, directory, removed } of changedChildren(target, changes)) {
     const child = key(name);
     const item = entries.get(child);
-    if (item) item.changed = true;
-    else if (removed)
+    if (item) {
+      item.changed = true;
+      // A staged file/directory replacement can leave both the name and its children deleted.
+      // Keep those children reachable, but never change the kind of a live filesystem entry.
+      if (item.deleted && removed && directory) item.directory = true;
+    } else if (removed)
       addEntry({
         name,
         directory,
@@ -240,10 +302,7 @@ export async function listDirectory(
   }
   if (missingDirectory && !entries.size)
     throw new UserError("このフォルダは見つかりません。ページを再読み込みしてください。");
-  return [...entries.values()].sort(compareTreeEntries).map((entry) => {
-    const entryPath = path.join(target, entry.name);
-    return { ...entry, id: workspace.id(entryPath), path: entryPath };
-  });
+  return [...entries.values()];
 }
 export async function searchInRoot(
   workspace: Workspace,
@@ -257,7 +316,7 @@ export async function searchInRoot(
   if (value.length > 256) throw new UserError("検索文字列が長すぎます。");
   const needle = foldSearchText(value);
   const portableNeedle = needle.replaceAll("\\", "/");
-  const pending = [root];
+  const pending = [{ directory: root, prefix: "" }];
   const results: HeaderSearch["results"] = [];
   const deadline = performance.now() + 1800;
   let visited = 0;
@@ -265,7 +324,7 @@ export async function searchInRoot(
   const budgetReached = () =>
     signal?.aborted || performance.now() >= deadline || visited >= 30000 || results.length >= 100;
   while (pending.length && !budgetReached()) {
-    const directory = pending.shift()!;
+    const { directory, prefix } = pending.shift()!;
     try {
       // A directory discovered on an earlier iteration may have since become a symlink.
       if (path.relative(directory, await realpath(directory)) !== "") continue;
@@ -273,33 +332,39 @@ export async function searchInRoot(
         interrupted = true;
         break;
       }
-      for await (const entry of await opendir(directory)) {
-        if (signal?.aborted) break;
+      for await (const entry of await openDirectory(directory)) {
+        // Opening the folder or awaiting its next entry can consume the remaining time.
+        if (budgetReached()) {
+          interrupted = true;
+          break;
+        }
         visited++;
-        const target = path.join(directory, entry.name);
         const isDirectory = entry.isDirectory();
-        if (entry.name === ".git" || entry.isSymbolicLink() || (!isDirectory && !entry.isFile())) {
-          if (budgetReached()) {
-            interrupted = true;
-            break;
+        const name = directoryName(entry.name);
+        const searchable = !entry.isSymbolicLink() && (isDirectory || entry.isFile());
+        if (searchable && name === null) interrupted = true;
+        else if (searchable && name !== null && name !== ".git") {
+          // The queued prefix is already relative to the search root. Unmatched
+          // files never need an absolute path or a second path normalization.
+          const relative = prefix + name;
+          const folded = foldSearchText(relative);
+          const value = path.sep === "/" ? folded : folded.replaceAll(path.sep, "/");
+          const matches =
+            value.includes(needle) || (portableNeedle !== needle && value.includes(portableNeedle));
+          if (isDirectory || matches) {
+            const target = path.join(directory, name);
+            if (matches) {
+              results.push({
+                id: workspace.searchId(root, target),
+                name,
+                displayPath: relative,
+                directory: isDirectory,
+              });
+            }
+            if (isDirectory && !dependencyFolderKind(target))
+              pending.push({ directory: target, prefix: relative + path.sep });
           }
-          continue;
         }
-        const relative = path.relative(root, target);
-        const value = foldSearchText(relative).split(path.sep).join("/");
-        if (
-          value.includes(needle) ||
-          (portableNeedle !== needle && value.includes(portableNeedle))
-        ) {
-          const id = workspace.searchId(root, target);
-          results.push({
-            id,
-            name: entry.name,
-            displayPath: relative,
-            directory: isDirectory,
-          });
-        }
-        if (isDirectory && !dependencyFolderKind(target)) pending.push(target);
         if (budgetReached()) {
           interrupted = true;
           break;

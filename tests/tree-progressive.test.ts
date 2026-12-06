@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-import { mkdtemp, mkdir, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vite-plus/test";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, mkdir, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import * as files from "../src/server/files";
@@ -22,6 +23,13 @@ vi.mock("../src/server/git", async (original) => ({
 
 const git = vi.mocked(repositoryState);
 const temporary: string[] = [];
+// Fixture Git commands and the real status subprocess must see the same plain
+// configuration. An ambient Git LFS filter intentionally disables Miru status.
+beforeAll(() => {
+  vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+  vi.stubEnv("GIT_CONFIG_GLOBAL", os.devNull);
+});
+afterAll(() => vi.unstubAllEnvs());
 beforeEach(() => git.mockReset());
 afterEach(async () => {
   for (const dir of temporary.splice(0)) await rm(dir, { recursive: true, force: true });
@@ -52,6 +60,59 @@ async function setup() {
   const context = { root: state.root!.displayPath, selected: state.selected!.id, diffMode: false };
   return { home, root: context.root, state, context, api };
 }
+
+it.each(["list", "list-batch", "tree-git", "tree-search"] as const)(
+  "does not apply the previous repository's snapshot after the displayed top was replaced (%s)",
+  async (op) => {
+    const { home, root, state, context, api } = await setup();
+    const top = state.root!.id;
+    const name = "moved-note.txt";
+    const target = path.join(root, name);
+    await writeFile(target, "only in the first repository");
+    const run = (...args: string[]) =>
+      execFileSync(
+        "git",
+        ["-C", root, "-c", "user.name=Miru test", "-c", "user.email=test@example.test", ...args],
+        { env: { ...process.env, GIT_CONFIG_COUNT: "0" } },
+      );
+    run("init", "--quiet");
+    run("add", "--", name);
+    run("commit", "--quiet", "-m", "initial note");
+    await unlink(target);
+
+    const replacement = path.join(home, "replacement");
+    await mkdir(replacement);
+    await writeFile(path.join(replacement, "new-note.txt"), "only in the replacement");
+    const saved = { ...context, selected: null };
+    const request = () => {
+      if (op === "list") return api(op, { id: top, ...filters }, saved);
+      if (op === "list-batch") return api(op, { ids: [top], ...filters }, saved);
+      if (op === "tree-git") return api(op, { ids: [top], excludeGit: true }, saved);
+      return api(op, { ...filters, query: "note" }, saved);
+    };
+    const { repositoryState: actual } =
+      await vi.importActual<typeof import("../src/server/git")>("../src/server/git");
+    git.mockImplementation(actual);
+    git.mockImplementationOnce(async (...args) => {
+      const snapshot = await actual(...args);
+      expect(snapshot).toMatchObject({ repo: root, gitMessage: null });
+      expect(snapshot.changes).toContainEqual(
+        expect.objectContaining({ path: target, worktreeStatus: "D" }),
+      );
+      await rename(root, path.join(home, "archive"));
+      await rename(replacement, root);
+      return snapshot;
+    });
+
+    await expect(request()).rejects.toThrow("フォルダが変わりました");
+
+    const listing = await api("list", { id: top, ...filters }, saved);
+    expect(listing.git).toBe("unavailable");
+    expect(listing.entries).toMatchObject([
+      { name: "new-note.txt", changed: false, deleted: false },
+    ]);
+  },
+);
 
 it("makes the ordinary path operable while the one delayed Git snapshot is unresolved", async () => {
   const { root, state, context, api } = await setup();
@@ -85,6 +146,37 @@ it("makes the ordinary path operable while the one delayed Git snapshot is unres
     git: "ready",
     folders: { [id]: { changedIds: [] }, [folder]: { changedIds: [] } },
   });
+});
+
+it("distinguishes a folder moved just before listing from a permissions failure", async () => {
+  const { home, root, state, context, api } = await setup();
+  const top = state.root!.id;
+  const target = path.join(root, "folder");
+  const moved = path.join(home, "temporarily-moved");
+  const plain = await api("list", { id: top, ...filters, phase: "plain" }, context);
+  const folder = plain.entries.find(({ name }) => name === "folder")!.id;
+  const listDirectory = files.listDirectory;
+  const listing = vi.spyOn(files, "listDirectory").mockImplementationOnce(async (...args) => {
+    expect(args[1]).toBe(target);
+    await rename(target, moved);
+    return listDirectory(...args);
+  });
+  try {
+    const response = await api(
+      "list-batch",
+      { ids: [folder, top], ...filters, phase: "plain" },
+      context,
+    );
+    expect(response.folders[folder]).toEqual({
+      error: "フォルダが変わりました。ページを再読み込みしてください。",
+    });
+    expect(response.folders[top]).toMatchObject({ entries: [{ name: "note.txt" }] });
+    await rename(moved, target);
+    const again = await api("list", { id: folder, ...filters, phase: "plain" }, context);
+    expect(again.entries).toMatchObject([{ name: "moved.txt" }]);
+  } finally {
+    listing.mockRestore();
+  }
 });
 
 it.each(["list-batch", "tree-git"] as const)(
@@ -326,6 +418,43 @@ it("does not show an absent modification or addition as a Git deletion", async (
   expect(overlay.folders[id]).toHaveProperty("deleted", [
     expect.objectContaining({ name: "removed.txt" }),
   ]);
+});
+
+it.each([
+  { from: "file", direct: "D ", child: "AD" },
+  { from: "directory", direct: "AD", child: "D " },
+])("exposes deleted children after a staged $from replacement disappears", async (shape) => {
+  const { root, state, context, api } = await setup();
+  const id = state.root!.id;
+  const pivot = path.join(root, "pivot");
+  const status = (file: string, xy: string) => ({
+    path: file,
+    indexStatus: xy[0]!,
+    worktreeStatus: xy[1]!,
+  });
+  git.mockResolvedValue({
+    repo: root,
+    gitMessage: null,
+    changes: [status(pivot, shape.direct), status(path.join(pivot, "child.txt"), shape.child)],
+  });
+
+  const changed = { ...filters, changedOnly: true };
+  const complete = await api("list", { id, ...changed }, context);
+  expect(complete.entries).toMatchObject([{ name: "pivot", directory: true, deleted: true }]);
+  const folderId = complete.entries[0]!.id;
+  const overlay = await api("tree-git", { ids: [id], ...filters }, context);
+  expect(overlay.folders[id]).toMatchObject({
+    deleted: [{ id: folderId, name: "pivot", directory: true }],
+  });
+  const restored = await api("list-batch", { ids: [id, folderId], ...changed }, context);
+  expect(restored.folders[id]).toEqual({ entries: complete.entries });
+  expect(restored.folders[folderId]).toMatchObject({
+    entries: [{ name: "child.txt", directory: false, deleted: true }],
+  });
+
+  await writeFile(pivot, "restored as a real file");
+  const live = await api("list", { id, ...changed }, context);
+  expect(live.entries).toMatchObject([{ id: folderId, directory: false, deleted: false }]);
 });
 
 it("settles saved selections against the filesystem before projecting Git deletions", async () => {

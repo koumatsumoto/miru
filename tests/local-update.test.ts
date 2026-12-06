@@ -1,5 +1,6 @@
 import {
   access,
+  chmod,
   mkdir,
   mkdtemp,
   readFile,
@@ -7,6 +8,7 @@ import {
   realpath,
   rename,
   rm,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import os from "node:os";
@@ -14,6 +16,132 @@ import path from "node:path";
 import { expect, it } from "vite-plus/test";
 import { preferredEntry, updateLocalBuild } from "../src/server/local-update";
 import { fixturePackage, linkedLauncher, writeUpdateSources } from "./fixtures/update-source";
+
+const preload = '<link rel="modulepreload" href="/assets/view.js">';
+const script = '<script type="module" src="/assets/view.js"></script>';
+
+it.each([
+  [1, "preload", preload],
+  [2, "preload", preload],
+  [3, "preload", preload],
+  [3, "JSON", '<script type="application/json" src="/assets/view.js"></script>'],
+  [3, "comment", `<!-- ${script} -->`],
+  [3, "attribute", '<script data-src="/assets/view.js"></script>'],
+  [3, "nested template", `<template><template></template>${script}</template>`],
+  [3, "unfinished script", '<script type="module" src="/assets/view.js">'],
+  [
+    3,
+    "duplicate type",
+    '<script type="application/json" type="module" src="/assets/view.js"></script>',
+  ],
+  [3, "legacy only", '<script nomodule src="/assets/view.js"></script>'],
+] as const)(
+  "preserves the active viewer when a format %i build has only %s instead of an entry script",
+  async (format, _kind, markup) => {
+    const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-preload-update-")));
+    try {
+      await writeUpdateSources(root, format);
+      const entry = await linkedLauncher(root, format);
+      await updateLocalBuild(entry, "local", async (_, publish) => {
+        await publish(async () => {});
+        return {};
+      });
+      const active = await preferredEntry(entry);
+      expect(active).not.toBe(entry);
+      const marker = path.join(root, ".cache/miru-builds/active.json");
+      const previous = await readFile(marker, "utf8");
+      const builder = path.join(root, "scripts/build.mjs");
+      const html = "__EV_SESSION__" + markup;
+      await writeFile(
+        builder,
+        (await readFile(builder, "utf8")) +
+          `\nawait writeFile(path.join(root, "web/index.html"), ${JSON.stringify(html)});`,
+      );
+      const files = (await readdir(path.dirname(marker))).sort();
+      let activated = false;
+      await expect(
+        updateLocalBuild(entry, "local", async () => {
+          activated = true;
+          return {};
+        }),
+      ).rejects.toMatchObject({
+        cause: { message: "The staged viewer has no JavaScript entry script." },
+      });
+      expect(activated).toBe(false);
+      expect(await readFile(marker, "utf8")).toBe(previous);
+      expect(await preferredEntry(entry)).toBe(active);
+      expect((await readdir(path.dirname(marker))).sort()).toEqual(files);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+it("uses the linked launcher when the saved build cannot start the viewer, then repairs it with a local update", async () => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-cached-viewer-")));
+  try {
+    await writeUpdateSources(root, 3);
+    const launcher = await linkedLauncher(root, 3);
+    const rebuild = () =>
+      updateLocalBuild(launcher, "local", async (_, publish) => {
+        await publish(async () => {});
+        return {};
+      });
+    await rebuild();
+    const broken = await preferredEntry(launcher);
+    expect(broken).not.toBe(launcher);
+    await writeFile(path.join(path.dirname(broken), "web/index.html"), "__EV_SESSION__" + preload);
+    expect(await preferredEntry(launcher)).toBe(launcher);
+    expect(await preferredEntry(launcher, true)).toBe(launcher);
+    await rebuild();
+    const repaired = await preferredEntry(launcher);
+    expect(repaired).not.toBe(launcher);
+    expect(repaired).not.toBe(broken);
+    expect(await readFile(path.join(path.dirname(repaired), "web/index.html"), "utf8")).toContain(
+      '<script src="/assets/view.js"></script>',
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("uses the stable launcher without rewriting a missing, empty or interrupted active-build marker", async () => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-launch-marker-")));
+  try {
+    await writeUpdateSources(root, 3);
+    const launcher = await linkedLauncher(root, 3);
+    await updateLocalBuild(launcher, "local", async (_, publish) => {
+      await publish(async () => {});
+      return {};
+    });
+    const active = await preferredEntry(launcher);
+    expect(active).not.toBe(launcher);
+
+    const builds = path.join(root, ".cache/miru-builds");
+    const marker = path.join(builds, "active.json");
+    const valid = await readFile(marker);
+    await rm(marker);
+    expect(await preferredEntry(launcher)).toBe(launcher);
+    await expect(access(marker)).rejects.toMatchObject({ code: "ENOENT" });
+
+    for (const contents of ["", "  \n", '{"build":', '{"build":"build-Unavailable123"}']) {
+      await writeFile(marker, contents, { mode: 0o600 });
+      expect(await preferredEntry(launcher)).toBe(launcher);
+      expect(await readFile(marker, "utf8")).toBe(contents);
+    }
+
+    await writeFile(marker, valid);
+    if (process.getuid) await chmod(builds, 0o500);
+    try {
+      expect(await preferredEntry(launcher)).toBe(active);
+      expect(await readFile(marker)).toEqual(valid);
+    } finally {
+      if (process.getuid) await chmod(builds, 0o700);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 it("points a packed install to the new tarball without starting an update", async () => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-packed-update-test-")));
@@ -30,6 +158,43 @@ it("points a packed install to the new tarball without starting an update", asyn
     await expect(access(path.join(root, ".cache"))).rejects.toHaveProperty("code", "ENOENT");
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("identifies the linked checkout's existing update lock without removing it or touching the active build", async () => {
+  const parent = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-update-lock-")));
+  const root = path.join(parent, "linked checkout 日本語");
+  try {
+    await writeUpdateSources(root, 3);
+    const entry = await linkedLauncher(root, 3);
+    await updateLocalBuild(entry, "local", async (_, publish) => {
+      await publish(async () => {});
+      return {};
+    });
+    const builds = path.join(root, ".cache/miru-builds");
+    const marker = path.join(builds, "active.json");
+    const lock = path.join(builds, "update.lock");
+    const active = await preferredEntry(entry);
+    expect(active).not.toBe(entry);
+    const oldMarker = await readFile(marker);
+    await writeFile(lock, "existing update", { mode: 0o600 });
+    const oldFiles = (await readdir(builds)).sort();
+    for (const mode of ["upstream", "local"] as const) {
+      const forbidden = async () => {
+        throw new Error("Must not activate a build when another update holds the lock.");
+      };
+      const update = updateLocalBuild(entry, mode, forbidden);
+      await expect(update).rejects.toThrow(lock);
+      await expect(update).rejects.toThrow(
+        "Confirm that no Miru update is running before removing this lock.",
+      );
+      expect(await readFile(lock, "utf8")).toBe("existing update");
+      expect(await readFile(marker)).toEqual(oldMarker);
+      expect(await preferredEntry(entry)).toBe(active);
+      expect((await readdir(builds)).sort()).toEqual(oldFiles);
+    }
+  } finally {
+    await rm(parent, { recursive: true, force: true });
   }
 });
 
@@ -55,7 +220,9 @@ it("rolls back a failed server publication; preserves backup and both builds if 
         });
         return {};
       }),
-    ).rejects.toThrow("previous server and its tabs were not stopped");
+    ).rejects.toThrow(
+      /previous server and its tabs were not stopped.+retry miru update --local\.$/u,
+    );
     expect(await readFile(marker, "utf8")).toEqual(previous);
     expect(await preferredEntry(entry)).toBe(previousEntry);
     expect((await readdir(builds)).sort()).toEqual(before.sort());
@@ -72,7 +239,7 @@ it("rolls back a failed server publication; preserves backup and both builds if 
         });
         return {};
       }),
-    ).rejects.toThrow("previous launcher marker was retained");
+    ).rejects.toThrow(/previous launcher marker was retained.+retry miru update --local\.$/u);
     const backup = (await readdir(builds)).find((name) => name.startsWith(".previous-"));
     expect(backup).toBeDefined();
     expect(await readFile(path.join(builds, backup!), "utf8")).toBe(previous);
@@ -104,7 +271,7 @@ it.each([
 
     await writeUpdateSources(root, to);
     await expect(updateLocalBuild(entry, "local", activate)).rejects.toThrow(
-      /Rebuild the linked launcher.+npm ci --include=dev --include=optional --ignore-scripts/u,
+      /^Rebuild the linked launcher before activating this version\. In your current checkout, run npm run build, then node \.\/dist\/cli\.mjs update --local\.$/u,
     );
     expect(await readFile(marker, "utf8")).toBe(previous);
     expect(await preferredEntry(entry, true)).toBe(legacy);
@@ -113,6 +280,14 @@ it.each([
     await linkedLauncher(root, to);
     expect(await preferredEntry(entry)).toBe(legacy);
     expect(await preferredEntry(entry, true)).toBe(entry);
+    if (process.platform !== "win32") {
+      // With --preserve-symlinks-main Node reports the global npm command path.
+      const alias = path.join(root, "ev");
+      await symlink(entry, alias);
+      expect(await preferredEntry(alias)).toBe(legacy);
+      expect(await preferredEntry(alias, true)).toBe(alias);
+      expect(await preferredEntry(legacy, true)).toBe(legacy);
+    }
     await expect(
       updateLocalBuild(entry, "local", async (_, publish) => {
         await publish(async () => {
@@ -120,7 +295,9 @@ it.each([
         });
         return {};
       }),
-    ).rejects.toThrow("previous server and its tabs were not stopped");
+    ).rejects.toThrow(
+      /previous server and its tabs were not stopped.+retry miru update --local\.$/u,
+    );
     expect(await readFile(marker, "utf8")).toBe(previous);
     expect(await preferredEntry(entry)).toBe(legacy);
 

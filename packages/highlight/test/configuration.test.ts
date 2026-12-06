@@ -152,6 +152,26 @@ describe("JSON and JSONC", () => {
     }
   });
 
+  it.each(["\u2028", "\u2029"])(
+    "keeps a Unicode separator inside a JSON string or JSONC comment until its own boundary",
+    (separator) => {
+      const key = `"目${separator}次"`;
+      const value = `"猫🐈${separator}// text"`;
+      const member = `${key}: ${value}`;
+      for (const language of [json, jsonc]) {
+        expectTokens(language, `{ ${member} }`, { property: [key], string: [value], comment: [] });
+      }
+
+      const comment = `// note${separator}"not a key": false`;
+      expectTokens(jsonc, crlf("{", comment, member, "}"), {
+        property: [key],
+        string: [value],
+        comment: [comment],
+        literal: [],
+      });
+    },
+  );
+
   it("keeps JSONC comments separate from strings and object keys", () => {
     expectTokens(jsonc, comments, {
       property: ['"report"', '"ready"', '"last"', '"amounts"'],

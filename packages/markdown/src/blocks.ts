@@ -11,10 +11,17 @@ import {
   MarkdownLimitError,
 } from "./ast.ts";
 import { unescape } from "./characters.ts";
-import { tagFilterMetadata, tableAlignment, tableCellInline, tableRow } from "./gfm.ts";
+import {
+  gfmTagSyntax,
+  tagFilterMetadata,
+  tableAlignment,
+  tableCellInline,
+  tableRow,
+} from "./gfm.ts";
 import { parseInlines } from "./inlines.ts";
 import {
   indent,
+  lineContentRanges,
   lineRange,
   linesOf,
   mapped,
@@ -26,13 +33,13 @@ import {
   trimLineEnd,
   type Line,
 } from "./lines.ts";
-import { definitionAt } from "./references.ts";
+import { definitionAt, startsDefinition } from "./references.ts";
 
 const blank = (line: Line) => /^[ \t]*$/u.test(line.text);
 const thematic = /^(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/u;
 const quote = /^[ \t]*>/u;
 const heading = /^[ \t]*(#{1,6})(?:[ \t]+|$)/u;
-const fence = /^[ \t]*(\x60{3,}|~{3,})(.*)$/u;
+const fence = /^[ \t]*(\x60{3,}|~{3,})(.*)$/su;
 const fenceEnd = /^[ \t]*(\x60+|~+)[ \t]*$/u;
 const list = /^[ \t]*([-+*]|\d{1,9}[.)])(?=[ \t]|$)/u;
 const setext = /^[ \t]*(=+|-+)[ \t]*$/u;
@@ -55,7 +62,7 @@ function htmlBlock(text: string, gfm: boolean): { end?: RegExp; paragraph: boole
 
   // GFM 0.29 also accepts form feed and vertical tab as tag whitespace.
   // Normalize only for classification: raw value and source ranges still use the original text.
-  const syntax = gfm ? text.replace(/[\v\f]/gu, " ") : text;
+  const syntax = gfm ? gfmTagSyntax(text) : text;
   const tag = tagName.exec(syntax);
   if (!tag) return;
   const closing = syntax[1] === "/";
@@ -164,24 +171,27 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
   // Without its container prefix, a list marker starts a new block rather than
   // interrupting a paragraph in the old container (including non-1 and empty items).
   const canBeLazy = (line: Line) => !blank(line) && !interrupts(line, false) && !infoForList(line);
-  function tableEndsAtDefinition(line: Line, next?: Line) {
-    // Structural pipes belong to the open table, even in a definition-shaped line.
-    if (definitionAt(line.text, 0, gfm)) return tableRow(line).pipes.length === 0;
-    // A definition can put its destination on the next physical line.
-    // Leave explicit table rows and independent block openers alone.
-    if (
-      !next ||
-      next.lazy ||
-      !trimLineEnd(line.text).endsWith("]:") ||
-      tableRow(next).pipes.length ||
-      matchBlock(next, setext) ||
-      interrupts(next)
-    )
-      return false;
-    return (
-      Boolean(definitionAt(line.text + "\n" + next.text, 0, gfm)) &&
-      tableRow(line).pipes.length === 0
-    );
+  function tableEndsAtDefinition(lines: Line[], at: number) {
+    const line = lines[at];
+    // Structural pipes stay in the table, including in definition-shaped rows.
+    if (!trimIndent(line.text).startsWith("[") || tableRow(line).pipes.length) return false;
+    // Reference labels and their destinations can extend onto following lines.
+    // Only look within the same container before the next independent block.
+    function* continuation() {
+      for (let i = at + 1; i < lines.length; i++) {
+        const next = lines[i];
+        if (
+          next.lazy ||
+          blank(next) ||
+          tableRow(next).pipes.length ||
+          matchBlock(next, setext) ||
+          interrupts(next)
+        )
+          break;
+        yield next.text;
+      }
+    }
+    return startsDefinition(line.text, continuation(), gfm);
   }
   type ContainerPrefix = { kind: "quote" } | { kind: "list"; width: number; empty: boolean };
   function quoteContent(line: Line) {
@@ -505,6 +515,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
             }
             break;
           }
+          const firstBody = pending.length;
           const nested = blocks(content, depth + 1);
           if (nested.consumed < content.length) {
             i -= content.length - nested.consumed;
@@ -515,20 +526,18 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
           const itemNodes = nested.children;
           const marks = [mark(itemLine, "listMarker", current.markStart, current.markEnd)];
           let task: ListItem["task"] = null;
-          const initial = itemNodes[0];
-          const taskMatch =
-            gfm &&
-            initial?.kind === "paragraph" &&
-            /^[ \t]*\[([ \t\v\fxX])\][ \t\v\f]+/u.exec(content[0].text);
-          if (taskMatch && initial?.kind === "paragraph") {
-            task = /[xX]/u.test(taskMatch[1]) ? "checked" : "unchecked";
-            const entry = pending.findLast((x) => x.children === initial.children)!;
-            entry.lines = [
-              sliceLine(entry.lines[0], trimIndent(taskMatch[0]).length),
-              ...entry.lines.slice(1),
-            ];
-            const a = content[0].text.indexOf("[");
-            marks.push(mark(content[0], "taskMarker", a, a + 3));
+          // A list marker can occupy its own line. Inspect the first paragraph's
+          // actual source, not the line that opened the item. Bodies are queued in block order.
+          if (gfm && itemNodes[0]?.kind === "paragraph") {
+            const entry = pending[firstBody];
+            const head = entry.lines[0];
+            const match = /^[ \t]*\[([ \t\v\fxX])\][ \t\v\f]+/u.exec(head.text);
+            if (match) {
+              task = /[xX]/u.test(match[1]) ? "checked" : "unchecked";
+              entry.lines[0] = sliceLine(head, match[0].length);
+              const at = head.text.indexOf("[");
+              marks.push(mark(head, "taskMarker", at, at + 3));
+            }
           }
           // Leading definitions are hidden; spacing after visible blocks still matters.
           let firstVisible = 0;
@@ -659,7 +668,8 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
         const rows = [];
         // A table is not a paragraph: even an empty list item, a non-1
         // ordered marker, or indented code can start the following block.
-        // A reference definition or a new table also belongs outside this table.
+        // A reference definition or an explicitly piped header/delimiter can
+        // start the next block; a pair of unpiped rows stays in this table.
         // A lone optional pipe has no cell and ends the table too.
         while (
           i < lines.length &&
@@ -670,8 +680,8 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
           !list.test(lines[i].text) &&
           !interrupts(lines[i], false) &&
           !htmlBlock(trimIndent(lines[i].text), gfm) &&
-          !tableEndsAtDefinition(lines[i], lines[i + 1]) &&
-          !tableStart(lines[i], lines[i + 1])
+          !tableEndsAtDefinition(lines, i) &&
+          !tableStart(lines[i], lines[i + 1], true)
         )
           rows.push(makeCells(lines[i++]));
         add({
@@ -698,6 +708,7 @@ export function parseMarkdown(source: string, options: ParseOptions): DocumentNo
             level: form[1][0] === "=" ? 1 : 2,
             children: [],
             range: lineRange([...remaining, markerLine]),
+            sourceRanges: lineContentRanges(remaining),
             marks: [mark(markerLine, "headingMarker", at, at + form[1].length)],
           }),
           remaining,

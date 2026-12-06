@@ -3,14 +3,16 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { searchWorktreePaths } from "../src/server/git";
+import { repositoryState, searchWorktreePaths } from "../src/server/git";
+import { checkoutEnvironment } from "../src/server/git-environment";
 import { parseTreeQuery, searchTree } from "../src/server/tree-search";
 import { Workspace } from "../src/server/workspace";
 import { startServer } from "../src/server/server";
+import { createViewerOperation } from "../src/server/viewer-operations";
 import type { ViewerInput, ViewerOperation, ViewerOutput } from "../src/shared/viewer-api";
 
 type GitFinish = (
-  error: (Error & { code: string | number }) | null,
+  error: (Error & { code: string | number | null }) | null,
   stdout: Buffer,
   stderr?: Buffer,
 ) => void;
@@ -48,7 +50,11 @@ vi.mock("node:child_process", async (importOriginal) => {
       }
       queueMicrotask(() => {
         const fail = (message: string, code: string | number) =>
-          callback(Object.assign(new Error(message), { code }), Buffer.alloc(0));
+          callback(
+            Object.assign(new Error(message), { code }),
+            Buffer.alloc(0),
+            Buffer.from(message + "\n"),
+          );
         if (gitProbe.mode === "missing") fail("spawn git ENOENT", "ENOENT");
         else if (gitProbe.mode === "outside") fail("fatal: not a git repository", 128);
         else if (args.includes("--show-toplevel"))
@@ -91,7 +97,12 @@ it("explains a missing Git executable without blocking files or treating the wor
     }
     // The subprocess double applies only to Miru's asynchronous Git calls.
     execFileSync("git", ["-C", checkout, "init", "-q"], {
-      env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: os.devNull },
+      env: {
+        ...checkoutEnvironment(),
+        GIT_CONFIG_COUNT: "0",
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL: os.devNull,
+      },
     });
     await writeFile(path.join(checkout, ".gitignore"), "*.tmp\n");
     await writeFile(path.join(checkout, "ignored.tmp"), "meeting note");
@@ -205,6 +216,115 @@ it("explains a missing Git executable without blocking files or treating the wor
   }
 });
 
+it.each([
+  { reason: "a timed-out discovery", code: null, stderr: "", killed: true },
+  {
+    reason: "an unexpected Git failure",
+    code: 128,
+    stderr: "fatal: could not read repository configuration\n",
+    killed: false,
+  },
+])(
+  "keeps $reason distinct from a folder outside a Git worktree",
+  async ({ code, stderr, killed }) => {
+    gitProbe.inspectCommand = (args, _signal, finish) => {
+      expect(args).toContain("--show-toplevel");
+      finish(
+        Object.assign(new Error("Git discovery failed"), { code, killed }),
+        Buffer.alloc(0),
+        Buffer.from(stderr),
+      );
+    };
+    try {
+      await expect(repositoryState(os.tmpdir())).resolves.toEqual({
+        repo: null,
+        changes: [],
+        gitMessage: "Git状態を取得できません。ファイル閲覧は利用できます。",
+      });
+    } finally {
+      gitProbe.inspectCommand = undefined;
+    }
+  },
+);
+
+it.each([
+  { scenario: "ordinary status", full: " M notes.txt\0", retry: undefined, comparison: true },
+  { scenario: "oversized status", full: null, retry: " M notes.txt\0", comparison: true },
+  { scenario: "ambiguous addition", full: null, retry: "A  notes.txt\0", comparison: false },
+  {
+    scenario: "warning before overflow",
+    full: null,
+    retry: undefined,
+    comparison: false,
+    warning: true,
+  },
+  {
+    scenario: "warning during retry",
+    full: null,
+    retry: " M notes.txt\0",
+    comparison: false,
+    warning: true,
+  },
+])(
+  "preserves the Git comparison contract for $scenario",
+  async ({ full, retry, comparison, warning }) => {
+    const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "miru-checkout-status-")));
+    const name = "notes.txt";
+    const file = path.join(root, name);
+    const requested: string[] = [];
+    gitProbe.inspectCommand = (args, _signal, finish) => {
+      const ok = (result: string, warn = false) =>
+        finish(null, Buffer.from(result), Buffer.from(warn ? "ordinary filesystem warning" : ""));
+      if (args.includes("--show-toplevel")) return ok(root + "\n");
+      if (args.includes("--get-regexp"))
+        return finish(Object.assign(new Error(), { code: 1 }), Buffer.alloc(0));
+      if (args.includes("status")) {
+        const scope = args.at(-1) ?? "";
+        requested.push(scope);
+        if (scope === "." && full !== null) return ok(full);
+        if (scope === name && retry !== undefined) return ok(retry, warning);
+        expect(scope).toBe(".");
+        return finish(
+          Object.assign(new Error(), { code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" }),
+          Buffer.alloc(2 * 1024 * 1024),
+          Buffer.from(warning && !retry ? "ordinary filesystem warning" : ""),
+        );
+      }
+      if (args.includes("ls-files")) return ok(`100644 ${"1".repeat(40)} 0\t${name}\0`);
+      expect(args).toContain("cat-file");
+      ok("original text\n");
+    };
+    try {
+      await writeFile(file, "updated text\n");
+      const operation = createViewerOperation({ home: root, target: file }, Buffer.alloc(32, 3));
+      const state = await operation({ op: "state" });
+      if (!("root" in state) || !state.selected) throw new Error("Expected the selected fixture");
+      const { id } = state.selected;
+      const context = { root, selected: id, diffMode: true };
+      const stages = await operation({ op: "diff-stages", context, id });
+      const diff = await operation({ op: "diff", context, id, stage: "unstaged" });
+      if (comparison) {
+        expect(stages).toEqual({ stages: ["unstaged"] });
+        expect(diff).toEqual({ before: "original text\n", after: "updated text\n", binary: false });
+      } else {
+        const message = "Git状態を取得できません。ファイル閲覧は利用できます。";
+        expect(stages).toEqual({ stages: [], message });
+        expect(diff).toEqual({ before: "", after: "", binary: false, message });
+      }
+      expect(requested).toEqual(retry ? [".", name, ".", name] : [".", "."]);
+    } finally {
+      gitProbe.inspectCommand = undefined;
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+// These cases inspect the complete inventory. Normal searches only consume its needed prefix.
+async function materializeInventory(signal: AbortSignal) {
+  const inventory = await searchWorktreePaths(os.tmpdir(), signal);
+  return inventory && { ...inventory, paths: [...inventory.paths] };
+}
+
 it.each(["unsupported", "different option", "cancelled"] as const)(
   "retries only when this Git lacks sparse inventory support: %s",
   async (scenario) => {
@@ -222,7 +342,7 @@ it.each(["unsupported", "different option", "cancelled"] as const)(
       finish(Object.assign(new Error(message), { code: 129 }), Buffer.from("partial"));
     };
     try {
-      const result = searchWorktreePaths(os.tmpdir(), controller.signal);
+      const result = materializeInventory(controller.signal);
       if (scenario === "unsupported") {
         await expect(result).resolves.toEqual({ paths: ["dir/report.txt"], incomplete: false });
         expect(sparseAttempts).toEqual([true, false]);
@@ -398,6 +518,30 @@ it.each([
   }
 });
 
+it("decodes only the consumed Git path prefix while reporting invalid names past it", async () => {
+  const first = "概要.txt";
+  const prefix = Buffer.from(first + "\0");
+  const suffix = Buffer.from("follow-up.txt\0".repeat(1024));
+  const raw = Buffer.concat([prefix, suffix, Buffer.from([0xff, 0])]);
+  const decode = vi.spyOn(raw, "toString");
+  gitProbe.inspectCommand = (args, _signal, finish) => {
+    finish(null, args.includes("rev-parse") ? Buffer.from("true\n") : raw);
+  };
+  try {
+    const inventory = await searchWorktreePaths(os.tmpdir(), new AbortController().signal);
+    if (!inventory) throw new Error("Expected a Git inventory");
+    expect(inventory.incomplete).toBe(true);
+    for (const name of inventory.paths) {
+      expect(name).toBe(first);
+      break;
+    }
+    expect(decode.mock.calls).toEqual([["utf8", 0, prefix.length - 1]]);
+  } finally {
+    decode.mockRestore();
+    gitProbe.inspectCommand = undefined;
+  }
+});
+
 it.each([
   "stdout byte limit",
   "exact success",
@@ -434,13 +578,14 @@ it.each([
       if (scenario === "stderr byte limit") stderr = Buffer.alloc(limit, 0x64);
       if (scenario === "stdout limit with warning") stderr = Buffer.from("warning\n");
       if (scenario === "non-buffer Git failure") code = 128;
-      if (scenario === "invalid complete record") stdout[0] = 0xff;
+      if (scenario === "invalid complete record")
+        Buffer.from([0xff, 0, ...Buffer.from("next.txt\0")]).copy(stdout, "readme.txt\0".length);
       if (scenario === "interrupted inventory") control.abort();
       const error = code === null ? null : Object.assign(new Error("fixture"), { code });
       queueMicrotask(() => finish(error, stdout, stderr));
     };
     try {
-      const result = searchWorktreePaths(os.tmpdir(), control.signal);
+      const result = materializeInventory(control.signal);
       if (scenario === "stdout byte limit") {
         await expect(result).resolves.toEqual({ paths: ["readme.txt"], incomplete: true });
       } else if (scenario === "exact success") {
@@ -448,7 +593,10 @@ it.each([
         expect(complete?.incomplete).toBe(false);
         expect(complete?.paths.length).toBe(1024);
       } else if (scenario === "invalid complete record") {
-        await expect(result).rejects.toThrow("ファイル名を読み取れません");
+        await expect(result).resolves.toEqual({
+          paths: ["readme.txt", "next.txt"],
+          incomplete: true,
+        });
       } else {
         await expect(result).rejects.toThrow("fixture");
       }

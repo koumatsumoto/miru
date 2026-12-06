@@ -104,6 +104,31 @@ describe("Selection and display limits", () => {
 });
 
 describe("JavaScript lexical context", () => {
+  it.each(["js", "jsx", "ts", "tsx"])(
+    "keeps nested named alternatives as values, not properties or types, in %s",
+    (extension) => {
+      expectHighlights({
+        behavior: "named value choices nest and associate to the right across trivia",
+        filename: "paths." + extension,
+        fence: extension,
+        source:
+          "const simple = flag ? first : second; " +
+          "const nested = outer ? inner ? middle : other : tail ? end : last; " +
+          "function path(flag) { return flag /* choose */ ? yes /* left */ : no; }",
+        excerpts: [
+          ["first", "plain"],
+          ["second", "plain"],
+          ["middle", "plain"],
+          ["other", "plain"],
+          ["end", "plain"],
+          ["last", "plain"],
+          ["yes", "plain"],
+          ["no", "plain"],
+        ],
+      });
+    },
+  );
+
   it("colors the whole sparse result of a regexp statement after a debugger line", () => {
     const source = "debugger\r\n/雨/u;";
     const result = tokenize(registry, registry.forFilename("inspect.js"), source, options);
@@ -116,6 +141,117 @@ describe("JavaScript lexical context", () => {
       ],
     });
   });
+  it.each(["\n", "\r\n", "\r", "\u2028", "\u2029"])(
+    "reads a regexp after a block following a return line break %j",
+    (eol) => {
+      for (const split of [eol, " /* 改行🐈" + eol + " */ "]) {
+        const source = "function render() { return" + split + "{ ready(); }\n/光/u.test(text); }";
+        expectHighlights({
+          behavior: "the braces start a new statement rather than a return value",
+          filename: "view.js",
+          fence: "js",
+          source,
+          excerpts: [["/光/u", "regexp"]],
+        });
+      }
+    },
+  );
+
+  it.each(["\n", "\r", "\r\n", "\u2028", "\u2029"])(
+    "recognizes declarations after an expression without a semicolon %j",
+    (eol) => {
+      expectHighlights({
+        behavior: "ends the previous statement before a function or class declaration",
+        filename: "module.mjs",
+        fence: "js",
+        source:
+          "const title = '記録🐈'" +
+          eol +
+          "function snapshot() {} /報告/u.test(title);" +
+          eol +
+          "const count = [1] /* declaration boundary" +
+          eol +
+          " */ " +
+          "class Book {} /記録/u.test(title);" +
+          eol +
+          "const divisor = 2; const value =" +
+          eol +
+          "function item() {} / divisor;",
+        excerpts: [
+          ["'記録🐈'", "string"],
+          ["/報告/u", "regexp"],
+          ["/記録/u", "regexp"],
+          ["/", "operator", 7],
+        ],
+      });
+    },
+  );
+
+  it.each(["", "*"])(
+    "recognizes an async function%s declaration after a semicolonless statement, not an assigned expression",
+    (star) => {
+      const source = [
+        "const name = '受付🐈'",
+        `async /* local */ function${star} load() {} /受付/u.test(name);`,
+        "const ratio =",
+        `async function${star} named() {} / 2;`,
+        "const async = (n) => n; const seen = 1",
+        "async(4) / 2;",
+      ].join("\r\n");
+      const result = tokenize(registry, javascript, source, options);
+      if (result.status !== "ok") throw Error(result.reason);
+      expect(
+        result.tokens.filter((t) => t.kind === "regexp").map((t) => source.slice(t.from, t.to)),
+      ).toEqual(["/受付/u"]);
+      expect(
+        result.tokens.filter((t) => t.kind === "operator" && source.slice(t.from, t.to) === "/"),
+      ).toHaveLength(2);
+    },
+  );
+
+  it("recognizes an exported declaration after an expression without a semicolon", () => {
+    expectHighlights({
+      behavior: "recognizes an exported declaration after a closed template",
+      filename: "module.mjs",
+      fence: "js",
+      source: "const title = `案内🐈`\nexport default class Book {} /案内/u.test(title);",
+      excerpts: [
+        ["`案内🐈`", "string"],
+        ["export", "keyword"],
+        ["/案内/u", "regexp"],
+      ],
+    });
+  });
+
+  examples([
+    {
+      behavior: "keeps a same-line return value and a member named return before division",
+      filename: "quotient.js",
+      fence: "js",
+      source:
+        "function measure() { return { offset: 4 } /* value\n */ / divisor; }\n" +
+        "const fraction = item?.return\n/ divisor;",
+      excerpts: [
+        ["4", "number"],
+        ["/", "operator", 3],
+        ["return", "property", 2],
+        ["/", "operator", 4],
+      ],
+    },
+    {
+      behavior: "keeps return line boundaries inside a TSX expression inside a template",
+      filename: "view.tsx",
+      fence: "tsx",
+      source:
+        "`項目🐈 ${<Entry result={() => { return\n{ const n: number = 4; }\n/光/u.test(text); }} />}`",
+      excerpts: [
+        ["Entry", "tag"],
+        ["number", "type"],
+        ["/光/u", "regexp"],
+      ],
+    },
+  ]);
+
   examples([
     {
       behavior:
@@ -189,6 +325,29 @@ describe("JavaScript lexical context", () => {
 });
 
 describe("Function names that resemble language words", () => {
+  it.each(["ts", "tsx"])(
+    "recognizes an explicit function name before its type parameters in %s",
+    (extension) => {
+      expectHighlights({
+        behavior:
+          "type parameters belong to the named function, not to an accessor or type keyword",
+        filename: "sequence." + extension,
+        fence: extension,
+        source:
+          "async function* get /* values */ <T>(value: T) { yield value; } " +
+          "const make = function string<U>(value: U): string { return String(value); }; " +
+          "const view = { get length() { return 1; } }; const less = holder.function < limit;",
+        excerpts: [
+          ["get", "function"],
+          ["string", "function"],
+          ["string", "type", 2],
+          ["get", "keyword", 2],
+          ["function", "property", 3],
+          ["limit", "plain"],
+        ],
+      });
+    },
+  );
   examples([
     {
       behavior: "distinguishes a named function from an accessor and import alias",
@@ -201,6 +360,23 @@ describe("Function names that resemble language words", () => {
         ["get", "function"],
         ["get", "keyword", 2],
         ["rows", "function"],
+      ],
+    },
+    {
+      behavior:
+        "keeps the explicit name of a generator distinct from keywords and type annotations",
+      filename: "readers.ts",
+      fence: "ts",
+      source:
+        "async function /* head */ * /* name */ get() { yield 1; } " +
+        "const make = function* string(value: string) { yield value; }; " +
+        "const scale = holder.function * amount;",
+      excerpts: [
+        ["get", "function"],
+        ["string", "function"],
+        ["string", "type", 2],
+        ["function", "property", 3],
+        ["amount", "plain"],
       ],
     },
     {
@@ -221,6 +397,63 @@ describe("Function names that resemble language words", () => {
 });
 
 describe("TypeScript expressions and declarations", () => {
+  it.each(["ts", "tsx"])(
+    "starts a regexp statement after a simple interface declaration in %s",
+    (extension) => {
+      expectHighlights({
+        behavior:
+          "comments do not hide the declaration boundary or turn a member quotient into a regexp",
+        filename: "model." + extension,
+        fence: extension,
+        source:
+          "const title = '準備🐈' /* next\r\n */ " +
+          "interface Options /* name */ { value: string } /* same line */ /後/u.test(title); " +
+          "if (ready) { interface Local { enabled: boolean } /内/u.test(title); } " +
+          "export interface Visible {} // declaration\u2028/外/u.test(title); " +
+          "const rate = sample.interface /* member */ / divisor / factor;",
+        excerpts: [
+          ["Options", "type"],
+          ["Local", "type"],
+          ["Visible", "type"],
+          ["/後/u", "regexp"],
+          ["/内/u", "regexp"],
+          ["/外/u", "regexp"],
+          ["interface", "property", 4],
+          ["divisor", "plain"],
+          ["factor", "plain"],
+        ],
+      });
+    },
+  );
+  it("preserves optional and conditional type annotations alongside value choices in TSX", () => {
+    expectHighlights({
+      behavior: "a question mark inside a type is not a runtime choice",
+      filename: "rows.tsx",
+      fence: "tsx",
+      source:
+        "type Result<T> = T extends () => Item ? Left : Right; " +
+        "type Flags<T> = { [K in keyof T]?: Option }; " +
+        "type Named<T> = T extends Bound ? Chosen : Alternate; " +
+        "const factory = ready ? (x: Input): Output => x : backup; " +
+        "const choose = (flag: boolean, input?: Input): Output => { " +
+        "return flag ? local : remote; }; " +
+        "const label = <Label content={ready ? primary : secondary} />;",
+      excerpts: [
+        ["Right", "type"],
+        ["Option", "type"],
+        ["Alternate", "type"],
+        ["Input", "type"],
+        ["Output", "type"],
+        ["Input", "type", 2],
+        ["Output", "type", 2],
+        ["local", "plain"],
+        ["remote", "plain"],
+        ["Label", "tag"],
+        ["primary", "plain"],
+        ["secondary", "plain"],
+      ],
+    });
+  });
   examples([
     {
       behavior: "reads a nested template type and a nested runtime template in a generic function",
@@ -332,6 +565,42 @@ describe("TypeScript expressions and declarations", () => {
 });
 
 describe("JSX and TSX", () => {
+  it("ends a JSX-valued statement before a function declaration but not before a division", () => {
+    expectHighlights({
+      behavior: "scans another TSX element after the declaration without losing original ranges",
+      filename: "view.tsx",
+      fence: "tsx",
+      source:
+        'const icon = <Label text="頁🐈" />\r\n' +
+        "function render() { return <Ready />; } /頁/u.test(title);\r\n" +
+        "const scaled = <Box />\r\n / divisor;",
+      excerpts: [
+        ["Label", "tag"],
+        ['"頁🐈"', "string"],
+        ["Ready", "tag"],
+        ["/頁/u", "regexp"],
+        ["Box", "tag"],
+        ["/", "operator", 6],
+      ],
+    });
+  });
+
+  it("recovers a TSX declaration and its JSX body after an unfinished short string", () => {
+    expectHighlights({
+      behavior: "an unfinished short string does not hide code on the next physical line",
+      filename: "view.tsx",
+      fence: "tsx",
+      source:
+        'const pending = "まだ🐈\r\nfunction render() { return <Ready />; } /済/u.test(note);',
+      excerpts: [
+        ['"まだ🐈', "string"],
+        ["render", "function"],
+        ["Ready", "tag"],
+        ["/済/u", "regexp"],
+      ],
+    });
+  });
+
   it.each(["jsx", "tsx"])(
     "preserves comments and spacing inside qualified element names (%s)",
     (extension) => {
@@ -670,4 +939,40 @@ describe("Python contextual keywords and expressions", () => {
       ],
     },
   ]);
+});
+
+describe("Calls and property names separated from their punctuation by trivia", () => {
+  it.each([
+    ["report.js", "js"],
+    ["report.ts", "ts"],
+    ["report.jsx", "jsx"],
+    ["report.tsx", "tsx"],
+  ])("keeps the name and authored comments separate in %s", (filename, fence) => {
+    const annotation = "/* " + "集計🐈".repeat(180) + " */";
+    const source = [
+      "const summary = { 合計 " + annotation + " : 3 };",
+      "report // displayed next",
+      "(summary);",
+      "inspect\u2028(summary);",
+      "const copied = unchanged /* not a call */ + summary.合計;",
+      "const object = flag ? first /* not a key */ : 42;",
+    ].join("\r\n");
+    expectHighlights({
+      behavior: "only the next significant token identifies calls and property names",
+      filename,
+      fence,
+      source,
+      excerpts: [
+        ["合計", "property"],
+        [annotation, "comment"],
+        ["report", "function"],
+        ["// displayed next", "comment"],
+        ["inspect", "function"],
+        ["unchanged", "plain"],
+        ["/* not a call */", "comment"],
+        ["first", "plain"],
+        ["42", "number"],
+      ],
+    });
+  });
 });

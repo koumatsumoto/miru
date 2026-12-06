@@ -80,11 +80,11 @@ export function sequenceBody() {
   const activationRows = new Map<string, number>();
   let standalone = 0;
   let showNumbers = false;
-  let nextNumber = 100;
+  let nextNumber: number | undefined = 100;
   let increment = 100;
 
-  function recordParticipant(id: string, alias?: string) {
-    remember(participants, { id, label: alias ?? id }, alias !== undefined);
+  function recordParticipant(id: string, number: number, alias?: string) {
+    remember(participants, { id, label: alias ?? id }, alias !== undefined, number);
   }
 
   function autonumber(input: Row) {
@@ -123,16 +123,24 @@ export function sequenceBody() {
     const from = input.name();
     const style = input.take("-->>") ? "dashed" : input.take("->>") ? "solid" : undefined;
     if (style) {
-      edgeBudget(messages.length + 1);
+      edgeBudget(messages.length + 1, input.number);
       const change = input.take("+") ? "start" : input.take("-") ? "end" : undefined;
       const to = input.name();
-      if (!input.take(":") || !Number.isSafeInteger(nextNumber)) return input.invalid();
+      if (!input.take(":")) return input.invalid();
+      const ordinal = showNumbers ? nextNumber : undefined;
+      if (showNumbers && ordinal === undefined)
+        return input.invalid("シーケンス図の連番が上限を超えています");
       const label = input.message();
-      recordParticipant(from);
-      recordParticipant(to);
+      recordParticipant(from, input.number);
+      recordParticipant(to, input.number);
       const message: Message = { from, to, label, style };
-      if (showNumbers) message.number = numberLabel(nextNumber);
-      nextNumber += increment;
+      if (ordinal !== undefined) message.number = numberLabel(ordinal);
+      // Count while hidden, but do not carry an imprecise number. Once the
+      // positive step exceeds the range, only an explicit start can reset it.
+      if (nextNumber !== undefined) {
+        const advanced = nextNumber + increment;
+        nextNumber = Number.isSafeInteger(advanced) ? advanced : undefined;
+      }
       messages.push(message);
       if (change) activate(input, change === "start" ? to : from, change, true);
       return;
@@ -142,8 +150,8 @@ export function sequenceBody() {
     switch (keyword) {
       case "note": {
         const value = note(input);
-        recordParticipant(value.from);
-        recordParticipant(value.to);
+        recordParticipant(value.from, input.number);
+        recordParticipant(value.to, input.number);
         return record(input, value);
       }
       case "autonumber":
@@ -166,13 +174,13 @@ export function sequenceBody() {
         return record(input, { kind: "end" });
     }
 
-    if (from !== "participant" && from !== "actor") return input.invalid();
+    if (keyword !== "participant" && keyword !== "actor") return input.invalid();
     const id = input.name();
-    if (input.peek() === ";" || input.end()) return recordParticipant(id);
-    if (input.name() !== "as") return input.invalid();
-    const alias = input.alias();
+    if (input.peek() === ";" || input.end()) return recordParticipant(id, input.number);
+    if (input.name().toLowerCase() !== "as") return input.invalid();
+    const alias = input.message(true);
     if (!alias) return input.invalid();
-    recordParticipant(id, alias);
+    recordParticipant(id, input.number, alias);
   }
 
   function diagram(): Sequence | undefined {

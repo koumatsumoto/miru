@@ -54,6 +54,30 @@ it("pairs successive modified rows across neighboring insertions and deletions",
 });
 
 it.each([
+  ["\r\n", "\n"],
+  ["\n", "\r\n"],
+])(
+  "uses equal text with changed endings to avoid highlighting unrelated adjacent rows",
+  (oldEnd, newEnd) => {
+    const before = ["id = 1", "id = 2", "port = 8000", "name = test", ""].join(oldEnd);
+    const after = ["id = 2", "id = 3", "port = 8001", "name = test", ""].join(newEnd);
+    expect(diffLinesWithInlineChanges(before, after)).toEqual([
+      { value: before, removed: true, inline: [{ line: 2, ranges: [{ from: 10, to: 11 }] }] },
+      { value: after, added: true, inline: [{ line: 2, ranges: [{ from: 10, to: 11 }] }] },
+    ]);
+  },
+);
+
+it("keeps line-ending-only matches uncolored when repeated row text moves", () => {
+  const before = "id = 1\r\nid = 2\r\nid = 1\r\n";
+  const after = "id = 2\nid = 1\nid = 3\n";
+  expect(diffLinesWithInlineChanges(before, after)).toEqual([
+    { value: before, removed: true },
+    { value: after, added: true },
+  ]);
+});
+
+it.each([
   ["same\nremoved\n", "same\n"],
   ["same\n", "same\nadded\n"],
   ["same\r\n", "same\n"],
@@ -61,6 +85,23 @@ it.each([
   ["a".repeat(32_768) + "X", "a".repeat(32_768) + "Y"],
 ])("keeps line-only parts for unpaired, ending-only or oversized changes", (before, after) => {
   expect(diffLinesWithInlineChanges(before, after)).toEqual(diffLines(before, after));
+});
+
+it("falls back only for the long row and still marks editable neighbors in the same block", () => {
+  // A single astral character occupies two UTF-16 code units.
+  const prefix = "🐈".repeat(1_023);
+  const oldRows = [prefix + "A0", prefix + "xx0", "port: 8000"];
+  const newRows = [prefix + "A1", prefix + "xx1", "port: 8001"];
+  const before = oldRows.join("\r\n") + "\r\n";
+  const after = newRows.join("\n") + "\n";
+  const marked = [
+    { line: 0, ranges: [{ from: 2_047, to: 2_048 }] },
+    { line: 2, ranges: [{ from: 9, to: 10 }] },
+  ];
+  expect(diffLinesWithInlineChanges(before, after)).toEqual([
+    { value: before, removed: true, inline: marked },
+    { value: after, added: true, inline: marked },
+  ]);
 });
 
 it("bounds added ranges across the entire comparison and preserves later line changes", () => {
