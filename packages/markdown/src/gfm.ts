@@ -75,6 +75,8 @@ const resource = /\/[a-zA-Z0-9_@.-]+/y;
 
 // Index only the actual starts of mailbox candidates, not every word following punctuation.
 export function extendedEmailStarts(source: string) {
+  // No web or email spelling is possible: scan this paragraph as ordinary inline text.
+  if (!/@|:\/\/|www\./iu.test(source)) return;
   const starts = new Set<number>();
   for (let at = source.indexOf("@"); at >= 0; at = source.indexOf("@", at + 1)) {
     let start = at;

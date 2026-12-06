@@ -104,6 +104,46 @@ test("Markdown resolves each document's relative images locally and leaves unava
   );
 });
 
+test("a height-only Markdown image keeps its proportions when the reading pane narrows", async ({
+  browser,
+}) => {
+  await withViewer(
+    {
+      browser,
+      async prepare({ root }) {
+        await writeFile(join(root, "logo.png"), png(red));
+        await writeFile(join(root, "notes.md"), '<img src="logo.png" alt="ロゴ" height="640">');
+      },
+    },
+    async ({ page }) => {
+      await select(page, "notes.md", "preview");
+      const logo = preview(page).getByAltText("ロゴ");
+      await logo.evaluate((image) => image.decode());
+      for (const windowWidth of [900, 1200]) {
+        await page.setViewportSize({ width: windowWidth, height: 800 });
+        const box = await logo.boundingBox();
+        assert.equal(box.height, 640);
+        if (windowWidth === 900) assert.ok(box.width < box.height);
+        else assert.equal(box.width, box.height);
+        // Measure the painted square, not just its HTML box, which keeps the requested height.
+        const pixel = (row) =>
+          page.screenshot({
+            clip: {
+              x: Math.round(box.x + box.width / 2),
+              y: Math.round(box.y + row),
+              width: 1,
+              height: 1,
+            },
+          });
+        const center = await pixel(box.height / 2);
+        const margin = (box.height - box.width) / 2;
+        assert.deepEqual(await pixel(margin + 2), center);
+        if (margin > 2) assert.notDeepEqual(await pixel(margin - 2), center);
+      }
+    },
+  );
+});
+
 test("Markdown switches between a rendered diagram and the original source without losing the reading position", async ({
   browser,
 }) => {

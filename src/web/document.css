@@ -28,6 +28,10 @@ blockquote {
 img {
   max-width: 100%;
 }
+/* Keep a height-only image in proportion when the reading pane narrows its box. */
+img[height]:not([width]) {
+  object-fit: contain;
+}
 pre,
 pre.syntax-highlighted {
   overflow: auto;
