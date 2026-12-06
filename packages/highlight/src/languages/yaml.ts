@@ -1,4 +1,4 @@
-import type { Language, ScanContext, TokenKind } from "../index.ts";
+import type { Language, ScanContext, TokenKind } from "../types.ts";
 
 type Line = { row: number; start: number; first: number; end: number; indent: number };
 type Flow = { close: "]" | "}"; key: boolean };

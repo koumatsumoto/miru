@@ -1,4 +1,4 @@
-import type { Language } from "../index.ts";
+import type { Language } from "../types.ts";
 
 const newline = (char: string | undefined) => char === "\r" || char === "\n";
 const valueDelimiters = " \t\r\n#,={}[]\"'";

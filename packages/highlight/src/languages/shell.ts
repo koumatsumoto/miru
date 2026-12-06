@@ -1,4 +1,4 @@
-import type { Language, ScanContext } from "../index.ts";
+import type { Language, ScanContext } from "../types.ts";
 
 const commandWords = new Set(
   "if then elif else fi for select while until do done case esac function".split(" "),
