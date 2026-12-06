@@ -194,11 +194,17 @@ it("explains a missing Git executable without blocking files or treating the wor
     expect(mixed.truncated).toBe(true);
     expect(mixed.results).toMatchObject([{ displayPath: "notes/daily.txt", line: 1 }]);
 
-    gitProbe.mode = "outside";
     const ordinaryId = await folderId(ordinary);
-    const notRepository = await api("tree-git", { ids: [ordinaryId], excludeGit: true }, ordinary);
-    expect(notRepository.git).toBe("unavailable");
-    expect(notRepository.gitMessage).toBeUndefined();
+    for (const mode of ["missing", "outside"] as const) {
+      gitProbe.mode = mode;
+      const notRepository = await api(
+        "tree-git",
+        { ids: [ordinaryId], excludeGit: true },
+        ordinary,
+      );
+      expect(notRepository.git).toBe("unavailable");
+      expect(notRepository.gitMessage).toBeUndefined();
+    }
 
     gitProbe.mode = "statusError";
     // Other Git inventory faults remain ordinary partial results, not a missing executable.

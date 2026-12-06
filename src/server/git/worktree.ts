@@ -1,6 +1,7 @@
 import { isUtf8 } from "node:buffer";
+import { lstat } from "node:fs/promises";
 import path from "node:path";
-import { nodeErrorCode } from "../node-errors.js";
+import { missingPath, nodeErrorCode } from "../node-errors.js";
 import { inside, UserError } from "../workspace.js";
 import {
   gitCommandTimeoutMs,
@@ -22,6 +23,24 @@ export const isGitDeletion = (change: GitChange) =>
   change.indexStatus === "D" || change.worktreeStatus === "D";
 export const incompleteGitStatus =
   "Gitの変更を一部確認できませんでした。アクセス権を確認してください。";
+// Without the executable, missing metadata distinguishes an ordinary folder from a checkout.
+// Unknown filesystem errors are not evidence that Git ignore rules can be skipped.
+export async function confirmOutsideWorktreeWithoutGit(
+  top: string,
+  signal?: AbortSignal,
+): Promise<null> {
+  signal?.throwIfAborted();
+  for (let parent = top; ; parent = path.dirname(parent)) {
+    const metadata = await lstat(path.join(parent, ".git")).catch((error: unknown) => {
+      if (!missingPath(error)) throw error;
+      return null;
+    });
+    signal?.throwIfAborted();
+    if (metadata) throw new GitDiscoveryUnavailable("executable");
+    if (parent === path.dirname(parent)) return null;
+  }
+}
+
 export async function detectRepository(top: string, signal?: AbortSignal): Promise<string | null> {
   try {
     const output = await readGit(
@@ -35,7 +54,7 @@ export async function detectRepository(top: string, signal?: AbortSignal): Promi
   } catch (error) {
     signal?.throwIfAborted();
     if (error instanceof NoGitWorktree) return null;
-    if (nodeErrorCode(error) === "ENOENT") throw new GitDiscoveryUnavailable("executable");
+    if (nodeErrorCode(error) === "ENOENT") return confirmOutsideWorktreeWithoutGit(top, signal);
     throw error;
   }
 }
