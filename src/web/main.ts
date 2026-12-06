@@ -6,7 +6,6 @@ import {
   type State,
   type TreeFilters,
 } from "../shared/viewer-api";
-import { isTheme, type Theme } from "../shared/theme";
 import { openBrowserTab } from "./tab-session";
 import { element, errorMessage, notify, notifyOnCompletion } from "./dom";
 import { createTree, type NavigateArgs } from "./tree";
@@ -14,7 +13,7 @@ import { createModePreference, externalKind } from "./file-modes";
 import { createFilePane, type ReadingLocation } from "./file-pane";
 import { createTabView, diffStage, readMode } from "./tab-view";
 import { bindTreeFilterControls } from "./tree-filter-controls";
-import { currentTheme, setTheme } from "./theme";
+import { bindSettings } from "./settings";
 import { bindExplorerResize } from "./explorer-resize";
 import { bindHeaderSearch, type SearchDestination } from "./header-search";
 import { bindDiffNavigation } from "./diff-navigation";
@@ -50,7 +49,7 @@ const tree = createTree(
   (entry: Entry, keepDiff) => {
     const view = tab.current();
     if (busy || !opened || !view) return;
-    setSettings(false);
+    settings.setOpen(false);
     opened.file = { ...entry };
     tab.update({
       context: { ...view.context, selected: entry.id },
@@ -223,7 +222,7 @@ async function navigate(...[op, target]: NavigateArgs | ["openSearch", SearchDes
   const location = line === undefined ? undefined : { from: line, to: line };
   const searchInput = destination ? element<HTMLInputElement>("query") : undefined;
   const searchValue = searchInput?.value;
-  setSettings(false);
+  settings.setOpen(false);
   setBusy(true, true);
   headerSearch.clear();
   notify("");
@@ -283,106 +282,14 @@ async function openFileAction(op: FileAction, id: string) {
     pendingFileActions.delete(key);
   }
 }
-const settingsToggle = element<HTMLButtonElement>("settings-toggle");
-const settingsPanel = element("settings-panel");
-const settingsTitle = element("settings-title");
-const themeFields = element<HTMLFieldSetElement>("theme");
-const themeMessage = element("theme-message");
-let pendingTheme: symbol | "save" | undefined;
-let themeNeedsRetry = false;
+const settings = bindSettings({
+  readTheme: () => api("preferences", {}),
+  writeTheme: (value) => api("set-theme", { theme: value }),
+  onThemeChanged() {
+    if (!opened?.file?.deleted && filePane.needsThemeRefresh()) show();
+  },
+});
 element("version-value").textContent = __MIRU_VERSION__;
-
-function setSettings(open: boolean, focus = false) {
-  settingsPanel.hidden = !open;
-  element("file-pane").hidden = open;
-  settingsToggle.setAttribute("aria-expanded", String(open));
-  if (focus) (open ? settingsTitle : settingsToggle).focus();
-  if (open && themeNeedsRetry && pendingTheme === undefined) void loadTheme();
-}
-settingsToggle.onclick = () => setSettings(settingsPanel.hasAttribute("hidden"), true);
-element("settings-close").onclick = () => setSettings(false, true);
-document.querySelector(".skip-link")?.addEventListener("click", () => setSettings(false));
-for (const control of [settingsToggle, settingsPanel])
-  control.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !settingsPanel.hidden) {
-      event.preventDefault();
-      setSettings(false, true);
-    }
-  });
-
-function showSelectedTheme() {
-  for (const input of themeFields.querySelectorAll<HTMLInputElement>("input"))
-    input.checked = input.value === currentTheme();
-}
-function applyTheme(theme: Theme) {
-  if (theme === currentTheme()) return;
-  setTheme(theme);
-  if (!opened?.file?.deleted && filePane.needsThemeRefresh()) show();
-}
-async function loadTheme() {
-  // Folder recovery can start before an earlier read or a user save has settled.
-  if (pendingTheme === "save") return;
-  const read = Symbol();
-  pendingTheme = read;
-  try {
-    const prefs = await api("preferences", {});
-    if (pendingTheme !== read) return;
-    if (prefs.theme !== undefined) applyTheme(prefs.theme);
-    themeNeedsRetry = false;
-    themeMessage.textContent = "";
-  } catch (error) {
-    if (pendingTheme === read) {
-      themeNeedsRetry = true;
-      themeMessage.textContent = errorMessage(error);
-    }
-  } finally {
-    if (pendingTheme === read) {
-      pendingTheme = undefined;
-      showSelectedTheme();
-    }
-  }
-}
-async function chooseTheme(event: Event) {
-  const control = event.target;
-  if (
-    !(control instanceof HTMLInputElement) ||
-    !control.checked ||
-    pendingTheme === "save" ||
-    (pendingTheme === undefined && !themeNeedsRetry && control.value === currentTheme()) ||
-    !isTheme(control.value)
-  )
-    return;
-  pendingTheme = "save";
-  let returnFocus = document.activeElement === control;
-  const abandonFocus = () => {
-    returnFocus = false;
-  };
-  if (returnFocus) {
-    // Disabling a focused radio would drop focus out of the Settings panel.
-    settingsTitle.focus();
-    settingsTitle.addEventListener("blur", abandonFocus, { once: true });
-  }
-  themeFields.disabled = true;
-  try {
-    const prefs = await api("set-theme", { theme: control.value });
-    applyTheme(prefs.theme);
-    themeNeedsRetry = false;
-    themeMessage.textContent = "";
-  } catch (error) {
-    themeNeedsRetry = true;
-    themeMessage.textContent = errorMessage(error);
-  } finally {
-    pendingTheme = undefined;
-    showSelectedTheme();
-    themeFields.disabled = false;
-    settingsTitle.removeEventListener("blur", abandonFocus);
-    if (returnFocus && document.activeElement === settingsTitle) control.focus();
-  }
-}
-// An explicit click also confirms an already-selected fallback while its saved value is unknown.
-themeFields.addEventListener("click", (event) => void chooseTheme(event));
-themeFields.addEventListener("change", (event) => void chooseTheme(event));
-showSelectedTheme();
 element("parent").onclick = () => {
   void navigate("parent");
 };
@@ -495,7 +402,7 @@ async function initialize() {
   try {
     const state = initialState();
     // Preferences may arrive after the first file. Its pane already observes theme changes.
-    void loadTheme();
+    void settings.refresh();
     await apply(await state, { keepMode: true });
   } catch (error) {
     notify(errorMessage(error));
