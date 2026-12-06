@@ -36,7 +36,18 @@ export function bindExplorerResize(handle: HTMLElement, focusFallback: HTMLEleme
     }
     display(preferred, max);
   }
-  window.addEventListener("resize", () => display(drag?.requested ?? preferred));
+  function cancelDrag() {
+    if (!drag) return;
+    const { id } = drag;
+    drag = undefined;
+    delete layout.dataset["resizing"];
+    if (handle.hasPointerCapture(id)) handle.releasePointerCapture(id);
+    display(preferred);
+  }
+  window.addEventListener("resize", () => {
+    if (drag && !handle.getClientRects().length) cancelDrag();
+    else display(drag?.requested ?? preferred);
+  });
   display(preferred);
   handle.addEventListener("focusout", (event) => {
     if (event.relatedTarget) return;
@@ -67,6 +78,8 @@ export function bindExplorerResize(handle: HTMLElement, focusFallback: HTMLEleme
   });
   handle.addEventListener("pointerup", (event) => {
     if (drag?.id !== event.pointerId) return;
+    // The narrow layout hides the divider; release can precede its resize event.
+    if (!handle.getClientRects().length) return cancelDrag();
     const { startWidth, startX } = drag;
     drag = undefined;
     delete layout.dataset["resizing"];
@@ -74,10 +87,7 @@ export function bindExplorerResize(handle: HTMLElement, focusFallback: HTMLEleme
   });
   // Losing capture before release cancels the preview, not the saved preference.
   handle.addEventListener("lostpointercapture", (event) => {
-    if (drag?.id !== event.pointerId) return;
-    drag = undefined;
-    delete layout.dataset["resizing"];
-    display(preferred);
+    if (drag?.id === event.pointerId) cancelDrag();
   });
   handle.addEventListener("keydown", (event) => {
     if (drag) return;

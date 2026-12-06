@@ -15,6 +15,7 @@ def check_tree_navigation(browser, url, home, env):
     check_late_git_notice_after_search(browser, url, home, env)
     check_splitter_gesture_completion(browser, url)
     check_hidden_splitter_returns_focus_to_explorer(browser, url)
+    check_dragging_splitter_then_narrowing_window(browser, url)
     check_filter_panel_after_scroll(browser, url, home)
     check_folder_focus_after_file_mutation(browser, url, home)
     check_alias_children_controls(browser, url, home, env)
@@ -615,6 +616,34 @@ def check_splitter_gesture_completion(browser, url):
         expect(splitter).to_have_attribute("aria-valuenow", str(before + 38))
         page.reload()
         expect(splitter).to_have_attribute("aria-valuenow", str(before + 38))
+
+
+def check_dragging_splitter_then_narrowing_window(browser, url):
+    """Losing the divider mid-drag must not save a width the reader cannot see."""
+    wide = {"width": 1100, "height": 730}
+    for colors in ("none", "active"):
+        with browser.new_context(viewport=wide, forced_colors=colors) as context:
+            page = context.new_page()
+            page.goto(url)
+            expect(page.locator("body")).to_have_attribute("aria-busy", "false")
+            splitter = page.get_by_role("separator", name="サイドナビの幅")
+            splitter.press("ArrowRight")
+            saved = splitter.get_attribute("aria-valuenow")
+            box = splitter.bounding_box()
+            x, y = box["x"] + box["width"] / 2, box["y"] + 30
+            page.mouse.move(x, y)
+            page.mouse.down()
+            page.mouse.move(x + 45, y)
+            expect(splitter).to_have_attribute("aria-valuenow", str(int(saved) + 45))
+            page.set_viewport_size({"width": 675, "height": 730})
+            expect(splitter).to_be_hidden()
+            expect(page.locator("#folder-name")).to_be_focused()
+            page.mouse.move(x + 110, y)
+            page.mouse.up()
+            page.set_viewport_size(wide)
+            expect(splitter).to_have_attribute("aria-valuenow", saved)
+            page.reload()
+            expect(splitter).to_have_attribute("aria-valuenow", saved)
 
 
 def check_hidden_splitter_returns_focus_to_explorer(browser, url):
