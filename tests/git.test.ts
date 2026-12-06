@@ -90,7 +90,10 @@ it("reports only usable comparisons for the selected worktree path", async () =>
   await expect(stages("renamed")).resolves.toEqual({ stages: ["staged"] });
   await expect(stages("new-name")).resolves.toEqual({ stages: ["staged"] });
   await expect(stages("new")).resolves.toEqual({ stages: ["unstaged"] });
-  await expect(stages("binary")).resolves.toEqual({ stages: ["staged"] });
+  await expect(stages("binary")).resolves.toEqual({
+    stages: ["staged"],
+    candidates: ["unstaged", "staged"],
+  });
   await expect(stages("new-binary")).resolves.toMatchObject({
     stages: [],
     message: expect.stringContaining("バイナリ"),
@@ -1171,7 +1174,10 @@ it.each([
     const edited = body + "Review complete.\n";
     await writeFile(path.join(root, "renamed.txt"), edited);
     const updated = await getStatus(root, root);
-    expect(await readDiffStages(root, renamed)).toEqual({ stages: ["unstaged"] });
+    expect(await readDiffStages(root, renamed)).toEqual({
+      stages: ["unstaged"],
+      candidates: ["unstaged", "staged"],
+    });
     expect(await readDiff(root, path.join(root, "renamed.txt"), "unstaged", updated, root)).toEqual(
       {
         binary: false,

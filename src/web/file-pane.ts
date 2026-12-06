@@ -30,6 +30,7 @@ type FileData = {
   source?: FileSource;
   sourceError?: string;
   stages: Stage[];
+  candidates?: Stage[];
   gitError?: string;
   sourceReady?: Promise<void>;
   sourceRead?: symbol;
@@ -117,6 +118,7 @@ export function createFilePane(api: ViewerClient) {
       (result) => {
         if (signal.aborted) return;
         current.stages = result.stages;
+        current.candidates = result.candidates ?? result.stages;
         if (result.message === undefined) delete current.gitError;
         else current.gitError = result.message;
         renderControls();
@@ -129,6 +131,50 @@ export function createFilePane(api: ViewerClient) {
               : "差分を取得できませんでした。ファイルを選び直して再試行してください。";
       },
     );
+  }
+  async function readComparison(
+    current: FileData,
+    context: ViewContext,
+    stage: Stage,
+    resolve: () => ReturnType<typeof resolveMode>,
+    signal: AbortSignal,
+  ) {
+    const compare = (requested: Stage) =>
+      api(
+        "diff",
+        {
+          id: current.entry.id,
+          stage: requested,
+          knownCandidates: current.candidates ?? current.stages,
+        },
+        context,
+        signal,
+      );
+    presentMode("diff");
+    stageControl.value = stage;
+    let diff = await compare(stage);
+    if (signal.aborted) return;
+    // Status suggests candidates; only checking their contents may enable them.
+    if (
+      diff.recheckStages === true ||
+      (!diff.message && !diff.notice && !diff.binary && diff.before === diff.after)
+    ) {
+      await readStages(current, context, signal);
+      if (signal.aborted) return;
+      if (!current.stages.length && current.sourceReady) {
+        current.sourceReady = readSource(current, context, current.controller.signal);
+        await current.sourceReady;
+        if (signal.aborted) return;
+      }
+      const next = resolve();
+      if (next?.mode !== "diff") return next;
+      if (next.stage !== stage) {
+        stage = next.stage;
+        stageControl.value = stage;
+        diff = await compare(stage);
+      }
+    }
+    return { mode: "diff" as const, stage, diff };
   }
   function loadData(entry: SelectedFile, context: ViewContext): FileData {
     const controller = new AbortController();
@@ -264,16 +310,21 @@ export function createFilePane(api: ViewerClient) {
         if (signal.aborted) return;
         resolved = resolve();
       }
+      const display =
+        resolved?.mode === "diff"
+          ? await readComparison(current, context, resolved.stage, resolve, signal)
+          : resolved;
+      if (signal.aborted) return;
       // A working-copy failure can show a Git comparison instead of an error panel.
       // Neither replacement owns the retained source's scroll or line range.
       if (current.sourceError)
         unreadPosition = retainedSource
           ? { left: content.scrollLeft, top: content.scrollTop, selection }
           : recoveredPosition;
-      if (resolved?.mode !== previousMode) content.replaceChildren();
-      presentMode(resolved?.mode);
+      if (display?.mode !== previousMode) content.replaceChildren();
+      presentMode(display?.mode);
       if (location && current.sourceError) unreadLocation = location;
-      if (!resolved) {
+      if (!display) {
         const problem =
           current.sourceError ??
           current.source?.notice ??
@@ -289,26 +340,9 @@ export function createFilePane(api: ViewerClient) {
       let renderedView: HTMLElement;
       let lineSource: (SourceView & { relativePath: string }) | undefined;
       const sourceFallback =
-        view.mode !== "diff" && resolved.mode === "diff" ? current.sourceError : undefined;
-      if (resolved.mode === "diff") {
-        const compare = (stage: Stage) => api("diff", { id: entry.id, stage }, context, signal);
-        let stage = resolved.stage;
-        stageControl.value = stage;
-        let result = await compare(stage);
-        if (signal.aborted) return;
-        // A previously available comparison can disappear after the editor or
-        // Git updates the file. Recheck only when Git returned equal sides.
-        if (!result.message && !result.notice && !result.binary && result.before === result.after) {
-          await readStages(current, context, signal);
-          if (signal.aborted) return;
-          const [alternate] = current.stages;
-          if (alternate && !current.stages.includes(stage)) {
-            stage = alternate;
-            stageControl.value = stage;
-            result = await compare(stage);
-            if (signal.aborted) return;
-          }
-        }
+        view.mode !== "diff" && display.mode === "diff" ? current.sourceError : undefined;
+      if (display.mode === "diff") {
+        const result = display.diff;
         if (result.message) {
           message(result.message);
           return;
@@ -330,15 +364,15 @@ export function createFilePane(api: ViewerClient) {
           wrapper.append(renderedView);
           renderedView = wrapper;
         }
-      } else if (resolved.mode === "code") {
+      } else if (display.mode === "code") {
         const relativePath = current.source?.relativePath;
-        const rendered = await renderSource(resolved.source, entry.name);
+        const rendered = await renderSource(display.source, entry.name);
         renderedView = rendered.element;
         if (rendered.source !== undefined && relativePath)
           lineSource = { ...rendered, relativePath };
       } else {
-        themedPreview = resolved.source.kind === "markdown";
-        const rendered = await renderPreview(resolved.source, currentTheme(), (reference) =>
+        themedPreview = display.source.kind === "markdown";
+        const rendered = await renderPreview(display.source, currentTheme(), (reference) =>
           api("resource", { id: entry.id, reference }, context, signal),
         );
         if (!rendered) return;
@@ -380,9 +414,9 @@ export function createFilePane(api: ViewerClient) {
           clearPaneNotice = notifyReadResult("行番号はUTF-8のコード表示でのみ指定できます。");
       }
       // A readable fallback does not make a failed comparison a successful empty diff.
-      if (view.mode === "diff" && resolved.mode !== "diff" && current.gitError && !clearPaneNotice)
+      if (view.mode === "diff" && display.mode !== "diff" && current.gitError && !clearPaneNotice)
         clearPaneNotice = notifyReadResult(current.gitError);
-      committedMode = resolved.mode;
+      committedMode = display.mode;
     } catch (error) {
       if (!signal.aborted) {
         const text = errorMessage(error);

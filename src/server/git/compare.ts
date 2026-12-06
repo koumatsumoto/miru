@@ -103,6 +103,10 @@ function diffChange(file: string, stage: Stage, changes: GitChange[]) {
   return { change, status, changed: hasChange(status) };
 }
 
+function stageCandidates(file: string, changes: GitChange[]) {
+  return diffStages.filter((stage) => diffChange(file, stage, changes).changed);
+}
+
 export function unavailableDiff(message: string, binary = false): GitDiff {
   return { before: "", after: "", binary, message };
 }
@@ -120,8 +124,8 @@ export async function readDiffStages(
   const relevant = changes.filter((item) => item.path === file || item.originalPath === file);
   const stages: Stage[] = [];
   let message: string | undefined;
-  for (const stage of diffStages) {
-    if (!diffChange(file, stage, relevant).changed) continue;
+  const candidates = stageCandidates(file, relevant);
+  for (const stage of candidates) {
     try {
       const diff = await readDiff(repo, file, stage, relevant, root, signal);
       if (!diff.binary && !diff.message && (diff.notice || diff.before !== diff.after))
@@ -134,7 +138,11 @@ export async function readDiffStages(
     }
   }
   if (incomplete) message ??= incompleteGitStatus;
-  return { stages, ...(!stages.length && message ? { message } : {}) };
+  return {
+    stages,
+    ...(stages.length > 0 && stages.length !== candidates.length && { candidates }),
+    ...(!stages.length && message ? { message } : {}),
+  };
 }
 
 export async function readSelectedDiff(
@@ -142,6 +150,7 @@ export async function readSelectedDiff(
   file: string,
   stage: Stage,
   signal?: AbortSignal,
+  knownCandidates?: Stage[],
 ): Promise<GitDiff> {
   const { repo, changes, gitMessage, incomplete } = await repositoryState(root, signal, file);
   if (!repo || gitMessage)
@@ -149,7 +158,14 @@ export async function readSelectedDiff(
   // An incomplete inventory may prove a recorded change, but not the absence of one.
   if (incomplete && !diffChange(file, stage, changes).changed)
     return unavailableDiff(incompleteGitStatus);
-  return readDiff(repo, file, stage, changes, root, signal);
+  const result = await readDiff(repo, file, stage, changes, root, signal);
+  if (
+    !incomplete &&
+    knownCandidates &&
+    stageCandidates(file, changes).join() !== knownCandidates.join()
+  )
+    return { ...result, recheckStages: true };
+  return result;
 }
 
 export async function readDiff(

@@ -1,9 +1,8 @@
 import { isTheme } from "../shared/theme";
 import {
-  diffStages,
+  isStageList,
   isNavigationState,
   isRecord,
-  isStage,
   type State,
   type ViewerInput,
   type ViewerOperation,
@@ -47,11 +46,10 @@ function validReply(op: ViewerOperation, result: unknown): boolean {
     );
   }
   if (op === "diff-stages") {
-    const { stages, message } = result;
+    const { stages, candidates, message } = result;
     return (
-      Array.isArray(stages) &&
-      stages.length <= diffStages.length &&
-      stages.every(isStage) &&
+      isStageList(stages) &&
+      (candidates === undefined || isStageList(candidates)) &&
       (message === undefined || typeof message === "string")
     );
   }

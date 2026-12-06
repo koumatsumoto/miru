@@ -36,6 +36,8 @@ export const diffStages = ["unstaged", "staged"] as const;
 export type Stage = (typeof diffStages)[number];
 export const isStage = (value: unknown): value is Stage =>
   diffStages.some((stage) => stage === value);
+export const isStageList = (value: unknown): value is Stage[] =>
+  Array.isArray(value) && value.length <= diffStages.length && value.every(isStage);
 export type FileAction = "reveal" | "edit" | "open-folder";
 
 export const treeFilterKeys = ["excludeGit", "excludeIgnored", "changedOnly"] as const;
@@ -166,6 +168,7 @@ export const isRasterMime = (mime: string) => rasterMimes.has(mime);
 export type Resource = Pick<Content, "mime" | "data">;
 
 export interface GitDiff {
+  recheckStages?: true;
   before: string;
   after: string;
   binary: boolean;
@@ -174,6 +177,8 @@ export interface GitDiff {
 }
 
 export interface DiffStages {
+  // When Git lists an unreadable comparison, retain its candidacy without enabling it.
+  candidates?: Stage[];
   stages: Stage[];
   message?: string;
 }
@@ -211,7 +216,7 @@ type ViewerOperations = {
   read: Operation<Target, Content>;
   resource: Operation<Target & { reference: string }, Resource>;
   "diff-stages": Operation<Target, DiffStages>;
-  diff: Operation<Target & { stage: Stage }, GitDiff>;
+  diff: Operation<Target & { stage: Stage; knownCandidates?: Stage[] }, GitDiff>;
   preferences: Operation<Empty, { theme?: Theme }>;
   "set-theme": Operation<{ theme: Theme }, { theme: Theme }>;
   external: Operation<Target & { expectedKind?: ExternalKind }, Done>;

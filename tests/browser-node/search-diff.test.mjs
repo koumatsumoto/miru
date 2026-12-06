@@ -298,10 +298,13 @@ test("changing the top folder limits the next full-text search to that subtree",
   );
 });
 
-for (const [name, change] of [
-  ["when all changes are staged, reopening Diff selects the staged comparison", "all"],
-  ["when only part is staged, reopening Diff offers both comparisons", "partial"],
-  ["when the last edit is discarded, reopening Diff shows the restored source", "discard"],
+for (const [name, change, firstOpen] of [
+  ["all changes staged: reopening Diff selects the staged comparison", "all", false],
+  ["all changes staged: the first Diff selects the staged comparison", "all", true],
+  ["partial staging: reopening Diff offers both comparisons", "partial", false],
+  ["partial staging: the first Diff offers both comparisons", "partial", true],
+  ["last edit discarded: reopening Diff shows the restored source", "discard", false],
+  ["last edit discarded: the first Diff shows the restored source", "discard", true],
 ]) {
   test(name, async ({ browser }) => {
     await withViewer(
@@ -331,17 +334,19 @@ for (const [name, change] of [
           const { op, stage } = request.postDataJSON();
           if (op === "diff" || op === "diff-stages") reads.push(stage ?? op);
         });
-        await diff.click();
-        await expect(stage).toHaveValue("unstaged");
-        await expect(sides.nth(0)).toContainText("before");
-        await expect(sides.nth(1)).toContainText("working copy");
-        assert.deepEqual(reads, ["unstaged"]);
+        if (!firstOpen) {
+          await diff.click();
+          await expect(stage).toHaveValue("unstaged");
+          await expect(sides.nth(0)).toContainText("before");
+          await expect(sides.nth(1)).toContainText("working copy");
+          assert.deepEqual(reads, ["unstaged"]);
 
-        await code.click();
-        await expect(page.locator("#content pre.code")).toHaveJSProperty(
-          "textContent",
-          "working copy\n",
-        );
+          await code.click();
+          await expect(page.locator("#content pre.code")).toHaveJSProperty(
+            "textContent",
+            "working copy\n",
+          );
+        }
         if (change === "discard") {
           await writeFile(path.join(root, "notes.txt"), "before\n");
           await diff.click();
@@ -374,7 +379,7 @@ for (const [name, change] of [
         assert.deepEqual(reads, [
           "unstaged",
           "diff-stages",
-          ...(editsRemain ? ["unstaged"] : []),
+          ...(editsRemain && !firstOpen ? ["unstaged"] : []),
           "staged",
         ]);
         assert.equal(await git("ls-files", "--stage"), index);
@@ -382,3 +387,43 @@ for (const [name, change] of [
     );
   });
 }
+
+test("a stable partial stage does not recheck or enable a comparison with a binary side", async ({
+  browser,
+}) => {
+  await withViewer(
+    {
+      browser,
+      async prepare({ root, git }) {
+        const file = path.join(root, "converted.txt");
+        await git("init", "-q");
+        await writeFile(file, Buffer.from([0, 1]));
+        await git("add", "--", "converted.txt");
+        await git("commit", "-qm", "original format");
+        await writeFile(file, "converted\n");
+        await git("add", "--", "converted.txt");
+        await writeFile(file, "corrected\n");
+      },
+    },
+    async ({ page }) => {
+      await page
+        .locator("#tree")
+        .getByRole("button", { name: /^converted\.txt/ })
+        .click();
+      const diff = page.getByRole("button", { name: "差分", exact: true });
+      await expect(diff).toBeEnabled();
+      const operations = [];
+      page.on("request", (r) => {
+        if (r.url().endsWith("/api")) operations.push(r.postDataJSON().op);
+      });
+      await diff.click();
+      await expect(page.locator("#content .diff-side").nth(0)).toContainText("converted");
+      await expect(page.locator("#content .diff-side").nth(1)).toContainText("corrected");
+      await expect(page.locator('#stage option[value="staged"]')).toBeDisabled();
+      assert.deepEqual(
+        operations.filter((op) => op === "diff" || op === "diff-stages"),
+        ["diff"],
+      );
+    },
+  );
+});
