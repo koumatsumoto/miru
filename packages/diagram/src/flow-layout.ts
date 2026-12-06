@@ -234,10 +234,8 @@ export function arrangeBoard(
     0,
     ...captions.map((label) => (horizontal ? label.height : label.width)),
   );
-  // Allow one full caption between neighboring branches in the roomier layout.
-  const gutter = spacious
-    ? Math.max(34, captionsAcross + captionLane - Math.min(...boxes.map(crossSize)))
-    : 34;
+  // The gutter is measured edge to edge: the entire caption must fit between neighboring boxes.
+  const gutter = spacious ? Math.max(34, captionsAcross + captionLane) : 34;
   const groupSizes = groups.map((group) =>
     group.reduce((size, i) => Math.max(size, mainSize(boxes[i])), 0),
   );

@@ -188,6 +188,28 @@ it("places long captions on a three-way vertical split", () => {
   expect(layout.paths.filter(({ caption }) => caption)).toHaveLength(3);
 });
 
+it.each(["TB", "BT"] as const)(
+  "keeps the captions of a shared %s destination and its sibling",
+  (direction) => {
+    const labels = [
+      "OK",
+      "Review pending requirements and final approval",
+      "在庫と配送予定を確認して出荷手配へ進む",
+    ];
+    const diagram = parseDiagram(
+      [
+        "flowchart " + direction,
+        `A -->|${labels[0]}| B`,
+        `E -->|${labels[1]}| B`,
+        `E -->|${labels[2]}| C`,
+      ].join("\n"),
+    );
+    const layout = layoutDiagram(diagram, measure);
+    expect(layout.paths.map(({ caption }) => caption?.label.lines.join(""))).toEqual(labels);
+    expect(() => diagramBitmapSize(layout.width, layout.height)).not.toThrow();
+  },
+);
+
 it.each(["LR", "RL", "TB", "BT"] as const)(
   "makes room for the middle refund branch and short parallel labels in %s",
   (direction) => {
