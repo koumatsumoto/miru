@@ -452,10 +452,11 @@ so a failed build is never packaged.
 Install the tarball printed by `npm pack` (use the actual filename):
 
 ```sh
-npm install --global --offline --no-update-notifier ./koumatsumoto-miru-0.1.0.tgz
+npm install --global --offline --no-update-notifier --engine-strict ./koumatsumoto-miru-0.1.0.tgz
 ```
 
-Here `--offline` keeps package resolution local; `--no-update-notifier` also suppresses npm’s own version check.
+`--offline` keeps package resolution local, and `--no-update-notifier` suppresses npm’s own version check.
+If `--engine-strict` reports `EBADENGINE`, switch to a supported Node.js version before retrying.
 
 Before replacing or removing a packed installation, stop any foreground
 viewer with Ctrl+C. On WSL, Linux, and macOS, also run `miru stop` to stop
