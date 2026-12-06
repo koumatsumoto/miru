@@ -72,7 +72,8 @@ export function createExplorerRowView(
   }
   const name = document.createElement("span");
   name.className = "tree-label";
-  name.textContent = entry.displayPath ?? entry.name;
+  const label = entry.displayPath ?? entry.name;
+  name.textContent = label;
   button.style.setProperty("--tree-depth", String(depth));
   if (entry.directory) button.append(treeIcon("chevron", "tree-chevron"));
   button.append(icon, name);
@@ -85,7 +86,7 @@ export function createExplorerRowView(
     topButton.type = "button";
     topButton.className = "icon-button tree-top-button";
     topButton.title = "このフォルダをトップにして表示する";
-    topButton.setAttribute("aria-label", topButton.title);
+    topButton.setAttribute("aria-label", `「${label}」をトップにして表示する`);
     topButton.append(treeIcon("top", "tree-icon"));
     topButton.onclick = openAsTop;
   }
@@ -104,7 +105,7 @@ export function createExplorerRowView(
       entry.ignored && !entry.deleted ? "Gitで無視" : "",
       entry.changed ? "Gitの変更あり" : "",
     ].filter(Boolean);
-    button.setAttribute("aria-label", [entry.displayPath ?? entry.name, ...statuses].join(" · "));
+    button.setAttribute("aria-label", [label, ...statuses].join(" · "));
     if (moveFocus) button.focus({ preventScroll: true });
     if (entry.changed && !dot) {
       dot = document.createElement("span");
