@@ -128,7 +128,7 @@ test("a working-copy search opens the original, compares each Git stage, and ret
   );
 });
 
-test("the tree reads before Git status, then restores a saved selection after external deletion", async ({
+test("the tree reads before Git status and follows a saved file through deletion and restoration", async ({
   browser,
 }) => {
   await withViewer(
@@ -144,7 +144,7 @@ test("the tree reads before Git status, then restores a saved selection after ex
         await writeFile(file, "changed text");
       },
     },
-    async ({ page, root }) => {
+    async ({ page, root, git }) => {
       const gitStatus = Promise.withResolvers();
       let pending = false;
       await page.route("**/api", async (route) => {
@@ -172,6 +172,15 @@ test("the tree reads before Git status, then restores a saved selection after ex
       await expect(row).toHaveAccessibleName(/削除済み/);
       await expect(row).toHaveAttribute("aria-current", "true");
       await expect(page.locator("#content .diff-side").first()).toContainText("original text");
+
+      // Undoing the deletion outside Miru makes that same row readable again.
+      const index = await git("ls-files", "--stage");
+      await git("restore", "--", "overview.txt");
+      await row.press("Enter");
+      await expect(page.locator("#content pre.code")).toHaveText("original text");
+      await expect(row).toHaveAccessibleName("overview.txt");
+      await expect(row).toBeFocused();
+      assert.equal(await git("ls-files", "--stage"), index);
 
       await page.locator("#tree").getByRole("button", { name: "next.txt", exact: true }).click();
       await expect(page.locator("#content pre.code")).toHaveText("next file");
