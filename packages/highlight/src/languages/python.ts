@@ -397,7 +397,9 @@ export const python: Language = {
           i += id.length;
           const prefix = id.toLowerCase();
           if (prefixes.has(prefix) && quote(at(i))) i = string(from, i, prefix, depth);
-          else if (literals.has(id)) output(from, i, "literal");
+          // The interpreter folds the unqualified constant; a lookup on an object is an attribute.
+          else if (literals.has(id) || (id === "__debug__" && !qualified))
+            output(from, i, "literal");
           else if (keywords.has(id)) {
             output(from, i, "keyword");
             if (simpleHead && id === "from") {

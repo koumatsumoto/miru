@@ -38,6 +38,29 @@ it("uses the Python 3 file and fence names through the standard registry", () =>
   expect(registry.forFence("python2")).toBeUndefined();
 });
 
+it("colors Python’s build-mode constant without coloring an attribute of the same name", () => {
+  const source = [
+    "if __debug__:",
+    '    print(f"診断 {__debug__!r}")',
+    "debug_attribute = obj." + "\\",
+    "    __debug__",
+    "__debug___ = False",
+    "named_constant = Ellipsis",
+    'labels = {"__debug__": __debug__}',
+  ].join("\r\n");
+  const expected = [
+    source.indexOf("if ") + "if ".length,
+    source.indexOf("{__debug__!r}") + 1,
+    source.indexOf(": __debug__}") + 2,
+  ];
+  expect(texts(source, "literal")).toEqual(["__debug__", "__debug__", "False", "__debug__"]);
+  expect(
+    scan(source)
+      .filter(({ kind, text }) => kind === "literal" && text === "__debug__")
+      .map(({ from }) => from),
+  ).toEqual(expected);
+});
+
 it("distinguishes declarations, a decorator, constants, comments and in-expression @", () => {
   const source =
     "\uFEFF" +
