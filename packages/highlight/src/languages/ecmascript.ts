@@ -1,4 +1,4 @@
-import type { Language, ScanContext, TokenKind } from "../index.ts";
+import type { Language, ScanContext, TokenKind } from "../types.ts";
 import { lineTerminator, skipTrivia } from "./ecmascript-trivia.ts";
 import { jsxOpening, scanJsx } from "./jsx.ts";
 

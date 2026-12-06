@@ -1,4 +1,4 @@
-import type { Language } from "../index.ts";
+import type { Language } from "../types.ts";
 
 const keywords = new Set(
   (

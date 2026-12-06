@@ -1,4 +1,4 @@
-import type { TokenKind } from "../index.ts";
+import type { TokenKind } from "../types.ts";
 
 import { commentEnd, lineTerminator, skipTrivia } from "./ecmascript-trivia.ts";
 

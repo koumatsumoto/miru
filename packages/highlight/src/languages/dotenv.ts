@@ -1,4 +1,4 @@
-import type { Language } from "../index.ts";
+import type { Language } from "../types.ts";
 
 const horizontal = (char: string | undefined) => char === " " || char === "\t";
 const newline = (char: string | undefined) => char === "\n" || char === "\r";

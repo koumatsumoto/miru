@@ -1,4 +1,4 @@
-import type { Language, ScanContext } from "../index.ts";
+import type { Language, ScanContext } from "../types.ts";
 
 function fieldSpace(char: string | undefined) {
   return char === " " || char === "\t" || char === "\r";
